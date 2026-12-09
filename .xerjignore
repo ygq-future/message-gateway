@@ -1,0 +1,11 @@
+out/
+node_modules/
+data/
+*.min.js
+*.min.css
+*.map
+*.svg
+*.lock
+bun.lock
+package-lock.json
+pnpm-lock.yaml

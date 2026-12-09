@@ -1,0 +1,24 @@
+# Unified build, cache, coverage, PID & daemon log root
+/out/
+
+# Dependencies
+node_modules/
+
+# Environment & secrets
+.env
+.env.*
+!.env.example
+
+# Local SQLite runtime data
+/data/
+*.db
+*.db-wal
+*.db-shm
+
+# OS & editor noise
+.DS_Store
+Thumbs.db
+*.swp
+*.tmp
+.idea/
+.vscode/

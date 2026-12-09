@@ -1,0 +1,45 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.4.4'
+
+      - name: Install Locked Dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Verify Tag Matches Canonical Version SSOT & Run Quality Gate
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: bun run quality
+
+      - name: Package Web Artifacts into out/dist
+        run: |
+          mkdir -p out/dist/release
+          tar -czf "out/dist/release/message-gateway-web-${GITHUB_REF_NAME}.tar.gz" -C out/dist mail-collector webhook-hub chat-gateway
+
+      - name: Create Draft GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          NOTES_FILE=".github/release-note/${GITHUB_REF_NAME}.md"
+          if [ ! -f "$NOTES_FILE" ]; then
+            NOTES_FILE=".github/release-note/template.md"
+          fi
+          gh release create "$GITHUB_REF_NAME" out/dist/release/* \
+            --title "$GITHUB_REF_NAME" \
+            --notes-file "$NOTES_FILE" \
+            --draft

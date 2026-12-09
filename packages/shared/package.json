@@ -1,0 +1,13 @@
+{
+  "name": "@mg/shared",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "hono": "^5.0.0",
+    "zod": "^4.6.7"
+  }
+}

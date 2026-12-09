@@ -1,0 +1,15 @@
+{
+  "name": "@mg/mail-collector",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/server/index.ts"
+  },
+  "dependencies": {
+    "@mg/shared": "workspace:*",
+    "hono": "^5.0.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  }
+}
