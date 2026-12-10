@@ -1,6 +1,6 @@
 # Architecture Overview
 
-Message Gateway 采用 **Bun Workspace Monorepo + 三层解耦微服务**架构，兼顾独立容器部署与单文件二进制分发。当前处于基础空壳与质量门禁基线阶段。
+Message Gateway 采用 **Bun Workspace Monorepo + 三层解耦微服务 + 共享前端设计系统**架构，兼顾三容器独立部署与单文件二进制分发。当前处于基础空壳与质量门禁基线阶段。
 
 ## 1. 模块分层与通信边界
 
@@ -13,6 +13,9 @@ flowchart LR
   SHARED["packages/shared<br/>(@mg/shared)"] -.-> MC
   SHARED -.-> HUB_INT
   SHARED -.-> CG
+  UI["packages/ui<br/>(@mg/ui 规划中)"] -.-> MC
+  UI -.-> HUB_INT
+  UI -.-> CG
   LAUNCHER["apps/launcher<br/>(单文件二进制入口)"] -.-> MC
   LAUNCHER -.-> HUB_INT
   LAUNCHER -.-> CG
@@ -22,13 +25,15 @@ flowchart LR
 
 1. **禁止跨模块直接耦合**：`apps/mail-collector`、`apps/webhook-hub`、`apps/chat-gateway` 之间禁止直接互相导入内部实现（`apps/launcher` 仅用于单文件模式装配各模块启动函数）。
 2. **数据隔离**：三个服务各自持有独立的 SQLite 数据库文件（WAL 模式），零共享表。
-3. **双端口物理隔离**：`apps/webhook-hub` 严格拆分公网入口服务器（`:3000`，仅暴露健康探针与后续 `/hooks/:sourceKey`）与管理/内部服务器（`:3001`，承载管理后台与 `/api/*`、`/internal/*`）。
-4. **单一产物根 (`out/`)**：
+3. **双端口物理隔离**：`apps/webhook-hub` 严格拆分公网入口服务器（`:3000`，仅暴露健康探针与 `/hooks/:sourceKey`）与管理/内部服务器（`:3001`，承载管理后台与 `/api/*`、`/internal/*`）。
+4. **出网 AI 隐私防火墙**：任何外部 AI 调用仅允许接收经本地可逆占位符脱敏后的 `AiSafeEvent`（类型级隔离）；本地还原映射表仅存在于单次请求内存，绝不落盘。
+5. **响应式独立前端**：三模块 Web 后台共用 `@mg/ui`（明暗三态主题、强类型 `zh-CN`/`en-US` i18n、桌面高密度 + 移动端响应式适配），但各自独立打包至 `out/dist/<service>/` 并由本模块 Bun 后端托管。
+6. **单一产物根 (`out/`)**：
    - 前端构建产物：`out/dist/<service>/`
    - 编译二进制产物：`out/bin/`
    - 守护进程状态锁：`out/run/<service>.json`
    - 后台守护日志：`out/logs/<service>.log`
-5. **版本单一真相源（SSOT）**：根目录 `package.json` 的 `version` 字段为应用版本唯一权威来源，所有子包 `package.json` 与 `@mg/shared` 的 `APP_VERSION` 必须保持一致并由质量门禁强制校验。
+7. **版本单一真相源（SSOT）**：根目录 `package.json` 的 `version` 字段为应用版本唯一权威来源，所有子包 `package.json` 与 `@mg/shared` 的 `APP_VERSION` 必须保持一致并由质量门禁强制校验。
 
 ## 2. Core File Map
 
@@ -44,5 +49,7 @@ flowchart LR
 | Chat Gateway Entry    | `apps/chat-gateway/src/server/index.ts`   | 推送网关空壳 HTTP 入口（`:3200`）与健康探针                                                                   |
 | Chat Gateway Web      | `apps/chat-gateway/src/web/src/App.tsx`   | 推送网关管理后台空壳 React 应用                                                                               |
 | Binary Launcher       | `apps/launcher/src/index.ts`              | 单文件二进制模式 CLI 参数解析与多/单模块进程装配入口                                                          |
+| Product Plan          | `docs/plan.md`                            | 完整产品架构、契约、脱敏与 AI 流水线、三后台功能及里程碑计划书                                                |
+| UI Design System      | `docs/ui-design-system.md`                | `@mg/ui` 视觉风格、明暗三态、强类型 i18n、分层动效与移动端响应式规范                                          |
+| MVP Task Slices       | `docs/tasks/mvp-delivery.md`              | M1–M5 12 个垂直切片、依赖图、验收标准及 M6 远期需求记录                                                       |
 | Quality Contract      | `docs/quality.md`                         | 质量门禁能力矩阵、工具版本选型证据与诊断边界说明                                                              |
-| Product Plan          | `docs/plan.md`                            | 完整产品架构、契约、数据模型与里程碑计划书                                                                    |

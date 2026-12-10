@@ -1,0 +1,77 @@
+# UI Design System & Frontend Foundation Contract (`@mg/ui`)
+
+本文档定义 Message Gateway 三个独立 Web 管理后台（Mail Collector、Webhook Hub、Chat Gateway）共享的前端底座规范，将在业务开发前作为第一个前端切片落地到 `packages/ui`（`@mg/ui`）。
+
+## 1. 包定位与依赖选型
+
+- **共享包**：`packages/ui`（`@mg/ui`），仅供三个应用的 `src/web` 消费，禁止包含业务接口调用或服务特有状态。
+- **核心依赖**：
+  - 无头交互原语：`@base-ui/react`（React 19 原生，统一封装 Select / Switch / Checkbox / Dialog / Drawer / Popover / Tabs / Tooltip / Toast，**禁止在业务页面直接使用浏览器原生 `<select>`、裸 `<input type="checkbox">` 或数字微调框**）
+  - 图标：`lucide-react`
+  - CSS 过渡与入退场：`tailwindcss` v4 + `tw-animate-css`
+  - 按需布局动效：`motion`（通过 `LazyMotion` 按需加载）
+
+---
+
+## 2. 视觉语言与明暗主题（Design Tokens）
+
+- **风格定位**：**高密度精密工程控制台（Linear / Vercel Dashboard 风格）**
+  - 中性灰阶（Zinc/Slate OKLCH 语义基底）+ 单一克制主强调色（Indigo/Blue）+ 明确语义状态色（Success / Warning / Danger / Info）。
+  - 以 `1px` 细边框与表面层级差（`bg-canvas` / `bg-surface` / `bg-elevated`）建立秩序，避免重阴影与大面积装饰性留白。
+  - 端口、UID、Token、延迟耗时、JSON、正则与 Diff 统一使用 `font-mono tabular-nums`。
+  - 界面文案保持精简，以布局和控件结构自解释，避免堆叠冗余副标题和说明段落。
+- **黑白（明暗）主题系统**：
+  - 所有颜色定义为 CSS 变量并接入 Tailwind v4 `@theme`（`packages/ui/src/tokens.css`），通过 `<html class="dark">` 切换。
+  - 支持 **`light` / `dark` / `system`** 三态切换，持久化至 `localStorage`（键 `mg-theme`）。
+  - 三个应用的 `index.html` 在 `<head>` 注入极简同步防闪烁（FOUC）脚本，在 React 挂载前即应用正确主题类。
+
+---
+
+## 3. 响应式布局与移动端适配（Day-1 硬约束）
+
+三个管理后台必须同时满足**桌面端高密度高效操作**与**移动端浏览器随时随地查看、启停开关、重发死信、调试配置**的可用性：
+
+| 断点        | 视口宽度                  | 导航与壳布局 (`AppShell`)                                                              | 数据列表与表格                                                                     | 弹层与表单                                                                                                             |
+| :---------- | :------------------------ | :------------------------------------------------------------------------------------- | :--------------------------------------------------------------------------------- | :--------------------------------------------------------------------------------------------------------------------- |
+| **Mobile**  | `< 768px` (`default`)     | 顶部紧凑粘性栏（汉堡菜单 + 页面标题 + 主题/语言/模块切换）+ 左侧滑出导航抽屉（Drawer） | 自动降级为高密度**卡片列表视图**（隐藏次要列，关键状态徽章、摘要与主操作按钮外露） | 表单单列全宽；Dialog/Detail Drawer 自动全屏或底部抽屉（Bottom Sheet）；触控目标最小 `40px`；Dry-Run 切换为上下分步视图 |
+| **Tablet**  | `768px – 1023px` (`md`)   | 折叠图标侧栏或可呼出抽屉 + 顶栏                                                        | 精简列桌面表格（横向可安全滚动 `overflow-x-auto`）                                 | 居中弹窗 / 右侧抽屉，两列紧凑表单                                                                                      |
+| **Desktop** | `>= 1024px` (`lg` / `xl`) | 固定左侧窄导航栏（`220px`，支持折叠）+ 顶部状态条（含可选关联模块快捷切换器）          | 完整高密度数据表格 + 右侧滑出详情抽屉                                              | 宽幅居中弹窗 / 左右分栏（如 Dry-Run 左右实时诊断、4 步向导）                                                           |
+
+### 移动端专项边界规则
+
+- 禁止整页横向溢出（`overflow-x-hidden` 作用域受控，仅代码块/表格容器局部横向滚动）。
+- 表单操作栏（保存/取消/测试连接）在窄屏下采用底部粘性操作条（`sticky bottom-0`）并兼容 `env(safe-area-inset-bottom)`。
+- 关键开关（如 Webhook Hub 全局 AI 总开关、邮箱/规则启用开关、死信重发按钮）在移动端一键可达，无需多层嵌套菜单。
+
+---
+
+## 4. 动效与过渡规范
+
+采用 **分层混合策略**，所有动画默认克制、快速（`120ms – 220ms`）并全局遵守 `@media (prefers-reduced-motion: reduce)`：
+
+1. **CSS / `tw-animate-css`（覆盖 ~90% 交互）**：
+   - 按钮悬停/按压态、Switch 滑动、Badge 状态变化、Dialog / Drawer / Popover / Toast 的淡入缩放与侧滑入退场、骨架屏微光。
+2. **`motion`（`LazyMotion` 按需加载，覆盖 ~10% 布局过渡）**：
+   - 导航 / Tab 选中态滑动指示器（`layoutId`）；
+   - Dry-Run 5 阶段诊断卡片的平滑展开/折叠；
+   - Chat Gateway 4 步引导式绑定向导的步骤切换过渡；
+   - 列表项新增/移除的轻量平滑位移动画。
+
+---
+
+## 5. 多语言系统（i18n）
+
+- **首批语言**：简体中文（`zh-CN`，默认）与英文（`en-US`）。
+- **实现架构**：`packages/ui` 内置零依赖强类型 i18n 模块：
+  - 按领域拆分 4 个词典命名空间：`common`（通用控件/状态/主题/语言）、`collector`、`hub`、`gateway`；
+  - 通过 TypeScript 类型推导约束 `t(key, params)` 的 key 存在性与插值变量类型，任何漏翻或拼写错误在 `bun run quality` 的 `typecheck` 阶段直接报错；
+  - 语言偏好持久化在 `localStorage`（键 `mg-locale`）并实时同步 `<html lang>`。
+
+---
+
+## 6. `@mg/ui` 首批共享组件清单
+
+- **布局与导航**：`AppShell`（响应式侧栏 + 移动端抽屉 + 顶栏）、`PageHeader`、`ModuleSwitcher`（可选跨模块跳转器）、`ThemeToggle`、`LocaleToggle`
+- **数据展示**：`ResponsiveTable`（桌面表格 + 移动端卡片双视图）、`StatCard`、`Badge`、`CodeBlock`（等宽 + 一键复制）、`DiffHighlight`（字符级脱敏/还原高亮）、`EmptyState`、`Skeleton`
+- **表单与操作**：`Button`、`Input`、`SecretInput`（显隐切换 + 编辑留空占位）、`Textarea`、`Select`、`Switch`、`Checkbox`、`Tabs`、`FormField`
+- **反馈与浮层**：`Dialog`、`Drawer`（桌面右抽屉 / 移动底抽屉）、`ConfirmDialog`、`Popover`、`Tooltip`、`Toast`、`StepWizard`

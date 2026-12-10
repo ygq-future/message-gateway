@@ -1,52 +1,59 @@
 # Message Gateway — 架构设计与开发计划书
 
-> 本文档记录平台的整体蓝图、接口契约、数据模型规划与分阶段演进里程碑。当前仓库处于**空壳与质量门禁初始化阶段**，具体业务需求细化与任务拆解将在需求最终敲定后落入 `docs/tasks/`。
+> 本文档记录经过需求澄清与技术实证后敲定的完整架构蓝图、接口契约、脱敏与 AI 流水线、三模块后台功能及演进里程碑（页面交互细节允许在开发迭代中按实际体验微调）。具体垂直开发切片将在确认拆解后落入 `docs/tasks/`。
 
 ## 1. 项目愿景与核心原则
 
-打造一套**轻量、模块化、支持三容器独立部署与单文件二进制运行**的个人信息聚合与智能转发平台，实现「多源采集 → 隐私边界脱敏 → 可降级 AI 旁路分析 → 抽象频道路由 → 多平台可靠推送」的完整闭环。
+打造一套**轻量、模块化、支持三容器独立部署与单文件二进制运行**的个人信息聚合与智能转发平台，实现「多源采集 → 出网 AI 隐私脱敏与本地还原 → 可控可降级模块化 AI → 抽象频道路由 → 多平台可靠推送」的完整闭环。
 
 ### 核心硬约束
 
 1. **三层解耦**：`Mail Collector`（纯采集）、`Webhook Hub`（纯接入/脱敏/AI/路由）、`Chat Gateway`（纯推送/重试），模块间仅通过标准 HTTP JSON 契约通信，零共享数据库。
-2. **隐私边界**：本地规则脱敏**强制执行于任何云端 AI 调用之前**，原始验证码、密钥、银行卡/凭证绝不出网发送给第三方大模型。
-3. **主链路高可用**：旁路 AI 严格限时（默认 8s）且异常/超时自动降级直发；推送层内置 SQLite 持久化重试队列与死信重发机制。
-4. **物理安全隔离**：全平台仅 `Webhook Hub` 的公网接入端口暴露外网，三模块管理后台与模块间内网 API 独立监听内网端口。
+2. **隐私防火墙与可逆还原**：脱敏的核心定位是**出网 AI 隐私防火墙**。任何离开内网发给外部大模型的文本必须先替换为一次性内存占位符（Magpie 模式）；AI 返回结果后在本地内存还原为真实值再推送给用户本人，映射表绝不落盘。关闭 AI 或走直通路由时零脱敏干预，保证个人验证码与原文完整送达。
+3. **AI 完全可控且高可用**：支持全局总开关、来源/路由级开关及限时熔断降级（默认 8s 超时或异常自动按策略直发原文）；推送层内置 SQLite 持久化退避重试队列与死信箱。
+4. **物理安全隔离**：全平台仅 `Webhook Hub` 的公网接入端口（`:3000`）暴露外网，三模块管理后台与模块间内网 API 独立监听内网端口。
 5. **双轨交付**：以「三模块独立 Docker 容器」为生产一等公民，同时原生兼容 `bun build --compile` 跨平台单文件二进制（Linux / Windows / macOS）。
-6. **单产物根与工程纪律**：所有构建产物、二进制、覆盖率、守护进程 PID（`out/run/`）与日志（`out/logs/`）统一输出至根目录 `out/`；所有项目文档归拢于 `docs/`。
+6. **响应式统一 UI 底座**：三个管理后台共享 `packages/ui`（`@mg/ui`），首日即内置明暗三态主题、强类型中英双语（`zh-CN`/`en-US`）、Linear/Vercel 高密度桌面风格与**完整移动端响应式适配**（详见 [`docs/ui-design-system.md`](ui-design-system.md)）。
+7. **单产物根与工程纪律**：所有构建产物、二进制、覆盖率、守护进程 PID（`out/run/`）与日志（`out/logs/`）统一输出至根目录 `out/`；所有项目文档归拢于 `docs/`。
 
 ---
 
 ## 2. 技术栈与 Workspace 组织
 
-| 层级                   | 选型                                                  | 说明                                                                                                                                                          |
-| :--------------------- | :---------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| 运行时与语言           | Bun `>=1.4` + TypeScript 6.0.x（strict）              | 原生 `bun:sqlite`、`fetch`、`bun build --compile` 跨平台单文件打包                                                                                            |
-| HTTP 框架              | Hono                                                  | 轻量路由与中间件，统一适配磁盘静态资源与单文件内嵌资源                                                                                                        |
-| 契约与校验             | Zod v4                                                | `@mg/shared` 跨模块共享 Schema，配置 fail-fast                                                                                                                |
-| 数据持久化（业务阶段） | `bun:sqlite` + Drizzle ORM (`drizzle-orm/bun-sqlite`) | 每模块独立 SQLite（`WAL` + `busy_timeout=5000` + `foreign_keys=ON`）+ 标准 SQL 迁移                                                                           |
-| 邮件采集（业务阶段）   | `imapflow` + `mailparser`                             | 纯 JS 实现（无 `.node` 原生插件，兼容 `--compile`），支持 `UIDVALIDITY`                                                                                       |
-| 推送通道（业务阶段）   | 原生 `fetch` + `telegramify-markdown`                 | 腾讯官方 QQ Bot HTTP API（单聊/群聊主动推送 1000 条/天）+ Telegram Bot HTTP API（3800 字智能分片 + 纯文本降级）；OneBot v11 作为可选扩展 Provider（默认关闭） |
-| 前端后台               | React 19 + Vite 8 + Tailwind CSS v4                   | 独立单页应用构建至 `out/dist/<service>/`，由对应 Bun 后端直接托管                                                                                             |
+| 层级                   | 选型                                                  | 说明                                                                                                                                                     |
+| :--------------------- | :---------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 运行时与语言           | Bun `>=1.4` + TypeScript 6.0.x（strict）              | 原生 `bun:sqlite`、`fetch`、`bun build --compile` 跨平台单文件打包                                                                                       |
+| HTTP 框架              | Hono 5                                                | 轻量路由与中间件，统一适配磁盘静态资源与单文件内嵌资源                                                                                                   |
+| 契约与校验             | Zod v4                                                | `@mg/shared` 跨模块共享 Schema，配置 fail-fast                                                                                                           |
+| 数据持久化（业务阶段） | `bun:sqlite` + Drizzle ORM (`drizzle-orm/bun-sqlite`) | 每模块独立 SQLite（`WAL` + `busy_timeout=5000` + `foreign_keys=ON`）+ 标准 SQL 迁移                                                                      |
+| 邮件采集（业务阶段）   | `imapflow` + `mailparser`                             | 纯 JS 实现（无 `.node` 原生插件，兼容 `--compile`），支持 `UIDVALIDITY`                                                                                  |
+| 脱敏与隐私保护         | 自研零依赖确定性引擎 + 可选 AstrLink Guard (WASM)     | MVP 内置 Gitleaks 精选密钥 + 中文个人隐私规则（含 GB 11643 / Luhn 校验）与 Magpie 可逆占位符还原；M2.5 扩展可选 `QuantumNous/astrlink-guard`（39M）      |
+| AI 接入                | 原生 `fetch` 薄封装（OpenAI 兼容协议）+ Zod 容错提取  | 零重型 SDK 体积负担，支持多节点、`AbortController` 限时降级、自动剥离 Markdown 代码块；预留 `AiModule` 与自定义 `SearchProvider` 扩展位                  |
+| 推送通道               | 原生 `fetch` + `telegramify-markdown`                 | 腾讯官方 QQ Bot HTTP API（单聊/群聊主动推送 1000 条/天，默认 `msg_type: 2` Markdown 并自动降级纯文本）+ Telegram Bot API（3800 字分片降级）；OneBot 可选 |
+| 前端与共享 UI          | React 19 + Vite 8 + Tailwind CSS v4 + `@mg/ui`        | `@base-ui/react` + `lucide-react` + `tw-animate-css` + 按需 `motion`，三端独立构建至 `out/dist/<service>/`                                               |
 
 ### Workspace 结构
 
-- `packages/shared` (`@mg/shared`)：共享契约、版本 SSOT、安全/表达式/运行时工具（零业务耦合）
-- `apps/mail-collector` (`@mg/mail-collector`)：邮箱采集服务 + Web 后台（默认端口 `:3100`）
-- `apps/webhook-hub` (`@mg/webhook-hub`)：双端口 Webhook 中枢（公网 `:3000` / 管理与内部 `:3001`）+ Web 后台
-- `apps/chat-gateway` (`@mg/chat-gateway`)：多平台推送网关 + Web 后台（默认端口 `:3200`）
-- `apps/launcher` (`@mg/launcher`)：单文件二进制极薄启动器（支持 `--mode=all|collector|hub|gateway`）
-- `scripts/ctl.mjs`：根目录原生运维与质量门禁入口（`start`/`stop`/`restart`/`status`/`build`/`quality`/`commit-msg`/`commit-range`）
+- `packages/shared` (`@mg/shared`)：共享 HTTP 契约、版本 SSOT、安全/加解密/HMAC/dot-path/运行时工具（零业务耦合）
+- `packages/ui` (`@mg/ui`)：共享前端设计系统（OKLCH 明暗三态、强类型 `zh-CN`/`en-US` i18n、响应式 `AppShell` 与 Base UI 基础组件库）
+- `apps/mail-collector` (`@mg/mail-collector`)：邮箱采集服务 + 响应式 Web 后台（默认 `:3100`）
+- `apps/webhook-hub` (`@mg/webhook-hub`)：双端口 Webhook 中枢（公网 `:3000` / 管理与内部 `:3001`）+ 响应式 Web 后台
+- `apps/chat-gateway` (`@mg/chat-gateway`)：多平台推送网关 + 响应式 Web 后台（默认 `:3200`）
+- `apps/launcher` (`@mg/launcher`)：单文件二进制极薄启动器（`--mode=all|collector|hub|gateway`、`--data-dir`、`--local`）
+- `scripts/ctl.mjs`：根目录原生运维与质量门禁入口
 
 ---
 
-## 3. 模块间 HTTP 契约规划
+## 3. 安全隔离、认证与模块间 HTTP 契约
 
-### 3.1 统一鉴权与追踪头
+### 3.1 认证与部署启动策略
 
-- **模块间内网接口**：`Authorization: Bearer <INTERNAL_API_TOKEN>` + `X-Request-Id: <uuid>`。
-- **公网 Webhook 接口**（仅 `Webhook Hub :3000`）：`ALL /hooks/:sourceKey`，支持按接入源配置 IP 限流与 `none | token(header/query/bearer) | hmac(sha256/sha1/sha512 + timestamp anti-replay)`。
-- **管理后台认证**（仅内网端口）：`ADMIN_PASSWORD` 登录签发 HMAC-SHA256 `HttpOnly` Cookie；生产/Docker 模式下 `SESSION_SECRET`/`ENCRYPT_KEY`/`INTERNAL_API_TOKEN` 缺失时 fail-fast。
+- **模块间内网接口**：`Authorization: Bearer <INTERNAL_API_TOKEN>`（恒定时间校验）+ `X-Request-Id: <uuid>`。
+- **公网 Webhook 接口**（仅 `Webhook Hub :3000`）：`ALL /hooks/:sourceKey`，默认强制开启鉴权（Bearer/Header/Query Token 或通用 HMAC-SHA256/SHA1/SHA512 + 时间戳防重放 + 单 IP 限流）；仅显式勾选「仅内网信任源」时允许无鉴权。
+- **管理后台认证**（仅内网端口）：管理员密码登录签发 HMAC-SHA256 `HttpOnly; SameSite=Lax` Cookie。
+- **双模式密钥初始化**：
+  - **Docker / 标准生产模式**：严格 fail-fast，缺少 `ADMIN_PASSWORD`、`SESSION_SECRET`、`ENCRYPT_KEY` 或 `INTERNAL_API_TOKEN` 直接拒绝启动；
+  - **单机本地模式**（`apps/launcher` 启动且开启 `--local` 或本地双击）：首次启动自动生成高强度随机密钥持久化至 `data/.secrets.json`，并在首次打开后台时引导设置管理员密码（零硬编码默认密钥）。
 
 ### 3.2 内部标准事件（`CanonicalEvent v1`）
 
@@ -62,62 +69,81 @@
 
 ## 4. 数据模型规划（独立 SQLite + WAL）
 
+每模块数据库启动统一开启 `journal_mode=WAL`、`busy_timeout=5000`、`synchronous=NORMAL`、`foreign_keys=ON`。
+
 ### 4.1 `mail-collector.db`
 
-- `mail_accounts`：多邮箱 IMAP 凭据（`secret_enc` AES-256-GCM 加密）、服务商预设、轮询周期、初始化策略、预留 `auth_type`/`oauth_config_enc`。
+- `mail_accounts`：多邮箱 IMAP 凭据（`secret_enc` AES-256-GCM 加密，编辑留空沿用）、服务商预设、轮询周期、监听文件夹、首次同步策略、预留 `auth_type`/`oauth_config_enc`。
 - `mailbox_cursors`：`UNIQUE(account_id, folder)`，持久化 `uid_validity` 与 `last_uid`。
-- `push_outbox`：本地出站缓冲，Hub 临时不可达时自动退避补推。
-- `poll_logs`：轮询执行记录。
+- `push_outbox`：本地出站缓冲队列，Hub 临时不可达时自动退避补推。
+- `poll_logs`：轮询执行状态与耗时记录。
 
 ### 4.2 `webhook-hub.db`
 
-- `sources`：接入源、入站验签、Adapter 映射配置（预设 + dot-path）、`pipeline`/`reply` 模式。
-- `redaction_rules`：本地规则/正则脱敏，三态作用域（`apply_to_ai` / `apply_to_push` / `apply_to_audit`）。
-- `ai_providers`：OpenAI 兼容 Chat Completions 多节点配置与超时阈值。
-- `routing_rules`：优先级排序条件规则、AI 旁路策略与降级动作、目标频道别名、消息模板。
-- `event_audits`：全链路审计日志（支持一键导入 Dry-Run 重放）。
+- `sources`：接入源、入站验签、IP 限流、Adapter 预设/dot-path 映射、`pipeline`/`reply` 模式、去重窗口、可选加密保留原文开关（7 天过期）。
+- `redaction_rules`：本地脱敏规则（Gitleaks 精选密钥 / 中文个人隐私 / 自定义正则）、启用开关、占位符类型前缀、校验器标识。
+- `ai_providers`：OpenAI 兼容多节点配置（`baseUrl`、`apiKey_enc`、`model`、`timeoutMs`、`maxInputChars`、系统提示词、默认节点标记）。
+- `routing_rules`：优先级顺序、匹配条件、AI 策略（`inherit` / `force_on` / `skip_fast_path`）、降级策略、目标频道别名、推送模板、可选共享群聊二次脱敏开关。
+- `event_audits`：5 段全链路审计日志（默认仅保存占位符脱敏态文本，不含内存还原映射表；按接入源可选 `raw_payload_enc` 密文留存 7 天；总体默认 30 天自动滚动清理，单条正文截断 64KB）。
+- `system_settings`：全局 AI 总开关、审计保留天数、AstrLink Guard 模型增强开关及镜像配置等。
 
 ### 4.3 `chat-gateway.db`
 
-- `provider_accounts`：QQ 官方 Bot / Telegram Bot /（可选）OneBot v11 凭证与代理。
-- `channel_aliases`：抽象频道别名（如 `otp_fast`、`daily_digest`）。
-- `channel_bindings`：别名到具体平台目标的一对多绑定关系。
-- `delivery_jobs`：持久化投递队列、退避重试与死信箱（`dead_letter`），支持后台一键重发。
+- `provider_accounts`：腾讯官方 QQ Bot / Telegram Bot /（可选）OneBot v11 凭证（加密）与出网代理配置。
+- `channel_aliases`：抽象频道别名（如 `otp_fast`、`important_alert`、`daily_digest`）。
+- `channel_bindings`：别名到具体平台目标（`user_openid`/`group_openid`/`chat_id`）的一对多绑定关系。
+- `delivery_jobs`：持久化投递队列、指数退避重试（最多 5 次）与死信箱（`dead_letter`），支持单条/批量手动重发。
+- `quota_counters`：按日统计 QQ 官方 Bot 各目标已发条数，用于 `1000 条/天` 上限预警。
 
 ---
 
-## 5. 核心能力与交互设计要点
+## 5. 核心流水线与关键机制
 
-### 5.1 本地脱敏 + 可降级旁路 AI + Dry-Run 模拟台
+### 5.1 出网 AI 隐私防火墙（Magpie 可逆脱敏）+ 模块化 AI 流水线
 
-1. 入站校验 → Adapter 归一为 `CanonicalEvent` → **本地正则脱敏生成 `aiSafeEvent`**（绝不向云端模型发送原始验证码/密钥/证件号）。
-2. Fast-Path 规则（如高优先级验证码）可直接跳过 AI 零延迟推送。
-3. 需要 AI 分析时限时调用（默认 8s `AbortController`），返回结构化 `{ summary, category, urgency, shouldNotify, tags }`；超时/异常/格式校验失败时立即按规则降级直发并记录 `ai_status`。
-4. **Dry-Run 模拟台**：输入原始报文或导入审计样本，内存模拟 5 个阶段并高亮脱敏 Diff，不落库、不真实发送。
+```mermaid
+flowchart LR
+  IN["入站校验 / 去重 / Adapter<br/>originalEvent (仅内网)"] --> DEC{"AI 总开关 & 规则开关"}
+  DEC -->|"关闭 / Fast-Path 直通<br/>(如短信验证码)"| PUSH["渲染并推送到 QQ/TG<br/>(完整原文)"]
+  DEC -->|"开启 AI 分析"| RED["本地脱敏引擎 (Detector[])<br/>内存 PlaceholderVault → aiSafeEvent"]
+  RED -->|"仅脱敏副本 + 4000字截断出网"| AI["可插拔 AiModule 管线<br/>MVP: triage (过滤/评级/摘要)<br/>Phase2+: 多封聚合 / 链接核实 / 自定义WebSearch"]
+  AI -->|"shouldNotify=false"| DROP["静默归档 (记审计，不打扰)"]
+  AI -->|"shouldNotify=true"| RESTORE["本地内存还原占位符<br/>{{OTP_xxx}} → 真实值 (销毁 Vault)"]
+  AI -->|"超时 / 异常降级"| FALLBACK["标记 aiStatus 并按策略直发原文"]
+  RESTORE --> PUSH
+  FALLBACK --> PUSH
+```
 
-### 5.2 QQ 官方 Bot & Telegram 引导式配置向导
+- **类型级隐私隔离**：以 TypeScript 品牌类型 `AiSafeEvent` 强制隔离，确保当前及未来所有 AI 模块在编译期都无法接收未脱敏的 `originalEvent`。
+- **可逆占位符保护**：非流式 JSON 响应天然免疫流式占位符截断；还原阶段若发现模型意外改坏占位符，自动附带安全原文兜底；内存 `PlaceholderVault` 请求结束立即释放、永不落盘。
+- **分层检测器（`Detector[]`）**：
+  - **MVP**：确定性正则 + 算法校验检测器（Gitleaks MIT 精选 ~25–30 条高信噪比密钥规则 + 中文验证码上下文 + GB 11643 身份证校验 + Luhn 银行卡校验 + 大陆手机号 + URL 敏感查询参数 + 用户自定义正则）。
+  - **M2.5 可选增强**：**AstrLink Guard**（`QuantumNous/astrlink-guard`，Apache-2.0，~39MB int8 ONNX 中英双语 10 类上下文 PII 识别），通过 `onnxruntime-web`（WASM 内存传参，兼容单文件二进制与 Docker）+ 轻量 `tokenizer.json` 分词器实现；不打包进基础镜像/二进制，后台按需下载（支持自定义镜像与 SHA-256 校验）、首次请求懒加载、空闲自动卸载释放内存。
+- **模块化 AI 扩展位**：统一 `AiModule` 接口与 `aiEnrichment` 扩展结构；MVP 仅内置 `triage` 模块（垃圾过滤 + 紧急度评级 + 摘要）；Phase 2 支持按窗口多封聚合整理、GitHub/链接核实、以及后台可配置的自定义 `SearchProvider`（SearXNG / Tavily / Brave / Exa / 自定义 HTTP 搜索源）。
+- **边界防护**：5 分钟幂等去重窗口（支持自定义 Header 或内容指纹）、AI 输入 4000 字头尾保留截断（3200 头 + 800 尾）、单 IP 限流与推送退避死信保护。
 
-摒弃手动修改 JSON 与翻日志查 OpenID 的复杂方式，在 Chat Gateway 后台提供 **4 步引导向导**：
+### 5.2 三模块管理后台页面清单（均支持桌面高密度 + 移动端响应式）
 
-1. 填入 `AppID` + `AppSecret`（或 TG `Bot Token`），点击「验证凭证」实时校验。
-2. 点击「开始绑定（120 秒）」生成一次性 6 位绑定码（如 `BIND 482910`），后端按需拉起临时 QQ Gateway WebSocket（或 TG 短时 `getUpdates`），用户发消息后自动捕获 `user_openid`/`group_openid`/`chat_id` 并立即关闭临时连接（日常推送纯 HTTP、零常驻长连接）；也保留专家模式直接手填。
-3. 关联抽象频道别名。
-4. 点击「发送测试推送」实时校验主动消息可达性并输出中文错误排查提示。
+- **Mail Collector (`:3100`)**：总览、邮箱账号（服务商预设 + 测试连接并探测文件夹）、轮询与补推日志（Outbox 手动补推）、系统设置。
+- **Webhook Hub (`:3001`)**：总览（含全局 AI 总开关）、接入源（含 `android_income_sms_gateway_webhook` 开箱预设与配置指引）、隐私脱敏（分组开关 + 即时正则测试条 + AstrLink Guard 状态卡）、AI 节点（连通与 JSON 测试）、路由规则、**Dry-Run 全链路模拟台**（5 阶段诊断 + 字符级脱敏/还原 Diff）、审计日志与系统设置。
+- **Chat Gateway (`:3200`)**：总览（含 QQ Bot 每日 `1000` 配额进度条）、推送平台与 **4 步引导式绑定向导**（验证凭证 → 120s 一次性绑定码临时监听自动抓取 OpenID/ChatID → 绑定别名 → 测试推送与中文报错排障）、频道别名、投递队列与死信箱、系统设置。
+- **跨模块快捷导航**：三套 SPA 保持完全独立，顶栏内置可选 `ModuleSwitcher`（单机 `--mode=all` 自动显示本地三端口直达入口，Docker 模式按环境变量可选配置，未配置自动隐藏）。
 
 ---
 
 ## 6. 双轨交付方案
 
 1. **Docker Compose（生产推荐）**：三模块各自独立多阶段 `Dockerfile`（`oven/bun:1` → `oven/bun:1-slim`），统一接入私有桥接网络 `mg-internal`；仅 `webhook-hub:3000` 暴露给公网反代，其余管理端口绑定 `127.0.0.1`。
-2. **跨平台单文件二进制（`bun build --compile`）**：通过 `apps/launcher` + `--asset` 内嵌三份 `out/dist/<service>` 与 SQL 迁移文件，支持 `--target=bun-windows-x64 | bun-darwin-arm64 | bun-darwin-x64 | bun-linux-x64 | bun-linux-arm64`，运行支持 `--mode=all|collector|hub|gateway` 与 `--data-dir`。
+2. **跨平台单文件二进制（`bun build --compile`）**：通过 `apps/launcher` + `--asset` 内嵌三份 `out/dist/<service>` 与 SQL 迁移文件，支持 `bun-windows-x64` / `bun-darwin-arm64` / `bun-darwin-x64` / `bun-linux-x64` / `bun-linux-arm64`，运行支持 `--mode=all|collector|hub|gateway`、`--data-dir` 与 `--local`。
 
 ---
 
-## 7. 演进里程碑规划（待需求最终确认后再拆解具体任务切片）
+## 7. 演进里程碑规划（待确认后拆分垂直切片至 `docs/tasks/`）
 
-- **M0（当前已完成初始化）**：空壳 Workspace、统一 `out/` 产物根、根级生命周期控制器、`project-quality` 统一质量门禁、Git Hooks、CI/Release 工作流与基线文档。
-- **M1**：Chat Gateway MVP（QQ 官方 Bot + Telegram 推送、引导式绑定向导、频道别名映射、重试队列与死信箱、管理后台）。
-- **M2**：Webhook Hub MVP（双端口隔离、接入源与 Adapter、本地三态脱敏、可降级旁路 AI、路由规则、审计日志、Dry-Run 调试台、管理后台）。
-- **M3**：Mail Collector MVP（IMAP 轮询、UID/UIDVALIDITY 游标、本地 Outbox 断线缓冲、连接与文件夹探测、管理后台）。
-- **M4**：双轨交付闭环（三模块 `Dockerfile`、`docker-compose.yml`、单文件二进制打包与全链路联调）。
-- **M5（Phase 2）**：Gmail / Microsoft 365 OAuth2、OneBot v11 可选 Provider、定时汇总 Digest、勿扰时段（DND）与配置导入导出。
+- **M0（已完成）**：空壳 Workspace、统一 `out/` 产物根、根级生命周期控制器、`project-quality` 统一质量门禁、Git Hooks、CI/Release 工作流与基线文档。
+- **M1（共享底座）**：`@mg/shared` 核心基础设施（契约、加密、HMAC、dot-path、SQLite WAL、会话与双模式密钥初始化）+ `@mg/ui` 响应式设计系统（明暗主题、中英 i18n、Base UI 封装组件、动效规范与移动端 `AppShell`）。
+- **M2（推送层 MVP）**：Chat Gateway（腾讯官方 QQ Bot `msg_type: 2` Markdown + 自动纯文本降级、Telegram Bot 3800 字分片降级、4 步引导绑定向导、频道别名、持久化重试与死信箱、每日配额预警、响应式管理后台）。
+- **M3（中枢层 MVP）**：Webhook Hub（双端口隔离、接入源与 `android_income_sms_gateway_webhook` 预设、Magpie 可逆脱敏引擎、OpenAI 兼容可降级 `triage` AI、路由规则、5 段脱敏审计日志、Dry-Run 模拟台、响应式管理后台）。
+- **M4（采集层 MVP）**：Mail Collector（IMAP 轮询、UID/UIDVALIDITY 游标、本地 Outbox 断线缓冲、连接与文件夹探测、响应式管理后台）。
+- **M5（隐私增强与双轨交付）**：AstrLink Guard（39M WASM）可选本地隐私模型插件 + 三模块 `Dockerfile` / `docker-compose.yml` + 跨平台单文件二进制构建脚本与全链路联调。
+- **M6（Phase 2 模块化扩展）**：Gmail / Microsoft 365 OAuth2、多封重复信息自动聚合整理（Window Digest）、自定义 WebSearch 源（SearXNG / Tavily / Brave / 自定义 HTTP）与 GitHub 链接核实插件、OneBot v11 可选扩展、勿扰时段（DND）与配置导入导出。
