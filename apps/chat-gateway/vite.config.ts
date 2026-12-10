@@ -9,5 +9,19 @@ export default defineConfig({
   build: {
     outDir: path.resolve(import.meta.dirname, '../../out/dist/chat-gateway'),
     emptyOutDir: true,
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          groups: [
+            { name: 'vendor-react', test: /[\\/]node_modules[\\/].*(react|react-dom|scheduler)/ },
+            {
+              name: 'vendor-ui',
+              test: /[\\/]node_modules[\\/].*(@base-ui|@floating-ui|lucide-react)/,
+            },
+            { name: 'vendor-motion', test: /[\\/]node_modules[\\/].*(motion|framer-motion)/ },
+          ],
+        },
+      },
+    },
   },
 });

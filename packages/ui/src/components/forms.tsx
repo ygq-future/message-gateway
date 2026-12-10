@@ -1,0 +1,540 @@
+import {
+  forwardRef,
+  useId,
+  useState,
+  type ButtonHTMLAttributes,
+  type InputHTMLAttributes,
+  type ReactNode,
+  type TextareaHTMLAttributes,
+} from 'react';
+import { Checkbox as BaseCheckbox } from '@base-ui/react/checkbox';
+import { Select as BaseSelect } from '@base-ui/react/select';
+import { Switch as BaseSwitch } from '@base-ui/react/switch';
+import { Check, ChevronDown, Eye, EyeOff, Loader2, Minus } from 'lucide-react';
+import { cn } from '../cn';
+import { useI18n } from '../i18n';
+
+export type ButtonVariant = 'primary' | 'secondary' | 'outline' | 'ghost' | 'danger';
+export type ButtonSize = 'sm' | 'md' | 'icon';
+
+export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
+  variant?: ButtonVariant;
+  size?: ButtonSize;
+  loading?: boolean;
+  leadingIcon?: ReactNode;
+  trailingIcon?: ReactNode;
+}
+
+const BUTTON_VARIANTS: Record<ButtonVariant, string> = {
+  primary:
+    'border-transparent bg-primary text-primary-fg hover:bg-primary-hover active:opacity-95 disabled:opacity-50',
+  secondary:
+    'border-border bg-subtle text-fg hover:border-border-strong hover:bg-elevated active:opacity-95 disabled:opacity-50',
+  outline:
+    'border-border bg-surface text-fg hover:border-border-strong hover:bg-subtle active:opacity-95 disabled:opacity-50',
+  ghost:
+    'border-transparent bg-transparent text-fg-muted hover:bg-subtle hover:text-fg disabled:opacity-50',
+  danger:
+    'border-transparent bg-danger text-accent-fg hover:opacity-90 active:opacity-85 disabled:opacity-50',
+};
+
+const BUTTON_SIZES: Record<ButtonSize, string> = {
+  sm: 'min-h-9 px-2.5 text-xs md:min-h-7',
+  md: 'min-h-10 px-3 text-sm md:min-h-8 md:text-[13px]',
+  icon: 'min-h-10 min-w-10 p-0 md:min-h-8 md:min-w-8',
+};
+
+export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button(
+  {
+    variant = 'secondary',
+    size = 'md',
+    type = 'button',
+    loading = false,
+    disabled = false,
+    leadingIcon,
+    trailingIcon,
+    className,
+    children,
+    ...rest
+  },
+  ref,
+) {
+  return (
+    <button
+      ref={ref}
+      type={type}
+      disabled={disabled || loading}
+      aria-busy={loading || undefined}
+      className={cn(
+        'inline-flex shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-md border font-medium whitespace-nowrap transition-colors select-none disabled:cursor-not-allowed',
+        BUTTON_VARIANTS[variant],
+        BUTTON_SIZES[size],
+        className,
+      )}
+      {...rest}
+    >
+      {loading ? (
+        <Loader2 className="mg-motion-spin size-3.5 shrink-0" aria-hidden="true" />
+      ) : (
+        leadingIcon
+      )}
+      {children}
+      {!loading ? trailingIcon : null}
+    </button>
+  );
+});
+
+export interface InputProps extends Omit<InputHTMLAttributes<HTMLInputElement>, 'type'> {
+  type?: 'text' | 'email' | 'url' | 'search' | 'tel' | 'password' | 'numeric';
+  mono?: boolean;
+  invalid?: boolean;
+  leadingIcon?: ReactNode;
+  trailing?: ReactNode;
+}
+
+export const Input = forwardRef<HTMLInputElement, InputProps>(function Input(
+  {
+    type = 'text',
+    mono = false,
+    invalid = false,
+    leadingIcon,
+    trailing,
+    inputMode,
+    className,
+    ...rest
+  },
+  ref,
+) {
+  const htmlType = type === 'numeric' ? 'text' : type;
+  const resolvedInputMode = type === 'numeric' ? (inputMode ?? 'decimal') : inputMode;
+
+  return (
+    <div
+      className={cn(
+        'flex min-h-10 w-full items-center gap-2 rounded-md border bg-surface px-2.5 text-sm text-fg transition-colors focus-within:border-accent md:min-h-8 md:text-[13px]',
+        invalid
+          ? 'border-danger focus-within:border-danger'
+          : 'border-border hover:border-border-strong',
+        rest.disabled && 'cursor-not-allowed bg-subtle opacity-60',
+        className,
+      )}
+    >
+      {leadingIcon ? (
+        <span className="shrink-0 text-fg-muted" aria-hidden="true">
+          {leadingIcon}
+        </span>
+      ) : null}
+      <input
+        ref={ref}
+        type={htmlType}
+        inputMode={resolvedInputMode}
+        aria-invalid={invalid || undefined}
+        className={cn(
+          'w-full min-w-0 bg-transparent py-1.5 text-inherit outline-none placeholder:text-fg-subtle disabled:cursor-not-allowed',
+          mono && 'font-mono tabular-nums',
+        )}
+        {...rest}
+      />
+      {trailing ? <span className="shrink-0">{trailing}</span> : null}
+    </div>
+  );
+});
+
+export interface SecretInputProps extends Omit<InputHTMLAttributes<HTMLInputElement>, 'type'> {
+  invalid?: boolean;
+  preserveExisting?: boolean;
+  mono?: boolean;
+}
+
+export const SecretInput = forwardRef<HTMLInputElement, SecretInputProps>(function SecretInput(
+  { invalid = false, preserveExisting = false, mono = true, placeholder, className, ...rest },
+  ref,
+) {
+  const [visible, setVisible] = useState(false);
+  const { t } = useI18n();
+  const effectivePlaceholder =
+    placeholder ?? (preserveExisting ? t('common.form.leaveBlankToKeep') : undefined);
+
+  return (
+    <Input
+      ref={ref}
+      type={visible ? 'text' : 'password'}
+      mono={mono}
+      invalid={invalid}
+      placeholder={effectivePlaceholder}
+      autoCorrect="off"
+      autoCapitalize="none"
+      spellCheck={false}
+      className={className}
+      trailing={
+        <button
+          type="button"
+          onClick={() => setVisible((prev) => !prev)}
+          aria-pressed={visible}
+          aria-label={visible ? t('common.action.hideSecret') : t('common.action.showSecret')}
+          className="-mr-1.5 inline-flex size-10 items-center justify-center rounded text-fg-muted transition-colors hover:bg-subtle hover:text-fg md:mr-0 md:size-7"
+        >
+          {visible ? (
+            <EyeOff className="size-3.5" aria-hidden="true" />
+          ) : (
+            <Eye className="size-3.5" aria-hidden="true" />
+          )}
+        </button>
+      }
+      {...rest}
+    />
+  );
+});
+
+export interface TextareaProps extends TextareaHTMLAttributes<HTMLTextAreaElement> {
+  mono?: boolean;
+  invalid?: boolean;
+}
+
+export const Textarea = forwardRef<HTMLTextAreaElement, TextareaProps>(function Textarea(
+  { mono = false, invalid = false, rows = 4, className, ...rest },
+  ref,
+) {
+  return (
+    <textarea
+      ref={ref}
+      rows={rows}
+      aria-invalid={invalid || undefined}
+      className={cn(
+        'w-full min-w-0 resize-y rounded-md border bg-surface px-2.5 py-2 text-sm text-fg transition-colors placeholder:text-fg-subtle focus-visible:border-accent disabled:cursor-not-allowed disabled:bg-subtle disabled:opacity-60 md:text-[13px]',
+        invalid
+          ? 'border-danger focus-visible:border-danger'
+          : 'border-border hover:border-border-strong',
+        mono && 'font-mono tabular-nums',
+        className,
+      )}
+      {...rest}
+    />
+  );
+});
+
+export interface SelectOption<T extends string = string> {
+  value: T;
+  label: string;
+  description?: string;
+  disabled?: boolean;
+}
+
+export interface SelectProps<T extends string = string> {
+  value?: T | null;
+  defaultValue?: T | null;
+  onValueChange?: (value: T) => void;
+  options: ReadonlyArray<SelectOption<T>>;
+  placeholder?: string;
+  disabled?: boolean;
+  invalid?: boolean;
+  id?: string;
+  name?: string;
+  'aria-label'?: string;
+  'aria-labelledby'?: string;
+  'aria-describedby'?: string;
+  className?: string;
+}
+
+export function Select<T extends string = string>({
+  value,
+  defaultValue,
+  onValueChange,
+  options,
+  placeholder,
+  disabled = false,
+  invalid = false,
+  id,
+  name,
+  'aria-label': ariaLabel,
+  'aria-labelledby': ariaLabelledBy,
+  'aria-describedby': ariaDescribedBy,
+  className,
+}: SelectProps<T>) {
+  const { t } = useI18n();
+  const items = options.map((opt) => ({ value: opt.value, label: opt.label }));
+
+  return (
+    <BaseSelect.Root<T>
+      value={value}
+      defaultValue={defaultValue}
+      items={items}
+      disabled={disabled}
+      name={name}
+      onValueChange={(nextValue) => {
+        if (nextValue !== null && onValueChange) {
+          onValueChange(nextValue);
+        }
+      }}
+    >
+      <BaseSelect.Trigger
+        id={id}
+        aria-label={ariaLabel}
+        aria-labelledby={ariaLabelledBy}
+        aria-describedby={ariaDescribedBy}
+        aria-invalid={invalid || undefined}
+        className={cn(
+          'inline-flex min-h-10 w-full cursor-pointer items-center justify-between gap-2 rounded-md border bg-surface px-2.5 text-left text-sm text-fg transition-colors disabled:cursor-not-allowed disabled:bg-subtle disabled:opacity-60 md:min-h-8 md:text-[13px]',
+          invalid ? 'border-danger' : 'border-border hover:border-border-strong',
+          className,
+        )}
+      >
+        <BaseSelect.Value
+          className="truncate data-placeholder:text-fg-subtle"
+          placeholder={placeholder ?? t('common.form.selectPlaceholder')}
+        />
+        <BaseSelect.Icon className="shrink-0 text-fg-muted">
+          <ChevronDown className="size-3.5" aria-hidden="true" />
+        </BaseSelect.Icon>
+      </BaseSelect.Trigger>
+      <BaseSelect.Portal>
+        <BaseSelect.Positioner sideOffset={6} alignItemWithTrigger={false} className="z-50">
+          <BaseSelect.Popup className="max-h-72 min-w-(--anchor-width) overflow-y-auto rounded-md border border-border bg-elevated p-1 text-fg shadow-md outline-none data-ending-style:animate-out data-ending-style:fade-out-0 data-ending-style:zoom-out-95 data-starting-style:animate-in data-starting-style:fade-in-0 data-starting-style:zoom-in-95">
+            <BaseSelect.List className="flex flex-col gap-0.5">
+              {options.map((opt) => (
+                <BaseSelect.Item
+                  key={opt.value}
+                  value={opt.value}
+                  disabled={opt.disabled}
+                  className="flex min-h-9 cursor-pointer items-center justify-between gap-2 rounded px-2 py-1.5 text-sm text-fg outline-none select-none data-disabled:cursor-not-allowed data-disabled:opacity-45 data-highlighted:bg-subtle md:min-h-8 md:text-[13px]"
+                >
+                  <div className="min-w-0 flex-1">
+                    <BaseSelect.ItemText className="block truncate font-medium">
+                      {opt.label}
+                    </BaseSelect.ItemText>
+                    {opt.description ? (
+                      <span className="block truncate text-xs text-fg-muted">
+                        {opt.description}
+                      </span>
+                    ) : null}
+                  </div>
+                  <BaseSelect.ItemIndicator className="shrink-0 text-accent">
+                    <Check className="size-3.5" aria-hidden="true" />
+                  </BaseSelect.ItemIndicator>
+                </BaseSelect.Item>
+              ))}
+            </BaseSelect.List>
+          </BaseSelect.Popup>
+        </BaseSelect.Positioner>
+      </BaseSelect.Portal>
+    </BaseSelect.Root>
+  );
+}
+
+export interface SwitchProps {
+  checked?: boolean;
+  defaultChecked?: boolean;
+  onCheckedChange?: (checked: boolean) => void;
+  disabled?: boolean;
+  label?: string;
+  description?: string;
+  id?: string;
+  name?: string;
+  'aria-label'?: string;
+  className?: string;
+}
+
+export function Switch({
+  checked,
+  defaultChecked,
+  onCheckedChange,
+  disabled = false,
+  label,
+  description,
+  id,
+  name,
+  'aria-label': ariaLabel,
+  className,
+}: SwitchProps) {
+  const autoId = useId();
+  const controlId = id ?? autoId;
+
+  const switchEl = (
+    <BaseSwitch.Root
+      id={controlId}
+      name={name}
+      checked={checked}
+      defaultChecked={defaultChecked}
+      disabled={disabled}
+      aria-label={!label ? ariaLabel : undefined}
+      onCheckedChange={(next) => onCheckedChange?.(next)}
+      className={cn(
+        'relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full bg-switch-track p-0.5 transition-colors disabled:cursor-not-allowed disabled:opacity-50 data-checked:bg-switch-checked',
+        !label && className,
+      )}
+    >
+      <BaseSwitch.Thumb className="block size-4 rounded-full bg-switch-thumb shadow-xs ring-1 ring-switch-thumb-ring transition-transform duration-150 ease-out data-checked:translate-x-4" />
+    </BaseSwitch.Root>
+  );
+
+  if (!label) return switchEl;
+
+  return (
+    <label
+      htmlFor={controlId}
+      className={cn(
+        'inline-flex min-h-10 cursor-pointer items-center gap-2.5 select-none md:min-h-8',
+        disabled && 'cursor-not-allowed opacity-60',
+        className,
+      )}
+    >
+      {switchEl}
+      <span className="min-w-0">
+        <span className="block text-sm font-medium text-fg md:text-[13px]">{label}</span>
+        {description ? <span className="block text-xs text-fg-muted">{description}</span> : null}
+      </span>
+    </label>
+  );
+}
+
+export interface CheckboxProps {
+  checked?: boolean;
+  defaultChecked?: boolean;
+  indeterminate?: boolean;
+  onCheckedChange?: (checked: boolean) => void;
+  disabled?: boolean;
+  label?: string;
+  description?: string;
+  id?: string;
+  name?: string;
+  'aria-label'?: string;
+  className?: string;
+}
+
+export function Checkbox({
+  checked,
+  defaultChecked,
+  indeterminate = false,
+  onCheckedChange,
+  disabled = false,
+  label,
+  description,
+  id,
+  name,
+  'aria-label': ariaLabel,
+  className,
+}: CheckboxProps) {
+  const autoId = useId();
+  const controlId = id ?? autoId;
+
+  const box = (
+    <BaseCheckbox.Root
+      id={controlId}
+      name={name}
+      checked={checked}
+      defaultChecked={defaultChecked}
+      indeterminate={indeterminate}
+      disabled={disabled}
+      aria-label={!label ? ariaLabel : undefined}
+      onCheckedChange={(next) => onCheckedChange?.(next)}
+      className={cn(
+        'inline-flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-[4px] border border-border-strong bg-surface text-primary-fg transition-colors disabled:cursor-not-allowed disabled:opacity-50 data-checked:border-primary data-checked:bg-primary data-indeterminate:border-primary data-indeterminate:bg-primary',
+        !label && className,
+      )}
+    >
+      <BaseCheckbox.Indicator className="flex items-center justify-center">
+        {indeterminate ? (
+          <Minus className="size-3 stroke-[2.5]" aria-hidden="true" />
+        ) : (
+          <Check className="size-3 stroke-[2.5]" aria-hidden="true" />
+        )}
+      </BaseCheckbox.Indicator>
+    </BaseCheckbox.Root>
+  );
+
+  if (!label) return box;
+
+  return (
+    <label
+      htmlFor={controlId}
+      className={cn(
+        'inline-flex min-h-10 cursor-pointer items-center gap-2 select-none md:min-h-8',
+        disabled && 'cursor-not-allowed opacity-60',
+        className,
+      )}
+    >
+      {box}
+      <span className="min-w-0">
+        <span className="block text-sm font-medium text-fg md:text-[13px]">{label}</span>
+        {description ? <span className="block text-xs text-fg-muted">{description}</span> : null}
+      </span>
+    </label>
+  );
+}
+
+export interface FormFieldRenderProps {
+  id: string;
+  describedBy: string | undefined;
+  invalid: boolean;
+}
+
+export interface FormFieldProps {
+  label: string;
+  htmlFor?: string;
+  hint?: string;
+  error?: string;
+  required?: boolean;
+  className?: string;
+  children: ReactNode | ((props: FormFieldRenderProps) => ReactNode);
+}
+
+export function FormField({
+  label,
+  htmlFor,
+  hint,
+  error,
+  required = false,
+  className,
+  children,
+}: FormFieldProps) {
+  const autoId = useId();
+  const id = htmlFor ?? autoId;
+  const hintId = hint ? `${id}-hint` : undefined;
+  const errorId = error ? `${id}-error` : undefined;
+  const describedBy = [hintId, errorId].filter(Boolean).join(' ') || undefined;
+  const invalid = Boolean(error);
+
+  return (
+    <div className={cn('flex flex-col gap-1.5', className)}>
+      <div className="flex items-baseline justify-between gap-2">
+        <label htmlFor={id} className="text-xs font-medium text-fg">
+          {label}
+          {required ? (
+            <span className="ml-0.5 text-danger" aria-hidden="true">
+              *
+            </span>
+          ) : null}
+        </label>
+      </div>
+      {hint ? (
+        <p id={hintId} className="text-xs text-fg-muted">
+          {hint}
+        </p>
+      ) : null}
+      {typeof children === 'function' ? children({ id, describedBy, invalid }) : children}
+      {error ? (
+        <p id={errorId} role="alert" className="text-xs text-danger">
+          {error}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+export interface StickyFormActionsProps {
+  children: ReactNode;
+  className?: string;
+}
+
+export function StickyFormActions({ children, className }: StickyFormActionsProps) {
+  return (
+    <div
+      className={cn(
+        'mg-sticky-actions sticky bottom-0 z-20 -mx-4 mt-4 flex flex-wrap items-center justify-end gap-2 border-t border-border bg-surface/95 px-4 pt-3 backdrop-blur-xs md:static md:mx-0 md:border-t md:bg-transparent md:px-0 md:pb-0 md:backdrop-blur-none',
+        className,
+      )}
+    >
+      {children}
+    </div>
+  );
+}

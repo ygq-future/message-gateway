@@ -91,7 +91,7 @@ flowchart LR
 
 ## Slice 02: Shared Responsive UI Design System (`@mg/ui`)
 
-- **Status**: `pending`
+- **Status**: `completed`
 - **Blocked by**: `None`
 - **Milestone**: M1
 
@@ -114,11 +114,11 @@ flowchart LR
 
 ### Acceptance Criteria
 
-- [ ] `@mg/ui` compiles cleanly, exports all listed primitives, and has zero raw `<select>` or unstyled native checkboxes in business surfaces.
-- [ ] Theme switching (`light`/`dark`/`system`) updates immediately, persists across reload without FOUC, and respects system preference in `system` mode.
-- [ ] Switching `zh-CN` ↔ `en-US` updates shell navigation and shared controls immediately; TypeScript fails compilation if a dictionary key is missing in either locale.
-- [ ] All three web apps build into `out/dist/<service>/` via `bun run build` and render cleanly at both desktop (`1280px`) and mobile (`375px`) viewports without horizontal page overflow.
-- [ ] Unit tests cover i18n interpolation/fallback and theme resolution; `bun run quality` passes (`exit 0`).
+- [x] `@mg/ui` compiles cleanly, exports all listed primitives, and has zero raw `<select>` or unstyled native checkboxes in business surfaces.
+- [x] Theme switching (`light`/`dark`/`system`) updates immediately, persists across reload without FOUC, and respects system preference in `system` mode.
+- [x] Switching `zh-CN` ↔ `en-US` updates shell navigation and shared controls immediately; TypeScript fails compilation if a dictionary key is missing in either locale.
+- [x] All three web apps build into `out/dist/<service>/` via `bun run build` and render cleanly at both desktop (`1280px`) and mobile (`375px`) viewports without horizontal page overflow.
+- [x] Unit tests cover i18n interpolation/fallback and theme resolution; `bun run quality` passes (`exit 0`).
 
 ---
 

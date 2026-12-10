@@ -13,7 +13,7 @@ flowchart LR
   SHARED["packages/shared<br/>(@mg/shared)"] -.-> MC
   SHARED -.-> HUB_INT
   SHARED -.-> CG
-  UI["packages/ui<br/>(@mg/ui 规划中)"] -.-> MC
+  UI["packages/ui<br/>(@mg/ui)"] -.-> MC
   UI -.-> HUB_INT
   UI -.-> CG
   LAUNCHER["apps/launcher<br/>(单文件二进制入口)"] -.-> MC
@@ -46,12 +46,16 @@ flowchart LR
 | Shared Security       | `packages/shared/src/security/`           | AES-256-GCM 密文加解密、scrypt 口令哈希、通用入站 HMAC 验签、Bearer/Cookie 会话鉴权中间件与登录端点助手         |
 | Shared Runtime & DB   | `packages/shared/src/runtime/`            | 双模式密钥加载器（生产 fail-fast / 本地 `.secrets.json`）、数据目录解析、`bun:sqlite` WAL 初始化与 Drizzle 迁移 |
 | Shared Expression     | `packages/shared/src/expr/index.ts`       | 零依赖 `getByPath`（点路径/数组下标安全读取）与单趟 `{{ path }}` 模板渲染器                                     |
+| Shared UI Tokens      | `packages/ui/src/tokens.css`              | OKLCH 明暗双色设计令牌、Tailwind v4 `@theme` 映射与动效/滚动条基线                                              |
+| Shared UI Theme       | `packages/ui/src/theme.tsx`               | `light`/`dark`/`system` 三态主题管理、`mg-theme` 持久化、`<meta name="color-scheme">` 同步与防 FOUC 脚本        |
+| Shared UI i18n        | `packages/ui/src/i18n/`                   | 零依赖强类型 `zh-CN`/`en-US` 词典（`common`/`collector`/`hub`/`gateway`）与 `mg-locale` / `<html lang>` 同步    |
+| Shared UI Primitives  | `packages/ui/src/components/`             | 基于 `@base-ui/react` 与 `LazyMotion` 的表单、浮层、反馈、数据展示、响应式 `AppShell` 及登录/首次初始化视图     |
 | Mail Collector Entry  | `apps/mail-collector/src/server/index.ts` | 邮箱采集服务空壳 HTTP 入口（`:3100`）与健康探针                                                                 |
-| Mail Collector Web    | `apps/mail-collector/src/web/src/App.tsx` | 邮箱采集管理后台空壳 React 应用                                                                                 |
+| Mail Collector Web    | `apps/mail-collector/src/web/src/App.tsx` | 邮箱采集响应式管理后台（接入 `@mg/ui` `AppShell`、主题与语言切换）                                              |
 | Webhook Hub Entry     | `apps/webhook-hub/src/server/index.ts`    | 中枢层双端口物理隔离空壳 HTTP 入口（公网 `:3000` / 管理 `:3001`）                                               |
-| Webhook Hub Web       | `apps/webhook-hub/src/web/src/App.tsx`    | 中枢层管理后台空壳 React 应用                                                                                   |
+| Webhook Hub Web       | `apps/webhook-hub/src/web/src/App.tsx`    | 中枢层响应式管理后台（接入 `@mg/ui` `AppShell`、全局 AI 总开关占位、主题与语言切换）                            |
 | Chat Gateway Entry    | `apps/chat-gateway/src/server/index.ts`   | 推送网关空壳 HTTP 入口（`:3200`）与健康探针                                                                     |
-| Chat Gateway Web      | `apps/chat-gateway/src/web/src/App.tsx`   | 推送网关管理后台空壳 React 应用                                                                                 |
+| Chat Gateway Web      | `apps/chat-gateway/src/web/src/App.tsx`   | 推送网关响应式管理后台（接入 `@mg/ui` `AppShell`、主题与语言切换）                                              |
 | Binary Launcher       | `apps/launcher/src/index.ts`              | 单文件二进制模式 CLI 参数解析与多/单模块进程装配入口                                                            |
 | Product Plan          | `docs/plan.md`                            | 完整产品架构、契约、脱敏与 AI 流水线、三后台功能及里程碑计划书                                                  |
 | UI Design System      | `docs/ui-design-system.md`                | `@mg/ui` 视觉风格、明暗三态、强类型 i18n、分层动效与移动端响应式规范                                            |

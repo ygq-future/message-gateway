@@ -49,6 +49,7 @@ const SERVICES = [
 const WEB_APPS = ['mail-collector', 'webhook-hub', 'chat-gateway'];
 const WORKSPACE_MANIFESTS = [
   'packages/shared/package.json',
+  'packages/ui/package.json',
   'apps/mail-collector/package.json',
   'apps/webhook-hub/package.json',
   'apps/chat-gateway/package.json',
@@ -57,6 +58,7 @@ const WORKSPACE_MANIFESTS = [
 const WORKSPACE_TSCONFIGS = [
   'tsconfig.json',
   'packages/shared/tsconfig.json',
+  'packages/ui/tsconfig.json',
   'apps/mail-collector/tsconfig.json',
   'apps/webhook-hub/tsconfig.json',
   'apps/chat-gateway/tsconfig.json',

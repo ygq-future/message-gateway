@@ -1,19 +1,152 @@
+import { useState } from 'react';
 import { APP_VERSION } from '@mg/shared/version';
+import {
+  AppShell,
+  Badge,
+  EmptyState,
+  LocaleToggle,
+  MgUiProvider,
+  PageHeader,
+  StatCard,
+  Switch,
+  ThemeToggle,
+  useI18n,
+  type NavItem,
+} from '@mg/ui';
+import {
+  Bot,
+  FileSearch,
+  FlaskConical,
+  GitBranch,
+  Globe,
+  LayoutDashboard,
+  Lock,
+  Settings,
+  Shield,
+  Webhook,
+} from 'lucide-react';
+
+type HubSection =
+  'overview' | 'sources' | 'redaction' | 'ai' | 'routing' | 'dryRun' | 'audits' | 'settings';
+
+function HubConsole() {
+  const { t } = useI18n();
+  const [section, setSection] = useState<HubSection>('overview');
+  const [aiMasterEnabled, setAiMasterEnabled] = useState(true);
+
+  const navItems: NavItem[] = [
+    { id: 'overview', label: t('hub.nav.overview'), icon: <LayoutDashboard className="size-4" /> },
+    { id: 'sources', label: t('hub.nav.sources'), icon: <Webhook className="size-4" /> },
+    { id: 'redaction', label: t('hub.nav.redaction'), icon: <Shield className="size-4" /> },
+    { id: 'ai', label: t('hub.nav.ai'), icon: <Bot className="size-4" /> },
+    { id: 'routing', label: t('hub.nav.routing'), icon: <GitBranch className="size-4" /> },
+    { id: 'dryRun', label: t('hub.nav.dryRun'), icon: <FlaskConical className="size-4" /> },
+    { id: 'audits', label: t('hub.nav.audits'), icon: <FileSearch className="size-4" /> },
+    { id: 'settings', label: t('hub.nav.settings'), icon: <Settings className="size-4" /> },
+  ];
+
+  const activeTitle =
+    section === 'overview'
+      ? t('hub.overview.title')
+      : (navItems.find((item) => item.id === section)?.label ?? t('hub.service.name'));
+
+  return (
+    <AppShell
+      serviceId="hub"
+      serviceName={t('hub.service.name')}
+      serviceIcon={<Webhook className="size-4" />}
+      version={APP_VERSION}
+      navItems={navItems}
+      activeNavId={section}
+      onSelectNav={(id) => setSection(id as HubSection)}
+    >
+      <PageHeader
+        title={activeTitle}
+        meta={
+          <>
+            <Badge tone="success" dot>
+              {t('common.status.ready')}
+            </Badge>
+            <Badge tone="neutral" mono>
+              {t('hub.service.port')}
+            </Badge>
+          </>
+        }
+      />
+
+      {section === 'overview' ? (
+        <div className="flex flex-col gap-4">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            <StatCard
+              label={t('hub.overview.publicPort')}
+              value=":3000"
+              mono
+              icon={<Globe className="size-4" />}
+              badge={<Badge tone="info">Ingress</Badge>}
+            />
+            <StatCard
+              label={t('hub.overview.adminPort')}
+              value=":3001"
+              mono
+              icon={<Lock className="size-4" />}
+              badge={<Badge tone="neutral">Internal</Badge>}
+            />
+            <StatCard
+              label={t('hub.overview.aiMasterSwitch')}
+              value={aiMasterEnabled ? t('common.status.enabled') : t('common.status.disabled')}
+              icon={<Bot className="size-4" />}
+              badge={
+                <Switch
+                  checked={aiMasterEnabled}
+                  onCheckedChange={setAiMasterEnabled}
+                  aria-label={t('hub.overview.aiMasterSwitch')}
+                />
+              }
+            />
+            <StatCard
+              label={t('hub.overview.privacyFirewall')}
+              value="Magpie"
+              icon={<Shield className="size-4" />}
+              badge={
+                <Badge tone="success" dot>
+                  {t('common.status.ready')}
+                </Badge>
+              }
+            />
+          </div>
+
+          <EmptyState
+            icon={<Webhook className="size-4" />}
+            title={t('hub.service.name')}
+            description={t('hub.overview.readyHint')}
+          />
+        </div>
+      ) : null}
+
+      {section !== 'overview' && section !== 'settings' ? (
+        <EmptyState title={activeTitle} description={t('hub.overview.readyHint')} />
+      ) : null}
+
+      {section === 'settings' ? (
+        <div className="grid max-w-2xl grid-cols-1 gap-3">
+          <section className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-surface p-4">
+            <span className="text-sm font-medium text-fg">{t('common.theme.label')}</span>
+            <ThemeToggle variant="segmented" />
+          </section>
+          <section className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-surface p-4">
+            <span className="text-sm font-medium text-fg">{t('common.locale.label')}</span>
+            <LocaleToggle variant="segmented" />
+          </section>
+        </div>
+      ) : null}
+    </AppShell>
+  );
+}
 
 export function App() {
   return (
-    <main className="flex min-h-screen items-center justify-center bg-zinc-50 p-6 text-zinc-900 dark:bg-zinc-950 dark:text-zinc-100">
-      <section className="w-full max-w-md rounded-lg border border-zinc-200 bg-white p-6 shadow-xs dark:border-zinc-800 dark:bg-zinc-900">
-        <div className="flex items-center justify-between">
-          <h1 className="text-base font-semibold">Webhook Hub</h1>
-          <span className="rounded bg-zinc-100 px-2 py-0.5 font-mono text-xs text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300">
-            v{APP_VERSION}
-          </span>
-        </div>
-        <p className="mt-2 text-sm text-zinc-600 dark:text-zinc-400">
-          Bootstrap skeleton ready. Business modules pending requirement finalization.
-        </p>
-      </section>
-    </main>
+    <MgUiProvider>
+      <HubConsole />
+    </MgUiProvider>
   );
 }

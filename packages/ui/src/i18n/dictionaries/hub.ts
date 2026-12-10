@@ -1,0 +1,41 @@
+import { defineDictionary } from './types';
+
+export const hubDictionary = defineDictionary({
+  'zh-CN': {
+    'service.name': 'Webhook Hub',
+    'service.port': ':3000 / :3001',
+    'nav.overview': '总览',
+    'nav.sources': '接入源',
+    'nav.redaction': '隐私脱敏',
+    'nav.ai': 'AI 节点',
+    'nav.routing': '路由规则',
+    'nav.dryRun': 'Dry-Run 模拟台',
+    'nav.audits': '审计日志',
+    'nav.settings': '系统设置',
+    'overview.title': 'Webhook 中枢总览',
+    'overview.publicPort': '公网入口端口',
+    'overview.adminPort': '管理内网端口',
+    'overview.aiMasterSwitch': '全局 AI 总开关',
+    'overview.privacyFirewall': '出网隐私防火墙',
+    'overview.readyHint': '双端口入站、可逆脱敏防火墙与路由引擎将在 M3 切片接入。',
+  },
+  'en-US': {
+    'service.name': 'Webhook Hub',
+    'service.port': ':3000 / :3001',
+    'nav.overview': 'Overview',
+    'nav.sources': 'Sources',
+    'nav.redaction': 'Redaction',
+    'nav.ai': 'AI Nodes',
+    'nav.routing': 'Routing Rules',
+    'nav.dryRun': 'Dry-Run',
+    'nav.audits': 'Audit Logs',
+    'nav.settings': 'Settings',
+    'overview.title': 'Webhook Hub Overview',
+    'overview.publicPort': 'Public Ingress Port',
+    'overview.adminPort': 'Admin Internal Port',
+    'overview.aiMasterSwitch': 'Global AI Switch',
+    'overview.privacyFirewall': 'Privacy Firewall',
+    'overview.readyHint':
+      'Dual-port ingress, reversible redaction firewall, and routing connect in the M3 slice.',
+  },
+});

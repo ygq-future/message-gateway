@@ -50,6 +50,15 @@ export default tseslint.config(
     },
   },
   {
+    files: ['packages/ui/src/**/*.{ts,tsx}'],
+    plugins: {
+      'react-hooks': reactHooks,
+    },
+    rules: {
+      ...reactHooks.configs.recommended.rules,
+    },
+  },
+  {
     files: ['apps/*/src/web/**/*.{ts,tsx}'],
     plugins: {
       'react-hooks': reactHooks,
@@ -58,6 +67,18 @@ export default tseslint.config(
     rules: {
       ...reactHooks.configs.recommended.rules,
       'react-refresh/only-export-components': ['error', { allowConstantExport: true }],
+      'no-restricted-syntax': [
+        'error',
+        {
+          selector: 'JSXOpeningElement[name.name="select"]',
+          message: 'Use Select from @mg/ui instead of raw native <select>.',
+        },
+        {
+          selector:
+            'JSXOpeningElement[name.name="input"]:has(JSXAttribute[name.name="type"][value.value="checkbox"])',
+          message: 'Use Checkbox or Switch from @mg/ui instead of raw native checkbox.',
+        },
+      ],
     },
   },
   ...crossServiceRules,

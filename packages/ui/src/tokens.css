@@ -1,0 +1,316 @@
+@import 'tw-animate-css';
+@source '.';
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+/*
+ * Message Gateway Design Tokens (@mg/ui)
+ * High-density precision console palette in OKLCH:
+ * pure neutral graphite surfaces, monochrome primary ink,
+ * operational emerald switches, and restrained steel-sky micro-accents.
+ */
+:root {
+  color-scheme: light dark;
+
+  --mg-canvas-light: oklch(0.985 0.001 260);
+  --mg-sidebar-light: oklch(0.968 0.002 260);
+  --mg-surface-light: oklch(1 0 0);
+  --mg-elevated-light: oklch(1 0 0);
+  --mg-subtle-light: oklch(0.952 0.002 260);
+
+  --mg-border-light: oklch(0.905 0.003 260);
+  --mg-border-strong-light: oklch(0.815 0.004 260);
+
+  --mg-fg-light: oklch(0.165 0.004 260);
+  --mg-fg-muted-light: oklch(0.46 0.004 260);
+  --mg-fg-subtle-light: oklch(0.58 0.004 260);
+
+  --mg-primary-light: oklch(0.19 0.004 260);
+  --mg-primary-hover-light: oklch(0.28 0.005 260);
+  --mg-primary-fg-light: oklch(0.985 0 0);
+
+  --mg-switch-track-light: oklch(0.835 0.004 260);
+  --mg-switch-checked-light: oklch(0.57 0.14 156);
+  --mg-switch-thumb-light: oklch(0.998 0 0);
+  --mg-switch-thumb-ring-light: oklch(0.165 0.004 260 / 0.08);
+  --mg-scrim-light: oklch(0.14 0.004 260 / 0.42);
+  --mg-scrollbar-thumb-light: oklch(0.76 0.003 260);
+  --mg-accent-light: oklch(0.54 0.135 240);
+  --mg-accent-hover-light: oklch(0.47 0.145 240);
+  --mg-accent-soft-light: oklch(0.945 0.025 240);
+  --mg-accent-fg-light: oklch(0.99 0 0);
+
+  --mg-success-light: oklch(0.49 0.135 156);
+  --mg-success-soft-light: oklch(0.955 0.032 156);
+  --mg-warning-light: oklch(0.55 0.14 70);
+  --mg-warning-soft-light: oklch(0.96 0.038 78);
+  --mg-danger-light: oklch(0.53 0.185 24);
+  --mg-danger-soft-light: oklch(0.955 0.03 22);
+  --mg-info-light: oklch(0.52 0.135 240);
+  --mg-info-soft-light: oklch(0.95 0.028 240);
+
+  --mg-canvas-dark: oklch(0.132 0.002 260);
+  --mg-sidebar-dark: oklch(0.114 0.002 260);
+  --mg-surface-dark: oklch(0.162 0.003 260);
+  --mg-elevated-dark: oklch(0.196 0.003 260);
+  --mg-subtle-dark: oklch(0.215 0.004 260);
+
+  --mg-border-dark: oklch(0.252 0.004 260);
+  --mg-border-strong-dark: oklch(0.355 0.005 260);
+
+  --mg-fg-dark: oklch(0.95 0.002 260);
+  --mg-fg-muted-dark: oklch(0.68 0.004 260);
+  --mg-fg-subtle-dark: oklch(0.52 0.004 260);
+
+  --mg-primary-dark: oklch(0.95 0.002 260);
+  --mg-primary-hover-dark: oklch(0.88 0.003 260);
+  --mg-primary-fg-dark: oklch(0.14 0.003 260);
+
+  --mg-switch-track-dark: oklch(0.305 0.005 260);
+  --mg-switch-checked-dark: oklch(0.6 0.145 156);
+  --mg-switch-thumb-dark: oklch(0.985 0 0);
+  --mg-switch-thumb-ring-dark: oklch(0.05 0.002 260 / 0.25);
+  --mg-scrim-dark: oklch(0.05 0.002 260 / 0.65);
+  --mg-scrollbar-thumb-dark: oklch(0.36 0.004 260);
+  --mg-accent-dark: oklch(0.71 0.125 238);
+  --mg-accent-hover-dark: oklch(0.77 0.115 238);
+  --mg-accent-soft-dark: oklch(0.22 0.04 240);
+  --mg-accent-fg-dark: oklch(0.99 0 0);
+
+  --mg-success-dark: oklch(0.72 0.135 156);
+  --mg-success-soft-dark: oklch(0.215 0.042 156);
+  --mg-warning-dark: oklch(0.78 0.135 76);
+  --mg-warning-soft-dark: oklch(0.23 0.042 74);
+  --mg-danger-dark: oklch(0.7 0.165 24);
+  --mg-danger-soft-dark: oklch(0.225 0.05 24);
+  --mg-info-dark: oklch(0.72 0.125 238);
+  --mg-info-soft-dark: oklch(0.22 0.042 238);
+
+  --mg-canvas: var(--mg-canvas-light);
+  --mg-sidebar: var(--mg-sidebar-light);
+  --mg-surface: var(--mg-surface-light);
+  --mg-elevated: var(--mg-elevated-light);
+  --mg-subtle: var(--mg-subtle-light);
+  --mg-border: var(--mg-border-light);
+  --mg-border-strong: var(--mg-border-strong-light);
+  --mg-fg: var(--mg-fg-light);
+  --mg-fg-muted: var(--mg-fg-muted-light);
+  --mg-fg-subtle: var(--mg-fg-subtle-light);
+  --mg-primary: var(--mg-primary-light);
+  --mg-primary-hover: var(--mg-primary-hover-light);
+  --mg-primary-fg: var(--mg-primary-fg-light);
+  --mg-switch-track: var(--mg-switch-track-light);
+  --mg-switch-checked: var(--mg-switch-checked-light);
+  --mg-switch-thumb: var(--mg-switch-thumb-light);
+  --mg-switch-thumb-ring: var(--mg-switch-thumb-ring-light);
+  --mg-scrim: var(--mg-scrim-light);
+  --mg-accent: var(--mg-accent-light);
+  --mg-accent-hover: var(--mg-accent-hover-light);
+  --mg-accent-soft: var(--mg-accent-soft-light);
+  --mg-accent-fg: var(--mg-accent-fg-light);
+  --mg-success: var(--mg-success-light);
+  --mg-success-soft: var(--mg-success-soft-light);
+  --mg-warning: var(--mg-warning-light);
+  --mg-warning-soft: var(--mg-warning-soft-light);
+  --mg-danger: var(--mg-danger-light);
+  --mg-danger-soft: var(--mg-danger-soft-light);
+  --mg-info: var(--mg-info-light);
+  --mg-info-soft: var(--mg-info-soft-light);
+  --mg-scrollbar-track: transparent;
+  --mg-scrollbar-thumb: var(--mg-scrollbar-thumb-light);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not(.light) {
+    --mg-canvas: var(--mg-canvas-dark);
+    --mg-sidebar: var(--mg-sidebar-dark);
+    --mg-surface: var(--mg-surface-dark);
+    --mg-elevated: var(--mg-elevated-dark);
+    --mg-subtle: var(--mg-subtle-dark);
+    --mg-border: var(--mg-border-dark);
+    --mg-border-strong: var(--mg-border-strong-dark);
+    --mg-fg: var(--mg-fg-dark);
+    --mg-fg-muted: var(--mg-fg-muted-dark);
+    --mg-fg-subtle: var(--mg-fg-subtle-dark);
+    --mg-primary: var(--mg-primary-dark);
+    --mg-primary-hover: var(--mg-primary-hover-dark);
+    --mg-primary-fg: var(--mg-primary-fg-dark);
+    --mg-switch-track: var(--mg-switch-track-dark);
+    --mg-switch-checked: var(--mg-switch-checked-dark);
+    --mg-switch-thumb: var(--mg-switch-thumb-dark);
+    --mg-switch-thumb-ring: var(--mg-switch-thumb-ring-dark);
+    --mg-scrim: var(--mg-scrim-dark);
+    --mg-accent: var(--mg-accent-dark);
+    --mg-accent-hover: var(--mg-accent-hover-dark);
+    --mg-accent-soft: var(--mg-accent-soft-dark);
+    --mg-accent-fg: var(--mg-accent-fg-dark);
+    --mg-success: var(--mg-success-dark);
+    --mg-success-soft: var(--mg-success-soft-dark);
+    --mg-warning: var(--mg-warning-dark);
+    --mg-warning-soft: var(--mg-warning-soft-dark);
+    --mg-danger: var(--mg-danger-dark);
+    --mg-danger-soft: var(--mg-danger-soft-dark);
+    --mg-info: var(--mg-info-dark);
+    --mg-info-soft: var(--mg-info-soft-dark);
+    --mg-scrollbar-thumb: var(--mg-scrollbar-thumb-dark);
+  }
+}
+
+:root:has(> head > meta[name='color-scheme'][content='light']),
+:root.light {
+  color-scheme: light;
+}
+
+:root:has(> head > meta[name='color-scheme'][content='dark']),
+:root.dark {
+  color-scheme: dark;
+  --mg-canvas: var(--mg-canvas-dark);
+  --mg-sidebar: var(--mg-sidebar-dark);
+  --mg-surface: var(--mg-surface-dark);
+  --mg-elevated: var(--mg-elevated-dark);
+  --mg-subtle: var(--mg-subtle-dark);
+  --mg-border: var(--mg-border-dark);
+  --mg-border-strong: var(--mg-border-strong-dark);
+  --mg-fg: var(--mg-fg-dark);
+  --mg-fg-muted: var(--mg-fg-muted-dark);
+  --mg-fg-subtle: var(--mg-fg-subtle-dark);
+  --mg-primary: var(--mg-primary-dark);
+  --mg-primary-hover: var(--mg-primary-hover-dark);
+  --mg-primary-fg: var(--mg-primary-fg-dark);
+  --mg-switch-track: var(--mg-switch-track-dark);
+  --mg-switch-checked: var(--mg-switch-checked-dark);
+  --mg-switch-thumb: var(--mg-switch-thumb-dark);
+  --mg-switch-thumb-ring: var(--mg-switch-thumb-ring-dark);
+  --mg-scrim: var(--mg-scrim-dark);
+  --mg-accent: var(--mg-accent-dark);
+  --mg-accent-hover: var(--mg-accent-hover-dark);
+  --mg-accent-soft: var(--mg-accent-soft-dark);
+  --mg-accent-fg: var(--mg-accent-fg-dark);
+  --mg-success: var(--mg-success-dark);
+  --mg-success-soft: var(--mg-success-soft-dark);
+  --mg-warning: var(--mg-warning-dark);
+  --mg-warning-soft: var(--mg-warning-soft-dark);
+  --mg-danger: var(--mg-danger-dark);
+  --mg-danger-soft: var(--mg-danger-soft-dark);
+  --mg-info: var(--mg-info-dark);
+  --mg-info-soft: var(--mg-info-soft-dark);
+  --mg-scrollbar-thumb: var(--mg-scrollbar-thumb-dark);
+}
+
+@theme inline {
+  --color-canvas: var(--mg-canvas);
+  --color-sidebar: var(--mg-sidebar);
+  --color-surface: var(--mg-surface);
+  --color-elevated: var(--mg-elevated);
+  --color-subtle: var(--mg-subtle);
+  --color-border: var(--mg-border);
+  --color-border-strong: var(--mg-border-strong);
+  --color-fg: var(--mg-fg);
+  --color-fg-muted: var(--mg-fg-muted);
+  --color-fg-subtle: var(--mg-fg-subtle);
+  --color-primary: var(--mg-primary);
+  --color-primary-hover: var(--mg-primary-hover);
+  --color-primary-fg: var(--mg-primary-fg);
+  --color-switch-track: var(--mg-switch-track);
+  --color-switch-checked: var(--mg-switch-checked);
+  --color-switch-thumb: var(--mg-switch-thumb);
+  --color-switch-thumb-ring: var(--mg-switch-thumb-ring);
+  --color-scrim: var(--mg-scrim);
+  --color-accent: var(--mg-accent);
+  --color-accent-hover: var(--mg-accent-hover);
+  --color-accent-soft: var(--mg-accent-soft);
+  --color-accent-fg: var(--mg-accent-fg);
+  --color-success: var(--mg-success);
+  --color-success-soft: var(--mg-success-soft);
+  --color-warning: var(--mg-warning);
+  --color-warning-soft: var(--mg-warning-soft);
+  --color-danger: var(--mg-danger);
+  --color-danger-soft: var(--mg-danger-soft);
+  --color-info: var(--mg-info);
+  --color-info-soft: var(--mg-info-soft);
+
+  --font-sans:
+    'Inter', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei UI', system-ui, -apple-system,
+    BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font-mono:
+    'JetBrains Mono', 'Cascadia Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas,
+    monospace;
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    background-color: var(--mg-canvas);
+    color: var(--mg-fg);
+    accent-color: var(--mg-primary);
+    scrollbar-color: var(--mg-scrollbar-thumb) var(--mg-scrollbar-track);
+    scrollbar-width: thin;
+    text-size-adjust: 100%;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  body {
+    margin: 0;
+    min-height: 100dvh;
+    background-color: var(--mg-canvas);
+    color: var(--mg-fg);
+    overflow-x: clip;
+  }
+
+  ::selection {
+    background-color: var(--mg-accent-soft);
+    color: var(--mg-fg);
+  }
+
+  :where(a, button, input, textarea, [tabindex]):focus-visible {
+    outline: 2px solid var(--mg-accent);
+    outline-offset: 2px;
+  }
+
+  /* Strip native number spinners if any input renders numeric */
+  input[type='number']::-webkit-inner-spin-button,
+  input[type='number']::-webkit-outer-spin-button {
+    appearance: none;
+    margin: 0;
+  }
+  input[type='number'] {
+    appearance: textfield;
+  }
+}
+
+@supports not (scrollbar-color: auto) {
+  html {
+    scrollbar-width: auto;
+  }
+
+  ::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+
+  ::-webkit-scrollbar-track {
+    background: var(--mg-scrollbar-track);
+  }
+
+  ::-webkit-scrollbar-thumb {
+    background: var(--mg-scrollbar-thumb);
+    border-radius: 9999px;
+  }
+}
+
+.mg-sticky-actions {
+  padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
+}
+
+.mg-motion-pulse {
+  @media (prefers-reduced-motion: no-preference) {
+    animation: pulse 1.8s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+  }
+}
+
+.mg-motion-spin {
+  @media (prefers-reduced-motion: no-preference) {
+    animation: spin 0.9s linear infinite;
+  }
+}

@@ -16,12 +16,12 @@
 ## 2. 视觉语言与明暗主题（Design Tokens）
 
 - **风格定位**：**高密度精密工程控制台（Linear / Vercel Dashboard 风格）**
-  - 中性灰阶（Zinc/Slate OKLCH 语义基底）+ 单一克制主强调色（Indigo/Blue）+ 明确语义状态色（Success / Warning / Danger / Info）。
+  - 纯净中性石墨灰阶（OKLCH 零蓝雾基底）+ 单色高对比主操作墨水（浅色深碳 / 深色纯白）+ 极克制钢青蓝微点缀（仅用于激活图标、徽章与焦点态）+ 明确语义状态色（Success / Warning / Danger / Info）。
   - 以 `1px` 细边框与表面层级差（`bg-canvas` / `bg-surface` / `bg-elevated`）建立秩序，避免重阴影与大面积装饰性留白。
   - 端口、UID、Token、延迟耗时、JSON、正则与 Diff 统一使用 `font-mono tabular-nums`。
   - 界面文案保持精简，以布局和控件结构自解释，避免堆叠冗余副标题和说明段落。
 - **黑白（明暗）主题系统**：
-  - 所有颜色定义为 CSS 变量并接入 Tailwind v4 `@theme`（`packages/ui/src/tokens.css`），通过 `<html class="dark">` 切换。
+  - 所有颜色定义为 CSS 变量并接入 Tailwind v4 `@theme`（`packages/ui/src/tokens.css`），通过 `<html class="dark">` 切换；**严禁在任何组件或页面代码中硬编码色值（`#hex` / `rgb` / `oklch`）或原生色板类（如 `bg-black` / `bg-blue-500`）**，所有视觉色彩必须通过语义令牌消费（由单测门禁强制校验）。
   - 支持 **`light` / `dark` / `system`** 三态切换，持久化至 `localStorage`（键 `mg-theme`）。
   - 三个应用的 `index.html` 在 `<head>` 注入极简同步防闪烁（FOUC）脚本，在 React 挂载前即应用正确主题类。
 
