@@ -37,19 +37,23 @@ flowchart LR
 
 ## 2. Core File Map
 
-| Area                  | File                                      | Responsibility                                                                                                |
-| :-------------------- | :---------------------------------------- | :------------------------------------------------------------------------------------------------------------ |
-| Root Lifecycle & Gate | `scripts/ctl.mjs`                         | 唯一原生运维与质量门禁入口（`start`/`stop`/`restart`/`status`/`build`/`quality`/`commit-msg`/`commit-range`） |
-| Shared Contracts      | `packages/shared/src/version.ts`          | 应用版本导出与统一健康检查 Zod Schema（`healthPayloadSchema`）                                                |
-| Shared Static Hosting | `packages/shared/src/static.ts`           | 兼容源码磁盘（`out/dist/<svc>`）与单文件内嵌资源的 Hono 静态托管工厂                                          |
-| Mail Collector Entry  | `apps/mail-collector/src/server/index.ts` | 邮箱采集服务空壳 HTTP 入口（`:3100`）与健康探针                                                               |
-| Mail Collector Web    | `apps/mail-collector/src/web/src/App.tsx` | 邮箱采集管理后台空壳 React 应用                                                                               |
-| Webhook Hub Entry     | `apps/webhook-hub/src/server/index.ts`    | 中枢层双端口物理隔离空壳 HTTP 入口（公网 `:3000` / 管理 `:3001`）                                             |
-| Webhook Hub Web       | `apps/webhook-hub/src/web/src/App.tsx`    | 中枢层管理后台空壳 React 应用                                                                                 |
-| Chat Gateway Entry    | `apps/chat-gateway/src/server/index.ts`   | 推送网关空壳 HTTP 入口（`:3200`）与健康探针                                                                   |
-| Chat Gateway Web      | `apps/chat-gateway/src/web/src/App.tsx`   | 推送网关管理后台空壳 React 应用                                                                               |
-| Binary Launcher       | `apps/launcher/src/index.ts`              | 单文件二进制模式 CLI 参数解析与多/单模块进程装配入口                                                          |
-| Product Plan          | `docs/plan.md`                            | 完整产品架构、契约、脱敏与 AI 流水线、三后台功能及里程碑计划书                                                |
-| UI Design System      | `docs/ui-design-system.md`                | `@mg/ui` 视觉风格、明暗三态、强类型 i18n、分层动效与移动端响应式规范                                          |
-| MVP Task Slices       | `docs/tasks/mvp-delivery.md`              | M1–M5 12 个垂直切片、依赖图、验收标准及 M6 远期需求记录                                                       |
-| Quality Contract      | `docs/quality.md`                         | 质量门禁能力矩阵、工具版本选型证据与诊断边界说明                                                              |
+| Area                  | File                                      | Responsibility                                                                                                  |
+| :-------------------- | :---------------------------------------- | :-------------------------------------------------------------------------------------------------------------- |
+| Root Lifecycle & Gate | `scripts/ctl.mjs`                         | 唯一原生运维与质量门禁入口（`start`/`stop`/`restart`/`status`/`build`/`quality`/`commit-msg`/`commit-range`）   |
+| Shared Contracts      | `packages/shared/src/version.ts`          | 应用版本导出与统一健康检查 Zod Schema（`healthPayloadSchema`）                                                  |
+| Shared Static Hosting | `packages/shared/src/static.ts`           | 兼容源码磁盘（`out/dist/<svc>`）与单文件内嵌资源的 Hono 静态托管工厂                                            |
+| Shared HTTP Contracts | `packages/shared/src/contracts/index.ts`  | 跨模块 Zod v4 契约（`CanonicalEvent v1`、`PushDispatchRequest/Response`、`ChannelAliasSummary`）                |
+| Shared Security       | `packages/shared/src/security/`           | AES-256-GCM 密文加解密、scrypt 口令哈希、通用入站 HMAC 验签、Bearer/Cookie 会话鉴权中间件与登录端点助手         |
+| Shared Runtime & DB   | `packages/shared/src/runtime/`            | 双模式密钥加载器（生产 fail-fast / 本地 `.secrets.json`）、数据目录解析、`bun:sqlite` WAL 初始化与 Drizzle 迁移 |
+| Shared Expression     | `packages/shared/src/expr/index.ts`       | 零依赖 `getByPath`（点路径/数组下标安全读取）与单趟 `{{ path }}` 模板渲染器                                     |
+| Mail Collector Entry  | `apps/mail-collector/src/server/index.ts` | 邮箱采集服务空壳 HTTP 入口（`:3100`）与健康探针                                                                 |
+| Mail Collector Web    | `apps/mail-collector/src/web/src/App.tsx` | 邮箱采集管理后台空壳 React 应用                                                                                 |
+| Webhook Hub Entry     | `apps/webhook-hub/src/server/index.ts`    | 中枢层双端口物理隔离空壳 HTTP 入口（公网 `:3000` / 管理 `:3001`）                                               |
+| Webhook Hub Web       | `apps/webhook-hub/src/web/src/App.tsx`    | 中枢层管理后台空壳 React 应用                                                                                   |
+| Chat Gateway Entry    | `apps/chat-gateway/src/server/index.ts`   | 推送网关空壳 HTTP 入口（`:3200`）与健康探针                                                                     |
+| Chat Gateway Web      | `apps/chat-gateway/src/web/src/App.tsx`   | 推送网关管理后台空壳 React 应用                                                                                 |
+| Binary Launcher       | `apps/launcher/src/index.ts`              | 单文件二进制模式 CLI 参数解析与多/单模块进程装配入口                                                            |
+| Product Plan          | `docs/plan.md`                            | 完整产品架构、契约、脱敏与 AI 流水线、三后台功能及里程碑计划书                                                  |
+| UI Design System      | `docs/ui-design-system.md`                | `@mg/ui` 视觉风格、明暗三态、强类型 i18n、分层动效与移动端响应式规范                                            |
+| MVP Task Slices       | `docs/tasks/mvp-delivery.md`              | M1–M5 12 个垂直切片、依赖图、验收标准及 M6 远期需求记录                                                         |
+| Quality Contract      | `docs/quality.md`                         | 质量门禁能力矩阵、工具版本选型证据与诊断边界说明                                                                |

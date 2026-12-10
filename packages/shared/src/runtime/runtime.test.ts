@@ -1,0 +1,355 @@
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, it } from 'bun:test';
+import { integer, sqliteTable, text } from 'drizzle-orm/sqlite-core';
+import {
+  InvalidCredentialsError,
+  LOCAL_SECRETS_FILENAME,
+  MissingSecretsError,
+  buildEmbeddedMigrations,
+  hashPassword,
+  isLocalMode,
+  loadRuntimeSecrets,
+  openSqliteDatabase,
+  readSqlitePragmas,
+  resolveDataDir,
+  runSqliteMigrations,
+} from '../index';
+
+const tempDirs: string[] = [];
+
+function createTempDir(): string {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'mg-shared-rt-'));
+  tempDirs.push(dir);
+  return dir;
+}
+
+afterEach(() => {
+  while (tempDirs.length > 0) {
+    const dir = tempDirs.pop();
+    if (dir) rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+describe('@mg/shared runtime bootstrap & data directory resolver', () => {
+  it('resolves data directory in priority order: --data-dir > MG_DATA_DIR > standalone sibling > cwd/data', () => {
+    const cwd = path.resolve(os.tmpdir(), 'mg-cwd');
+    const execPath = path.resolve(os.tmpdir(), 'mg-bin', 'message-gateway');
+
+    expect(
+      resolveDataDir({
+        argv: ['--mode=all', '--data-dir', './custom-data'],
+        env: { MG_DATA_DIR: './env-data' },
+        cwd,
+        execPath,
+        isStandalone: true,
+      }),
+    ).toBe(path.resolve(cwd, './custom-data'));
+
+    expect(
+      resolveDataDir({
+        argv: ['--data-dir=/var/lib/mg'],
+        env: {},
+        cwd,
+        isStandalone: false,
+      }),
+    ).toBe(path.resolve(cwd, '/var/lib/mg'));
+
+    expect(
+      resolveDataDir({
+        argv: [],
+        env: { MG_DATA_DIR: './from-env' },
+        cwd,
+        execPath,
+        isStandalone: true,
+      }),
+    ).toBe(path.resolve(cwd, './from-env'));
+
+    expect(
+      resolveDataDir({
+        argv: [],
+        env: {},
+        cwd,
+        execPath,
+        isStandalone: true,
+      }),
+    ).toBe(path.join(path.dirname(execPath), 'data'));
+
+    expect(
+      resolveDataDir({
+        argv: [],
+        env: {},
+        cwd,
+        execPath,
+        isStandalone: false,
+      }),
+    ).toBe(path.resolve(cwd, 'data'));
+
+    expect(isLocalMode({ argv: ['--local'], env: {} })).toBe(true);
+    expect(isLocalMode({ argv: [], env: { MG_LOCAL_MODE: 'true' } })).toBe(true);
+    expect(isLocalMode({ argv: [], env: {} })).toBe(false);
+  });
+
+  it('fails fast in production mode listing every missing required environment variable', () => {
+    let caught: unknown;
+    try {
+      loadRuntimeSecrets({
+        localMode: false,
+        env: {
+          ADMIN_PASSWORD: 'prod-admin-pass-123',
+          ENCRYPT_KEY: '   ',
+        },
+        dataDir: createTempDir(),
+      });
+    } catch (err) {
+      caught = err;
+    }
+
+    expect(caught).toBeInstanceOf(MissingSecretsError);
+    if (!(caught instanceof MissingSecretsError)) return;
+    expect(caught.missingVars).toEqual(['SESSION_SECRET', 'ENCRYPT_KEY', 'INTERNAL_API_TOKEN']);
+    expect(caught.message).toContain('SESSION_SECRET');
+    expect(caught.message).toContain('ENCRYPT_KEY');
+    expect(caught.message).toContain('INTERNAL_API_TOKEN');
+    expect(caught.message).not.toContain('ADMIN_PASSWORD,');
+  });
+
+  it('loads production secrets cleanly and supports both plaintext and scrypt-hashed ADMIN_PASSWORD', async () => {
+    const hashedAdmin = await hashPassword('ProdHashedPass9!');
+    const prodSecrets = loadRuntimeSecrets({
+      localMode: false,
+      env: {
+        ADMIN_PASSWORD: hashedAdmin,
+        SESSION_SECRET: 'prod-session-secret-0123456789abcdef',
+        ENCRYPT_KEY: 'prod-encrypt-key-0123456789abcdef',
+        INTERNAL_API_TOKEN: 'prod-internal-token-0123456789abcdef',
+      },
+      dataDir: createTempDir(),
+    });
+
+    expect(prodSecrets.mode).toBe('production');
+    expect(prodSecrets.needsPasswordSetup).toBe(false);
+    expect(prodSecrets.secretsFilePath).toBeNull();
+    expect(await prodSecrets.verifyAdminPassword('ProdHashedPass9!')).toBe(true);
+    expect(await prodSecrets.verifyAdminPassword('wrong')).toBe(false);
+  });
+
+  it('creates data/.secrets.json with unique random entropy in --local mode and persists first-run admin password', async () => {
+    const dirA = createTempDir();
+    const dirB = createTempDir();
+
+    const secretsA = loadRuntimeSecrets({ argv: ['--local'], dataDir: dirA, env: {} });
+    const secretsB = loadRuntimeSecrets({ argv: ['--local'], dataDir: dirB, env: {} });
+
+    expect(secretsA.mode).toBe('local');
+    expect(secretsA.needsPasswordSetup).toBe(true);
+    expect(secretsA.secretsFilePath).toBe(path.join(dirA, LOCAL_SECRETS_FILENAME));
+    expect(existsSync(path.join(dirA, LOCAL_SECRETS_FILENAME))).toBe(true);
+
+    expect(secretsA.sessionSecret).toMatch(/^[0-9a-f]{64}$/);
+    expect(secretsA.encryptKey).toMatch(/^[0-9a-f]{64}$/);
+    expect(secretsA.internalApiToken).toMatch(/^[0-9a-f]{64}$/);
+    expect(secretsA.sessionSecret).not.toBe(secretsB.sessionSecret);
+    expect(secretsA.encryptKey).not.toBe(secretsB.encryptKey);
+    expect(secretsA.internalApiToken).not.toBe(secretsB.internalApiToken);
+
+    await secretsA.setupAdminPassword?.('LocalFirstRun1!');
+    expect(secretsA.needsPasswordSetup).toBe(false);
+    expect(await secretsA.verifyAdminPassword('LocalFirstRun1!')).toBe(true);
+
+    const diskContent = readFileSync(path.join(dirA, LOCAL_SECRETS_FILENAME), 'utf8');
+    expect(diskContent).not.toContain('LocalFirstRun1!');
+    expect(diskContent).toContain('scrypt$');
+
+    const reloaded = loadRuntimeSecrets({ argv: ['--local'], dataDir: dirA, env: {} });
+    expect(reloaded.needsPasswordSetup).toBe(false);
+    expect(reloaded.sessionSecret).toBe(secretsA.sessionSecret);
+    expect(reloaded.encryptKey).toBe(secretsA.encryptKey);
+    expect(reloaded.internalApiToken).toBe(secretsA.internalApiToken);
+    expect(await reloaded.verifyAdminPassword('LocalFirstRun1!')).toBe(true);
+  });
+
+  it('persists changeAdminPassword across reloads and rejects short local env overrides before writing disk', async () => {
+    const dir = createTempDir();
+    const secrets = loadRuntimeSecrets({ argv: ['--local'], dataDir: dir, env: {} });
+    if (!secrets.setupAdminPassword || !secrets.changeAdminPassword) {
+      throw new Error('Expected local mode password mutators');
+    }
+    await secrets.setupAdminPassword('InitialLocalPass1!');
+
+    let mismatchErr: unknown;
+    try {
+      await secrets.changeAdminPassword('WrongCurrent1!', 'RotatedLocalPass2!');
+    } catch (err) {
+      mismatchErr = err;
+    }
+    expect(mismatchErr).toBeInstanceOf(InvalidCredentialsError);
+
+    await secrets.changeAdminPassword('InitialLocalPass1!', 'RotatedLocalPass2!');
+
+    const reloaded = loadRuntimeSecrets({ argv: ['--local'], dataDir: dir, env: {} });
+    expect(await reloaded.verifyAdminPassword('InitialLocalPass1!')).toBe(false);
+    expect(await reloaded.verifyAdminPassword('RotatedLocalPass2!')).toBe(true);
+
+    const invalidDir = createTempDir();
+    expect(() =>
+      loadRuntimeSecrets({
+        argv: ['--local'],
+        dataDir: invalidDir,
+        env: { SESSION_SECRET: 'too-short' },
+      }),
+    ).toThrow(/Invalid initial local secrets configuration/);
+    expect(existsSync(path.join(invalidDir, LOCAL_SECRETS_FILENAME))).toBe(false);
+  });
+});
+
+describe('@mg/shared bun:sqlite initializer & Drizzle migration runner', () => {
+  const parentsTable = sqliteTable('parents', {
+    id: integer('id').primaryKey(),
+    name: text('name').notNull(),
+  });
+
+  const childrenTable = sqliteTable('children', {
+    id: integer('id').primaryKey(),
+    parentId: integer('parent_id')
+      .notNull()
+      .references(() => parentsTable.id),
+    label: text('label').notNull(),
+  });
+
+  const journal = {
+    version: '7',
+    dialect: 'sqlite',
+    entries: [
+      {
+        idx: 0,
+        version: '6',
+        when: 1_700_000_000_000,
+        tag: '0000_create_parents',
+        breakpoints: true,
+      },
+      {
+        idx: 1,
+        version: '6',
+        when: 1_700_000_001_000,
+        tag: '0001_create_children',
+        breakpoints: true,
+      },
+    ],
+  };
+
+  const sql0 = `
+    CREATE TABLE parents (
+      id INTEGER PRIMARY KEY,
+      name TEXT NOT NULL
+    );
+    --> statement-breakpoint
+    CREATE INDEX idx_parents_name ON parents (name);
+  `;
+
+  const sql1 = `
+    CREATE TABLE children (
+      id INTEGER PRIMARY KEY,
+      parent_id INTEGER NOT NULL REFERENCES parents(id),
+      label TEXT NOT NULL
+    );
+  `;
+
+  it('verifies WAL, busy_timeout=5000, synchronous=NORMAL, and foreign_keys=ON on file-backed DBs', () => {
+    const dir = createTempDir();
+    const dbPath = path.join(dir, 'nested', 'service.db');
+    const handle = openSqliteDatabase({
+      path: dbPath,
+      schema: { parents: parentsTable, children: childrenTable },
+      migrations: {
+        migrations: buildEmbeddedMigrations(journal, {
+          '0000_create_parents': sql0,
+          '0001_create_children': sql1,
+        }),
+      },
+    });
+
+    try {
+      const livePragmas = readSqlitePragmas(handle.client);
+      expect(livePragmas.journalMode).toBe('wal');
+      expect(livePragmas.busyTimeout).toBe(5000);
+      expect(livePragmas.synchronous).toBe(1);
+      expect(livePragmas.foreignKeys).toBe(true);
+
+      handle.db.insert(parentsTable).values({ id: 1, name: 'parent-1' }).run();
+      handle.db.insert(childrenTable).values({ id: 10, parentId: 1, label: 'child-1' }).run();
+      expect(handle.db.select().from(childrenTable).all()).toEqual([
+        { id: 10, parentId: 1, label: 'child-1' },
+      ]);
+
+      expect(() => {
+        handle.db.insert(childrenTable).values({ id: 11, parentId: 999, label: 'orphan' }).run();
+      }).toThrow();
+    } finally {
+      handle.close();
+    }
+  });
+
+  it('applies filesystem Drizzle migrations idempotently and shares ledger compatibility with embedded migrations', () => {
+    const dir = createTempDir();
+    const migrationsFolder = path.join(dir, 'drizzle');
+    mkdirSync(path.join(migrationsFolder, 'meta'), { recursive: true });
+    writeFileSync(
+      path.join(migrationsFolder, 'meta', '_journal.json'),
+      JSON.stringify(journal),
+      'utf8',
+    );
+    writeFileSync(path.join(migrationsFolder, '0000_create_parents.sql'), sql0, 'utf8');
+    writeFileSync(path.join(migrationsFolder, '0001_create_children.sql'), sql1, 'utf8');
+
+    const handle = openSqliteDatabase({
+      path: path.join(dir, 'folder-migrated.db'),
+      schema: { parents: parentsTable, children: childrenTable },
+    });
+
+    try {
+      const firstRun = runSqliteMigrations(handle, { migrationsFolder });
+      expect(firstRun.appliedCount).toBe(2);
+      expect(firstRun.totalCount).toBe(2);
+
+      const secondRun = runSqliteMigrations(handle, { migrationsFolder });
+      expect(secondRun.appliedCount).toBe(0);
+      expect(secondRun.totalCount).toBe(2);
+
+      const embeddedRun = runSqliteMigrations(handle, {
+        migrations: buildEmbeddedMigrations(journal, {
+          '0000_create_parents': sql0,
+          '0001_create_children': sql1,
+        }),
+      });
+      expect(embeddedRun.appliedCount).toBe(0);
+      expect(embeddedRun.totalCount).toBe(2);
+    } finally {
+      handle.close();
+    }
+  });
+
+  it('rolls back failed embedded migrations atomically without advancing the migration ledger', () => {
+    const handle = openSqliteDatabase({ path: ':memory:' });
+    try {
+      expect(() =>
+        runSqliteMigrations(handle, {
+          migrations: [
+            { tag: '0000_ok', when: 1000, sql: 'CREATE TABLE t1 (id INTEGER PRIMARY KEY);' },
+            { tag: '0001_bad', when: 2000, sql: 'INVALID SQL STATEMENT;' },
+          ],
+        }),
+      ).toThrow();
+
+      const t1 = handle.client
+        .query<{ name: string }, []>(
+          "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 't1'",
+        )
+        .get();
+      expect(t1).toBeNull();
+    } finally {
+      handle.close();
+    }
+  });
+});

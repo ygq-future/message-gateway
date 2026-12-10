@@ -57,7 +57,7 @@ flowchart LR
 
 ## Slice 01: Shared Runtime, Security & HTTP Contract Foundation (`@mg/shared`)
 
-- **Status**: `pending`
+- **Status**: `completed`
 - **Blocked by**: `None`
 - **Milestone**: M1
 
@@ -79,13 +79,13 @@ flowchart LR
 
 ### Acceptance Criteria
 
-- [ ] `CanonicalEvent`, `PushDispatchRequest`, and `ChannelAliasSummary` schemas validate valid fixtures and reject malformed payloads with clear Zod issues.
-- [ ] `AES-256-GCM` round-trip encryption produces unique IVs per call and rejects tampered ciphertexts/tags.
-- [ ] HMAC verifier passes valid signatures across `sha256`/`sha1`/`sha512` and rejects wrong signatures or expired timestamps beyond the anti-replay window.
-- [ ] Cookie session middleware rejects forged/expired cookies with `401` and accepts valid signed sessions; Bearer middleware rejects missing/wrong tokens with `401`.
-- [ ] Production bootstrap fails fast with a clear list of missing env vars; `--local` mode creates `data/.secrets.json` automatically with random entropy and supports first-run admin password setup.
-- [ ] SQLite initializer verifies `WAL`, `busy_timeout`, and `foreign_keys` pragmas are active and applies migrations idempotently.
-- [ ] `bun run quality` passes (`exit 0`).
+- [x] `CanonicalEvent`, `PushDispatchRequest`, and `ChannelAliasSummary` schemas validate valid fixtures and reject malformed payloads with clear Zod issues.
+- [x] `AES-256-GCM` round-trip encryption produces unique IVs per call and rejects tampered ciphertexts/tags.
+- [x] HMAC verifier passes valid signatures across `sha256`/`sha1`/`sha512` and rejects wrong signatures or expired timestamps beyond the anti-replay window.
+- [x] Cookie session middleware rejects forged/expired cookies with `401` and accepts valid signed sessions; Bearer middleware rejects missing/wrong tokens with `401`.
+- [x] Production bootstrap fails fast with a clear list of missing env vars; `--local` mode creates `data/.secrets.json` automatically with random entropy and supports first-run admin password setup.
+- [x] SQLite initializer verifies `WAL`, `busy_timeout`, and `foreign_keys` pragmas are active and applies migrations idempotently.
+- [x] `bun run quality` passes (`exit 0`).
 
 ---
 

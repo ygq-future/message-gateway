@@ -1,4 +1,4 @@
-import { APP_VERSION } from '@mg/shared';
+import { APP_VERSION } from '@mg/shared/version';
 
 export function App() {
   return (

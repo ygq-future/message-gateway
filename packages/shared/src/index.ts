@@ -7,3 +7,7 @@ export {
   type ServiceName,
 } from './version';
 export { resolveDistRoot, serveSpaAsset } from './static';
+export * from './contracts';
+export * from './security';
+export * from './runtime';
+export * from './expr';
