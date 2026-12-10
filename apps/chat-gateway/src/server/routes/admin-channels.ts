@@ -1,0 +1,561 @@
+import { randomUUID } from 'node:crypto';
+import { pushProviderTypeSchema } from '@mg/shared';
+import { and, asc, eq } from 'drizzle-orm';
+import type { Context, Hono } from 'hono';
+import { z } from 'zod';
+import { channelAliases, channelBindings, providerAccounts } from '../db';
+import { providerTargetTypeSchema } from '../providers';
+import type { ChatGatewayRuntime } from '../runtime';
+
+const ALIAS_SLUG_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/;
+
+const createChannelAliasSchema = z.object({
+  alias: z
+    .string()
+    .trim()
+    .regex(ALIAS_SLUG_RE, 'Alias must match ^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$'),
+  displayName: z.string().trim().min(1).max(120),
+  description: z.string().trim().max(500).nullable().optional(),
+  enabled: z.boolean().default(true),
+});
+
+const updateChannelAliasSchema = z.object({
+  alias: z
+    .string()
+    .trim()
+    .regex(ALIAS_SLUG_RE, 'Alias must match ^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$')
+    .optional(),
+  displayName: z.string().trim().min(1).max(120).optional(),
+  description: z.string().trim().max(500).nullable().optional(),
+  enabled: z.boolean().optional(),
+});
+
+const createChannelBindingSchema = z.object({
+  channelAliasId: z.string().trim().min(1),
+  providerAccountId: z.string().trim().min(1),
+  targetType: providerTargetTypeSchema,
+  targetId: z.string().trim().min(1).max(256),
+  targetLabel: z.string().trim().max(120).nullable().optional(),
+  enabled: z.boolean().default(true),
+});
+
+const createBindingUnderChannelSchema = createChannelBindingSchema.omit({
+  channelAliasId: true,
+});
+
+const updateChannelBindingSchema = z.object({
+  providerAccountId: z.string().trim().min(1).optional(),
+  targetType: providerTargetTypeSchema.optional(),
+  targetId: z.string().trim().min(1).max(256).optional(),
+  targetLabel: z.string().trim().max(120).nullable().optional(),
+  enabled: z.boolean().optional(),
+});
+
+function formatIssues(err: z.ZodError) {
+  return err.issues.map((issue) => ({
+    path: issue.path.join('.'),
+    message: issue.message,
+  }));
+}
+
+export function registerAdminChannelRoutes(app: Hono, runtime: ChatGatewayRuntime): void {
+  // ---------------------------------------------------------------------------
+  // Channel Aliases CRUD
+  // ---------------------------------------------------------------------------
+  app.get('/api/channels', (c) => {
+    const aliases = runtime.db.db
+      .select()
+      .from(channelAliases)
+      .orderBy(asc(channelAliases.alias))
+      .all();
+
+    const bindingRows = runtime.db.db
+      .select({
+        id: channelBindings.id,
+        channelAliasId: channelBindings.channelAliasId,
+        providerAccountId: channelBindings.providerAccountId,
+        providerAccountName: providerAccounts.name,
+        providerType: providerAccounts.providerType,
+        providerAccountEnabled: providerAccounts.enabled,
+        targetType: channelBindings.targetType,
+        targetId: channelBindings.targetId,
+        targetLabel: channelBindings.targetLabel,
+        enabled: channelBindings.enabled,
+        createdAt: channelBindings.createdAt,
+        updatedAt: channelBindings.updatedAt,
+      })
+      .from(channelBindings)
+      .innerJoin(providerAccounts, eq(channelBindings.providerAccountId, providerAccounts.id))
+      .orderBy(asc(channelBindings.createdAt), asc(channelBindings.id))
+      .all();
+
+    const byAlias = new Map<string, typeof bindingRows>();
+    for (const binding of bindingRows) {
+      const list = byAlias.get(binding.channelAliasId) ?? [];
+      list.push(binding);
+      byAlias.set(binding.channelAliasId, list);
+    }
+
+    return c.json({
+      ok: true,
+      channels: aliases.map((row) => {
+        const bindings = byAlias.get(row.id) ?? [];
+        return {
+          ...row,
+          bindingCount: bindings.length,
+          activeBindingCount: bindings.filter((b) => b.enabled && b.providerAccountEnabled).length,
+          bindings,
+        };
+      }),
+    });
+  });
+
+  app.get('/api/channels/:id', (c) => {
+    const id = c.req.param('id');
+    const row = runtime.db.db.select().from(channelAliases).where(eq(channelAliases.id, id)).get();
+
+    if (!row) {
+      return c.json({ ok: false, error: 'Channel alias not found' }, 404);
+    }
+
+    const bindings = runtime.db.db
+      .select({
+        id: channelBindings.id,
+        channelAliasId: channelBindings.channelAliasId,
+        providerAccountId: channelBindings.providerAccountId,
+        providerAccountName: providerAccounts.name,
+        providerType: providerAccounts.providerType,
+        providerAccountEnabled: providerAccounts.enabled,
+        targetType: channelBindings.targetType,
+        targetId: channelBindings.targetId,
+        targetLabel: channelBindings.targetLabel,
+        enabled: channelBindings.enabled,
+        createdAt: channelBindings.createdAt,
+        updatedAt: channelBindings.updatedAt,
+      })
+      .from(channelBindings)
+      .innerJoin(providerAccounts, eq(channelBindings.providerAccountId, providerAccounts.id))
+      .where(eq(channelBindings.channelAliasId, id))
+      .orderBy(asc(channelBindings.createdAt), asc(channelBindings.id))
+      .all();
+
+    return c.json({
+      ok: true,
+      channel: {
+        ...row,
+        bindingCount: bindings.length,
+        activeBindingCount: bindings.filter((b) => b.enabled && b.providerAccountEnabled).length,
+        bindings,
+      },
+    });
+  });
+
+  app.post('/api/channels', async (c) => {
+    let rawBody: unknown;
+    try {
+      rawBody = await c.req.json();
+    } catch {
+      return c.json({ ok: false, error: 'Invalid JSON request body' }, 400);
+    }
+
+    const parsed = createChannelAliasSchema.safeParse(rawBody);
+    if (!parsed.success) {
+      return c.json(
+        {
+          ok: false,
+          error: 'Invalid channel alias payload',
+          issues: formatIssues(parsed.error),
+        },
+        400,
+      );
+    }
+
+    const nowIso = new Date(runtime.now()).toISOString();
+    const record = {
+      id: randomUUID(),
+      alias: parsed.data.alias,
+      displayName: parsed.data.displayName,
+      description: parsed.data.description ?? null,
+      enabled: parsed.data.enabled,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+
+    try {
+      runtime.db.db.insert(channelAliases).values(record).run();
+    } catch (err) {
+      if (err instanceof Error && err.message.includes('UNIQUE constraint failed')) {
+        return c.json(
+          { ok: false, error: `Channel alias "${parsed.data.alias}" already exists` },
+          409,
+        );
+      }
+      throw err;
+    }
+
+    return c.json({ ok: true, channel: { ...record, bindingCount: 0, bindings: [] } }, 201);
+  });
+
+  app.patch('/api/channels/:id', async (c) => {
+    const id = c.req.param('id');
+    const existing = runtime.db.db
+      .select()
+      .from(channelAliases)
+      .where(eq(channelAliases.id, id))
+      .get();
+
+    if (!existing) {
+      return c.json({ ok: false, error: 'Channel alias not found' }, 404);
+    }
+
+    let rawBody: unknown;
+    try {
+      rawBody = await c.req.json();
+    } catch {
+      return c.json({ ok: false, error: 'Invalid JSON request body' }, 400);
+    }
+
+    const parsed = updateChannelAliasSchema.safeParse(rawBody);
+    if (!parsed.success) {
+      return c.json(
+        {
+          ok: false,
+          error: 'Invalid channel alias update payload',
+          issues: formatIssues(parsed.error),
+        },
+        400,
+      );
+    }
+
+    const updated = {
+      ...existing,
+      alias: parsed.data.alias ?? existing.alias,
+      displayName: parsed.data.displayName ?? existing.displayName,
+      description:
+        parsed.data.description === undefined ? existing.description : parsed.data.description,
+      enabled: parsed.data.enabled ?? existing.enabled,
+      updatedAt: new Date(runtime.now()).toISOString(),
+    };
+
+    try {
+      runtime.db.db
+        .update(channelAliases)
+        .set({
+          alias: updated.alias,
+          displayName: updated.displayName,
+          description: updated.description,
+          enabled: updated.enabled,
+          updatedAt: updated.updatedAt,
+        })
+        .where(eq(channelAliases.id, id))
+        .run();
+    } catch (err) {
+      if (err instanceof Error && err.message.includes('UNIQUE constraint failed')) {
+        return c.json({ ok: false, error: `Channel alias "${updated.alias}" already exists` }, 409);
+      }
+      throw err;
+    }
+
+    return c.json({ ok: true, channel: updated });
+  });
+
+  app.delete('/api/channels/:id', (c) => {
+    const id = c.req.param('id');
+    const existing = runtime.db.db
+      .select({ id: channelAliases.id })
+      .from(channelAliases)
+      .where(eq(channelAliases.id, id))
+      .get();
+
+    if (!existing) {
+      return c.json({ ok: false, error: 'Channel alias not found' }, 404);
+    }
+
+    runtime.db.db.delete(channelAliases).where(eq(channelAliases.id, id)).run();
+    return c.json({ ok: true, deletedId: id });
+  });
+
+  // ---------------------------------------------------------------------------
+  // Channel Bindings CRUD (1-to-many across arbitrary provider accounts)
+  // ---------------------------------------------------------------------------
+  const createBinding = (c: Context, input: z.infer<typeof createChannelBindingSchema>) => {
+    const aliasRow = runtime.db.db
+      .select({ id: channelAliases.id })
+      .from(channelAliases)
+      .where(eq(channelAliases.id, input.channelAliasId))
+      .get();
+    if (!aliasRow) {
+      return c.json({ ok: false, error: 'Channel alias not found' }, 404);
+    }
+
+    const accountRow = runtime.db.db
+      .select()
+      .from(providerAccounts)
+      .where(eq(providerAccounts.id, input.providerAccountId))
+      .get();
+    if (!accountRow) {
+      return c.json({ ok: false, error: 'Provider account not found' }, 404);
+    }
+
+    const providerType = pushProviderTypeSchema.parse(accountRow.providerType);
+    if (!runtime.providers.isTargetTypeSupported(providerType, input.targetType)) {
+      return c.json(
+        {
+          ok: false,
+          error: `Provider type "${providerType}" does not support targetType "${input.targetType}"`,
+        },
+        400,
+      );
+    }
+
+    const nowIso = new Date(runtime.now()).toISOString();
+    const record = {
+      id: randomUUID(),
+      channelAliasId: input.channelAliasId,
+      providerAccountId: input.providerAccountId,
+      targetType: input.targetType,
+      targetId: input.targetId,
+      targetLabel: input.targetLabel ?? null,
+      enabled: input.enabled,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+
+    try {
+      runtime.db.db.insert(channelBindings).values(record).run();
+    } catch (err) {
+      if (err instanceof Error && err.message.includes('UNIQUE constraint failed')) {
+        return c.json(
+          {
+            ok: false,
+            error:
+              'An identical binding already exists for this channel alias and provider account',
+          },
+          409,
+        );
+      }
+      throw err;
+    }
+
+    return c.json(
+      {
+        ok: true,
+        binding: {
+          ...record,
+          providerAccountName: accountRow.name,
+          providerType,
+        },
+      },
+      201,
+    );
+  };
+
+  app.get('/api/bindings', (c) => {
+    const channelAliasId = c.req.query('channelAliasId');
+    const providerAccountId = c.req.query('providerAccountId');
+
+    const conditions = [];
+    if (channelAliasId) {
+      conditions.push(eq(channelBindings.channelAliasId, channelAliasId));
+    }
+    if (providerAccountId) {
+      conditions.push(eq(channelBindings.providerAccountId, providerAccountId));
+    }
+
+    const baseQuery = runtime.db.db
+      .select({
+        id: channelBindings.id,
+        channelAliasId: channelBindings.channelAliasId,
+        channelAlias: channelAliases.alias,
+        providerAccountId: channelBindings.providerAccountId,
+        providerAccountName: providerAccounts.name,
+        providerType: providerAccounts.providerType,
+        providerAccountEnabled: providerAccounts.enabled,
+        targetType: channelBindings.targetType,
+        targetId: channelBindings.targetId,
+        targetLabel: channelBindings.targetLabel,
+        enabled: channelBindings.enabled,
+        createdAt: channelBindings.createdAt,
+        updatedAt: channelBindings.updatedAt,
+      })
+      .from(channelBindings)
+      .innerJoin(channelAliases, eq(channelBindings.channelAliasId, channelAliases.id))
+      .innerJoin(providerAccounts, eq(channelBindings.providerAccountId, providerAccounts.id));
+
+    const rows =
+      conditions.length > 0
+        ? baseQuery
+            .where(and(...conditions))
+            .orderBy(asc(channelBindings.createdAt), asc(channelBindings.id))
+            .all()
+        : baseQuery.orderBy(asc(channelBindings.createdAt), asc(channelBindings.id)).all();
+
+    return c.json({ ok: true, bindings: rows });
+  });
+
+  app.post('/api/bindings', async (c) => {
+    let rawBody: unknown;
+    try {
+      rawBody = await c.req.json();
+    } catch {
+      return c.json({ ok: false, error: 'Invalid JSON request body' }, 400);
+    }
+
+    const parsed = createChannelBindingSchema.safeParse(rawBody);
+    if (!parsed.success) {
+      return c.json(
+        {
+          ok: false,
+          error: 'Invalid channel binding payload',
+          issues: formatIssues(parsed.error),
+        },
+        400,
+      );
+    }
+
+    return createBinding(c, parsed.data);
+  });
+
+  app.post('/api/channels/:id/bindings', async (c) => {
+    const channelAliasId = c.req.param('id');
+    let rawBody: unknown;
+    try {
+      rawBody = await c.req.json();
+    } catch {
+      return c.json({ ok: false, error: 'Invalid JSON request body' }, 400);
+    }
+
+    const parsed = createBindingUnderChannelSchema.safeParse(rawBody);
+    if (!parsed.success) {
+      return c.json(
+        {
+          ok: false,
+          error: 'Invalid channel binding payload',
+          issues: formatIssues(parsed.error),
+        },
+        400,
+      );
+    }
+
+    return createBinding(c, { ...parsed.data, channelAliasId });
+  });
+
+  app.patch('/api/bindings/:id', async (c) => {
+    const id = c.req.param('id');
+    const existing = runtime.db.db
+      .select()
+      .from(channelBindings)
+      .where(eq(channelBindings.id, id))
+      .get();
+
+    if (!existing) {
+      return c.json({ ok: false, error: 'Channel binding not found' }, 404);
+    }
+
+    let rawBody: unknown;
+    try {
+      rawBody = await c.req.json();
+    } catch {
+      return c.json({ ok: false, error: 'Invalid JSON request body' }, 400);
+    }
+
+    const parsed = updateChannelBindingSchema.safeParse(rawBody);
+    if (!parsed.success) {
+      return c.json(
+        {
+          ok: false,
+          error: 'Invalid channel binding update payload',
+          issues: formatIssues(parsed.error),
+        },
+        400,
+      );
+    }
+
+    const nextAccountId = parsed.data.providerAccountId ?? existing.providerAccountId;
+    const accountRow = runtime.db.db
+      .select()
+      .from(providerAccounts)
+      .where(eq(providerAccounts.id, nextAccountId))
+      .get();
+    if (!accountRow) {
+      return c.json({ ok: false, error: 'Provider account not found' }, 404);
+    }
+
+    const nextTargetType = providerTargetTypeSchema.parse(
+      parsed.data.targetType ?? existing.targetType,
+    );
+    const providerType = pushProviderTypeSchema.parse(accountRow.providerType);
+    if (!runtime.providers.isTargetTypeSupported(providerType, nextTargetType)) {
+      return c.json(
+        {
+          ok: false,
+          error: `Provider type "${providerType}" does not support targetType "${nextTargetType}"`,
+        },
+        400,
+      );
+    }
+
+    const updated = {
+      ...existing,
+      providerAccountId: nextAccountId,
+      targetType: nextTargetType,
+      targetId: parsed.data.targetId ?? existing.targetId,
+      targetLabel:
+        parsed.data.targetLabel === undefined ? existing.targetLabel : parsed.data.targetLabel,
+      enabled: parsed.data.enabled ?? existing.enabled,
+      updatedAt: new Date(runtime.now()).toISOString(),
+    };
+
+    try {
+      runtime.db.db
+        .update(channelBindings)
+        .set({
+          providerAccountId: updated.providerAccountId,
+          targetType: updated.targetType,
+          targetId: updated.targetId,
+          targetLabel: updated.targetLabel,
+          enabled: updated.enabled,
+          updatedAt: updated.updatedAt,
+        })
+        .where(eq(channelBindings.id, id))
+        .run();
+    } catch (err) {
+      if (err instanceof Error && err.message.includes('UNIQUE constraint failed')) {
+        return c.json(
+          {
+            ok: false,
+            error:
+              'An identical binding already exists for this channel alias and provider account',
+          },
+          409,
+        );
+      }
+      throw err;
+    }
+
+    return c.json({
+      ok: true,
+      binding: {
+        ...updated,
+        providerAccountName: accountRow.name,
+        providerType,
+      },
+    });
+  });
+
+  app.delete('/api/bindings/:id', (c) => {
+    const id = c.req.param('id');
+    const existing = runtime.db.db
+      .select({ id: channelBindings.id })
+      .from(channelBindings)
+      .where(eq(channelBindings.id, id))
+      .get();
+
+    if (!existing) {
+      return c.json({ ok: false, error: 'Channel binding not found' }, 404);
+    }
+
+    runtime.db.db.delete(channelBindings).where(eq(channelBindings.id, id)).run();
+    return c.json({ ok: true, deletedId: id });
+  });
+}

@@ -54,7 +54,12 @@ flowchart LR
 | Mail Collector Web    | `apps/mail-collector/src/web/src/App.tsx` | 邮箱采集响应式管理后台（接入 `@mg/ui` `AppShell`、主题与语言切换）                                              |
 | Webhook Hub Entry     | `apps/webhook-hub/src/server/index.ts`    | 中枢层双端口物理隔离空壳 HTTP 入口（公网 `:3000` / 管理 `:3001`）                                               |
 | Webhook Hub Web       | `apps/webhook-hub/src/web/src/App.tsx`    | 中枢层响应式管理后台（接入 `@mg/ui` `AppShell`、全局 AI 总开关占位、主题与语言切换）                            |
-| Chat Gateway Entry    | `apps/chat-gateway/src/server/index.ts`   | 推送网关空壳 HTTP 入口（`:3200`）与健康探针                                                                     |
+| Chat Gateway Entry    | `apps/chat-gateway/src/server/index.ts`   | 推送网关 HTTP 入口（`:3200`）、认证/管理/内部路由装配与优雅停机                                                 |
+| Chat Gateway Runtime  | `apps/chat-gateway/src/server/runtime.ts` | 推送网关运行时装配（DB、双模式密钥、多账号 Provider 注册表、持久化投递 Worker）                                 |
+| Chat Gateway DB       | `apps/chat-gateway/src/server/db/`        | `chat-gateway.db` Drizzle Schema、内嵌 SQL 迁移、系统设置与每日配额原子计数                                     |
+| Chat Gateway Drivers  | `apps/chat-gateway/src/server/providers/` | 按类型注册的 `PushProviderRegistry` 与多账号 QQ 官方 Bot / Telegram Bot 驱动                                    |
+| Chat Gateway Worker   | `apps/chat-gateway/src/server/worker/`    | SQLite 持久化投递队列、指数退避重试（5s→30m）、5 次转死信与单条/批量重发                                        |
+| Chat Gateway Routes   | `apps/chat-gateway/src/server/routes/`    | 会话鉴权管理端 API（多账号/频道/绑定/投递/配额/设置）与 Bearer 内部派发 API                                     |
 | Chat Gateway Web      | `apps/chat-gateway/src/web/src/App.tsx`   | 推送网关响应式管理后台（接入 `@mg/ui` `AppShell`、主题与语言切换）                                              |
 | Binary Launcher       | `apps/launcher/src/index.ts`              | 单文件二进制模式 CLI 参数解析与多/单模块进程装配入口                                                            |
 | Product Plan          | `docs/plan.md`                            | 完整产品架构、契约、脱敏与 AI 流水线、三后台功能及里程碑计划书                                                  |

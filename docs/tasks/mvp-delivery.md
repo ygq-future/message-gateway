@@ -124,7 +124,7 @@ flowchart LR
 
 ## Slice 03: Chat Gateway Core — Accounts, Channels, QQ/TG Push & Retry/DLQ
 
-- **Status**: `pending`
+- **Status**: `completed`
 - **Blocked by**: `01`
 - **Milestone**: M2
 
@@ -142,11 +142,11 @@ flowchart LR
 
 ### Acceptance Criteria
 
-- [ ] Duplicate `POST /internal/v1/dispatch` with the same `dispatchId` does not duplicate outbound deliveries.
-- [ ] Mocked QQ Bot API tests verify `access_token` caching/refresh, `msg_type: 2` Markdown send, automatic fallback to `msg_type: 0` on error, and accurate daily `quota_counters` increments + threshold warning flag.
-- [ ] Mocked Telegram API tests verify MarkdownV2 conversion, `>3800`-char multi-chunk splitting, and automatic plain-text fallback on `can't parse entities`.
-- [ ] Simulated transient 5xx/timeout errors retry with backoff, move to `dead_letter` after 5 failures, and succeed when redriven via the manual resend endpoint.
-- [ ] All admin APIs enforce session auth and never leak plaintext secrets; `bun run quality` passes (`exit 0`).
+- [x] Duplicate `POST /internal/v1/dispatch` with the same `dispatchId` does not duplicate outbound deliveries.
+- [x] Mocked QQ Bot API tests verify `access_token` caching/refresh, `msg_type: 2` Markdown send, automatic fallback to `msg_type: 0` on error, and accurate daily `quota_counters` increments + threshold warning flag.
+- [x] Mocked Telegram API tests verify MarkdownV2 conversion, `>3800`-char multi-chunk splitting, and automatic plain-text fallback on `can't parse entities`.
+- [x] Simulated transient 5xx/timeout errors retry with backoff, move to `dead_letter` after 5 failures, and succeed when redriven via the manual resend endpoint.
+- [x] All admin APIs enforce session auth and never leak plaintext secrets; `bun run quality` passes (`exit 0`).
 
 ---
 

@@ -1,0 +1,341 @@
+import { randomUUID } from 'node:crypto';
+import {
+  SecretRequiredError,
+  encryptSecret,
+  pushProviderTypeSchema,
+  resolveUpdatedSecret,
+} from '@mg/shared';
+import { and, asc, eq, sql } from 'drizzle-orm';
+import type { Hono } from 'hono';
+import { z } from 'zod';
+import { channelBindings, httpProxyUrlSchema, providerAccounts } from '../db';
+import { normalizeOptionalProxyUrl, providerAccountSecretAad } from '../providers';
+import type { ChatGatewayRuntime } from '../runtime';
+
+const createProviderAccountSchema = z.object({
+  providerType: pushProviderTypeSchema,
+  name: z.string().trim().min(1, 'Account name is required').max(100),
+  enabled: z.boolean().default(true),
+  config: z.record(z.string(), z.unknown()).default({}),
+  secret: z.record(z.string(), z.unknown()),
+  proxyUrl: z.union([httpProxyUrlSchema, z.literal(''), z.null()]).optional(),
+});
+
+const updateProviderAccountSchema = z.object({
+  providerType: pushProviderTypeSchema.optional(),
+  name: z.string().trim().min(1).max(100).optional(),
+  enabled: z.boolean().optional(),
+  config: z.record(z.string(), z.unknown()).optional(),
+  secret: z.record(z.string(), z.unknown()).optional(),
+  proxyUrl: z.union([httpProxyUrlSchema, z.literal(''), z.null()]).optional(),
+});
+
+function formatIssues(err: z.ZodError) {
+  return err.issues.map((issue) => ({
+    path: issue.path.join('.'),
+    message: issue.message,
+  }));
+}
+
+export function registerAdminProviderRoutes(app: Hono, runtime: ChatGatewayRuntime): void {
+  // Type-level abstraction catalog: each registered type supports unlimited accounts.
+  app.get('/api/provider-types', (c) => {
+    return c.json({
+      ok: true,
+      providerTypes: runtime.providers.listMetadata(),
+    });
+  });
+
+  app.get('/api/providers', (c) => {
+    const providerTypeParam = c.req.query('providerType');
+    const enabledParam = c.req.query('enabled');
+
+    const conditions = [];
+    if (providerTypeParam) {
+      const parsedType = pushProviderTypeSchema.safeParse(providerTypeParam);
+      if (!parsedType.success || !runtime.providers.has(parsedType.data)) {
+        return c.json({ ok: false, error: `Unsupported providerType "${providerTypeParam}"` }, 400);
+      }
+      conditions.push(eq(providerAccounts.providerType, parsedType.data));
+    }
+    if (enabledParam === 'true' || enabledParam === 'false') {
+      conditions.push(eq(providerAccounts.enabled, enabledParam === 'true'));
+    }
+
+    const rows =
+      conditions.length > 0
+        ? runtime.db.db
+            .select()
+            .from(providerAccounts)
+            .where(and(...conditions))
+            .orderBy(asc(providerAccounts.createdAt), asc(providerAccounts.id))
+            .all()
+        : runtime.db.db
+            .select()
+            .from(providerAccounts)
+            .orderBy(asc(providerAccounts.createdAt), asc(providerAccounts.id))
+            .all();
+
+    const bindingCounts = runtime.db.db
+      .select({
+        providerAccountId: channelBindings.providerAccountId,
+        count: sql<number>`count(*)`,
+      })
+      .from(channelBindings)
+      .groupBy(channelBindings.providerAccountId)
+      .all();
+
+    const countByAccount = new Map<string, number>();
+    for (const row of bindingCounts) {
+      countByAccount.set(row.providerAccountId, Number(row.count));
+    }
+
+    return c.json({
+      ok: true,
+      accounts: rows.map((row) =>
+        runtime.providers.sanitizeAccountRow(row, countByAccount.get(row.id) ?? 0),
+      ),
+    });
+  });
+
+  app.get('/api/providers/:id', (c) => {
+    const id = c.req.param('id');
+    const row = runtime.db.db
+      .select()
+      .from(providerAccounts)
+      .where(eq(providerAccounts.id, id))
+      .get();
+
+    if (!row) {
+      return c.json({ ok: false, error: 'Provider account not found' }, 404);
+    }
+
+    const bindingCountRow = runtime.db.db
+      .select({ count: sql<number>`count(*)` })
+      .from(channelBindings)
+      .where(eq(channelBindings.providerAccountId, id))
+      .get();
+
+    return c.json({
+      ok: true,
+      account: runtime.providers.sanitizeAccountRow(row, Number(bindingCountRow?.count ?? 0)),
+    });
+  });
+
+  app.post('/api/providers', async (c) => {
+    let rawBody: unknown;
+    try {
+      rawBody = await c.req.json();
+    } catch {
+      return c.json({ ok: false, error: 'Invalid JSON request body' }, 400);
+    }
+
+    const parsed = createProviderAccountSchema.safeParse(rawBody);
+    if (!parsed.success) {
+      return c.json(
+        {
+          ok: false,
+          error: 'Invalid provider account payload',
+          issues: formatIssues(parsed.error),
+        },
+        400,
+      );
+    }
+
+    const input = parsed.data;
+    if (!runtime.providers.has(input.providerType)) {
+      return c.json(
+        { ok: false, error: `Provider type "${input.providerType}" is not registered` },
+        400,
+      );
+    }
+
+    const provider = runtime.providers.get(input.providerType);
+    let validatedConfig: Record<string, unknown>;
+    let validatedSecret: Record<string, unknown>;
+    try {
+      validatedConfig = provider.parseConfig(input.config);
+      validatedSecret = provider.parseSecret(input.secret);
+    } catch (err) {
+      if (err instanceof z.ZodError) {
+        return c.json(
+          {
+            ok: false,
+            error: `Invalid "${input.providerType}" provider configuration or credentials`,
+            issues: formatIssues(err),
+          },
+          400,
+        );
+      }
+      throw err;
+    }
+
+    const id = randomUUID();
+    const nowIso = new Date(runtime.now()).toISOString();
+    const proxyUrl = normalizeOptionalProxyUrl(input.proxyUrl) ?? null;
+    const secretEnc = encryptSecret(
+      JSON.stringify(validatedSecret),
+      runtime.secrets.encryptKey,
+      providerAccountSecretAad(id),
+    );
+
+    const inserted = {
+      id,
+      providerType: input.providerType,
+      name: input.name,
+      enabled: input.enabled,
+      configJson: JSON.stringify(validatedConfig),
+      secretEnc,
+      proxyUrl,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+
+    runtime.db.db.insert(providerAccounts).values(inserted).run();
+
+    return c.json({ ok: true, account: runtime.providers.sanitizeAccountRow(inserted, 0) }, 201);
+  });
+
+  app.patch('/api/providers/:id', async (c) => {
+    const id = c.req.param('id');
+    const existing = runtime.db.db
+      .select()
+      .from(providerAccounts)
+      .where(eq(providerAccounts.id, id))
+      .get();
+
+    if (!existing) {
+      return c.json({ ok: false, error: 'Provider account not found' }, 404);
+    }
+
+    let rawBody: unknown;
+    try {
+      rawBody = await c.req.json();
+    } catch {
+      return c.json({ ok: false, error: 'Invalid JSON request body' }, 400);
+    }
+
+    const parsed = updateProviderAccountSchema.safeParse(rawBody);
+    if (!parsed.success) {
+      return c.json(
+        {
+          ok: false,
+          error: 'Invalid provider account update payload',
+          issues: formatIssues(parsed.error),
+        },
+        400,
+      );
+    }
+
+    const patch = parsed.data;
+    const existingType = pushProviderTypeSchema.parse(existing.providerType);
+    if (patch.providerType !== undefined && patch.providerType !== existingType) {
+      return c.json({ ok: false, error: 'Cannot change providerType of an existing account' }, 400);
+    }
+
+    const provider = runtime.providers.get(existingType);
+    const existingConfig = provider.parseConfig(JSON.parse(existing.configJson));
+
+    let validatedConfig: Record<string, unknown> = existingConfig;
+    let nextSecretJson: string | undefined;
+    try {
+      if (patch.config !== undefined) {
+        validatedConfig = provider.parseConfig({ ...existingConfig, ...patch.config });
+      }
+      if (patch.secret !== undefined) {
+        const updatedSecret = provider.parseOptionalSecretUpdate(patch.secret);
+        if (updatedSecret !== undefined) {
+          nextSecretJson = JSON.stringify(updatedSecret);
+        }
+      }
+    } catch (err) {
+      if (err instanceof z.ZodError) {
+        return c.json(
+          {
+            ok: false,
+            error: 'Invalid provider account config or credentials',
+            issues: formatIssues(err),
+          },
+          400,
+        );
+      }
+      throw err;
+    }
+
+    let nextSecretEnc: string;
+    try {
+      nextSecretEnc = resolveUpdatedSecret(
+        nextSecretJson,
+        existing.secretEnc,
+        runtime.secrets.encryptKey,
+        providerAccountSecretAad(existing.id),
+      );
+    } catch (err) {
+      if (err instanceof SecretRequiredError) {
+        return c.json({ ok: false, error: err.message }, 400);
+      }
+      throw err;
+    }
+
+    const nextProxyUrl =
+      patch.proxyUrl === undefined
+        ? existing.proxyUrl
+        : (normalizeOptionalProxyUrl(patch.proxyUrl) ?? null);
+    const nowIso = new Date(runtime.now()).toISOString();
+
+    const updated = {
+      ...existing,
+      name: patch.name ?? existing.name,
+      enabled: patch.enabled ?? existing.enabled,
+      configJson: JSON.stringify(validatedConfig),
+      secretEnc: nextSecretEnc,
+      proxyUrl: nextProxyUrl,
+      updatedAt: nowIso,
+    };
+
+    runtime.db.db
+      .update(providerAccounts)
+      .set({
+        name: updated.name,
+        enabled: updated.enabled,
+        configJson: updated.configJson,
+        secretEnc: updated.secretEnc,
+        proxyUrl: updated.proxyUrl,
+        updatedAt: updated.updatedAt,
+      })
+      .where(eq(providerAccounts.id, id))
+      .run();
+
+    runtime.providers.invalidateAccountCache(id, existingType);
+
+    const bindingCountRow = runtime.db.db
+      .select({ count: sql<number>`count(*)` })
+      .from(channelBindings)
+      .where(eq(channelBindings.providerAccountId, id))
+      .get();
+
+    return c.json({
+      ok: true,
+      account: runtime.providers.sanitizeAccountRow(updated, Number(bindingCountRow?.count ?? 0)),
+    });
+  });
+
+  app.delete('/api/providers/:id', (c) => {
+    const id = c.req.param('id');
+    const existing = runtime.db.db
+      .select()
+      .from(providerAccounts)
+      .where(eq(providerAccounts.id, id))
+      .get();
+
+    if (!existing) {
+      return c.json({ ok: false, error: 'Provider account not found' }, 404);
+    }
+
+    const providerType = pushProviderTypeSchema.parse(existing.providerType);
+    runtime.db.db.delete(providerAccounts).where(eq(providerAccounts.id, id)).run();
+    runtime.providers.invalidateAccountCache(id, providerType);
+
+    return c.json({ ok: true, deletedId: id });
+  });
+}

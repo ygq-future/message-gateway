@@ -1,0 +1,306 @@
+import {
+  decryptSecret,
+  pushProviderTypeSchema,
+  type PushFormat,
+  type PushProviderType,
+  type PushUrgency,
+} from '@mg/shared';
+import { z } from 'zod';
+import { httpProxyUrlSchema, type GatewaySettings, type ProviderAccountRow } from '../db';
+
+export const providerTargetTypeSchema = z.enum(['c2c', 'group', 'chat']);
+export type ProviderTargetType = z.infer<typeof providerTargetTypeSchema>;
+
+export const httpUrlSchema = z
+  .string()
+  .trim()
+  .refine(
+    (value) => {
+      try {
+        const parsed = new URL(value);
+        return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+      } catch {
+        return false;
+      }
+    },
+    { error: 'URL must be a valid http:// or https:// URL' },
+  );
+
+export type ProviderConfigObject = Record<string, unknown>;
+export type ProviderSecretObject = Record<string, unknown>;
+
+export interface ProviderAccountRuntime<
+  TConfig extends ProviderConfigObject = ProviderConfigObject,
+  TSecret extends ProviderSecretObject = ProviderSecretObject,
+> {
+  id: string;
+  providerType: PushProviderType;
+  name: string;
+  enabled: boolean;
+  proxyUrl: string | null;
+  config: TConfig;
+  secret: TSecret;
+}
+
+export interface PublicProviderAccount {
+  id: string;
+  providerType: PushProviderType;
+  name: string;
+  enabled: boolean;
+  config: ProviderConfigObject;
+  proxyUrl: string | null;
+  hasSecret: true;
+  bindingCount?: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface PushProviderTypeMetadata {
+  type: PushProviderType;
+  displayName: string;
+  multiAccount: true;
+  supportedTargetTypes: readonly ProviderTargetType[];
+  hasDailyQuota: boolean;
+  defaultDailyQuotaLimit?: number;
+  supportsProxy: boolean;
+  secretField: string;
+}
+
+export interface PushMessagePayload {
+  dispatchId: string;
+  deliveryJobId: string;
+  title?: string;
+  content: string;
+  format: PushFormat;
+  urgency: PushUrgency;
+  metadata: Record<string, unknown>;
+}
+
+export interface PushQuotaSnapshot {
+  quotaDate: string;
+  sentCount: number;
+  dailyLimit: number;
+  warningThreshold: number;
+  warningTriggered: boolean;
+}
+
+export interface PushDeliveryResult {
+  providerMessageId?: string;
+  usedFallbackFormat: boolean;
+  chunkCount: number;
+  quota?: PushQuotaSnapshot;
+}
+
+export type FetchWithProxyInit = RequestInit & {
+  proxy?: string;
+};
+
+export type FetchLike = (input: string | URL, init?: FetchWithProxyInit) => Promise<Response>;
+
+export interface PushProviderSendInput<
+  TConfig extends ProviderConfigObject = ProviderConfigObject,
+  TSecret extends ProviderSecretObject = ProviderSecretObject,
+> {
+  account: ProviderAccountRuntime<TConfig, TSecret>;
+  targetType: ProviderTargetType;
+  targetId: string;
+  message: PushMessagePayload;
+  proxyUrl: string | null;
+  settings: GatewaySettings;
+  signal?: AbortSignal;
+}
+
+/**
+ * Type-level push provider driver contract.
+ * Each registered driver handles one `PushProviderType` (e.g. `qq_official`, `telegram`)
+ * and executes against arbitrary multi-account rows stored in `provider_accounts`.
+ */
+export interface PushProvider {
+  readonly type: PushProviderType;
+  readonly metadata: PushProviderTypeMetadata;
+  parseConfig(raw: unknown): ProviderConfigObject;
+  parseSecret(raw: unknown): ProviderSecretObject;
+  parseOptionalSecretUpdate(raw: Record<string, unknown>): ProviderSecretObject | undefined;
+  send(input: PushProviderSendInput): Promise<PushDeliveryResult>;
+  invalidateAccountCache?(accountId: string): void;
+}
+
+export interface PushDeliveryErrorOptions {
+  code: string;
+  retryable: boolean;
+  httpStatus?: number;
+  providerCode?: number;
+  retryAfterMs?: number;
+  cause?: unknown;
+}
+
+export class PushDeliveryError extends Error {
+  readonly code: string;
+  readonly retryable: boolean;
+  readonly httpStatus?: number;
+  readonly providerCode?: number;
+  readonly retryAfterMs?: number;
+
+  constructor(message: string, options: PushDeliveryErrorOptions) {
+    super(message, options.cause !== undefined ? { cause: options.cause } : undefined);
+    this.name = 'PushDeliveryError';
+    this.code = options.code;
+    this.retryable = options.retryable;
+    this.httpStatus = options.httpStatus;
+    this.providerCode = options.providerCode;
+    this.retryAfterMs = options.retryAfterMs;
+  }
+}
+
+export function providerAccountSecretAad(accountId: string): string {
+  return `chat-gateway:provider-account:${accountId}`;
+}
+
+export function normalizeOptionalProxyUrl(
+  raw: string | null | undefined,
+): string | null | undefined {
+  if (raw === undefined) return undefined;
+  if (raw === null) return null;
+  const trimmed = raw.trim();
+  if (trimmed.length === 0) return null;
+  return httpProxyUrlSchema.parse(trimmed);
+}
+
+/**
+ * Type-level provider registry managing protocol drivers (`qq_official`, `telegram`, ...).
+ * Individual bot accounts live in `provider_accounts`, allowing unlimited accounts per type.
+ */
+export class PushProviderRegistry {
+  private readonly providers = new Map<PushProviderType, PushProvider>();
+
+  register(provider: PushProvider): this {
+    this.providers.set(provider.type, provider);
+    return this;
+  }
+
+  has(type: PushProviderType): boolean {
+    return this.providers.has(type);
+  }
+
+  get(type: PushProviderType): PushProvider {
+    const provider = this.providers.get(type);
+    if (!provider) {
+      throw new PushDeliveryError(`Push provider "${type}" is not registered`, {
+        code: 'PROVIDER_NOT_REGISTERED',
+        retryable: false,
+      });
+    }
+    return provider;
+  }
+
+  listMetadata(): PushProviderTypeMetadata[] {
+    return Array.from(this.providers.values()).map((provider) => provider.metadata);
+  }
+
+  isTargetTypeSupported(providerType: PushProviderType, targetType: ProviderTargetType): boolean {
+    const provider = this.providers.get(providerType);
+    if (!provider) return false;
+    return provider.metadata.supportedTargetTypes.includes(targetType);
+  }
+
+  sanitizeAccountRow(row: ProviderAccountRow, bindingCount?: number): PublicProviderAccount {
+    const providerType = pushProviderTypeSchema.parse(row.providerType);
+    const provider = this.get(providerType);
+    let parsedRawConfig: unknown;
+    try {
+      parsedRawConfig = JSON.parse(row.configJson);
+    } catch (err) {
+      throw new Error(`Invalid provider config JSON for account ${row.id}`, { cause: err });
+    }
+    const config = provider.parseConfig(parsedRawConfig);
+    return {
+      id: row.id,
+      providerType,
+      name: row.name,
+      enabled: row.enabled,
+      config,
+      proxyUrl: row.proxyUrl ?? null,
+      hasSecret: true,
+      ...(bindingCount !== undefined ? { bindingCount } : {}),
+      createdAt: row.createdAt,
+      updatedAt: row.updatedAt,
+    };
+  }
+
+  decodeAccountRow(row: ProviderAccountRow, encryptKey: string): ProviderAccountRuntime {
+    const providerType = pushProviderTypeSchema.parse(row.providerType);
+    const provider = this.get(providerType);
+
+    let parsedRawConfig: unknown;
+    try {
+      parsedRawConfig = JSON.parse(row.configJson);
+    } catch (err) {
+      throw new Error(`Invalid provider config JSON for account ${row.id}`, { cause: err });
+    }
+    const config = provider.parseConfig(parsedRawConfig);
+
+    const plaintextSecretJson = decryptSecret(
+      row.secretEnc,
+      encryptKey,
+      providerAccountSecretAad(row.id),
+    );
+    let parsedRawSecret: unknown;
+    try {
+      parsedRawSecret = JSON.parse(plaintextSecretJson);
+    } catch (err) {
+      throw new Error(`Corrupted encrypted secret payload for provider account ${row.id}`, {
+        cause: err,
+      });
+    }
+    const secret = provider.parseSecret(parsedRawSecret);
+
+    return {
+      id: row.id,
+      providerType,
+      name: row.name,
+      enabled: row.enabled,
+      proxyUrl: row.proxyUrl ?? null,
+      config,
+      secret,
+    };
+  }
+
+  async send(input: PushProviderSendInput): Promise<PushDeliveryResult> {
+    const provider = this.get(input.account.providerType);
+    return provider.send(input);
+  }
+
+  invalidateAccountCache(accountId: string, providerType?: PushProviderType): void {
+    if (providerType) {
+      this.providers.get(providerType)?.invalidateAccountCache?.(accountId);
+      return;
+    }
+    for (const provider of this.providers.values()) {
+      provider.invalidateAccountCache?.(accountId);
+    }
+  }
+}
+
+export function buildFetchInit(init: RequestInit, proxyUrl: string | null): FetchWithProxyInit {
+  if (!proxyUrl) return init;
+  return {
+    ...init,
+    proxy: proxyUrl,
+  };
+}
+
+const MAX_CAUSE_DEPTH = 5;
+
+/**
+ * Checks whether an error (or any wrapped `cause` chain up to depth 5) represents an Abort/Timeout.
+ */
+export function isAbortOrTimeoutError(err: unknown): boolean {
+  let current: unknown = err;
+  for (let depth = 0; depth < MAX_CAUSE_DEPTH && current instanceof Error; depth += 1) {
+    if (current.name === 'AbortError' || current.name === 'TimeoutError') {
+      return true;
+    }
+    current = current.cause;
+  }
+  return false;
+}
