@@ -132,6 +132,7 @@ export interface RuntimeSecrets extends AdminAuthProvider {
   readonly encryptKey: string;
   readonly internalApiToken: string;
   readonly needsPasswordSetup: boolean;
+  rotateInternalApiToken?(): string;
 }
 
 export interface LoadRuntimeSecretsOptions extends RuntimePathOptions {
@@ -250,7 +251,9 @@ export function loadRuntimeSecrets(options?: LoadRuntimeSecretsOptions): Runtime
     secretsFilePath,
     sessionSecret: state.sessionSecret,
     encryptKey: state.encryptKey,
-    internalApiToken: state.internalApiToken,
+    get internalApiToken(): string {
+      return state.internalApiToken;
+    },
     get needsPasswordSetup(): boolean {
       return state.adminPasswordHash === null;
     },
@@ -304,6 +307,16 @@ export function loadRuntimeSecrets(options?: LoadRuntimeSecretsOptions): Runtime
       } finally {
         passwordMutationInProgress = false;
       }
+    },
+    rotateInternalApiToken(): string {
+      const nextToken = generateRandomHex(32);
+      state = {
+        ...state,
+        updatedAt: new Date().toISOString(),
+        internalApiToken: nextToken,
+      };
+      writeSecretsFileAtomically(secretsFilePath, state);
+      return nextToken;
     },
   };
 }

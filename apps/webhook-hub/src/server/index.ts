@@ -1,4 +1,10 @@
-import { createHealthPayload, resolveDistRoot, serveSpaAsset } from '@mg/shared';
+import {
+  createHealthPayload,
+  createRequestLoggerMiddleware,
+  createServiceLogger,
+  resolveDistRoot,
+  serveSpaAsset,
+} from '@mg/shared';
 import { Hono } from 'hono';
 
 /**
@@ -7,7 +13,9 @@ import { Hono } from 'hono';
  */
 export function createWebhookHubPublicApp(): Hono {
   const app = new Hono();
+  const logger = createServiceLogger({ service: 'webhook-hub:public' });
 
+  app.use('*', createRequestLoggerMiddleware({ logger }));
   app.get('/health', (c) => c.json(createHealthPayload('webhook-hub-public')));
 
   return app;
@@ -18,7 +26,9 @@ export function createWebhookHubPublicApp(): Hono {
  */
 export function createWebhookHubAdminApp(distRoot = resolveDistRoot('webhook-hub')): Hono {
   const app = new Hono();
+  const logger = createServiceLogger({ service: 'webhook-hub:admin' });
 
+  app.use('*', createRequestLoggerMiddleware({ logger }));
   app.get('/api/health', (c) => c.json(createHealthPayload('webhook-hub')));
   app.get('*', (c) => serveSpaAsset(c, distRoot));
 
@@ -52,7 +62,10 @@ export function startWebhookHubServers(options?: {
 
 if (import.meta.main) {
   const { publicServer, adminServer } = startWebhookHubServers();
-  console.log(
-    `[webhook-hub] public=http://${publicServer.hostname}:${publicServer.port} admin=http://${adminServer.hostname}:${adminServer.port}`,
+  const logger = createServiceLogger({ service: 'webhook-hub' });
+  logger.info(
+    'server',
+    `Listening on public=http://${publicServer.hostname}:${publicServer.port} admin=http://${adminServer.hostname}:${adminServer.port}`,
+    { logLevel: logger.level },
   );
 }

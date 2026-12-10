@@ -6,6 +6,8 @@ import {
   httpUrlSchema,
   isAbortOrTimeoutError,
   type FetchLike,
+  type ProviderCredentialVerifyInput,
+  type ProviderCredentialVerifyResult,
   type PushDeliveryResult,
   type PushProvider,
   type PushProviderSendInput,
@@ -45,10 +47,11 @@ interface TelegramApiResponse {
 
 export interface TelegramProviderOptions {
   fetch?: FetchLike;
+  now?: () => number;
   maxChunkLength?: number;
 }
 
-function redactTelegramSecrets(text: string): string {
+export function redactTelegramSecrets(text: string): string {
   return text.replace(/\/bot[^/\s]+/gi, '/bot<redacted>');
 }
 
@@ -222,10 +225,12 @@ export class TelegramPushProvider implements PushProvider {
   };
 
   private readonly fetchFn: FetchLike;
+  private readonly now: () => number;
   private readonly maxChunkLength: number;
 
   constructor(options?: TelegramProviderOptions) {
     this.fetchFn = options?.fetch ?? ((input, init) => fetch(input, init));
+    this.now = options?.now ?? (() => Date.now());
     this.maxChunkLength = options?.maxChunkLength ?? TELEGRAM_MAX_CHUNK_LENGTH;
   }
 
@@ -243,6 +248,107 @@ export class TelegramPushProvider implements PushProvider {
       return undefined;
     }
     return telegramSecretSchema.parse({ botToken: incoming });
+  }
+
+  async verifyCredentials(
+    input: ProviderCredentialVerifyInput,
+  ): Promise<ProviderCredentialVerifyResult> {
+    const startedAt = this.now();
+    const config = this.parseConfig(input.config);
+    const secret = this.parseSecret(input.secret);
+    const baseUrl = (config.apiBaseUrl ?? DEFAULT_TELEGRAM_API_BASE_URL).replace(/\/+$/, '');
+    const endpoint = `${baseUrl}/bot${encodeURIComponent(secret.botToken)}/getMe`;
+
+    let response: Response;
+    try {
+      response = await this.fetchFn(
+        endpoint,
+        buildFetchInit(
+          {
+            method: 'GET',
+            signal: input.signal,
+          },
+          input.proxyUrl,
+        ),
+      );
+    } catch (err) {
+      const safeMessage = redactTelegramSecrets(err instanceof Error ? err.message : String(err));
+      throw new PushDeliveryError(
+        isAbortOrTimeoutError(err)
+          ? 'Telegram Bot getMe request timed out'
+          : `Telegram Bot getMe network error: ${safeMessage}`,
+        {
+          code: isAbortOrTimeoutError(err) ? 'TELEGRAM_SEND_TIMEOUT' : 'TELEGRAM_NETWORK_ERROR',
+          retryable: true,
+          cause: err,
+        },
+      );
+    }
+
+    const rawText = await response.text();
+    interface TelegramGetMeResponse {
+      ok?: unknown;
+      result?: {
+        id?: unknown;
+        first_name?: unknown;
+        username?: unknown;
+      };
+      error_code?: unknown;
+      description?: unknown;
+    }
+    let body: TelegramGetMeResponse | null = null;
+    if (rawText.trim().length > 0) {
+      try {
+        body = JSON.parse(rawText) as TelegramGetMeResponse;
+      } catch {
+        body = null;
+      }
+    }
+
+    if (!response.ok || body?.ok !== true || !body.result) {
+      const errorCode =
+        typeof body?.error_code === 'number' && Number.isFinite(body.error_code)
+          ? body.error_code
+          : undefined;
+      const description =
+        typeof body?.description === 'string' && body.description.trim().length > 0
+          ? redactTelegramSecrets(body.description.trim())
+          : rawText.trim().length > 0
+            ? redactTelegramSecrets(rawText.trim().slice(0, 300))
+            : `Telegram API returned HTTP ${response.status}`;
+      throw new PushDeliveryError(description, {
+        code:
+          errorCode !== undefined
+            ? `TELEGRAM_API_${errorCode}`
+            : `TELEGRAM_HTTP_${response.status}`,
+        retryable: isRetryableTelegramError(response.status, errorCode),
+        httpStatus: response.status,
+        providerCode: errorCode,
+      });
+    }
+
+    const botId =
+      typeof body.result.id === 'number' || typeof body.result.id === 'string'
+        ? String(body.result.id)
+        : undefined;
+    const botName =
+      typeof body.result.first_name === 'string' && body.result.first_name.trim().length > 0
+        ? body.result.first_name.trim()
+        : undefined;
+    const botUsername =
+      typeof body.result.username === 'string' && body.result.username.trim().length > 0
+        ? body.result.username.trim()
+        : undefined;
+
+    return {
+      providerType: this.type,
+      identity: {
+        ...(botId ? { id: botId } : {}),
+        ...(botName ? { name: botName } : {}),
+        ...(botUsername ? { username: botUsername } : {}),
+      },
+      latencyMs: Math.max(0, this.now() - startedAt),
+    };
   }
 
   private async postSendMessage(

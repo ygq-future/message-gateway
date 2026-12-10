@@ -7,6 +7,8 @@ import {
   httpUrlSchema,
   isAbortOrTimeoutError,
   type FetchLike,
+  type ProviderCredentialVerifyInput,
+  type ProviderCredentialVerifyResult,
   type PushDeliveryResult,
   type PushProvider,
   type PushProviderSendInput,
@@ -85,7 +87,7 @@ export interface QqOfficialProviderOptions {
   recordQuota?: (input: QuotaRecordInput) => QuotaRecordResult;
 }
 
-function resolveApiBaseUrl(config: QqOfficialAccountConfig): string {
+export function resolveQqApiBaseUrl(config: QqOfficialAccountConfig): string {
   if (config.apiBaseUrl) {
     return config.apiBaseUrl.replace(/\/+$/, '');
   }
@@ -228,6 +230,43 @@ export class QqOfficialPushProvider implements PushProvider {
     this.inFlightTokens.delete(accountId);
   }
 
+  async verifyCredentials(
+    input: ProviderCredentialVerifyInput,
+  ): Promise<ProviderCredentialVerifyResult> {
+    const startedAt = this.now();
+    const config = this.parseConfig(input.config);
+    const secret = this.parseSecret(input.secret);
+    const { expiresInSec } = await this.requestFreshAccessToken(
+      config,
+      secret,
+      input.proxyUrl,
+      input.signal,
+    );
+    return {
+      providerType: this.type,
+      identity: {
+        id: config.appId,
+        sandbox: Boolean(config.sandbox),
+        tokenExpiresInSec: expiresInSec,
+      },
+      latencyMs: Math.max(0, this.now() - startedAt),
+    };
+  }
+
+  /**
+   * Resolves a valid `QQBot` access token for an account (used by both delivery and temporary WS binding).
+   */
+  async resolveAccessToken(
+    accountId: string,
+    config: QqOfficialAccountConfig,
+    secret: QqOfficialAccountSecret,
+    proxyUrl: string | null,
+    signal?: AbortSignal,
+    forceRefresh = false,
+  ): Promise<string> {
+    return this.getAppAccessToken(accountId, config, secret, proxyUrl, signal, forceRefresh);
+  }
+
   private async getAppAccessToken(
     accountId: string,
     config: QqOfficialAccountConfig,
@@ -272,14 +311,12 @@ export class QqOfficialPushProvider implements PushProvider {
     return requestPromise;
   }
 
-  private async fetchFreshAccessToken(
-    accountId: string,
+  private async requestFreshAccessToken(
     config: QqOfficialAccountConfig,
     secret: QqOfficialAccountSecret,
-    fingerprint: string,
     proxyUrl: string | null,
     signal?: AbortSignal,
-  ): Promise<string> {
+  ): Promise<{ accessToken: string; expiresInSec: number }> {
     const tokenUrl = config.tokenUrl ?? DEFAULT_QQ_TOKEN_URL;
     let response: Response;
     try {
@@ -366,6 +403,24 @@ export class QqOfficialPushProvider implements PushProvider {
         httpStatus: response.status,
       });
     }
+
+    return { accessToken, expiresInSec };
+  }
+
+  private async fetchFreshAccessToken(
+    accountId: string,
+    config: QqOfficialAccountConfig,
+    secret: QqOfficialAccountSecret,
+    fingerprint: string,
+    proxyUrl: string | null,
+    signal?: AbortSignal,
+  ): Promise<string> {
+    const { accessToken, expiresInSec } = await this.requestFreshAccessToken(
+      config,
+      secret,
+      proxyUrl,
+      signal,
+    );
 
     this.tokenCache.set(accountId, {
       token: accessToken,
@@ -469,7 +524,7 @@ export class QqOfficialPushProvider implements PushProvider {
 
     const config = this.parseConfig(account.config);
     const secret = this.parseSecret(account.secret);
-    const baseUrl = resolveApiBaseUrl(config);
+    const baseUrl = resolveQqApiBaseUrl(config);
     const endpoint =
       targetType === 'c2c'
         ? `${baseUrl}/v2/users/${encodeURIComponent(targetId)}/messages`

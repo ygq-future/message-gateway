@@ -152,7 +152,7 @@ flowchart LR
 
 ## Slice 04: Chat Gateway Guided Binding Wizard & Responsive Admin UI
 
-- **Status**: `pending`
+- **Status**: `completed`
 - **Blocked by**: `02, 03`
 - **Milestone**: M2
 
@@ -172,10 +172,10 @@ flowchart LR
 
 ### Acceptance Criteria
 
-- [ ] Binding session tests confirm matching `BIND xxxxxx` captures the target ID and immediately tears down the temporary WS/poller; expiry at TTL also cleans up with zero leaked sockets/timers.
-- [ ] Test push translates common QQ Bot & Telegram API errors into actionable Chinese/English diagnostics.
-- [ ] All 5 pages render cleanly on desktop and mobile (`375px` drawer nav, card views for bindings/deliveries, bottom-sheet detail drawers, 4-step wizard usable on mobile).
-- [ ] End-to-end API + UI build verification passes under `bun run quality` (`exit 0`).
+- [x] Binding session tests confirm matching `BIND xxxxxx` captures the target ID and immediately tears down the temporary WS/poller; expiry at TTL also cleans up with zero leaked sockets/timers.
+- [x] Test push translates common QQ Bot & Telegram API errors into actionable Chinese/English diagnostics.
+- [x] All 5 pages render cleanly on desktop and mobile (`375px` drawer nav, card views for bindings/deliveries, bottom-sheet detail drawers, 4-step wizard usable on mobile).
+- [x] End-to-end API + UI build verification passes under `bun run quality` (`exit 0`).
 
 ---
 

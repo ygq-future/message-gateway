@@ -506,12 +506,12 @@ export function FormField({
           ) : null}
         </label>
       </div>
+      {typeof children === 'function' ? children({ id, describedBy, invalid }) : children}
       {hint ? (
-        <p id={hintId} className="text-xs text-fg-muted">
+        <p id={hintId} className="text-[11px] leading-snug text-fg-muted">
           {hint}
         </p>
       ) : null}
-      {typeof children === 'function' ? children({ id, describedBy, invalid }) : children}
       {error ? (
         <p id={errorId} role="alert" className="text-xs text-danger">
           {error}

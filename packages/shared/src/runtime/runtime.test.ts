@@ -3,11 +3,14 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'bun:test';
 import { integer, sqliteTable, text } from 'drizzle-orm/sqlite-core';
+import { Hono } from 'hono';
 import {
   InvalidCredentialsError,
   LOCAL_SECRETS_FILENAME,
   MissingSecretsError,
   buildEmbeddedMigrations,
+  createRequestLoggerMiddleware,
+  createServiceLogger,
   hashPassword,
   isLocalMode,
   loadRuntimeSecrets,
@@ -351,5 +354,67 @@ describe('@mg/shared bun:sqlite initializer & Drizzle migration runner', () => {
     } finally {
       handle.close();
     }
+  });
+});
+
+describe('@mg/shared ServiceLogger & HTTP request logging middleware', () => {
+  it('formats structured lines, enforces log levels, and redacts sensitive fields/tokens', () => {
+    const lines: string[] = [];
+    const logger = createServiceLogger({
+      service: 'chat-gateway',
+      level: 'info',
+      now: () => Date.parse('2026-12-10T08:00:00.000Z'),
+      write: (line) => lines.push(line),
+    });
+
+    logger.debug('binding', 'suppressed debug message');
+    logger.info('binding:qq', 'Connecting with QQBot super-secret-tok', {
+      sessionId: 'sess-1',
+      appSecret: 'must-not-appear',
+      accessToken: 'also-redacted',
+      url: 'https://api.telegram.org/bot12345:RAW_TOKEN/getUpdates',
+    });
+    logger.warn('http', 'Auth failed with Bearer raw-bearer-token');
+
+    expect(lines).toHaveLength(2);
+    expect(lines[0]).toContain('2026-12-10T08:00:00.000Z INFO  [chat-gateway:binding:qq]');
+    expect(lines[0]).toContain('QQBot <redacted>');
+    expect(lines[0]).toContain('appSecret="<redacted>"');
+    expect(lines[0]).toContain('accessToken="<redacted>"');
+    expect(lines[0]).toContain('/bot<redacted>/getUpdates');
+    expect(lines[0]).not.toContain('super-secret-tok');
+    expect(lines[0]).not.toContain('must-not-appear');
+    expect(lines[0]).not.toContain('RAW_TOKEN');
+    expect(lines[1]).toContain('Bearer <redacted>');
+    expect(lines[1]).not.toContain('raw-bearer-token');
+  });
+
+  it('logs API mutations/errors at info/warn/error and quiet GET polling endpoints at debug', async () => {
+    const events: Array<{ level: string; line: string }> = [];
+    const logger = createServiceLogger({
+      service: 'chat-gateway',
+      level: 'info',
+      now: () => Date.parse('2026-12-10T08:00:00.000Z'),
+      write: (line, level) => events.push({ level, line }),
+    });
+
+    const app = new Hono();
+    app.use('*', createRequestLoggerMiddleware({ logger, now: () => 1000 }));
+    app.get('/api/health', (c) => c.json({ ok: true }));
+    app.get('/api/binding-sessions/:id', (c) => c.json({ ok: true, id: c.req.param('id') }));
+    app.post('/api/binding-sessions', (c) => c.json({ ok: true }, 201));
+    app.get('/api/fail', (c) => c.json({ ok: false }, 401));
+    app.get('/api/boom', (c) => c.json({ ok: false }, 500));
+
+    await app.request('/api/health');
+    await app.request('/api/binding-sessions/abc-123');
+    await app.request('/api/binding-sessions', { method: 'POST' });
+    await app.request('/api/fail');
+    await app.request('/api/boom');
+
+    expect(events.map((e) => e.level)).toEqual(['info', 'warn', 'error']);
+    expect(events[0]?.line).toContain('POST /api/binding-sessions status=201');
+    expect(events[1]?.line).toContain('GET /api/fail status=401');
+    expect(events[2]?.line).toContain('GET /api/boom status=500');
   });
 });

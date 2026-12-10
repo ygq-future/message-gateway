@@ -2,6 +2,7 @@
 import { spawn, spawnSync } from 'node:child_process';
 import {
   closeSync,
+  createWriteStream,
   existsSync,
   mkdirSync,
   openSync,
@@ -178,16 +179,35 @@ async function startServices(args) {
 
   if (!daemon) {
     const children = [];
+    const logStreams = [];
     for (const svc of targets) {
+      const logPath = logFile(svc.name);
+      const logStream = createWriteStream(logPath, { flags: 'a' });
+      logStreams.push(logStream);
+
       const child = spawn('bun', ['run', svc.entry], {
         cwd: ROOT_DIR,
-        stdio: 'inherit',
+        stdio: ['inherit', 'pipe', 'pipe'],
+      });
+      child.stdout?.on('data', (chunk) => {
+        process.stdout.write(chunk);
+        logStream.write(chunk);
+      });
+      child.stderr?.on('data', (chunk) => {
+        process.stderr.write(chunk);
+        logStream.write(chunk);
+      });
+      child.once('exit', () => {
+        logStream.end();
       });
       children.push(child);
     }
     const shutdown = () => {
       for (const child of children) {
         if (!child.killed) child.kill('SIGTERM');
+      }
+      for (const stream of logStreams) {
+        stream.end();
       }
       process.exit(0);
     };

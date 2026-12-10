@@ -109,6 +109,29 @@ export interface PushProviderSendInput<
   settings: GatewaySettings;
   signal?: AbortSignal;
 }
+export interface ProviderCredentialVerifyInput<
+  TConfig extends ProviderConfigObject = ProviderConfigObject,
+  TSecret extends ProviderSecretObject = ProviderSecretObject,
+> {
+  config: TConfig;
+  secret: TSecret;
+  proxyUrl: string | null;
+  signal?: AbortSignal;
+}
+
+export interface ProviderCredentialIdentity {
+  id?: string;
+  name?: string;
+  username?: string;
+  sandbox?: boolean;
+  tokenExpiresInSec?: number;
+}
+
+export interface ProviderCredentialVerifyResult {
+  providerType: PushProviderType;
+  identity: ProviderCredentialIdentity;
+  latencyMs: number;
+}
 
 /**
  * Type-level push provider driver contract.
@@ -121,6 +144,7 @@ export interface PushProvider {
   parseConfig(raw: unknown): ProviderConfigObject;
   parseSecret(raw: unknown): ProviderSecretObject;
   parseOptionalSecretUpdate(raw: Record<string, unknown>): ProviderSecretObject | undefined;
+  verifyCredentials(input: ProviderCredentialVerifyInput): Promise<ProviderCredentialVerifyResult>;
   send(input: PushProviderSendInput): Promise<PushDeliveryResult>;
   invalidateAccountCache?(accountId: string): void;
 }
@@ -268,6 +292,14 @@ export class PushProviderRegistry {
   async send(input: PushProviderSendInput): Promise<PushDeliveryResult> {
     const provider = this.get(input.account.providerType);
     return provider.send(input);
+  }
+
+  async verifyCredentials(
+    providerType: PushProviderType,
+    input: ProviderCredentialVerifyInput,
+  ): Promise<ProviderCredentialVerifyResult> {
+    const provider = this.get(providerType);
+    return provider.verifyCredentials(input);
   }
 
   invalidateAccountCache(accountId: string, providerType?: PushProviderType): void {

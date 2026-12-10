@@ -26,6 +26,7 @@ export function createDefaultProviderRegistry(
   registry.register(
     new TelegramPushProvider({
       fetch: options?.fetch,
+      now: options?.now,
       maxChunkLength: options?.telegramMaxChunkLength,
     }),
   );

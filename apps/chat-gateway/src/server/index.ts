@@ -1,11 +1,13 @@
 import {
   createHealthPayload,
+  createRequestLoggerMiddleware,
   createSessionAuthMiddleware,
   registerAdminAuthRoutes,
   resolveDistRoot,
   serveSpaAsset,
 } from '@mg/shared';
 import { Hono } from 'hono';
+import { registerAdminBindingRoutes } from './routes/admin-binding';
 import { registerAdminChannelRoutes } from './routes/admin-channels';
 import { registerAdminOperationRoutes } from './routes/admin-operations';
 import { registerAdminProviderRoutes } from './routes/admin-providers';
@@ -28,8 +30,8 @@ export function createChatGatewayApp(
   const distRoot = options?.distRoot ?? resolveDistRoot('chat-gateway');
   const app = new Hono();
 
+  app.use('*', createRequestLoggerMiddleware({ logger: runtime.logger, now: runtime.now }));
   app.get('/api/health', (c) => c.json(createHealthPayload('chat-gateway')));
-
   registerAdminAuthRoutes(app, {
     provider: runtime.secrets,
     basePath: '/api/auth',
@@ -44,6 +46,7 @@ export function createChatGatewayApp(
   app.use('/api/*', requireSession);
 
   registerAdminProviderRoutes(app, runtime);
+  registerAdminBindingRoutes(app, runtime);
   registerAdminChannelRoutes(app, runtime);
   registerAdminOperationRoutes(app, runtime);
   registerInternalRoutes(app, runtime);
@@ -112,9 +115,14 @@ export function startChatGatewayServer(
 
 if (import.meta.main) {
   const handle = startChatGatewayServer();
-  console.log(`[chat-gateway] listening on http://${handle.hostname}:${handle.port}`);
+  handle.runtime.logger.info('server', `Listening on http://${handle.hostname}:${handle.port}`, {
+    mode: handle.runtime.secrets.mode,
+    dataDir: handle.runtime.secrets.dataDir,
+    logLevel: handle.runtime.logger.level,
+  });
 
   const shutdown = () => {
+    handle.runtime.logger.info('server', 'Received shutdown signal, draining connections');
     void handle.stop().finally(() => {
       process.exit(0);
     });
@@ -123,7 +131,9 @@ if (import.meta.main) {
   process.on('SIGTERM', shutdown);
 }
 
+export * from './binding';
 export * from './db';
+export * from './diagnostics';
 export * from './providers';
 export * from './worker/delivery-worker';
 export * from './runtime';

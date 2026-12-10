@@ -1,9 +1,12 @@
 import path from 'node:path';
 import {
+  createServiceLogger,
   loadRuntimeSecrets,
   type LoadRuntimeSecretsOptions,
   type RuntimeSecrets,
+  type ServiceLogger,
 } from '@mg/shared';
+import { BindingSessionManager, type BindingWebSocketFactory } from './binding';
 import {
   incrementDailyQuotaCounter,
   openChatGatewayDatabase,
@@ -15,7 +18,6 @@ import {
   type PushProviderRegistry,
 } from './providers';
 import { DeliveryWorker } from './worker/delivery-worker';
-
 export interface CreateChatGatewayRuntimeOptions {
   /** Path to `chat-gateway.db` or `':memory:'`. Defaults to `<secrets.dataDir>/chat-gateway.db`. */
   dbPath?: string;
@@ -39,13 +41,29 @@ export interface CreateChatGatewayRuntimeOptions {
   startWorker?: boolean;
   /** Whether `POST /internal/v1/dispatch` automatically kicks the worker. Defaults to `true`. */
   autoKickWorker?: boolean;
+  /** Custom WebSocket factory for temporary QQ Gateway binding sessions (useful for tests). */
+  createWebSocket?: BindingWebSocketFactory;
+  /** Custom binding session TTL in ms. Defaults to 120_000 (120s). */
+  bindingDefaultTtlMs?: number;
+  /** Custom 6-digit binding code generator (useful for deterministic tests). */
+  bindingGenerateCode?: () => string;
+  /** Custom Telegram `getUpdates` long-poll timeout in seconds. */
+  telegramPollTimeoutSec?: number;
+  /** Custom Telegram `getUpdates` inter-poll interval in ms. */
+  telegramPollIntervalMs?: number;
+  /** Custom QQ Gateway HTTP & WS handshake timeout in ms. Defaults to 15_000 (15s). */
+  qqHandshakeTimeoutMs?: number;
+  /** Custom structured runtime logger. Defaults to `createServiceLogger({ service: 'chat-gateway' })`. */
+  logger?: ServiceLogger;
 }
 
 export interface ChatGatewayRuntime {
   readonly db: ChatGatewayDbHandle;
   readonly secrets: RuntimeSecrets;
   readonly providers: PushProviderRegistry;
+  readonly bindingSessions: BindingSessionManager;
   readonly worker: DeliveryWorker;
+  readonly logger: ServiceLogger;
   readonly now: () => number;
   readonly autoKickWorker: boolean;
   close(): Promise<void>;
@@ -55,6 +73,7 @@ export function createChatGatewayRuntime(
   options?: CreateChatGatewayRuntimeOptions,
 ): ChatGatewayRuntime {
   const now = options?.now ?? (() => Date.now());
+  const logger = options?.logger ?? createServiceLogger({ service: 'chat-gateway', now });
   const secrets = options?.secrets ?? loadRuntimeSecrets(options?.secretsOptions);
   const dbPath = options?.dbPath ?? path.join(secrets.dataDir, 'chat-gateway.db');
   const db = openChatGatewayDatabase(dbPath);
@@ -67,6 +86,19 @@ export function createChatGatewayRuntime(
       recordQuota: (input) => incrementDailyQuotaCounter(db, input),
     });
 
+  const bindingSessions = new BindingSessionManager({
+    providers,
+    fetch: options?.fetch,
+    createWebSocket: options?.createWebSocket,
+    now,
+    generateCode: options?.bindingGenerateCode,
+    defaultTtlMs: options?.bindingDefaultTtlMs,
+    qqHandshakeTimeoutMs: options?.qqHandshakeTimeoutMs,
+    telegramPollTimeoutSec: options?.telegramPollTimeoutSec,
+    telegramPollIntervalMs: options?.telegramPollIntervalMs,
+    logger,
+  });
+
   const worker = new DeliveryWorker({
     db,
     providers,
@@ -75,6 +107,7 @@ export function createChatGatewayRuntime(
     pollIntervalMs: options?.workerPollIntervalMs,
     maxAttempts: options?.workerMaxAttempts,
     backoffScheduleMs: options?.workerBackoffScheduleMs,
+    logger,
   });
 
   if (options?.startWorker) {
@@ -86,12 +119,16 @@ export function createChatGatewayRuntime(
     db,
     secrets,
     providers,
+    bindingSessions,
     worker,
+    logger,
     now,
     autoKickWorker: options?.autoKickWorker ?? true,
     async close(): Promise<void> {
       if (closed) return;
       closed = true;
+      logger.info('runtime', 'Shutting down chat-gateway runtime');
+      bindingSessions.closeAll();
       await worker.stop();
       db.close();
     },

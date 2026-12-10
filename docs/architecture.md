@@ -37,32 +37,34 @@ flowchart LR
 
 ## 2. Core File Map
 
-| Area                  | File                                      | Responsibility                                                                                                  |
-| :-------------------- | :---------------------------------------- | :-------------------------------------------------------------------------------------------------------------- |
-| Root Lifecycle & Gate | `scripts/ctl.mjs`                         | 唯一原生运维与质量门禁入口（`start`/`stop`/`restart`/`status`/`build`/`quality`/`commit-msg`/`commit-range`）   |
-| Shared Contracts      | `packages/shared/src/version.ts`          | 应用版本导出与统一健康检查 Zod Schema（`healthPayloadSchema`）                                                  |
-| Shared Static Hosting | `packages/shared/src/static.ts`           | 兼容源码磁盘（`out/dist/<svc>`）与单文件内嵌资源的 Hono 静态托管工厂                                            |
-| Shared HTTP Contracts | `packages/shared/src/contracts/index.ts`  | 跨模块 Zod v4 契约（`CanonicalEvent v1`、`PushDispatchRequest/Response`、`ChannelAliasSummary`）                |
-| Shared Security       | `packages/shared/src/security/`           | AES-256-GCM 密文加解密、scrypt 口令哈希、通用入站 HMAC 验签、Bearer/Cookie 会话鉴权中间件与登录端点助手         |
-| Shared Runtime & DB   | `packages/shared/src/runtime/`            | 双模式密钥加载器（生产 fail-fast / 本地 `.secrets.json`）、数据目录解析、`bun:sqlite` WAL 初始化与 Drizzle 迁移 |
-| Shared Expression     | `packages/shared/src/expr/index.ts`       | 零依赖 `getByPath`（点路径/数组下标安全读取）与单趟 `{{ path }}` 模板渲染器                                     |
-| Shared UI Tokens      | `packages/ui/src/tokens.css`              | OKLCH 明暗双色设计令牌、Tailwind v4 `@theme` 映射与动效/滚动条基线                                              |
-| Shared UI Theme       | `packages/ui/src/theme.tsx`               | `light`/`dark`/`system` 三态主题管理、`mg-theme` 持久化、`<meta name="color-scheme">` 同步与防 FOUC 脚本        |
-| Shared UI i18n        | `packages/ui/src/i18n/`                   | 零依赖强类型 `zh-CN`/`en-US` 词典（`common`/`collector`/`hub`/`gateway`）与 `mg-locale` / `<html lang>` 同步    |
-| Shared UI Primitives  | `packages/ui/src/components/`             | 基于 `@base-ui/react` 与 `LazyMotion` 的表单、浮层、反馈、数据展示、响应式 `AppShell` 及登录/首次初始化视图     |
-| Mail Collector Entry  | `apps/mail-collector/src/server/index.ts` | 邮箱采集服务空壳 HTTP 入口（`:3100`）与健康探针                                                                 |
-| Mail Collector Web    | `apps/mail-collector/src/web/src/App.tsx` | 邮箱采集响应式管理后台（接入 `@mg/ui` `AppShell`、主题与语言切换）                                              |
-| Webhook Hub Entry     | `apps/webhook-hub/src/server/index.ts`    | 中枢层双端口物理隔离空壳 HTTP 入口（公网 `:3000` / 管理 `:3001`）                                               |
-| Webhook Hub Web       | `apps/webhook-hub/src/web/src/App.tsx`    | 中枢层响应式管理后台（接入 `@mg/ui` `AppShell`、全局 AI 总开关占位、主题与语言切换）                            |
-| Chat Gateway Entry    | `apps/chat-gateway/src/server/index.ts`   | 推送网关 HTTP 入口（`:3200`）、认证/管理/内部路由装配与优雅停机                                                 |
-| Chat Gateway Runtime  | `apps/chat-gateway/src/server/runtime.ts` | 推送网关运行时装配（DB、双模式密钥、多账号 Provider 注册表、持久化投递 Worker）                                 |
-| Chat Gateway DB       | `apps/chat-gateway/src/server/db/`        | `chat-gateway.db` Drizzle Schema、内嵌 SQL 迁移、系统设置与每日配额原子计数                                     |
-| Chat Gateway Drivers  | `apps/chat-gateway/src/server/providers/` | 按类型注册的 `PushProviderRegistry` 与多账号 QQ 官方 Bot / Telegram Bot 驱动                                    |
-| Chat Gateway Worker   | `apps/chat-gateway/src/server/worker/`    | SQLite 持久化投递队列、指数退避重试（5s→30m）、5 次转死信与单条/批量重发                                        |
-| Chat Gateway Routes   | `apps/chat-gateway/src/server/routes/`    | 会话鉴权管理端 API（多账号/频道/绑定/投递/配额/设置）与 Bearer 内部派发 API                                     |
-| Chat Gateway Web      | `apps/chat-gateway/src/web/src/App.tsx`   | 推送网关响应式管理后台（接入 `@mg/ui` `AppShell`、主题与语言切换）                                              |
-| Binary Launcher       | `apps/launcher/src/index.ts`              | 单文件二进制模式 CLI 参数解析与多/单模块进程装配入口                                                            |
-| Product Plan          | `docs/plan.md`                            | 完整产品架构、契约、脱敏与 AI 流水线、三后台功能及里程碑计划书                                                  |
-| UI Design System      | `docs/ui-design-system.md`                | `@mg/ui` 视觉风格、明暗三态、强类型 i18n、分层动效与移动端响应式规范                                            |
-| MVP Task Slices       | `docs/tasks/mvp-delivery.md`              | M1–M5 12 个垂直切片、依赖图、验收标准及 M6 远期需求记录                                                         |
-| Quality Contract      | `docs/quality.md`                         | 质量门禁能力矩阵、工具版本选型证据与诊断边界说明                                                                |
+| Area                  | File                                          | Responsibility                                                                                                |
+| :-------------------- | :-------------------------------------------- | :------------------------------------------------------------------------------------------------------------ |
+| Root Lifecycle & Gate | `scripts/ctl.mjs`                             | 唯一原生运维与质量门禁入口（`start`/`stop`/`restart`/`status`/`build`/`quality`/`commit-msg`/`commit-range`） |
+| Shared Contracts      | `packages/shared/src/version.ts`              | 应用版本导出与统一健康检查 Zod Schema（`healthPayloadSchema`）                                                |
+| Shared Static Hosting | `packages/shared/src/static.ts`               | 兼容源码磁盘（`out/dist/<svc>`）与单文件内嵌资源的 Hono 静态托管工厂                                          |
+| Shared HTTP Contracts | `packages/shared/src/contracts/index.ts`      | 跨模块 Zod v4 契约（`CanonicalEvent v1`、`PushDispatchRequest/Response`、`ChannelAliasSummary`）              |
+| Shared Security       | `packages/shared/src/security/`               | AES-256-GCM 密文加解密、scrypt 口令哈希、通用入站 HMAC 验签、Bearer/Cookie 会话鉴权中间件与登录端点助手       |
+| Shared Runtime & DB   | `packages/shared/src/runtime/`                | 双模式密钥加载器、结构化脱敏日志与 HTTP 请求日志中间件（`logger.ts`）、`bun:sqlite` WAL 初始化与 Drizzle 迁移 |
+| Shared Expression     | `packages/shared/src/expr/index.ts`           | 零依赖 `getByPath`（点路径/数组下标安全读取）与单趟 `{{ path }}` 模板渲染器                                   |
+| Shared UI Tokens      | `packages/ui/src/tokens.css`                  | OKLCH 明暗双色设计令牌、Tailwind v4 `@theme` 映射与动效/滚动条基线                                            |
+| Shared UI Theme       | `packages/ui/src/theme.tsx`                   | `light`/`dark`/`system` 三态主题管理、`mg-theme` 持久化、`<meta name="color-scheme">` 同步与防 FOUC 脚本      |
+| Shared UI i18n        | `packages/ui/src/i18n/`                       | 零依赖强类型 `zh-CN`/`en-US` 词典（`common`/`collector`/`hub`/`gateway`）与 `mg-locale` / `<html lang>` 同步  |
+| Shared UI Primitives  | `packages/ui/src/components/`                 | 基于 `@base-ui/react` 与 `LazyMotion` 的表单、浮层、反馈、数据展示、响应式 `AppShell` 及登录/首次初始化视图   |
+| Mail Collector Entry  | `apps/mail-collector/src/server/index.ts`     | 邮箱采集服务空壳 HTTP 入口（`:3100`）与健康探针                                                               |
+| Mail Collector Web    | `apps/mail-collector/src/web/src/App.tsx`     | 邮箱采集响应式管理后台（接入 `@mg/ui` `AppShell`、主题与语言切换）                                            |
+| Webhook Hub Entry     | `apps/webhook-hub/src/server/index.ts`        | 中枢层双端口物理隔离空壳 HTTP 入口（公网 `:3000` / 管理 `:3001`）                                             |
+| Webhook Hub Web       | `apps/webhook-hub/src/web/src/App.tsx`        | 中枢层响应式管理后台（接入 `@mg/ui` `AppShell`、全局 AI 总开关占位、主题与语言切换）                          |
+| Chat Gateway Entry    | `apps/chat-gateway/src/server/index.ts`       | 推送网关 HTTP 入口（`:3200`）、认证/管理/内部路由装配与优雅停机                                               |
+| Chat Gateway Runtime  | `apps/chat-gateway/src/server/runtime.ts`     | 推送网关运行时装配（DB、双模式密钥、多账号 Provider 注册表、临时绑定会话引擎、持久化投递 Worker）             |
+| Chat Gateway DB       | `apps/chat-gateway/src/server/db/`            | `chat-gateway.db` Drizzle Schema、内嵌 SQL 迁移、系统设置与每日配额原子计数                                   |
+| Chat Gateway Drivers  | `apps/chat-gateway/src/server/providers/`     | 按类型注册的 `PushProviderRegistry` 与多账号 QQ 官方 Bot / Telegram Bot 驱动（含凭证校验）                    |
+| Chat Gateway Binding  | `apps/chat-gateway/src/server/binding/`       | 按需 120s 临时绑定会话引擎（QQ Gateway WS `op=10/2/1` + 代理、Telegram `getUpdates` 轮询与零泄漏清理）        |
+| Chat Gateway Diagnose | `apps/chat-gateway/src/server/diagnostics.ts` | QQ 官方 Bot 与 Telegram API 常见错误码中英双语可操作排障翻译器                                                |
+| Chat Gateway Worker   | `apps/chat-gateway/src/server/worker/`        | SQLite 持久化投递队列、指数退避重试（5s→30m）、5 次转死信与单条/批量重发                                      |
+| Chat Gateway Routes   | `apps/chat-gateway/src/server/routes/`        | 会话鉴权管理端 API（总览/账号/凭证校验/测试推送/临时绑定/频道/投递与死信/配额/设置）与 Bearer 内部派发 API    |
+| Chat Gateway Web      | `apps/chat-gateway/src/web/src/`              | 推送网关 5 页响应式管理后台（总览与 QQ 日配额、平台与 4 步引导绑定向导、频道、投递与死信、系统设置）          |
+| Binary Launcher       | `apps/launcher/src/index.ts`                  | 单文件二进制模式 CLI 参数解析与多/单模块进程装配入口                                                          |
+| Product Plan          | `docs/plan.md`                                | 完整产品架构、契约、脱敏与 AI 流水线、三后台功能及里程碑计划书                                                |
+| UI Design System      | `docs/ui-design-system.md`                    | `@mg/ui` 视觉风格、明暗三态、强类型 i18n、分层动效与移动端响应式规范                                          |
+| MVP Task Slices       | `docs/tasks/mvp-delivery.md`                  | M1–M5 12 个垂直切片、依赖图、验收标准及 M6 远期需求记录                                                       |
+| Quality Contract      | `docs/quality.md`                             | 质量门禁能力矩阵、工具版本选型证据与诊断边界说明                                                              |

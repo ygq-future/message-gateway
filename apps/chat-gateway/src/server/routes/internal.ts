@@ -209,10 +209,16 @@ export function registerInternalRoutes(app: Hono, runtime: ChatGatewayRuntime): 
       };
     })();
 
+    runtime.logger.info('dispatch', 'Accepted internal dispatch', {
+      dispatchId: req.dispatchId,
+      channel: aliasRow.alias,
+      accepted: acceptedCount,
+      deduplicated: deduplicatedCount,
+    });
+
     if (acceptedCount > 0 && runtime.autoKickWorker) {
       runtime.worker.kick();
     }
-
     const response = pushDispatchResponseSchema.parse({
       ok: true,
       dispatchId: req.dispatchId,

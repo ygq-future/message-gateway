@@ -1,3 +1,4 @@
+import { createSilentLogger, type ServiceLogger } from '@mg/shared';
 import { and, asc, eq, inArray, lte } from 'drizzle-orm';
 import {
   deliveryJobs,
@@ -33,6 +34,7 @@ export interface DeliveryWorkerOptions {
   maxAttempts?: number;
   backoffScheduleMs?: readonly number[];
   onWorkerError?: (err: unknown) => void;
+  logger?: ServiceLogger;
 }
 
 export interface RedriveFilter {
@@ -80,7 +82,7 @@ export class DeliveryWorker {
   private readonly batchSize: number;
   private readonly backoffScheduleMs: readonly number[];
   private readonly onWorkerError: (err: unknown) => void;
-
+  private readonly logger: ServiceLogger;
   private timer: ReturnType<typeof setInterval> | null = null;
   private drainPromise: Promise<number> | null = null;
   private pendingKick = false;
@@ -96,10 +98,13 @@ export class DeliveryWorker {
     this.batchSize = options.batchSize ?? DEFAULT_WORKER_BATCH_SIZE;
     this.maxAttempts = options.maxAttempts ?? DEFAULT_MAX_DELIVERY_ATTEMPTS;
     this.backoffScheduleMs = options.backoffScheduleMs ?? DELIVERY_BACKOFF_SCHEDULE_MS;
+    this.logger = options.logger ?? createSilentLogger('chat-gateway');
     this.onWorkerError =
       options.onWorkerError ??
       ((err) => {
-        console.error('[chat-gateway] delivery worker drain failed:', err);
+        this.logger.error('worker', 'Delivery worker drain failed', {
+          error: err instanceof Error ? err.message : String(err),
+        });
       });
   }
 
@@ -476,6 +481,15 @@ export class DeliveryWorker {
       })
       .where(eq(deliveryJobs.id, job.id))
       .run();
+    this.logger.info('worker', 'Delivery succeeded', {
+      jobId: job.id,
+      channel: job.channelAlias,
+      provider: job.providerType,
+      targetType: job.targetType,
+      attempt: job.attemptCount + 1,
+      chunks: result.chunkCount,
+      fallback: result.usedFallbackFormat || undefined,
+    });
   }
 
   private markFailed(job: DeliveryJobRow, err: unknown): void {
@@ -504,6 +518,14 @@ export class DeliveryWorker {
         })
         .where(eq(deliveryJobs.id, job.id))
         .run();
+      this.logger.error('worker', 'Delivery moved to dead_letter', {
+        jobId: job.id,
+        channel: job.channelAlias,
+        provider: job.providerType,
+        attempt: nextAttemptCount,
+        code: deliveryError.code,
+        error: deliveryError.message,
+      });
       return;
     }
 
@@ -523,5 +545,14 @@ export class DeliveryWorker {
       })
       .where(eq(deliveryJobs.id, job.id))
       .run();
+    this.logger.warn('worker', 'Delivery failed, scheduled retry', {
+      jobId: job.id,
+      channel: job.channelAlias,
+      provider: job.providerType,
+      attempt: nextAttemptCount,
+      retryInMs: delayMs,
+      code: deliveryError.code,
+      error: deliveryError.message,
+    });
   }
 }

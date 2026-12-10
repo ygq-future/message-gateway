@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, type ReactNode } from 'react';
+import { useEffect, useId, useMemo, useRef, type ReactNode } from 'react';
 import { Tabs as BaseTabs } from '@base-ui/react/tabs';
 import { Toast as BaseToast } from '@base-ui/react/toast';
 import { AlertCircle, Check, CheckCircle2, Info, TriangleAlert, X } from 'lucide-react';
@@ -107,23 +107,26 @@ export function ToastProvider({ children, timeout = 4500, limit = 4 }: ToastProv
 }
 
 export function useToast() {
-  const manager = BaseToast.useToastManager();
+  const { add, close } = BaseToast.useToastManager();
 
-  return {
-    notify(input: ToastInput) {
-      const tone = input.tone ?? 'info';
-      return manager.add({
-        title: input.title,
-        description: input.description,
-        type: tone,
-        timeout: input.timeout,
-        priority: tone === 'error' ? 'high' : 'low',
-      });
-    },
-    dismiss(id: string) {
-      manager.close(id);
-    },
-  };
+  return useMemo(
+    () => ({
+      notify(input: ToastInput) {
+        const tone = input.tone ?? 'info';
+        return add({
+          title: input.title,
+          description: input.description,
+          type: tone,
+          timeout: input.timeout,
+          priority: tone === 'error' ? 'high' : 'low',
+        });
+      },
+      dismiss(id: string) {
+        close(id);
+      },
+    }),
+    [add, close],
+  );
 }
 
 export interface TabItem {
