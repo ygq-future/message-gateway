@@ -8,7 +8,7 @@
     "apps/*"
   ],
   "scripts": {
-    "dev": "bun scripts/ctl.mjs start",
+    "dev": "bun scripts/ctl.mjs dev",
     "start": "bun scripts/ctl.mjs start",
     "stop": "bun scripts/ctl.mjs stop",
     "restart": "bun scripts/ctl.mjs restart",

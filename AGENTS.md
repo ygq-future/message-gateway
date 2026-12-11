@@ -6,7 +6,8 @@ Message Gateway — lightweight, modular personal notification aggregation & sma
 
 - Install / Sync: `bun install --frozen-lockfile`
 - Activate Hooks (fresh clone): `bun run hooks:install`
-- Dev / Foreground Start: `bun run dev` (`bun run start -- --only <mail-collector|webhook-hub|chat-gateway>`)
+- Dev (HMR): `bun run dev` (`--only <mail-collector|webhook-hub|chat-gateway>`); each console keeps its `start` port (`:3100` / `:3001` / `:3200`) served by Vite, with `/api` and `/internal` proxied to a hidden `bun --watch` backend (chat-gateway runs `--local` with auto-provisioned secrets).
+- Foreground Start (built UI): `bun run start` (`--only <mail-collector|webhook-hub|chat-gateway>`)
 - Daemon Lifecycle: `bun run start -- --daemon`, `bun run status`, `bun run stop`, `bun run restart -- --daemon`
 - Targeted Tests: `bun test <path/to/file.test.ts>`
 - Auto-Format: `bun run format`

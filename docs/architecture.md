@@ -39,7 +39,7 @@ flowchart LR
 
 | Area                  | File                                          | Responsibility                                                                                                |
 | :-------------------- | :-------------------------------------------- | :------------------------------------------------------------------------------------------------------------ |
-| Root Lifecycle & Gate | `scripts/ctl.mjs`                             | 唯一原生运维与质量门禁入口（`start`/`stop`/`restart`/`status`/`build`/`quality`/`commit-msg`/`commit-range`） |
+| Root Lifecycle & Gate | `scripts/ctl.mjs`                             | 唯一原生运维与质量门禁入口（`dev`/`start`/`stop`/`restart`/`status`/`build`/`quality`/`commit-*`）            |
 | Shared Contracts      | `packages/shared/src/version.ts`              | 应用版本导出与统一健康检查 Zod Schema（`healthPayloadSchema`）                                                |
 | Shared Static Hosting | `packages/shared/src/static.ts`               | 兼容源码磁盘（`out/dist/<svc>`）与单文件内嵌资源的 Hono 静态托管工厂                                          |
 | Shared HTTP Contracts | `packages/shared/src/contracts/index.ts`      | 跨模块 Zod v4 契约（`CanonicalEvent v1`、`PushDispatchRequest/Response`、`ChannelAliasSummary`）              |

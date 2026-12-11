@@ -48,6 +48,22 @@ const SERVICES = [
 ];
 
 const WEB_APPS = ['mail-collector', 'webhook-hub', 'chat-gateway'];
+/**
+ * `bun run dev` keeps every console on the same port as `bun run start` (Vite HMR front door) and
+ * moves the Bun API process to a hidden loopback port that Vite proxies `/api` and `/internal` to.
+ */
+const DEV_BACKENDS = {
+  'mail-collector': { port: 13100, env: 'MAIL_COLLECTOR_PORT' },
+  'webhook-hub': { port: 13001, env: 'WEBHOOK_HUB_ADMIN_PORT' },
+  'chat-gateway': { port: 13200, env: 'CHAT_GATEWAY_PORT' },
+};
+const HUB_PUBLIC_PORT = Number(process.env.WEBHOOK_HUB_PUBLIC_PORT ?? 3000);
+/** Extra process args for dev; chat-gateway needs `--local` to auto-provision single-machine secrets. */
+const DEV_ARGS = {
+  'mail-collector': [],
+  'webhook-hub': [],
+  'chat-gateway': ['--local'],
+};
 const WORKSPACE_MANIFESTS = [
   'packages/shared/package.json',
   'packages/ui/package.json',
@@ -130,6 +146,15 @@ async function waitForPortClosed(port, timeoutMs = 8000) {
     await sleep(150);
   }
   return !(await isPortOpen(port));
+}
+
+async function waitForPortOpen(port, timeoutMs = 15_000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (await isPortOpen(port)) return true;
+    await sleep(200);
+  }
+  return false;
 }
 
 function stateFile(name) {
@@ -268,6 +293,130 @@ async function startServices(args) {
       `[start] ${svc.name} ready | pid=${record.pid} | port=${svc.port} | log=${path.relative(ROOT_DIR, logPath)}`,
     );
   }
+}
+
+function forwardPrefixed(child, label) {
+  for (const stream of [child.stdout, child.stderr]) {
+    if (!stream) continue;
+    let pending = '';
+    stream.on('data', (chunk) => {
+      pending += chunk.toString();
+      const lines = pending.split(/\r?\n/);
+      pending = lines.pop() ?? '';
+      for (const line of lines) process.stdout.write(`[${label}] ${line}\n`);
+    });
+    stream.on('end', () => {
+      if (pending.length > 0) process.stdout.write(`[${label}] ${pending}\n`);
+      pending = '';
+    });
+  }
+}
+
+function terminateChild(child) {
+  if (!child.pid || child.killed || child.exitCode !== null) return;
+  if (IS_WINDOWS) {
+    runCommand('taskkill', ['/PID', String(child.pid), '/T', '/F']);
+    return;
+  }
+  child.kill('SIGTERM');
+}
+
+async function startDev(args) {
+  const only = parseFlagValue(args, '--only');
+  const targets = selectServices(only);
+
+  for (const svc of targets) {
+    const dev = DEV_BACKENDS[svc.name];
+    if (await isPortOpen(svc.port)) {
+      throw new Error(
+        `[dev] ${svc.name} UI port ${svc.port} is already in use. Run \`bun run stop -- --only ${svc.name}\` first.`,
+      );
+    }
+    if (await isPortOpen(dev.port)) {
+      throw new Error(`[dev] ${svc.name} internal API port ${dev.port} is already in use.`);
+    }
+    if (svc.name === 'webhook-hub' && (await isPortOpen(HUB_PUBLIC_PORT))) {
+      throw new Error(`[dev] webhook-hub public port ${HUB_PUBLIC_PORT} is already in use.`);
+    }
+  }
+
+  const children = [];
+  let shuttingDown = false;
+  const shutdown = (code = 0) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    for (const child of children) terminateChild(child);
+    process.exit(code);
+  };
+  process.on('SIGINT', () => shutdown(0));
+  process.on('SIGTERM', () => shutdown(0));
+
+  for (const svc of targets) {
+    const dev = DEV_BACKENDS[svc.name];
+    const backend = spawn(
+      'bun',
+      ['--watch', '--no-clear-screen', 'run', svc.entry, ...DEV_ARGS[svc.name]],
+      {
+        cwd: ROOT_DIR,
+        stdio: ['inherit', 'pipe', 'pipe'],
+        env: { ...process.env, [dev.env]: String(dev.port) },
+      },
+    );
+    forwardPrefixed(backend, `${svc.name}:api`);
+
+    const web = spawn(
+      'bun',
+      [
+        'x',
+        'vite',
+        'dev',
+        '--config',
+        path.join('apps', svc.name, 'vite.config.ts'),
+        '--port',
+        String(svc.port),
+        '--clearScreen',
+        'false',
+      ],
+      {
+        cwd: ROOT_DIR,
+        stdio: ['inherit', 'pipe', 'pipe'],
+        env: { ...process.env, MG_DEV_BACKEND_PORT: String(dev.port) },
+      },
+    );
+    forwardPrefixed(web, `${svc.name}:web`);
+
+    children.push(backend, web);
+    for (const child of [backend, web]) {
+      child.once('exit', (code, signal) => {
+        if (shuttingDown) return;
+        console.error(
+          `[dev] ${svc.name} exited unexpectedly (code=${String(code)}, signal=${String(signal)}); shutting down.`,
+        );
+        shutdown(1);
+      });
+    }
+  }
+
+  for (const svc of targets) {
+    const dev = DEV_BACKENDS[svc.name];
+    const [healthy, webReady] = await Promise.all([
+      waitForHealth(`http://127.0.0.1:${svc.port}${svc.healthPath}`, 30_000),
+      waitForPortOpen(svc.port, 30_000),
+    ]);
+    if (!healthy || !webReady) {
+      console.error(
+        `[dev] ${svc.name} did not become ready (api=${healthy ? 'ready' : 'failed'}, web=${webReady ? 'ready' : 'failed'}).`,
+      );
+      shutdown(1);
+      return;
+    }
+    console.log(
+      `[dev] ${svc.name.padEnd(14)} http://127.0.0.1:${svc.port}/  (HMR; api -> 127.0.0.1:${dev.port})`,
+    );
+  }
+
+  console.log('[dev] same ports as `bun run start`, with hot updates. Ctrl+C to stop.');
+  await new Promise(() => {});
 }
 
 async function stopOne(svc) {
@@ -572,6 +721,9 @@ function runQualityGate(args) {
 async function main() {
   const [command, ...args] = process.argv.slice(2);
   switch (command) {
+    case 'dev':
+      await startDev(args);
+      break;
     case 'start':
       await startServices(args);
       break;
@@ -606,7 +758,7 @@ async function main() {
       break;
     default:
       console.error(
-        'Usage: bun scripts/ctl.mjs <start|stop|restart|status|build|quality|commit-msg|commit-range> [options]',
+        'Usage: bun scripts/ctl.mjs <dev|start|stop|restart|status|build|quality|commit-msg|commit-range> [options]',
       );
       process.exit(1);
   }

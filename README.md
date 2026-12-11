@@ -33,8 +33,13 @@ bun run hooks:install
 # 运行统一质量门禁（拓扑与版本一致性 + Prettier + tsc + ESLint/LSP 语义检查 + 测试 + Vite 构建）
 bun run quality
 
-# 前台开发启动全部服务（支持 --only mail-collector|webhook-hub|chat-gateway）
+# 开发模式（HMR）：端口与 bun run start 完全一致——mail-collector :3100 / webhook-hub :3001 / chat-gateway :3200
+# 页面由 Vite 热更新，/api 与 /internal 代理到隐藏的后端进程；支持 --only mail-collector|webhook-hub|chat-gateway
+# chat-gateway 以 --local 模式运行，自动生成并持久化本机密钥
 bun run dev
+
+# 前台启动（托管已构建的 out/dist 静态产物，无 HMR）
+bun run start
 
 # 后台守护进程管理（状态写入 out/run/*.json，日志写入 out/logs/*.log）
 bun run start -- --daemon
