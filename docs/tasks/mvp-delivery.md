@@ -181,7 +181,7 @@ flowchart LR
 
 ## Slice 05: Webhook Hub Dual-Port Ingress, Sources & Adapter Engine
 
-- **Status**: `pending`
+- **Status**: `completed`
 - **Blocked by**: `01`
 - **Milestone**: M3
 
@@ -204,11 +204,11 @@ flowchart LR
 
 ### Acceptance Criteria
 
-- [ ] Requests to `:3000/api/*`, `:3000/internal/*`, or `:3000/` return `404` (physical port isolation verified by tests).
-- [ ] Valid `android_income_sms_gateway_webhook` JSON + HMAC-SHA256 payload normalizes accurately into `CanonicalEvent v1`.
-- [ ] Exceeding per-IP rate limit returns `429`; invalid/expired signature returns `401`; `reply` mode returns the configured challenge payload without invoking the pipeline.
-- [ ] Duplicate inbound requests within the 5-minute window are detected as `deduplicated` and do not re-trigger downstream processing.
-- [ ] `bun run quality` passes (`exit 0`).
+- [x] Requests to `:3000/api/*`, `:3000/internal/*`, or `:3000/` return `404` (physical port isolation verified by tests).
+- [x] Valid `android_income_sms_gateway_webhook` JSON + HMAC-SHA256 payload normalizes accurately into `CanonicalEvent v1`.
+- [x] Exceeding per-IP rate limit returns `429`; invalid/expired signature returns `401`; `reply` mode returns the configured challenge payload without invoking the pipeline.
+- [x] Duplicate inbound requests within the 5-minute window are detected as `deduplicated` and do not re-trigger downstream processing.
+- [x] `bun run quality` passes (`exit 0`).
 
 ---
 

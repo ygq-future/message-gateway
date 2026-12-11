@@ -58,10 +58,10 @@ const DEV_BACKENDS = {
   'chat-gateway': { port: 13200, env: 'CHAT_GATEWAY_PORT' },
 };
 const HUB_PUBLIC_PORT = Number(process.env.WEBHOOK_HUB_PUBLIC_PORT ?? 3000);
-/** Extra process args for dev; chat-gateway needs `--local` to auto-provision single-machine secrets. */
+/** Extra process args for dev; hub and gateway need `--local` to auto-provision single-machine secrets. */
 const DEV_ARGS = {
   'mail-collector': [],
-  'webhook-hub': [],
+  'webhook-hub': ['--local'],
   'chat-gateway': ['--local'],
 };
 const WORKSPACE_MANIFESTS = [

@@ -53,7 +53,13 @@ flowchart LR
 | Shared UI Router      | `packages/ui/src/router.ts`                   | History API 页面级路由（`useSectionRoute`）：URL 即当前页面，刷新/深链/前进后退保持视图，非法路径回落默认页   |
 | Mail Collector Entry  | `apps/mail-collector/src/server/index.ts`     | 邮箱采集服务空壳 HTTP 入口（`:3100`）与健康探针                                                               |
 | Mail Collector Web    | `apps/mail-collector/src/web/src/App.tsx`     | 邮箱采集响应式管理后台（接入 `@mg/ui` `AppShell`、主题与语言切换）                                            |
-| Webhook Hub Entry     | `apps/webhook-hub/src/server/index.ts`        | 中枢层双端口物理隔离空壳 HTTP 入口（公网 `:3000` / 管理 `:3001`）                                             |
+| Webhook Hub Entry     | `apps/webhook-hub/src/server/index.ts`        | 中枢层双端口物理隔离 HTTP 入口（公网 `:3000` / 管理 `:3001`）与运行时装配                                     |
+| Webhook Hub Runtime   | `apps/webhook-hub/src/server/runtime.ts`      | 中枢运行时装配（DB、双模式密钥、结构化日志、下游事件 Sink 扩展位）                                            |
+| Webhook Hub DB        | `apps/webhook-hub/src/server/db/`             | `webhook-hub.db` Drizzle Schema、内嵌 SQL 迁移、接入源与 5 分钟幂等去重键                                     |
+| Webhook Hub Ingress   | `apps/webhook-hub/src/server/ingress/`        | 公网入站链路：按源 IP 固定窗口限流、Bearer/Header/Query/HMAC 验签、`pipeline`/`reply` 分支与持久化去重        |
+| Webhook Hub Adapters  | `apps/webhook-hub/src/server/adapters/`       | Android SMS、mail-collector CanonicalEvent 直通与通用 JSON/Form/Plain-Text 点路径 Adapter                     |
+| Webhook Hub Sources   | `apps/webhook-hub/src/server/sources/`        | 接入源配置校验/序列化、加密密钥留空沿用与 Sources CRUD 仓储                                                   |
+| Webhook Hub Routes    | `apps/webhook-hub/src/server/routes/`         | 会话鉴权 Sources 管理 API 与 Bearer 内部 `POST /internal/v1/events` 幂等接收                                  |
 | Webhook Hub Web       | `apps/webhook-hub/src/web/src/App.tsx`        | 中枢层响应式管理后台（接入 `@mg/ui` `AppShell`、全局 AI 总开关占位、主题与语言切换）                          |
 | Chat Gateway Entry    | `apps/chat-gateway/src/server/index.ts`       | 推送网关 HTTP 入口（`:3200`）、认证/管理/内部路由装配与优雅停机                                               |
 | Chat Gateway Runtime  | `apps/chat-gateway/src/server/runtime.ts`     | 推送网关运行时装配（DB、双模式密钥、多账号 Provider 注册表、临时绑定会话引擎、持久化投递 Worker）             |
