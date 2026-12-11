@@ -357,7 +357,7 @@ export function Switch({
       aria-label={!label ? ariaLabel : undefined}
       onCheckedChange={(next) => onCheckedChange?.(next)}
       className={cn(
-        'relative inline-flex h-6 w-10 shrink-0 cursor-pointer items-center rounded-full bg-switch-track p-1 transition-colors disabled:cursor-not-allowed disabled:opacity-50 data-checked:bg-switch-checked',
+        'relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full bg-switch-track p-0.5 transition-colors disabled:cursor-not-allowed disabled:opacity-50 data-checked:bg-switch-checked',
         !label && className,
       )}
     >
