@@ -10,7 +10,9 @@ import {
   StatCard,
   Switch,
   ThemeToggle,
+  sectionPath,
   useI18n,
+  useSectionRoute,
   type NavItem,
 } from '@mg/ui';
 import {
@@ -26,23 +28,73 @@ import {
   Webhook,
 } from 'lucide-react';
 
-type HubSection =
-  'overview' | 'sources' | 'redaction' | 'ai' | 'routing' | 'dryRun' | 'audits' | 'settings';
+const HUB_SECTIONS = [
+  'overview',
+  'sources',
+  'redaction',
+  'ai',
+  'routing',
+  'dryRun',
+  'audits',
+  'settings',
+] as const;
+
+type HubSection = (typeof HUB_SECTIONS)[number];
 
 function HubConsole() {
   const { t } = useI18n();
-  const [section, setSection] = useState<HubSection>('overview');
+  const { section, navigate } = useSectionRoute(HUB_SECTIONS, 'overview');
   const [aiMasterEnabled, setAiMasterEnabled] = useState(true);
 
   const navItems: NavItem[] = [
-    { id: 'overview', label: t('hub.nav.overview'), icon: <LayoutDashboard className="size-4" /> },
-    { id: 'sources', label: t('hub.nav.sources'), icon: <Webhook className="size-4" /> },
-    { id: 'redaction', label: t('hub.nav.redaction'), icon: <Shield className="size-4" /> },
-    { id: 'ai', label: t('hub.nav.ai'), icon: <Bot className="size-4" /> },
-    { id: 'routing', label: t('hub.nav.routing'), icon: <GitBranch className="size-4" /> },
-    { id: 'dryRun', label: t('hub.nav.dryRun'), icon: <FlaskConical className="size-4" /> },
-    { id: 'audits', label: t('hub.nav.audits'), icon: <FileSearch className="size-4" /> },
-    { id: 'settings', label: t('hub.nav.settings'), icon: <Settings className="size-4" /> },
+    {
+      id: 'overview',
+      label: t('hub.nav.overview'),
+      icon: <LayoutDashboard className="size-4" />,
+      href: sectionPath('overview'),
+    },
+    {
+      id: 'sources',
+      label: t('hub.nav.sources'),
+      icon: <Webhook className="size-4" />,
+      href: sectionPath('sources'),
+    },
+    {
+      id: 'redaction',
+      label: t('hub.nav.redaction'),
+      icon: <Shield className="size-4" />,
+      href: sectionPath('redaction'),
+    },
+    {
+      id: 'ai',
+      label: t('hub.nav.ai'),
+      icon: <Bot className="size-4" />,
+      href: sectionPath('ai'),
+    },
+    {
+      id: 'routing',
+      label: t('hub.nav.routing'),
+      icon: <GitBranch className="size-4" />,
+      href: sectionPath('routing'),
+    },
+    {
+      id: 'dryRun',
+      label: t('hub.nav.dryRun'),
+      icon: <FlaskConical className="size-4" />,
+      href: sectionPath('dryRun'),
+    },
+    {
+      id: 'audits',
+      label: t('hub.nav.audits'),
+      icon: <FileSearch className="size-4" />,
+      href: sectionPath('audits'),
+    },
+    {
+      id: 'settings',
+      label: t('hub.nav.settings'),
+      icon: <Settings className="size-4" />,
+      href: sectionPath('settings'),
+    },
   ];
 
   const activeTitle =
@@ -58,7 +110,7 @@ function HubConsole() {
       version={APP_VERSION}
       navItems={navItems}
       activeNavId={section}
-      onSelectNav={(id) => setSection(id as HubSection)}
+      onSelectNav={(id) => navigate(id as HubSection)}
     >
       <PageHeader
         title={activeTitle}

@@ -169,6 +169,8 @@ export interface NavItem {
   label: string;
   icon: ReactNode;
   badge?: string | number;
+  /** When set, the nav item renders as a real link so deep links and new tabs work. */
+  href?: string;
 }
 
 export interface AppShellProps {
@@ -218,25 +220,16 @@ export function AppShell({
       <nav aria-label={t('common.app.primaryNav')} className="flex flex-1 flex-col gap-0.5 p-2">
         {navItems.map((item) => {
           const active = item.id === activeNavId;
-          return (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => {
-                onSelectNav(item.id);
-                onAfterSelect?.();
-              }}
-              aria-current={active ? 'page' : undefined}
-              title={!isMobile && collapsed ? item.label : undefined}
-              className={cn(
-                'relative flex min-h-8 w-full cursor-pointer items-center gap-2.5 rounded-md px-2.5 text-left text-[13px] font-medium transition-colors',
-                !isMobile &&
-                  (collapsed
-                    ? 'justify-center px-0'
-                    : 'justify-center px-0 lg:justify-start lg:px-2.5'),
-                active ? 'text-fg' : 'text-fg-muted hover:bg-subtle/80 hover:text-fg',
-              )}
-            >
+          const navClassName = cn(
+            'relative flex min-h-8 w-full cursor-pointer items-center gap-2.5 rounded-md px-2.5 text-left text-[13px] font-medium transition-colors',
+            !isMobile &&
+              (collapsed
+                ? 'justify-center px-0'
+                : 'justify-center px-0 lg:justify-start lg:px-2.5'),
+            active ? 'text-fg' : 'text-fg-muted hover:bg-subtle/80 hover:text-fg',
+          );
+          const content = (
+            <>
               {active ? (
                 <m.span
                   layoutId={isMobile ? 'mg-mobile-nav-pill' : 'mg-desktop-nav-pill'}
@@ -276,6 +269,44 @@ export function AppShell({
                   ) : null}
                 </>
               ) : null}
+            </>
+          );
+
+          if (item.href) {
+            return (
+              <a
+                key={item.id}
+                href={item.href}
+                onClick={(event) => {
+                  if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.shiftKey) {
+                    return;
+                  }
+                  event.preventDefault();
+                  onSelectNav(item.id);
+                  onAfterSelect?.();
+                }}
+                aria-current={active ? 'page' : undefined}
+                title={!isMobile && collapsed ? item.label : undefined}
+                className={navClassName}
+              >
+                {content}
+              </a>
+            );
+          }
+
+          return (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => {
+                onSelectNav(item.id);
+                onAfterSelect?.();
+              }}
+              aria-current={active ? 'page' : undefined}
+              title={!isMobile && collapsed ? item.label : undefined}
+              className={navClassName}
+            >
+              {content}
             </button>
           );
         })}

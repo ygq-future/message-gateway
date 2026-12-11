@@ -153,3 +153,5 @@ export {
 } from './components/auth-views';
 
 export { MgUiProvider, type MgUiProviderProps } from './provider';
+
+export { resolveSection, sectionPath, useSectionRoute, type SectionRoute } from './router';

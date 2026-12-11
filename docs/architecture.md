@@ -50,6 +50,7 @@ flowchart LR
 | Shared UI Theme       | `packages/ui/src/theme.tsx`                   | `light`/`dark`/`system` 三态主题管理、`mg-theme` 持久化、`<meta name="color-scheme">` 同步与防 FOUC 脚本      |
 | Shared UI i18n        | `packages/ui/src/i18n/`                       | 零依赖强类型 `zh-CN`/`en-US` 词典（`common`/`collector`/`hub`/`gateway`）与 `mg-locale` / `<html lang>` 同步  |
 | Shared UI Primitives  | `packages/ui/src/components/`                 | 基于 `@base-ui/react` 与 `LazyMotion` 的表单、浮层、反馈、数据展示、响应式 `AppShell` 及登录/首次初始化视图   |
+| Shared UI Router      | `packages/ui/src/router.ts`                   | History API 页面级路由（`useSectionRoute`）：URL 即当前页面，刷新/深链/前进后退保持视图，非法路径回落默认页   |
 | Mail Collector Entry  | `apps/mail-collector/src/server/index.ts`     | 邮箱采集服务空壳 HTTP 入口（`:3100`）与健康探针                                                               |
 | Mail Collector Web    | `apps/mail-collector/src/web/src/App.tsx`     | 邮箱采集响应式管理后台（接入 `@mg/ui` `AppShell`、主题与语言切换）                                            |
 | Webhook Hub Entry     | `apps/webhook-hub/src/server/index.ts`        | 中枢层双端口物理隔离空壳 HTTP 入口（公网 `:3000` / 管理 `:3001`）                                             |

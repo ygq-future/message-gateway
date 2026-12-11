@@ -6,7 +6,9 @@ import {
   LoginView,
   MgUiProvider,
   Skeleton,
+  sectionPath,
   useI18n,
+  useSectionRoute,
   type NavItem,
 } from '@mg/ui';
 import { Hash, LayoutDashboard, MessageSquare, Send, Settings } from 'lucide-react';
@@ -22,11 +24,13 @@ import { OverviewPage } from './pages/OverviewPage';
 import { ProvidersPage } from './pages/ProvidersPage';
 import { SettingsPage } from './pages/SettingsPage';
 
-type GatewaySection = 'overview' | 'providers' | 'channels' | 'deliveries' | 'settings';
+const GATEWAY_SECTIONS = ['overview', 'providers', 'channels', 'deliveries', 'settings'] as const;
+
+type GatewaySection = (typeof GATEWAY_SECTIONS)[number];
 
 function GatewayConsole() {
   const { t } = useI18n();
-  const [section, setSection] = useState<GatewaySection>('overview');
+  const { section, navigate } = useSectionRoute(GATEWAY_SECTIONS, 'overview');
   const [authStatus, setAuthStatus] = useState<AuthStatusResponse | null>(null);
   const [authLoading, setAuthLoading] = useState(true);
   const [authSubmitting, setAuthSubmitting] = useState(false);
@@ -75,27 +79,32 @@ function GatewayConsole() {
       id: 'overview',
       label: t('gateway.nav.overview'),
       icon: <LayoutDashboard className="size-4" />,
+      href: sectionPath('overview'),
     },
     {
       id: 'providers',
       label: t('gateway.nav.providers'),
       icon: <MessageSquare className="size-4" />,
+      href: sectionPath('providers'),
     },
     {
       id: 'channels',
       label: t('gateway.nav.channels'),
       icon: <Hash className="size-4" />,
+      href: sectionPath('channels'),
     },
     {
       id: 'deliveries',
       label: t('gateway.nav.deliveries'),
       icon: <Send className="size-4" />,
+      href: sectionPath('deliveries'),
       ...(deadLetterCount > 0 ? { badge: deadLetterCount } : {}),
     },
     {
       id: 'settings',
       label: t('gateway.nav.settings'),
       icon: <Settings className="size-4" />,
+      href: sectionPath('settings'),
     },
   ];
 
@@ -156,10 +165,13 @@ function GatewayConsole() {
     });
   }, []);
 
-  const handleStartWizard = useCallback((account?: ProviderAccount) => {
-    setSection('providers');
-    setWizardRequest({ account, nonce: Date.now() });
-  }, []);
+  const handleStartWizard = useCallback(
+    (account?: ProviderAccount) => {
+      navigate('providers');
+      setWizardRequest({ account, nonce: Date.now() });
+    },
+    [navigate],
+  );
 
   if (authLoading) {
     return (
@@ -207,13 +219,13 @@ function GatewayConsole() {
       navItems={navItems}
       activeNavId={section}
       onSelectNav={(id) => {
-        setSection(id as GatewaySection);
+        navigate(id as GatewaySection);
       }}
       onLogout={handleLogout}
     >
       {section === 'overview' ? (
         <OverviewPage
-          onNavigate={(next) => setSection(next)}
+          onNavigate={navigate}
           onStartWizard={handleStartWizard}
           onSummaryChange={setDeadLetterCount}
         />

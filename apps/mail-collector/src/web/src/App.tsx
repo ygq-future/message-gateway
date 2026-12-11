@@ -1,4 +1,3 @@
-import { useState } from 'react';
 import { APP_VERSION } from '@mg/shared/version';
 import {
   AppShell,
@@ -9,37 +8,45 @@ import {
   PageHeader,
   StatCard,
   ThemeToggle,
+  sectionPath,
   useI18n,
+  useSectionRoute,
   type NavItem,
 } from '@mg/ui';
 import { Activity, Clock, Inbox, LayoutDashboard, Mail, Settings } from 'lucide-react';
 
-type CollectorSection = 'overview' | 'accounts' | 'logs' | 'settings';
+const COLLECTOR_SECTIONS = ['overview', 'accounts', 'logs', 'settings'] as const;
+
+type CollectorSection = (typeof COLLECTOR_SECTIONS)[number];
 
 function CollectorConsole() {
   const { t } = useI18n();
-  const [section, setSection] = useState<CollectorSection>('overview');
+  const { section, navigate } = useSectionRoute(COLLECTOR_SECTIONS, 'overview');
 
   const navItems: NavItem[] = [
     {
       id: 'overview',
       label: t('collector.nav.overview'),
       icon: <LayoutDashboard className="size-4" />,
+      href: sectionPath('overview'),
     },
     {
       id: 'accounts',
       label: t('collector.nav.accounts'),
       icon: <Mail className="size-4" />,
+      href: sectionPath('accounts'),
     },
     {
       id: 'logs',
       label: t('collector.nav.logs'),
       icon: <Activity className="size-4" />,
+      href: sectionPath('logs'),
     },
     {
       id: 'settings',
       label: t('collector.nav.settings'),
       icon: <Settings className="size-4" />,
+      href: sectionPath('settings'),
     },
   ];
 
@@ -56,7 +63,7 @@ function CollectorConsole() {
       version={APP_VERSION}
       navItems={navItems}
       activeNavId={section}
-      onSelectNav={(id) => setSection(id as CollectorSection)}
+      onSelectNav={(id) => navigate(id as CollectorSection)}
     >
       <PageHeader
         title={activeTitle}
