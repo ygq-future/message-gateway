@@ -8,6 +8,8 @@ import {
 } from '@mg/shared';
 import { Hono } from 'hono';
 import { createWebhookHookHandler } from './ingress/hooks';
+import { registerAdminAiRoutes } from './routes/admin-ai';
+import { registerAdminRedactionRoutes } from './routes/admin-redaction';
 import { registerAdminSourceRoutes } from './routes/admin-sources';
 import { registerInternalRoutes } from './routes/internal';
 import {
@@ -62,6 +64,8 @@ export function createWebhookHubAdminApp(
   app.use('/api/*', requireSession);
 
   registerAdminSourceRoutes(app, runtime);
+  registerAdminRedactionRoutes(app, runtime);
+  registerAdminAiRoutes(app, runtime);
   registerInternalRoutes(app, runtime);
 
   app.all('/api/*', (c) => c.json({ ok: false, error: 'Not Found' }, 404));

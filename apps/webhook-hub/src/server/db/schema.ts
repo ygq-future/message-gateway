@@ -57,5 +57,54 @@ export const dedupKeys = sqliteTable(
   ],
 );
 
+export const redactionRules = sqliteTable(
+  'redaction_rules',
+  {
+    id: text('id').primaryKey(),
+    key: text('key').notNull(),
+    name: text('name').notNull(),
+    description: text('description').notNull().default(''),
+    category: text('category').notNull(),
+    placeholderType: text('placeholder_type').notNull(),
+    pattern: text('pattern').notNull(),
+    flags: text('flags').notNull().default('g'),
+    validator: text('validator').notNull().default('none'),
+    captureGroup: integer('capture_group').notNull().default(0),
+    enabled: integer('enabled', { mode: 'boolean' }).notNull().default(true),
+    builtIn: integer('built_in', { mode: 'boolean' }).notNull().default(false),
+    sortOrder: integer('sort_order').notNull().default(0),
+    createdAt: text('created_at').notNull(),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (table) => [
+    uniqueIndex('uq_redaction_rules_key').on(table.key),
+    index('idx_redaction_rules_enabled').on(table.enabled),
+  ],
+);
+
+export const aiProviders = sqliteTable(
+  'ai_providers',
+  {
+    id: text('id').primaryKey(),
+    name: text('name').notNull(),
+    baseUrl: text('base_url').notNull(),
+    apiKeyEnc: text('api_key_enc').notNull(),
+    model: text('model').notNull(),
+    timeoutMs: integer('timeout_ms').notNull().default(8000),
+    priority: integer('priority').notNull().default(100),
+    enabled: integer('enabled', { mode: 'boolean' }).notNull().default(true),
+    createdAt: text('created_at').notNull(),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (table) => [
+    index('idx_ai_providers_enabled').on(table.enabled),
+    index('idx_ai_providers_priority').on(table.priority),
+  ],
+);
+
 export type SourceRow = typeof sources.$inferSelect;
 export type SourceInsert = typeof sources.$inferInsert;
+export type RedactionRuleRow = typeof redactionRules.$inferSelect;
+export type RedactionRuleInsert = typeof redactionRules.$inferInsert;
+export type AiProviderRow = typeof aiProviders.$inferSelect;
+export type AiProviderInsert = typeof aiProviders.$inferInsert;

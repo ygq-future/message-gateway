@@ -1,0 +1,100 @@
+import { z } from 'zod';
+import {
+  AiError,
+  AiHttpError,
+  AiParseError,
+  AiTimeoutError,
+  type AiProviderConfig,
+  type ChatMessage,
+  type FetchLike,
+} from './types';
+
+const ERROR_DETAIL_MAX_CHARS = 300;
+
+const chatCompletionResponseSchema = z.object({
+  choices: z
+    .array(
+      z.object({
+        message: z.object({
+          content: z.string(),
+        }),
+      }),
+    )
+    .min(1),
+});
+
+export function buildChatCompletionsUrl(baseUrl: string): string {
+  const normalized = baseUrl.trim().replace(/\/+$/, '');
+  if (normalized.endsWith('/chat/completions')) return normalized;
+  return `${normalized}/chat/completions`;
+}
+
+export interface ChatCompletionOptions {
+  provider: AiProviderConfig;
+  messages: ChatMessage[];
+  fetchImpl?: FetchLike;
+  temperature?: number;
+}
+
+/**
+ * Minimal zero-dependency OpenAI-compatible Chat Completions client with a hard abort timeout.
+ * Returns the raw assistant message content for downstream tolerant JSON parsing.
+ */
+export async function requestChatCompletion(options: ChatCompletionOptions): Promise<string> {
+  const { provider, messages } = options;
+  const fetchImpl = options.fetchImpl ?? fetch;
+  const controller = new AbortController();
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, provider.timeoutMs);
+
+  try {
+    const response = await fetchImpl(buildChatCompletionsUrl(provider.baseUrl), {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${provider.apiKey}`,
+        'content-type': 'application/json',
+        accept: 'application/json',
+      },
+      body: JSON.stringify({
+        model: provider.model,
+        messages,
+        temperature: options.temperature ?? 0.1,
+        response_format: { type: 'json_object' },
+      }),
+      signal: controller.signal,
+    });
+
+    if (!response.ok) {
+      let detail = '';
+      try {
+        detail = (await response.text()).slice(0, ERROR_DETAIL_MAX_CHARS);
+      } catch {
+        // Ignore unreadable error bodies; the status code still identifies the failure.
+      }
+      throw new AiHttpError(response.status, detail);
+    }
+
+    let payload: unknown;
+    try {
+      payload = await response.json();
+    } catch (err) {
+      if (timedOut) throw new AiTimeoutError(provider.timeoutMs);
+      throw new AiParseError('AI provider returned a non-JSON HTTP body', { cause: err });
+    }
+
+    const parsed = chatCompletionResponseSchema.safeParse(payload);
+    if (!parsed.success) {
+      throw new AiParseError('AI provider response is missing choices[0].message.content');
+    }
+    return parsed.data.choices[0]?.message.content ?? '';
+  } catch (err) {
+    if (timedOut && !(err instanceof AiError)) throw new AiTimeoutError(provider.timeoutMs);
+    if (err instanceof AiError) throw err;
+    throw new AiError('AI request failed before a response was received', { cause: err });
+  } finally {
+    clearTimeout(timer);
+  }
+}

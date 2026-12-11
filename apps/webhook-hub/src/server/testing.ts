@@ -1,6 +1,7 @@
 import { issueSessionToken, type RuntimeSecrets } from '@mg/shared';
 import type { Hono } from 'hono';
 import { createWebhookHubAdminApp, createWebhookHubPublicApp } from './index';
+import type { FetchLike } from './ai/types';
 import {
   createWebhookHubRuntime,
   type WebhookHubEventSink,
@@ -29,6 +30,7 @@ function createTestSecrets(): RuntimeSecrets {
 export interface TestRuntimeOptions {
   now?: () => number;
   onEvent?: WebhookHubEventSink;
+  fetchImpl?: FetchLike;
 }
 
 export function createTestRuntime(options?: TestRuntimeOptions): WebhookHubRuntime {
@@ -37,6 +39,7 @@ export function createTestRuntime(options?: TestRuntimeOptions): WebhookHubRunti
     secrets: createTestSecrets(),
     now: options?.now,
     onEvent: options?.onEvent,
+    fetchImpl: options?.fetchImpl,
   });
 }
 

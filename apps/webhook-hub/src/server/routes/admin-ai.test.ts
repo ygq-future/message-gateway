@@ -1,0 +1,230 @@
+import { describe, expect, it } from 'bun:test';
+import { eq } from 'drizzle-orm';
+import { loadAiProviderConfig } from '../ai/providers';
+import { aiProviders } from '../db';
+import {
+  adminCookieHeader,
+  createTestAdminApp,
+  createTestRuntime,
+  TEST_ENCRYPT_KEY,
+} from '../testing';
+import type { FetchLike } from '../ai/types';
+
+const NOW_MS = 1_700_000_000_000;
+
+interface ProviderEnvelope {
+  provider: {
+    id: string;
+    name: string;
+    baseUrl: string;
+    enabled: boolean;
+    hasApiKey: boolean;
+  };
+}
+
+interface ProviderListEnvelope {
+  providers: ProviderEnvelope['provider'][];
+}
+
+interface SettingsEnvelope {
+  enabled: boolean;
+}
+
+interface TestEnvelope {
+  ok: boolean;
+  status: string;
+  latencyMs: number;
+  error?: string;
+}
+
+function adminHeaders(): Record<string, string> {
+  return {
+    'content-type': 'application/json',
+    cookie: adminCookieHeader(NOW_MS),
+  };
+}
+
+function chatResponse(content: string): Response {
+  return new Response(JSON.stringify({ choices: [{ message: { content } }] }), {
+    status: 200,
+    headers: { 'content-type': 'application/json' },
+  });
+}
+
+describe('AI admin API', () => {
+  it('toggles the global master switch and defaults to OFF', async () => {
+    const runtime = createTestRuntime({ now: () => NOW_MS });
+    try {
+      const app = createTestAdminApp(runtime);
+      const initial = await app.request('/api/ai/settings', { headers: adminHeaders() });
+      expect(initial.status).toBe(200);
+      expect(((await initial.json()) as SettingsEnvelope).enabled).toBe(false);
+
+      const enable = await app.request('/api/ai/settings', {
+        method: 'PUT',
+        headers: adminHeaders(),
+        body: JSON.stringify({ enabled: true }),
+      });
+      expect(enable.status).toBe(200);
+      expect(((await enable.json()) as SettingsEnvelope).enabled).toBe(true);
+
+      const updated = await app.request('/api/ai/settings', { headers: adminHeaders() });
+      expect(((await updated.json()) as SettingsEnvelope).enabled).toBe(true);
+    } finally {
+      runtime.close();
+    }
+  });
+
+  it('stores provider keys encrypted, hides them in responses and preserves blank updates', async () => {
+    const runtime = createTestRuntime({ now: () => NOW_MS });
+    try {
+      const app = createTestAdminApp(runtime);
+      const createRes = await app.request('/api/ai/providers', {
+        method: 'POST',
+        headers: adminHeaders(),
+        body: JSON.stringify({
+          name: 'Primary',
+          baseUrl: 'https://ai.test/v1',
+          model: 'mock-1',
+          apiKey: 'plain-provider-key',
+        }),
+      });
+      expect(createRes.status).toBe(201);
+      const created = (await createRes.json()) as ProviderEnvelope;
+      expect(created.provider.hasApiKey).toBe(true);
+      expect(JSON.stringify(created)).not.toContain('plain-provider-key');
+      expect(JSON.stringify(created)).not.toContain('apiKeyEnc');
+
+      const row = runtime.db.db
+        .select()
+        .from(aiProviders)
+        .where(eq(aiProviders.id, created.provider.id))
+        .get();
+      expect(row?.apiKeyEnc).not.toBe('plain-provider-key');
+      expect(loadAiProviderConfig(runtime.db, created.provider.id, TEST_ENCRYPT_KEY)?.apiKey).toBe(
+        'plain-provider-key',
+      );
+
+      const listRes = await app.request('/api/ai/providers', { headers: adminHeaders() });
+      expect(listRes.status).toBe(200);
+      const list = (await listRes.json()) as ProviderListEnvelope;
+      expect(list.providers).toHaveLength(1);
+      expect(JSON.stringify(list)).not.toContain('plain-provider-key');
+
+      const patchRes = await app.request(`/api/ai/providers/${created.provider.id}`, {
+        method: 'PATCH',
+        headers: adminHeaders(),
+        body: JSON.stringify({ name: 'Renamed', apiKey: '' }),
+      });
+      expect(patchRes.status).toBe(200);
+      const patched = (await patchRes.json()) as ProviderEnvelope;
+      expect(patched.provider.name).toBe('Renamed');
+      expect(loadAiProviderConfig(runtime.db, created.provider.id, TEST_ENCRYPT_KEY)?.apiKey).toBe(
+        'plain-provider-key',
+      );
+    } finally {
+      runtime.close();
+    }
+  });
+
+  it('runs a JSON connectivity probe and reports provider failures', async () => {
+    let mode: 'ok' | 'http_error' = 'ok';
+    const requests: { url: string; authorization: string }[] = [];
+    const fetchImpl: FetchLike = (input, init) => {
+      requests.push({
+        url: input instanceof Request ? input.url : String(input),
+        authorization: new Headers(init?.headers).get('authorization') ?? '',
+      });
+      if (mode === 'http_error') return Promise.resolve(new Response('down', { status: 500 }));
+      return Promise.resolve(chatResponse('{"probe":"ok"}'));
+    };
+
+    const runtime = createTestRuntime({ now: () => NOW_MS, fetchImpl });
+    try {
+      const app = createTestAdminApp(runtime);
+      const createRes = await app.request('/api/ai/providers', {
+        method: 'POST',
+        headers: adminHeaders(),
+        body: JSON.stringify({
+          name: 'Probe',
+          baseUrl: 'https://ai.test/v1',
+          model: 'mock-1',
+          apiKey: 'probe-key',
+        }),
+      });
+      const created = (await createRes.json()) as ProviderEnvelope;
+
+      const okRes = await app.request(`/api/ai/providers/${created.provider.id}/test`, {
+        method: 'POST',
+        headers: adminHeaders(),
+      });
+      expect(okRes.status).toBe(200);
+      expect(((await okRes.json()) as TestEnvelope).ok).toBe(true);
+      expect(requests[0]?.url).toBe('https://ai.test/v1/chat/completions');
+      expect(requests[0]?.authorization).toBe('Bearer probe-key');
+
+      mode = 'http_error';
+      const failRes = await app.request(`/api/ai/providers/${created.provider.id}/test`, {
+        method: 'POST',
+        headers: adminHeaders(),
+      });
+      expect(failRes.status).toBe(200);
+      const failure = (await failRes.json()) as TestEnvelope;
+      expect(failure.ok).toBe(false);
+      expect(failure.status).toBe('http_error');
+
+      const missing = await app.request('/api/ai/providers/missing/test', {
+        method: 'POST',
+        headers: adminHeaders(),
+      });
+      expect(missing.status).toBe(404);
+    } finally {
+      runtime.close();
+    }
+  });
+
+  it('validates payloads and deletes providers idempotently', async () => {
+    const runtime = createTestRuntime({ now: () => NOW_MS });
+    try {
+      const app = createTestAdminApp(runtime);
+
+      const invalid = await app.request('/api/ai/providers', {
+        method: 'POST',
+        headers: adminHeaders(),
+        body: JSON.stringify({
+          name: 'Bad',
+          baseUrl: 'ftp://ai.test',
+          model: 'mock',
+          apiKey: 'key',
+        }),
+      });
+      expect(invalid.status).toBe(400);
+
+      const createRes = await app.request('/api/ai/providers', {
+        method: 'POST',
+        headers: adminHeaders(),
+        body: JSON.stringify({
+          name: 'Delete me',
+          baseUrl: 'https://ai.test/v1',
+          model: 'mock',
+          apiKey: 'key',
+        }),
+      });
+      const created = (await createRes.json()) as ProviderEnvelope;
+
+      const deleteRes = await app.request(`/api/ai/providers/${created.provider.id}`, {
+        method: 'DELETE',
+        headers: adminHeaders(),
+      });
+      expect(deleteRes.status).toBe(200);
+
+      const missing = await app.request(`/api/ai/providers/${created.provider.id}`, {
+        method: 'DELETE',
+        headers: adminHeaders(),
+      });
+      expect(missing.status).toBe(404);
+    } finally {
+      runtime.close();
+    }
+  });
+});

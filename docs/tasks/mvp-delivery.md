@@ -10,7 +10,7 @@
   - Quality gate contract: [`docs/quality.md`](../quality.md)
 - **Core Architectural Seams**:
   1. Three isolated services (`mail-collector :3100`, `webhook-hub :3000/:3001`, `chat-gateway :3200`) communicating strictly over HTTP JSON contracts in `@mg/shared`, each with its own SQLite (WAL) database and independent SPA built into `out/dist/<service>/`.
-  2. Type-level outbound AI privacy firewall (`AiSafeEvent`) using Magpie-style per-request in-memory reversible placeholder replacement & restoration (`PlaceholderVault`); restoration maps are never persisted to disk.
+  2. Type-level outbound AI privacy firewall (`AiSafeEvent`) using deterministic `HMAC-SHA256`-keyed per-request in-memory reversible placeholder replacement & restoration (`PlaceholderVault`); restoration maps are never persisted to disk.
   3. Shared responsive `@mg/ui` design system (`@base-ui/react`, OKLCH light/dark/system, zero-dep strongly-typed `zh-CN`/`en-US` i18n, desktop high-density + mobile `<768px` adaptive layout).
   4. Every slice leaves `bun run quality` green (`exit 0`) and fits cleanly in one focused implementation session.
 - **UI Evolution Note**: Specific admin page layouts and interactive micro-flows may be refined iteratively during implementation while preserving API contracts and `@mg/ui` responsive/a11y invariants.
@@ -212,9 +212,9 @@ flowchart LR
 
 ---
 
-## Slice 06: Magpie Reversible Redaction Firewall & Modular Bypass AI Pipeline
+## Slice 06: Reversible Redaction Firewall & Modular Bypass AI Pipeline
 
-- **Status**: `pending`
+- **Status**: `completed`
 - **Blocked by**: `01, 05`
 - **Milestone**: M3
 
@@ -227,7 +227,7 @@ flowchart LR
     - ~25–30 curated high-signal **Gitleaks (MIT)** secret patterns (OpenAI, GitHub, AWS, Stripe, Slack, JWT, PEM private key, Bearer tokens, generic key/password assignments)
     - **Chinese personal privacy rules**: contextual 4–8 digit OTP (`验证码`/`code`/`OTP`), **GB 11643-1999 checksum-validated** 18-digit CN ID card, **Luhn-validated** bank card numbers, CN mobile numbers, URL sensitive query parameters (`token`, `secret`, `key`, `code`)
     - User-defined custom regex rules with input-length & pattern-safety guards against ReDoS
-  - **Magpie-style `PlaceholderVault`** (in-memory per-request only, never persisted): replaces overlapping-resolved spans with unique typed placeholders (`{{OTP_xxxxxx}}`, `{{SECRET_xxxxxx}}`, etc., reusing the same placeholder for identical raw values), outputs branded `AiSafeEvent` (compile-time privacy boundary) + exact span diffs for Dry-Run, and restores placeholders locally after AI returns (with corrupted-placeholder detection & safe fallback to original content).
+  - **Deterministic `PlaceholderVault`** (in-memory per-request only, never persisted): resolves overlapping spans and derives each typed placeholder as `{{TYPE_<hex>}}` via `HMAC-SHA256(ephemeral per-request key, "<type>\0<raw value>")` truncated to 12 hex chars, so identical raw values always share one placeholder within the request while low-entropy secrets (OTP/PIN) stay unenumerable offline; outputs branded `AiSafeEvent` (compile-time privacy boundary) + exact span diffs for Dry-Run, and restores placeholders locally after AI returns (with corrupted-placeholder detection & safe fallback to original content). The ephemeral key and value→placeholder mapping live only for the request lifetime.
 - Implement **Modular Bypass AI Pipeline** (`apps/webhook-hub/src/server/ai/`):
   - Zero-dep native `fetch` OpenAI-compatible Chat Completions client (multi-node CRUD, encrypted `apiKey`, `AbortController` hard timeout defaulting to `8000ms`, head/tail 4000-char truncation `3200 + 800`, `response_format: json_object` + Markdown code-fence stripping + Zod tolerant parser)
   - Pluggable `AiModule` interface (`run(aiSafeEvent, ctx) -> AiPatch`) with MVP `triage` module returning `{ shouldNotify, urgency, category, summary, reason, tags }` and preserving `{{...}}` placeholders in `summary`
@@ -236,12 +236,13 @@ flowchart LR
 
 ### Acceptance Criteria
 
-- [ ] Branded `AiSafeEvent` type prevents passing raw `CanonicalEvent` directly into `AiModule.run`.
-- [ ] Unit tests verify GB 11643 ID checksum and Luhn bank-card validation reject ordinary order numbers while catching real-format IDs/cards.
-- [ ] Sending an email/SMS with OTP + API key through Mock AI asserts the outbound HTTP body contains ONLY `{{OTP_...}}` / `{{SECRET_...}}` placeholders and zero raw secrets; after Mock AI replies with placeholders in `summary`, local restoration reconstructs the exact original values.
-- [ ] If Mock AI corrupts a placeholder, times out (>8s), returns 500, or returns Markdown-wrapped/invalid JSON, the pipeline degrades gracefully within the timeout budget without crashing or dropping messages.
-- [ ] When Global AI switch is OFF or rule is `skip_fast_path`, redaction and AI calls are skipped completely (`0` external requests) and original text flows straight through.
-- [ ] `bun run quality` passes (`exit 0`).
+- [x] Branded `AiSafeEvent` type prevents passing raw `CanonicalEvent` directly into `AiModule.run`.
+- [x] Unit tests verify GB 11643 ID checksum and Luhn bank-card validation reject ordinary order numbers while catching real-format IDs/cards.
+- [x] Placeholder tokens are deterministically derived via `HMAC-SHA256` with a per-request key: identical raw values share one token, different types cannot collide, and the key/mapping never persist beyond the request.
+- [x] Sending an email/SMS with OTP + API key through Mock AI asserts the outbound HTTP body contains ONLY `{{OTP_...}}` / `{{SECRET_...}}` placeholders and zero raw secrets; after Mock AI replies with placeholders in `summary`, local restoration reconstructs the exact original values.
+- [x] If Mock AI corrupts a placeholder, times out (>8s), returns 500, or returns Markdown-wrapped/invalid JSON, the pipeline degrades gracefully within the timeout budget without crashing or dropping messages.
+- [x] When Global AI switch is OFF or rule is `skip_fast_path`, redaction and AI calls are skipped completely (`0` external requests) and original text flows straight through.
+- [x] `bun run quality` passes (`exit 0`).
 
 ---
 
@@ -365,7 +366,7 @@ flowchart LR
   - Pure-TS XLM-R SentencePiece Unigram tokenizer parsing `tokenizer.json` (512-token sliding window with 128-token overlap, character offset mapping back to original UTF-16 string spans)
   - ONNX inference via `onnxruntime-web` WASM CPU backend loading `model_int8.onnx` + external `model_int8.onnx_data` via `Uint8Array` memory buffers (compatible with both Docker and `bun build --compile` single binaries, avoiding `transformers.js` binary path issues)
   - Maps the 10 Chinese/English PII entity classes (names, addresses, account IDs, keys, phones, emails, dates, bank cards, IPs, URLs) into `PlaceholderVault` typed placeholders with configurable confidence threshold
-- Implement model lifecycle manager (inspired by `yetone/magpie`):
+- Implement model lifecycle manager:
   - Weights are **never** bundled into Docker images or executables
   - On-demand download from Hugging Face (`QuantumNous/astrlink-guard` pinned revision) or configurable mirror URL into `data/models/astrlink-guard/<rev>/` with byte progress tracking and strict SHA-256 verification
   - Lazy load on first AI-bound request + automatic unload after idle timeout (default 5 min) to reclaim RAM
@@ -398,7 +399,7 @@ flowchart LR
   - Add `scripts/build-binary.ts` using `bun build --compile` with `--asset` embedding all 3 `out/dist/<service>/` bundles and Drizzle SQL migrations into `out/bin/message-gateway-<target>` (`bun-windows-x64`, `bun-darwin-arm64`, `bun-darwin-x64`, `bun-linux-x64`, `bun-linux-arm64`)
   - Wire `.github/workflows/release.yml` artifact packaging for cross-platform binaries
 - **Full 3-Service E2E Integration Suite**:
-  - Automated end-to-end test spinning up all 3 services (with mocked IMAP + mocked OpenAI + mocked QQ/TG endpoints) verifying: Mail/SMS ingress → Magpie placeholder redaction → Mock AI triage → local placeholder restoration → channel routing → Chat Gateway delivery & retry/DLQ → 5-stage audit verification.
+  - Automated end-to-end test spinning up all 3 services (with mocked IMAP + mocked OpenAI + mocked QQ/TG endpoints) verifying: Mail/SMS ingress → `HMAC-SHA256` placeholder redaction → Mock AI triage → local placeholder restoration → channel routing → Chat Gateway delivery & retry/DLQ → 5-stage audit verification.
 
 ### Acceptance Criteria
 

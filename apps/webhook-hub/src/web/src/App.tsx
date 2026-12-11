@@ -157,7 +157,8 @@ function HubConsole() {
             />
             <StatCard
               label={t('hub.overview.privacyFirewall')}
-              value="Magpie"
+              value="HMAC-SHA256"
+              mono
               icon={<Shield className="size-4" />}
               badge={
                 <Badge tone="success" dot>
