@@ -73,5 +73,5 @@
 
 - **布局与导航**：`AppShell`（响应式侧栏 + 移动端抽屉 + 顶栏）、`PageHeader`、`ModuleSwitcher`（可选跨模块跳转器）、`ThemeToggle`、`LocaleToggle`
 - **数据展示**：`ResponsiveTable`（桌面表格 + 移动端卡片双视图）、`StatCard`、`Badge`、`CodeBlock`（等宽 + 一键复制）、`DiffHighlight`（字符级脱敏/还原高亮）、`EmptyState`、`Skeleton`
-- **表单与操作**：`Button`、`Input`、`SecretInput`（显隐切换 + 编辑留空占位）、`Textarea`、`Select`、`Switch`、`Checkbox`、`Tabs`、`FormField`
+- **表单与操作**：`Button`、`Input`、`SecretInput`（显隐切换 + 编辑留空占位）、`Textarea`、`Select`、`Switch`、`Checkbox`、`RadioGroup`、`Tabs`、`FormField`
 - **反馈与浮层**：`Dialog`、`Drawer`（桌面右抽屉 / 移动底抽屉）、`ConfirmDialog`、`Popover`、`Tooltip`、`Toast`、`StepWizard`

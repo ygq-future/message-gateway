@@ -69,7 +69,7 @@ export function ModuleSwitcher({
               href={mod.href}
               aria-current={isCurrent ? 'page' : undefined}
               className={cn(
-                'flex min-h-10 items-center justify-between gap-2 rounded-md px-2.5 text-sm transition-colors',
+                'flex min-h-8 items-center justify-between gap-2 rounded-md px-2.5 text-[13px] transition-colors',
                 isCurrent
                   ? 'bg-accent-soft font-medium text-accent'
                   : 'text-fg-muted hover:bg-subtle hover:text-fg',
@@ -97,7 +97,7 @@ export function ModuleSwitcher({
           type="button"
           aria-label={t('common.app.switchModule')}
           className={cn(
-            'inline-flex min-h-10 cursor-pointer items-center gap-1.5 rounded-md border border-border bg-surface px-2.5 text-xs font-medium text-fg transition-colors hover:border-border-strong hover:bg-subtle md:min-h-8',
+            'inline-flex min-h-8 cursor-pointer items-center gap-1.5 rounded-md border border-border bg-surface px-2.5 text-xs font-medium text-fg transition-colors hover:border-border-strong hover:bg-subtle',
             className,
           )}
         >
@@ -140,20 +140,24 @@ export interface PageHeaderProps {
   title: string;
   meta?: ReactNode;
   actions?: ReactNode;
+  sticky?: boolean;
   className?: string;
 }
 
-export function PageHeader({ title, meta, actions, className }: PageHeaderProps) {
+export function PageHeader({ title, meta, actions, sticky = false, className }: PageHeaderProps) {
   return (
     <div
       className={cn(
-        'mb-4 flex flex-wrap items-center justify-between gap-3 border-b border-border/80 pb-3',
+        'flex flex-wrap items-center justify-between gap-3 border-b border-border/80',
+        sticky
+          ? 'sticky top-13 z-10 -mx-4 -mt-4 mb-3 bg-surface/95 px-4 py-2 backdrop-blur-xs md:top-12 md:-mx-6 md:mt-0 md:px-6'
+          : 'mb-4 pb-3',
         className,
       )}
     >
       <div className="flex min-w-0 flex-wrap items-center gap-2">
         <h1 className="truncate text-base font-semibold tracking-tight text-fg">{title}</h1>
-        {meta ? <div className="flex items-center gap-1.5">{meta}</div> : null}
+        {meta ? <div className="flex min-w-0 flex-wrap items-center gap-1.5">{meta}</div> : null}
       </div>
       {actions ? <div className="flex flex-wrap items-center gap-2">{actions}</div> : null}
     </div>
@@ -225,7 +229,7 @@ export function AppShell({
               aria-current={active ? 'page' : undefined}
               title={!isMobile && collapsed ? item.label : undefined}
               className={cn(
-                'relative flex min-h-10 w-full cursor-pointer items-center gap-2.5 rounded-md px-2.5 text-left text-sm font-medium transition-colors md:min-h-8 md:text-[13px]',
+                'relative flex min-h-8 w-full cursor-pointer items-center gap-2.5 rounded-md px-2.5 text-left text-[13px] font-medium transition-colors',
                 !isMobile &&
                   (collapsed
                     ? 'justify-center px-0'
@@ -375,7 +379,7 @@ export function AppShell({
                   setMobileMenuOpen(false);
                   onLogout();
                 }}
-                className="flex min-h-10 items-center gap-2 rounded-md border border-border px-3 text-sm font-medium text-fg-muted transition-colors hover:bg-subtle hover:text-fg"
+                className="flex min-h-8 items-center gap-2 rounded-md border border-border px-3 text-[13px] font-medium text-fg-muted transition-colors hover:bg-subtle hover:text-fg"
               >
                 <LogOut className="size-4" aria-hidden="true" />
                 <span>{t('common.app.logout')}</span>
@@ -394,7 +398,7 @@ export function AppShell({
               onClick={() => setMobileMenuOpen(true)}
               aria-label={t('common.app.openNavigation')}
               aria-expanded={mobileMenuOpen}
-              className="inline-flex min-h-10 min-w-10 shrink-0 cursor-pointer items-center justify-center rounded-md border border-border bg-surface text-fg transition-colors hover:bg-subtle md:hidden"
+              className="inline-flex min-h-8 min-w-8 shrink-0 cursor-pointer items-center justify-center rounded-md border border-border bg-surface text-fg transition-colors hover:bg-subtle md:hidden"
             >
               <Menu className="size-4" aria-hidden="true" />
             </button>

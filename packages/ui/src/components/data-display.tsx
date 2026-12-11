@@ -80,7 +80,7 @@ export function StatCard({
   return (
     <section
       className={cn(
-        'flex flex-col justify-between gap-3 rounded-lg border border-border bg-surface p-4',
+        'flex flex-col justify-between gap-2.5 rounded-lg border border-border bg-surface p-3 sm:gap-3 sm:p-4',
         className,
       )}
     >
@@ -104,7 +104,7 @@ export function StatCard({
         {badge ? <div className="shrink-0">{badge}</div> : null}
       </div>
       {footer || action ? (
-        <div className="flex items-center justify-between gap-2 border-t border-border/70 pt-2.5 text-xs text-fg-muted">
+        <div className="flex items-center justify-between gap-2 border-t border-border/70 pt-2 text-xs text-fg-muted">
           <div className="min-w-0 truncate">{footer}</div>
           {action ? <div className="shrink-0">{action}</div> : null}
         </div>
@@ -176,6 +176,8 @@ export interface ResponsiveTableProps<T> {
   emptyDescription?: string;
   emptyAction?: ReactNode;
   onRowClick?: (row: T) => void;
+  /** Column key rendered in the flush mobile footer beside the action cell. */
+  mobileStatusKey?: string;
   renderMobileCard?: (row: T, index: number) => ReactNode;
   className?: string;
 }
@@ -191,6 +193,7 @@ export function ResponsiveTable<T>({
   emptyDescription,
   emptyAction,
   onRowClick,
+  mobileStatusKey,
   renderMobileCard,
   className,
 }: ResponsiveTableProps<T>) {
@@ -225,8 +228,16 @@ export function ResponsiveTable<T>({
   const primaryCol = columns.find((col) => col.mobilePrimary) ?? columns[0];
   const badgeCol = columns.find((col) => col.mobileBadge);
   const actionCol = columns.find((col) => col.isAction);
+  const statusCol = mobileStatusKey
+    ? columns.find((col) => col.key === mobileStatusKey)
+    : undefined;
   const detailCols = columns.filter(
-    (col) => col !== primaryCol && col !== badgeCol && col !== actionCol && !col.hideOnMobile,
+    (col) =>
+      col !== primaryCol &&
+      col !== badgeCol &&
+      col !== actionCol &&
+      col !== statusCol &&
+      !col.hideOnMobile,
   );
 
   return (
@@ -304,38 +315,55 @@ export function ResponsiveTable<T>({
               role="listitem"
               onClick={onRowClick ? () => onRowClick(row) : undefined}
               className={cn(
-                'flex flex-col gap-2 rounded-lg border border-border bg-surface p-3',
+                'flex flex-col overflow-hidden rounded-lg border border-border bg-surface',
                 onRowClick && 'cursor-pointer active:bg-subtle/60',
               )}
             >
-              <div className="flex items-start justify-between gap-2">
-                <div className="min-w-0 flex-1 text-sm font-medium text-fg">
-                  {primaryCol ? primaryCol.cell(row) : null}
+              <div className={cn('flex flex-col gap-2 p-2.5', (statusCol || actionCol) && 'pb-0')}>
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0 flex-1 text-sm font-medium text-fg">
+                    {primaryCol ? primaryCol.cell(row) : null}
+                  </div>
+                  {badgeCol ? <div className="shrink-0">{badgeCol.cell(row)}</div> : null}
                 </div>
-                {badgeCol ? <div className="shrink-0">{badgeCol.cell(row)}</div> : null}
+
+                {detailCols.length > 0 ? (
+                  <dl className="grid grid-cols-1 gap-0.5 border-t border-border/60 pt-1.5 text-xs">
+                    {detailCols.map((col) => (
+                      <div
+                        key={col.key}
+                        className="flex min-h-6 items-center justify-between gap-3"
+                      >
+                        <dt className="shrink-0 text-fg-muted">{col.header}</dt>
+                        <dd
+                          className={cn(
+                            'min-w-0 truncate text-right text-fg',
+                            col.mono && 'font-mono tabular-nums',
+                          )}
+                        >
+                          {col.cell(row)}
+                        </dd>
+                      </div>
+                    ))}
+                  </dl>
+                ) : null}
               </div>
 
-              {detailCols.length > 0 ? (
-                <dl className="grid grid-cols-1 gap-1 border-t border-border/60 pt-2 text-xs">
-                  {detailCols.map((col) => (
-                    <div key={col.key} className="flex items-baseline justify-between gap-3">
-                      <dt className="shrink-0 text-fg-muted">{col.header}</dt>
-                      <dd
-                        className={cn(
-                          'min-w-0 truncate text-right text-fg',
-                          col.mono && 'font-mono tabular-nums',
-                        )}
-                      >
-                        {col.cell(row)}
-                      </dd>
+              {statusCol || actionCol ? (
+                <div className="mt-2 flex min-h-8 items-center justify-between gap-2 border-t border-border/60 px-2.5 py-1.5">
+                  {statusCol ? (
+                    <div className="flex items-center gap-2 text-xs text-fg-muted">
+                      <span>{statusCol.header}</span>
+                      {statusCol.cell(row)}
                     </div>
-                  ))}
-                </dl>
-              ) : null}
-
-              {actionCol ? (
-                <div className="flex items-center justify-end gap-2 border-t border-border/60 pt-2">
-                  {actionCol.cell(row)}
+                  ) : (
+                    <span />
+                  )}
+                  {actionCol ? (
+                    <div className="flex items-center justify-end gap-1 [&_button]:min-h-6 [&_button]:min-w-6">
+                      {actionCol.cell(row)}
+                    </div>
+                  ) : null}
                 </div>
               ) : null}
             </article>

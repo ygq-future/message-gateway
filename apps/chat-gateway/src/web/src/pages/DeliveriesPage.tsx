@@ -4,6 +4,7 @@ import {
   Button,
   Checkbox,
   ConfirmDialog,
+  PageHeader,
   ResponsiveTable,
   Select,
   Tabs,
@@ -409,56 +410,68 @@ export function DeliveriesPage({ onDeadLetterCountChange }: DeliveriesPageProps)
 
   return (
     <div className="flex flex-col gap-4">
-      <search className="flex flex-wrap items-center justify-between gap-2.5">
-        <div className="w-full sm:w-64">
-          <Select
-            aria-label={t('gateway.deliveries.filterAlias')}
-            value={channelFilter}
-            onValueChange={setChannelFilter}
-            options={channelOptions}
-          />
-        </div>
+      <PageHeader
+        title={t('gateway.deliveries.title')}
+        meta={
+          <>
+            <span className="hidden sm:inline-flex">
+              <Badge tone="neutral" mono>
+                {t('common.table.rowsCount', { count: data?.items.length ?? 0 })}
+              </Badge>
+            </span>
+            <div className="w-24 sm:w-56">
+              <Select
+                aria-label={t('gateway.deliveries.filterAlias')}
+                value={channelFilter}
+                onValueChange={setChannelFilter}
+                options={channelOptions}
+              />
+            </div>
+          </>
+        }
+        actions={
+          <search className="flex flex-wrap items-center justify-end gap-2">
+            {selectedIds.size > 0 ? (
+              <Button
+                size="sm"
+                variant="primary"
+                loading={batchRedriving}
+                leadingIcon={<RotateCcw className="size-3.5" />}
+                onClick={() => {
+                  void handleRedriveSelected();
+                }}
+              >
+                {t('gateway.deliveries.redriveSelected', { count: selectedIds.size })}
+              </Button>
+            ) : null}
 
-        <div className="flex flex-wrap items-center gap-2">
-          {selectedIds.size > 0 ? (
-            <Button
-              size="sm"
-              variant="primary"
-              loading={batchRedriving}
-              leadingIcon={<RotateCcw className="size-3.5" />}
-              onClick={() => {
-                void handleRedriveSelected();
-              }}
-            >
-              {t('gateway.deliveries.redriveSelected', { count: selectedIds.size })}
-            </Button>
-          ) : null}
+            {summary.deadLetter > 0 ? (
+              <Button
+                size="sm"
+                variant="outline"
+                loading={batchRedriving}
+                leadingIcon={<RotateCcw className="size-3.5" />}
+                onClick={() => setConfirmRedriveAll(true)}
+              >
+                {t('gateway.deliveries.redriveAllDlq')}
+              </Button>
+            ) : null}
 
-          {summary.deadLetter > 0 ? (
             <Button
               size="sm"
               variant="outline"
-              loading={batchRedriving}
-              leadingIcon={<RotateCcw className="size-3.5" />}
-              onClick={() => setConfirmRedriveAll(true)}
+              loading={loading}
+              leadingIcon={<RefreshCw className="size-3.5" />}
+              onClick={() => {
+                void loadDeliveries(tab, channelFilter);
+              }}
             >
-              {t('gateway.deliveries.redriveAllDlq')}
+              {t('common.action.refresh')}
             </Button>
-          ) : null}
-
-          <Button
-            size="sm"
-            variant="outline"
-            loading={loading}
-            leadingIcon={<RefreshCw className="size-3.5" />}
-            onClick={() => {
-              void loadDeliveries(tab, channelFilter);
-            }}
-          >
-            {t('common.action.refresh')}
-          </Button>
-        </div>
-      </search>
+          </search>
+        }
+        sticky
+      />
 
       <Tabs items={tabItems} value={tab} onValueChange={(next) => setTab(next as DeliveryTabKey)} />
 

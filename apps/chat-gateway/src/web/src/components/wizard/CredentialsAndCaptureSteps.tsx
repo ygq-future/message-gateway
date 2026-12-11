@@ -7,11 +7,12 @@ import {
   Input,
   SecretInput,
   Select,
+  RadioGroup,
   Switch,
   useI18n,
   type SelectOption,
 } from '@mg/ui';
-import { CheckCircle2, Radio, ShieldCheck, Wrench } from 'lucide-react';
+import { CheckCircle2, Radio, ShieldCheck } from 'lucide-react';
 import type {
   BindingSession,
   ProviderAccount,
@@ -55,24 +56,19 @@ export function Step1CredentialsPanel(props: Step1CredentialsProps) {
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex flex-wrap gap-2">
-        <Button
-          size="sm"
-          variant={props.accountMode === 'existing' ? 'primary' : 'outline'}
-          disabled={props.accounts.length === 0}
-          onClick={() => props.onAccountModeChange('existing')}
-        >
-          {t('gateway.wizard.accountMode.existing')}
-        </Button>
-        <Button
-          size="sm"
-          variant={props.accountMode === 'create' ? 'primary' : 'outline'}
-          onClick={() => props.onAccountModeChange('create')}
-        >
-          {t('gateway.wizard.accountMode.create')}
-        </Button>
-      </div>
-
+      <RadioGroup<'existing' | 'create'>
+        aria-label={t('gateway.wizard.step1.title')}
+        value={props.accountMode}
+        onValueChange={props.onAccountModeChange}
+        options={[
+          {
+            value: 'existing',
+            label: t('gateway.wizard.accountMode.existing'),
+            disabled: props.accounts.length === 0,
+          },
+          { value: 'create', label: t('gateway.wizard.accountMode.create') },
+        ]}
+      />
       {props.accountMode === 'existing' ? (
         <FormField label={t('gateway.wizard.selectAccount')} required>
           {({ id, describedBy, invalid }) => (
@@ -270,25 +266,15 @@ export function Step2CapturePanel(props: Step2CaptureProps) {
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex flex-wrap gap-2">
-        <Button
-          size="sm"
-          variant={props.captureMode === 'auto' ? 'primary' : 'outline'}
-          leadingIcon={<Radio className="size-3.5" />}
-          onClick={() => props.onCaptureModeChange('auto')}
-        >
-          {t('gateway.wizard.captureMode.auto')}
-        </Button>
-        <Button
-          size="sm"
-          variant={props.captureMode === 'manual' ? 'primary' : 'outline'}
-          leadingIcon={<Wrench className="size-3.5" />}
-          onClick={() => props.onCaptureModeChange('manual')}
-        >
-          {t('gateway.wizard.captureMode.manual')}
-        </Button>
-      </div>
-
+      <RadioGroup<'auto' | 'manual'>
+        aria-label={t('gateway.wizard.step2.title')}
+        value={props.captureMode}
+        onValueChange={props.onCaptureModeChange}
+        options={[
+          { value: 'auto', label: t('gateway.wizard.captureMode.auto') },
+          { value: 'manual', label: t('gateway.wizard.captureMode.manual') },
+        ]}
+      />
       {props.captureMode === 'auto' ? (
         <div className="flex flex-col gap-3">
           <p className="text-xs text-fg-muted">

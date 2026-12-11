@@ -4,6 +4,7 @@ import {
   Button,
   ConfirmDialog,
   EmptyState,
+  PageHeader,
   ResponsiveTable,
   Switch,
   useI18n,
@@ -261,22 +262,28 @@ export function ChannelsPage() {
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <Badge tone="neutral" mono>
-          {t('common.table.rowsCount', { count: channels.length })}
-        </Badge>
-        <Button
-          size="sm"
-          variant="primary"
-          leadingIcon={<Plus className="size-3.5" />}
-          onClick={() => {
-            setEditingAlias(null);
-            setAliasDrawerOpen(true);
-          }}
-        >
-          {t('gateway.channels.createAlias')}
-        </Button>
-      </div>
+      <PageHeader
+        title={t('gateway.channels.title')}
+        meta={
+          <Badge tone="neutral" mono>
+            {t('common.table.rowsCount', { count: channels.length })}
+          </Badge>
+        }
+        actions={
+          <Button
+            size="sm"
+            variant="primary"
+            leadingIcon={<Plus className="size-3.5" />}
+            onClick={() => {
+              setEditingAlias(null);
+              setAliasDrawerOpen(true);
+            }}
+          >
+            {t('gateway.channels.createAlias')}
+          </Button>
+        }
+        sticky
+      />
 
       {testDiagnostic ? <DiagnosticBanner diagnostic={testDiagnostic} /> : null}
 
@@ -300,39 +307,43 @@ export function ChannelsPage() {
         />
       ) : (
         <div className="flex flex-col gap-4">
-          {channels.map((channel) => (
-            <section
-              key={channel.id}
-              className="flex flex-col gap-3 rounded-lg border border-border bg-surface p-4"
-            >
-              <div className="flex flex-wrap items-start justify-between gap-3">
-                <div className="flex min-w-0 flex-col gap-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <h2 className="text-sm font-semibold text-fg">{channel.displayName}</h2>
-                    <Badge tone="neutral" mono>
-                      {channel.alias}
-                    </Badge>
-                    <Badge tone={channel.activeBindingCount > 0 ? 'success' : 'neutral'} mono>
-                      {t('gateway.channels.bindingsCount', {
-                        active: channel.activeBindingCount,
-                        total: channel.bindingCount,
-                      })}
-                    </Badge>
+          {channels.map((channel) => {
+            const bindingColumns = buildBindingColumns(channel);
+            return (
+              <section
+                key={channel.id}
+                className="flex flex-col gap-2 rounded-lg border border-border bg-surface p-4"
+              >
+                <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-2 md:grid-cols-[minmax(0,1fr)_auto_auto_auto] md:gap-x-3">
+                  <div className="col-start-1 row-start-1 flex min-w-0 flex-col gap-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h2 className="text-sm font-semibold text-fg">{channel.displayName}</h2>
+                      <Badge tone="neutral" mono>
+                        {channel.alias}
+                      </Badge>
+                      <Badge tone={channel.activeBindingCount > 0 ? 'success' : 'neutral'} mono>
+                        {t('gateway.channels.bindingsCount', {
+                          active: channel.activeBindingCount,
+                          total: channel.bindingCount,
+                        })}
+                      </Badge>
+                    </div>
+                    {channel.description ? (
+                      <p className="text-xs text-fg-muted">{channel.description}</p>
+                    ) : null}
                   </div>
-                  {channel.description ? (
-                    <p className="text-xs text-fg-muted">{channel.description}</p>
-                  ) : null}
-                </div>
 
-                <div className="flex flex-wrap items-center gap-2">
                   <Switch
+                    className="col-start-2 row-start-1 justify-self-end"
                     checked={channel.enabled}
                     aria-label={`${channel.alias} ${t('gateway.channels.field.enabled')}`}
                     onCheckedChange={(checked) => {
                       void handleToggleAlias(channel, checked);
                     }}
                   />
+
                   <Button
+                    className="col-start-1 row-start-2 justify-self-start md:col-start-3 md:row-start-1"
                     size="sm"
                     variant="outline"
                     disabled={accounts.length === 0}
@@ -345,42 +356,45 @@ export function ChannelsPage() {
                   >
                     {t('gateway.channels.addBinding')}
                   </Button>
-                  <Button
-                    size="icon"
-                    variant="ghost"
-                    aria-label={`${t('common.action.edit')} ${channel.alias}`}
-                    onClick={() => {
-                      setEditingAlias(channel);
-                      setAliasDrawerOpen(true);
-                    }}
-                  >
-                    <Pencil className="size-3.5" />
-                  </Button>
-                  <Button
-                    size="icon"
-                    variant="ghost"
-                    aria-label={`${t('common.action.delete')} ${channel.alias}`}
-                    onClick={() => setDeletingAlias(channel)}
-                  >
-                    <Trash2 className="size-3.5 text-danger" />
-                  </Button>
+                  <div className="col-start-2 row-start-2 flex items-center gap-1 justify-self-end md:col-start-4 md:row-start-1">
+                    <Button
+                      size="icon"
+                      variant="ghost"
+                      aria-label={`${t('common.action.edit')} ${channel.alias}`}
+                      onClick={() => {
+                        setEditingAlias(channel);
+                        setAliasDrawerOpen(true);
+                      }}
+                    >
+                      <Pencil className="size-3.5" />
+                    </Button>
+                    <Button
+                      size="icon"
+                      variant="ghost"
+                      aria-label={`${t('common.action.delete')} ${channel.alias}`}
+                      onClick={() => setDeletingAlias(channel)}
+                    >
+                      <Trash2 className="size-3.5 text-danger" />
+                    </Button>
+                  </div>
                 </div>
-              </div>
 
-              {channel.bindings.length > 0 ? (
-                <ResponsiveTable
-                  caption={`${channel.displayName} (${channel.alias})`}
-                  columns={buildBindingColumns(channel)}
-                  rows={channel.bindings}
-                  getRowKey={(row) => row.id}
-                />
-              ) : (
-                <div className="rounded-md border border-border/80 bg-canvas/50 px-3 py-3 text-xs text-fg-muted">
-                  {t('gateway.channels.noBindings')}
-                </div>
-              )}
-            </section>
-          ))}
+                {channel.bindings.length > 0 ? (
+                  <ResponsiveTable
+                    caption={`${channel.displayName} (${channel.alias})`}
+                    columns={bindingColumns}
+                    rows={channel.bindings}
+                    getRowKey={(row) => row.id}
+                    mobileStatusKey="status"
+                  />
+                ) : (
+                  <div className="rounded-md border border-border/80 bg-canvas/50 px-3 py-3 text-xs text-fg-muted">
+                    {t('gateway.channels.noBindings')}
+                  </div>
+                )}
+              </section>
+            );
+          })}
         </div>
       )}
 

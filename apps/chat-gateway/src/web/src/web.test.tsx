@@ -217,5 +217,26 @@ describe('Chat Gateway Slice 04 Web UI contracts', () => {
     );
     expect(step2Html).toContain('BIND 482910');
     expect(step2Html).toContain('role="progressbar"');
+
+    const step1Html = renderToStaticMarkup(
+      <MgUiProvider defaultLocale="zh-CN" defaultTheme="light">
+        {surfaces[7]}
+      </MgUiProvider>,
+    );
+    const step3Html = renderToStaticMarkup(
+      <MgUiProvider defaultLocale="zh-CN" defaultTheme="light">
+        {surfaces[9]}
+      </MgUiProvider>,
+    );
+    expect(step1Html).toContain('role="radiogroup"');
+    expect(step2Html).toContain('role="radiogroup"');
+    expect(step3Html).toContain('role="radiogroup"');
+
+    const overviewHtml = renderToStaticMarkup(
+      <MgUiProvider defaultLocale="zh-CN" defaultTheme="light">
+        {surfaces[1]}
+      </MgUiProvider>,
+    );
+    expect(overviewHtml).toContain('sticky top-13');
   });
 });

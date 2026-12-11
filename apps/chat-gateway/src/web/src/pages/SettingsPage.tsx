@@ -7,9 +7,9 @@ import {
   FormField,
   Input,
   LocaleToggle,
+  PageHeader,
   SecretInput,
   Skeleton,
-  StickyFormActions,
   ThemeToggle,
   useI18n,
   useToast,
@@ -210,6 +210,7 @@ export function SettingsPage() {
   if (loading) {
     return (
       <div className="flex max-w-3xl flex-col gap-4">
+        <PageHeader title={t('gateway.settings.title')} />
         <Skeleton className="h-44 w-full" />
         <Skeleton className="h-56 w-full" />
         <Skeleton className="h-40 w-full" />
@@ -217,8 +218,15 @@ export function SettingsPage() {
     );
   }
 
+  const tokenPreview = runtimeInfo?.internalApiTokenPreview ?? '••••••••';
+  const hasMaskedMiddle = tokenPreview.length > 12;
+  const tokenHead = hasMaskedMiddle ? tokenPreview.slice(0, 4) : tokenPreview;
+  const tokenTail = hasMaskedMiddle ? tokenPreview.slice(-4) : '';
+  const tokenMask = hasMaskedMiddle ? tokenPreview.slice(4, -4) : '';
+
   return (
     <div className="flex max-w-3xl flex-col gap-4">
+      <PageHeader title={t('gateway.settings.title')} />
       {/* 1. Internal Service Token */}
       <section className="flex flex-col gap-3.5 rounded-lg border border-border bg-surface p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -240,11 +248,18 @@ export function SettingsPage() {
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-canvas/60 px-3 py-2">
-          <span className="font-mono text-xs text-fg">
-            {runtimeInfo?.internalApiTokenPreview ?? '••••••••'}
+        <div className="flex items-center justify-between gap-2 rounded-md border border-border bg-canvas/60 px-3 py-2">
+          <span
+            className="flex min-w-0 flex-1 items-center overflow-hidden font-mono text-xs text-fg"
+            title={tokenPreview}
+          >
+            <span className="shrink-0">{tokenHead}</span>
+            {tokenMask ? (
+              <span className="min-w-0 overflow-hidden whitespace-nowrap">{tokenMask}</span>
+            ) : null}
+            {tokenTail ? <span className="shrink-0">{tokenTail}</span> : null}
           </span>
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex shrink-0 items-center gap-2">
             <Button
               size="sm"
               variant="outline"
@@ -268,10 +283,12 @@ export function SettingsPage() {
               <Button
                 size="sm"
                 variant="secondary"
+                aria-label={t('gateway.settings.tokenRotate')}
+                title={t('gateway.settings.tokenRotate')}
                 leadingIcon={<RefreshCw className="size-3.5" />}
                 onClick={() => setRotateConfirmOpen(true)}
               >
-                {t('gateway.settings.tokenRotate')}
+                <span className="hidden sm:inline">{t('gateway.settings.tokenRotate')}</span>
               </Button>
             ) : null}
           </div>
@@ -397,11 +414,11 @@ export function SettingsPage() {
             </p>
           ) : null}
 
-          <StickyFormActions>
+          <div className="flex justify-end">
             <Button type="submit" variant="primary" loading={savingSettings}>
               {t('common.action.save')}
             </Button>
-          </StickyFormActions>
+          </div>
         </form>
       </section>
 

@@ -1,5 +1,14 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Badge, Button, EmptyState, Skeleton, StatCard, useI18n, type BadgeTone } from '@mg/ui';
+import {
+  Badge,
+  Button,
+  EmptyState,
+  PageHeader,
+  Skeleton,
+  StatCard,
+  useI18n,
+  type BadgeTone,
+} from '@mg/ui';
 import { AlertTriangle, ArrowRight, Bot, Gauge, RefreshCw, Send, Sparkles } from 'lucide-react';
 import { gatewayApi, type OverviewResponse, type ProviderAccount } from '../api';
 
@@ -51,10 +60,41 @@ export function OverviewPage({ onNavigate, onStartWizard, onSummaryChange }: Ove
     };
   }, [onSummaryChange]);
 
+  const header = (
+    <PageHeader
+      title={t('gateway.overview.title')}
+      meta={
+        <>
+          <Badge tone="success" dot>
+            {t('common.status.ready')}
+          </Badge>
+          <Badge tone="neutral" mono>
+            {t('gateway.service.port')}
+          </Badge>
+        </>
+      }
+      actions={
+        <Button
+          size="sm"
+          variant="outline"
+          loading={loading}
+          leadingIcon={<RefreshCw className="size-3.5" />}
+          onClick={() => {
+            void load();
+          }}
+        >
+          {t('common.action.refresh')}
+        </Button>
+      }
+      sticky
+    />
+  );
+
   if (loading && !data) {
     return (
       <div className="flex flex-col gap-4">
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        {header}
+        <div className="grid grid-cols-2 gap-2.5 sm:gap-3 lg:grid-cols-4">
           <Skeleton className="h-28 w-full" />
           <Skeleton className="h-28 w-full" />
           <Skeleton className="h-28 w-full" />
@@ -68,21 +108,24 @@ export function OverviewPage({ onNavigate, onStartWizard, onSummaryChange }: Ove
 
   if (error && !data) {
     return (
-      <EmptyState
-        icon={<AlertTriangle className="size-4 text-danger" />}
-        title={t('gateway.error.loadFailed', { message: error })}
-        action={
-          <Button
-            variant="secondary"
-            leadingIcon={<RefreshCw className="size-3.5" />}
-            onClick={() => {
-              void load();
-            }}
-          >
-            {t('common.action.retry')}
-          </Button>
-        }
-      />
+      <div className="flex flex-col gap-4">
+        {header}
+        <EmptyState
+          icon={<AlertTriangle className="size-4 text-danger" />}
+          title={t('gateway.error.loadFailed', { message: error })}
+          action={
+            <Button
+              variant="secondary"
+              leadingIcon={<RefreshCw className="size-3.5" />}
+              onClick={() => {
+                void load();
+              }}
+            >
+              {t('common.action.retry')}
+            </Button>
+          }
+        />
+      </div>
     );
   }
 
@@ -91,21 +134,8 @@ export function OverviewPage({ onNavigate, onStartWizard, onSummaryChange }: Ove
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex justify-end">
-        <Button
-          size="sm"
-          variant="outline"
-          loading={loading}
-          leadingIcon={<RefreshCw className="size-3.5" />}
-          onClick={() => {
-            void load();
-          }}
-        >
-          {t('common.action.refresh')}
-        </Button>
-      </div>
-
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      {header}
+      <div className="grid grid-cols-2 gap-2.5 sm:gap-3 lg:grid-cols-4">
         <StatCard
           label={t('gateway.overview.deliveredToday')}
           value={overview?.deliveries.deliveredToday ?? 0}
@@ -131,10 +161,11 @@ export function OverviewPage({ onNavigate, onStartWizard, onSummaryChange }: Ove
             <Button
               size="sm"
               variant="ghost"
+              aria-label={t('gateway.overview.viewDeliveries')}
               trailingIcon={<ArrowRight className="size-3" />}
               onClick={() => onNavigate('deliveries')}
             >
-              {t('gateway.overview.viewDeliveries')}
+              <span className="hidden sm:inline">{t('gateway.overview.viewDeliveries')}</span>
             </Button>
           }
         />
@@ -158,10 +189,11 @@ export function OverviewPage({ onNavigate, onStartWizard, onSummaryChange }: Ove
             <Button
               size="sm"
               variant="ghost"
+              aria-label={t('gateway.overview.viewDeliveries')}
               trailingIcon={<ArrowRight className="size-3" />}
               onClick={() => onNavigate('deliveries')}
             >
-              {t('gateway.overview.viewDeliveries')}
+              <span className="hidden sm:inline">{t('gateway.overview.viewDeliveries')}</span>
             </Button>
           }
         />
@@ -178,10 +210,11 @@ export function OverviewPage({ onNavigate, onStartWizard, onSummaryChange }: Ove
             <Button
               size="sm"
               variant="ghost"
+              aria-label={t('gateway.overview.manageProviders')}
               trailingIcon={<ArrowRight className="size-3" />}
               onClick={() => onNavigate('providers')}
             >
-              {t('gateway.overview.manageProviders')}
+              <span className="hidden sm:inline">{t('gateway.overview.manageProviders')}</span>
             </Button>
           }
         />

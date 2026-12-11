@@ -79,7 +79,7 @@ function ToastViewportList() {
               </BaseToast.Content>
               <BaseToast.Close
                 aria-label={t('common.action.close')}
-                className="-mr-1 inline-flex size-10 shrink-0 cursor-pointer items-center justify-center rounded text-fg-muted transition-colors hover:bg-subtle hover:text-fg md:mr-0 md:size-7"
+                className="inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded text-fg-muted transition-colors hover:bg-subtle hover:text-fg"
               >
                 <X className="size-3.5" aria-hidden="true" />
               </BaseToast.Close>
@@ -169,7 +169,7 @@ export function Tabs({ items, value, defaultValue, onValueChange, className }: T
               key={item.value}
               value={item.value}
               disabled={item.disabled}
-              className="relative inline-flex min-h-10 shrink-0 cursor-pointer items-center gap-1.5 px-3 py-1.5 text-sm font-medium whitespace-nowrap text-fg-muted transition-colors hover:text-fg disabled:cursor-not-allowed disabled:opacity-45 data-active:text-fg md:min-h-8 md:text-[13px]"
+              className="relative inline-flex min-h-8 shrink-0 cursor-pointer items-center gap-1.5 px-3 py-1.5 text-[13px] font-medium whitespace-nowrap text-fg-muted transition-colors hover:text-fg disabled:cursor-not-allowed disabled:opacity-45 data-active:text-fg"
             >
               <span>{item.label}</span>
               {item.badge !== undefined ? (

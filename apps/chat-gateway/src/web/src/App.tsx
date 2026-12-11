@@ -2,11 +2,9 @@ import { useCallback, useEffect, useState } from 'react';
 import { APP_VERSION } from '@mg/shared/version';
 import {
   AppShell,
-  Badge,
   FirstRunSetupView,
   LoginView,
   MgUiProvider,
-  PageHeader,
   Skeleton,
   useI18n,
   type NavItem,
@@ -213,20 +211,6 @@ function GatewayConsole() {
       }}
       onLogout={handleLogout}
     >
-      <PageHeader
-        title={activeTitle}
-        meta={
-          <>
-            <Badge tone="success" dot>
-              {t('common.status.ready')}
-            </Badge>
-            <Badge tone="neutral" mono>
-              {t('gateway.service.port')}
-            </Badge>
-          </>
-        }
-      />
-
       {section === 'overview' ? (
         <OverviewPage
           onNavigate={(next) => setSection(next)}

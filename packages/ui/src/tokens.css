@@ -303,6 +303,53 @@
   padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
 }
 
+.mg-field {
+  border-color: var(--mg-border);
+}
+
+.mg-field:hover:not(:focus-within):not([data-popup-open]):not([data-invalid='true']) {
+  border-color: var(--mg-border-strong);
+}
+
+.mg-field:focus-within {
+  border-color: var(--mg-accent);
+  box-shadow: 0 0 0 2px color-mix(in oklch, var(--mg-accent) 20%, transparent);
+}
+
+/*
+ * Select triggers: Base UI returns focus to the trigger when the popup closes
+ * after an outside click, so only keyboard focus or an open popup may highlight.
+ */
+.mg-field[role='combobox']:focus-within {
+  border-color: var(--mg-border);
+  box-shadow: none;
+}
+
+.mg-field[role='combobox']:focus-visible,
+.mg-field[role='combobox'][data-popup-open] {
+  border-color: var(--mg-accent);
+  box-shadow: 0 0 0 2px color-mix(in oklch, var(--mg-accent) 20%, transparent);
+}
+
+.mg-field[data-invalid='true'] {
+  border-color: var(--mg-danger);
+}
+
+.mg-field[data-invalid='true']:focus-within {
+  box-shadow: 0 0 0 2px color-mix(in oklch, var(--mg-danger) 20%, transparent);
+}
+
+.mg-field[data-invalid='true'][role='combobox']:focus-within {
+  border-color: var(--mg-danger);
+  box-shadow: none;
+}
+
+.mg-field[data-invalid='true'][role='combobox']:focus-visible,
+.mg-field[data-invalid='true'][role='combobox'][data-popup-open] {
+  border-color: var(--mg-danger);
+  box-shadow: 0 0 0 2px color-mix(in oklch, var(--mg-danger) 20%, transparent);
+}
+
 .mg-motion-pulse {
   @media (prefers-reduced-motion: no-preference) {
     animation: pulse 1.8s cubic-bezier(0.4, 0, 0.6, 1) infinite;

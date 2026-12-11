@@ -18,6 +18,7 @@ describe('@mg/ui exports and SSR/accessibility contracts', () => {
       'useI18n',
       'LocaleToggle',
       'Button',
+      'RadioGroup',
       'Input',
       'SecretInput',
       'Textarea',
@@ -53,6 +54,38 @@ describe('@mg/ui exports and SSR/accessibility contracts', () => {
     for (const name of expectedExports) {
       expect(typeof UI[name]).not.toBe('undefined');
     }
+  });
+
+  test('field shells highlight on focus instead of hover and radio group exposes radio semantics', () => {
+    const html = renderToStaticMarkup(
+      <UI.MgUiProvider defaultLocale="zh-CN" defaultTheme="light">
+        <UI.Input aria-label="Token" invalid />
+        <UI.Textarea aria-label="Notes" />
+        <UI.Select
+          aria-label="Channel"
+          value="all"
+          onValueChange={() => {}}
+          options={[{ value: 'all', label: '全部' }]}
+        />
+        <UI.RadioGroup
+          aria-label="Mode"
+          value="existing"
+          onValueChange={() => {}}
+          options={[
+            { value: 'existing', label: '使用已有账号' },
+            { value: 'create', label: '新建推送账号' },
+          ]}
+        />
+      </UI.MgUiProvider>,
+    );
+
+    expect(html).toContain('mg-field');
+    expect(html).toContain('data-invalid="true"');
+    expect(html).not.toContain('hover:border-border-strong');
+    expect(html).toContain('role="radiogroup"');
+    expect(html).toContain('type="radio"');
+    expect(html).toContain('role="combobox"');
+    expect(html).toContain('使用已有账号');
   });
 
   test('renders AppShell and core data/form primitives with landmarks and zero raw <select>', () => {

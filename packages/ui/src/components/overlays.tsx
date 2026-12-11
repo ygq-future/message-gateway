@@ -63,7 +63,7 @@ export function Dialog({
               </div>
               <BaseDialog.Close
                 aria-label={t('common.action.close')}
-                className="inline-flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-md text-fg-muted transition-colors hover:bg-subtle hover:text-fg md:size-8"
+                className="inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-md text-fg-muted transition-colors hover:bg-subtle hover:text-fg"
               >
                 <X className="size-4" aria-hidden="true" />
               </BaseDialog.Close>
@@ -192,7 +192,7 @@ export function Drawer({
               </div>
               <BaseDrawer.Close
                 aria-label={t('common.action.close')}
-                className="inline-flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-md text-fg-muted transition-colors hover:bg-subtle hover:text-fg md:size-8"
+                className="inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-md text-fg-muted transition-colors hover:bg-subtle hover:text-fg"
               >
                 <X className="size-4" aria-hidden="true" />
               </BaseDrawer.Close>

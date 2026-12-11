@@ -198,7 +198,7 @@ export function ThemeToggle({ variant = 'compact', className }: ThemeToggleProps
       aria-label={`${t('common.theme.label')}: ${labelByMode[theme]}`}
       title={labelByMode[theme]}
       className={cn(
-        'inline-flex min-h-10 min-w-10 items-center justify-center gap-1.5 rounded-md border border-border bg-surface px-2.5 text-xs font-medium text-fg-muted transition-colors hover:border-border-strong hover:bg-subtle hover:text-fg md:min-h-8 md:min-w-8',
+        'inline-flex min-h-8 min-w-8 items-center justify-center gap-1.5 rounded-md border border-border bg-surface px-2.5 text-xs font-medium text-fg-muted transition-colors hover:border-border-strong hover:bg-subtle hover:text-fg',
         className,
       )}
     >

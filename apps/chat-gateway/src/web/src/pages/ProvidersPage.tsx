@@ -5,6 +5,7 @@ import {
   Button,
   ConfirmDialog,
   EmptyState,
+  PageHeader,
   ResponsiveTable,
   Switch,
   useI18n,
@@ -311,6 +312,29 @@ export function ProvidersPage({ initialWizardRequest }: ProvidersPageProps) {
 
   return (
     <div className="flex flex-col gap-4">
+      <PageHeader
+        title={t('gateway.providers.title')}
+        meta={
+          <Badge tone="neutral" mono>
+            {t('common.table.rowsCount', { count: accounts.length })}
+          </Badge>
+        }
+        actions={
+          <Button
+            size="sm"
+            variant="primary"
+            leadingIcon={<Sparkles className="size-3.5" />}
+            onClick={() => {
+              setWizardAccount(undefined);
+              setWizardType('qq_official');
+              setWizardOpen(true);
+            }}
+          >
+            {t('gateway.providers.startWizard')}
+          </Button>
+        }
+        sticky
+      />
       <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
         <section className="flex flex-col justify-between gap-3 rounded-lg border border-border bg-surface p-4">
           <div className="flex items-start justify-between gap-2">
@@ -431,6 +455,7 @@ export function ProvidersPage({ initialWizardRequest }: ProvidersPageProps) {
           rows={accounts}
           loading={loading}
           getRowKey={(row) => row.id}
+          mobileStatusKey="status"
         />
       )}
 

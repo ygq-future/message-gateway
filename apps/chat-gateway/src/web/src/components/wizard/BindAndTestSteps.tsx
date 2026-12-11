@@ -4,6 +4,7 @@ import {
   Button,
   FormField,
   Input,
+  RadioGroup,
   Select,
   Textarea,
   useI18n,
@@ -53,23 +54,19 @@ export function Step3BindAliasPanel(props: Step3BindAliasProps) {
         <span className="font-mono break-all text-fg">{props.targetId}</span>
       </div>
 
-      <div className="flex flex-wrap gap-2">
-        <Button
-          size="sm"
-          variant={props.aliasMode === 'existing' ? 'primary' : 'outline'}
-          disabled={props.channels.length === 0}
-          onClick={() => props.onAliasModeChange('existing')}
-        >
-          {t('gateway.wizard.aliasMode.existing')}
-        </Button>
-        <Button
-          size="sm"
-          variant={props.aliasMode === 'create' ? 'primary' : 'outline'}
-          onClick={() => props.onAliasModeChange('create')}
-        >
-          {t('gateway.wizard.aliasMode.create')}
-        </Button>
-      </div>
+      <RadioGroup<'existing' | 'create'>
+        aria-label={t('gateway.wizard.step3.title')}
+        value={props.aliasMode}
+        onValueChange={props.onAliasModeChange}
+        options={[
+          {
+            value: 'existing',
+            label: t('gateway.wizard.aliasMode.existing'),
+            disabled: props.channels.length === 0,
+          },
+          { value: 'create', label: t('gateway.wizard.aliasMode.create') },
+        ]}
+      />
 
       {props.aliasMode === 'existing' ? (
         <div className="grid grid-cols-1 items-start gap-x-4 gap-y-3.5 md:grid-cols-2">

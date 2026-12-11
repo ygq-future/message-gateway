@@ -9,6 +9,8 @@ import {
 } from 'react';
 import { Checkbox as BaseCheckbox } from '@base-ui/react/checkbox';
 import { Select as BaseSelect } from '@base-ui/react/select';
+import { Radio as BaseRadio } from '@base-ui/react/radio';
+import { RadioGroup as BaseRadioGroup } from '@base-ui/react/radio-group';
 import { Switch as BaseSwitch } from '@base-ui/react/switch';
 import { Check, ChevronDown, Eye, EyeOff, Loader2, Minus } from 'lucide-react';
 import { cn } from '../cn';
@@ -39,9 +41,9 @@ const BUTTON_VARIANTS: Record<ButtonVariant, string> = {
 };
 
 const BUTTON_SIZES: Record<ButtonSize, string> = {
-  sm: 'min-h-9 px-2.5 text-xs md:min-h-7',
-  md: 'min-h-10 px-3 text-sm md:min-h-8 md:text-[13px]',
-  icon: 'min-h-10 min-w-10 p-0 md:min-h-8 md:min-w-8',
+  sm: 'min-h-7 px-2.5 text-xs',
+  md: 'min-h-8 px-3 text-[13px]',
+  icon: 'min-h-8 min-w-8 p-0',
 };
 
 export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button(
@@ -110,11 +112,9 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(function Input(
 
   return (
     <div
+      data-invalid={invalid || undefined}
       className={cn(
-        'flex min-h-10 w-full items-center gap-2 rounded-md border bg-surface px-2.5 text-sm text-fg transition-colors focus-within:border-accent md:min-h-8 md:text-[13px]',
-        invalid
-          ? 'border-danger focus-within:border-danger'
-          : 'border-border hover:border-border-strong',
+        'mg-field flex min-h-8 w-full items-center gap-2 rounded-md border bg-surface px-2.5 text-[13px] text-fg transition-colors',
         rest.disabled && 'cursor-not-allowed bg-subtle opacity-60',
         className,
       )}
@@ -172,7 +172,7 @@ export const SecretInput = forwardRef<HTMLInputElement, SecretInputProps>(functi
           onClick={() => setVisible((prev) => !prev)}
           aria-pressed={visible}
           aria-label={visible ? t('common.action.hideSecret') : t('common.action.showSecret')}
-          className="-mr-1.5 inline-flex size-10 items-center justify-center rounded text-fg-muted transition-colors hover:bg-subtle hover:text-fg md:mr-0 md:size-7"
+          className="inline-flex size-7 items-center justify-center rounded text-fg-muted transition-colors hover:bg-subtle hover:text-fg"
         >
           {visible ? (
             <EyeOff className="size-3.5" aria-hidden="true" />
@@ -200,11 +200,9 @@ export const Textarea = forwardRef<HTMLTextAreaElement, TextareaProps>(function 
       ref={ref}
       rows={rows}
       aria-invalid={invalid || undefined}
+      data-invalid={invalid || undefined}
       className={cn(
-        'w-full min-w-0 resize-y rounded-md border bg-surface px-2.5 py-2 text-sm text-fg transition-colors placeholder:text-fg-subtle focus-visible:border-accent disabled:cursor-not-allowed disabled:bg-subtle disabled:opacity-60 md:text-[13px]',
-        invalid
-          ? 'border-danger focus-visible:border-danger'
-          : 'border-border hover:border-border-strong',
+        'mg-field w-full min-w-0 resize-y rounded-md border bg-surface px-2.5 py-2 text-[13px] text-fg transition-colors placeholder:text-fg-subtle disabled:cursor-not-allowed disabled:bg-subtle disabled:opacity-60',
         mono && 'font-mono tabular-nums',
         className,
       )}
@@ -273,9 +271,9 @@ export function Select<T extends string = string>({
         aria-labelledby={ariaLabelledBy}
         aria-describedby={ariaDescribedBy}
         aria-invalid={invalid || undefined}
+        data-invalid={invalid || undefined}
         className={cn(
-          'inline-flex min-h-10 w-full cursor-pointer items-center justify-between gap-2 rounded-md border bg-surface px-2.5 text-left text-sm text-fg transition-colors disabled:cursor-not-allowed disabled:bg-subtle disabled:opacity-60 md:min-h-8 md:text-[13px]',
-          invalid ? 'border-danger' : 'border-border hover:border-border-strong',
+          'mg-field inline-flex min-h-8 w-full cursor-pointer items-center justify-between gap-2 rounded-md border bg-surface px-2.5 text-left text-[13px] text-fg transition-colors disabled:cursor-not-allowed disabled:bg-subtle disabled:opacity-60',
           className,
         )}
       >
@@ -296,7 +294,7 @@ export function Select<T extends string = string>({
                   key={opt.value}
                   value={opt.value}
                   disabled={opt.disabled}
-                  className="flex min-h-9 cursor-pointer items-center justify-between gap-2 rounded px-2 py-1.5 text-sm text-fg outline-none select-none data-disabled:cursor-not-allowed data-disabled:opacity-45 data-highlighted:bg-subtle md:min-h-8 md:text-[13px]"
+                  className="flex min-h-8 cursor-pointer items-center justify-between gap-2 rounded px-2 py-1.5 text-[13px] text-fg outline-none select-none data-disabled:cursor-not-allowed data-disabled:opacity-45 data-highlighted:bg-subtle"
                 >
                   <div className="min-w-0 flex-1">
                     <BaseSelect.ItemText className="block truncate font-medium">
@@ -359,7 +357,7 @@ export function Switch({
       aria-label={!label ? ariaLabel : undefined}
       onCheckedChange={(next) => onCheckedChange?.(next)}
       className={cn(
-        'relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full bg-switch-track p-0.5 transition-colors disabled:cursor-not-allowed disabled:opacity-50 data-checked:bg-switch-checked',
+        'relative inline-flex h-6 w-10 shrink-0 cursor-pointer items-center rounded-full bg-switch-track p-1 transition-colors disabled:cursor-not-allowed disabled:opacity-50 data-checked:bg-switch-checked',
         !label && className,
       )}
     >
@@ -373,7 +371,7 @@ export function Switch({
     <label
       htmlFor={controlId}
       className={cn(
-        'inline-flex min-h-10 cursor-pointer items-center gap-2.5 select-none md:min-h-8',
+        'inline-flex min-h-8 cursor-pointer items-center gap-2.5 select-none',
         disabled && 'cursor-not-allowed opacity-60',
         className,
       )}
@@ -448,7 +446,7 @@ export function Checkbox({
     <label
       htmlFor={controlId}
       className={cn(
-        'inline-flex min-h-10 cursor-pointer items-center gap-2 select-none md:min-h-8',
+        'inline-flex min-h-8 cursor-pointer items-center gap-2 select-none',
         disabled && 'cursor-not-allowed opacity-60',
         className,
       )}
@@ -459,6 +457,78 @@ export function Checkbox({
         {description ? <span className="block text-xs text-fg-muted">{description}</span> : null}
       </span>
     </label>
+  );
+}
+
+export interface RadioOption<T extends string = string> {
+  value: T;
+  label: string;
+  description?: string;
+  disabled?: boolean;
+}
+
+export interface RadioGroupProps<T extends string = string> {
+  value?: T;
+  defaultValue?: T;
+  onValueChange?: (value: T) => void;
+  options: ReadonlyArray<RadioOption<T>>;
+  name?: string;
+  'aria-label'?: string;
+  'aria-labelledby'?: string;
+  className?: string;
+}
+
+export function RadioGroup<T extends string = string>({
+  value,
+  defaultValue,
+  onValueChange,
+  options,
+  name,
+  'aria-label': ariaLabel,
+  'aria-labelledby': ariaLabelledBy,
+  className,
+}: RadioGroupProps<T>) {
+  return (
+    <BaseRadioGroup<T>
+      value={value}
+      defaultValue={defaultValue}
+      name={name}
+      aria-label={ariaLabel}
+      aria-labelledby={ariaLabelledBy}
+      onValueChange={(next) => {
+        onValueChange?.(next);
+      }}
+      className={cn(
+        'inline-flex w-fit max-w-full shrink-0 flex-wrap items-center gap-1 self-start rounded-md border border-border bg-canvas/60 p-0.5',
+        className,
+      )}
+    >
+      {options.map((option) => (
+        <BaseRadio.Root
+          key={option.value}
+          value={option.value}
+          disabled={option.disabled}
+          className="inline-flex min-h-8 cursor-pointer items-center gap-1.5 rounded px-2.5 text-[13px] font-medium text-fg-muted transition-colors hover:bg-subtle hover:text-fg has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-accent has-[:focus-visible]:ring-offset-1 has-[:focus-visible]:ring-offset-surface data-checked:bg-surface data-checked:text-fg data-checked:shadow-2xs data-disabled:cursor-not-allowed data-disabled:opacity-45"
+        >
+          <span
+            aria-hidden="true"
+            className="inline-flex size-3.5 shrink-0 items-center justify-center rounded-full border border-border-strong"
+          >
+            <BaseRadio.Indicator className="flex items-center justify-center">
+              <span className="size-1.5 rounded-full bg-accent" />
+            </BaseRadio.Indicator>
+          </span>
+          <span className="min-w-0">
+            <span className="block truncate">{option.label}</span>
+            {option.description ? (
+              <span className="block truncate text-[11px] font-normal text-fg-muted">
+                {option.description}
+              </span>
+            ) : null}
+          </span>
+        </BaseRadio.Root>
+      ))}
+    </BaseRadioGroup>
   );
 }
 
