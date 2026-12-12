@@ -1,0 +1,154 @@
+import path from 'node:path';
+import {
+  createServiceLogger,
+  loadRuntimeSecrets,
+  type LoadRuntimeSecretsOptions,
+  type RuntimeSecrets,
+  type ServiceLogger,
+} from '@mg/shared';
+import { openMailCollectorDatabase, type MailCollectorDbHandle } from './db';
+import { createImapConnectionFactory } from './imap/client';
+import { MailPoller, MailPollScheduler } from './imap/poller';
+import type { MailConnectionFactory } from './imap/types';
+import { PushOutboxWorker, type FetchLike, type HubDeliveryConfig } from './outbox/worker';
+import { DEFAULT_HUB_BASE_URL, resolveHubBaseUrl, resolveHubInternalToken } from './settings';
+
+export interface CreateMailCollectorRuntimeOptions {
+  /** Path to `mail-collector.db` or `':memory:'`. Defaults to `<secrets.dataDir>/mail-collector.db`. */
+  dbPath?: string;
+  /** Pre-loaded runtime secrets (useful for deterministic testing). */
+  secrets?: RuntimeSecrets;
+  /** Options forwarded to `loadRuntimeSecrets` when `secrets` is omitted. */
+  secretsOptions?: LoadRuntimeSecretsOptions;
+  /** Custom IMAP connection factory (tests inject a deterministic fake). */
+  imapFactory?: MailConnectionFactory;
+  /** Default Hub admin/internal base URL when `hub.baseUrl` is unset. */
+  hubBaseUrl?: string;
+  /** Custom `fetch` implementation for Hub delivery and connectivity tests. */
+  fetchImpl?: FetchLike;
+  /** Custom clock returning Unix epoch milliseconds. */
+  now?: () => number;
+  /** Custom structured logger. */
+  logger?: ServiceLogger;
+  /** Whether to start the scheduled poller and outbox worker. Defaults to `false`. */
+  startWorkers?: boolean;
+  /** Outbox worker polling interval in ms. */
+  outboxPollIntervalMs?: number;
+  /** Outbox worker batch size. */
+  outboxBatchSize?: number;
+  /** Outbox retry backoff schedule in ms. */
+  outboxBackoffScheduleMs?: readonly number[];
+  /** Outbox HTTP request timeout in ms. */
+  outboxRequestTimeoutMs?: number;
+  /** Account scheduler tick interval in ms. */
+  pollTickIntervalMs?: number;
+  /** IMAP TCP connect/greeting timeout in ms. */
+  imapConnectionTimeoutMs?: number;
+  /** IMAP socket inactivity timeout in ms. */
+  imapSocketTimeoutMs?: number;
+}
+
+export interface MailCollectorRuntime {
+  readonly db: MailCollectorDbHandle;
+  readonly secrets: RuntimeSecrets;
+  readonly logger: ServiceLogger;
+  readonly now: () => number;
+  readonly fetchImpl: FetchLike;
+  readonly imapFactory: MailConnectionFactory;
+  readonly poller: MailPoller;
+  readonly outbox: PushOutboxWorker;
+  readonly scheduler: MailPollScheduler;
+  readonly defaultHubBaseUrl: string;
+  resolveHubConfig(): HubDeliveryConfig;
+  close(): Promise<void>;
+}
+
+export function createMailCollectorRuntime(
+  options?: CreateMailCollectorRuntimeOptions,
+): MailCollectorRuntime {
+  const now = options?.now ?? (() => Date.now());
+  const logger = options?.logger ?? createServiceLogger({ service: 'mail-collector', now });
+  const secrets = options?.secrets ?? loadRuntimeSecrets(options?.secretsOptions);
+  const dbPath = options?.dbPath ?? path.join(secrets.dataDir, 'mail-collector.db');
+  const db = openMailCollectorDatabase(dbPath);
+  const fetchImpl = options?.fetchImpl ?? fetch;
+  const defaultHubBaseUrl =
+    options?.hubBaseUrl ?? Bun.env.WEBHOOK_HUB_INTERNAL_URL ?? DEFAULT_HUB_BASE_URL;
+  const imapFactory =
+    options?.imapFactory ??
+    createImapConnectionFactory({
+      ...(options?.imapConnectionTimeoutMs !== undefined
+        ? { connectionTimeoutMs: options.imapConnectionTimeoutMs }
+        : {}),
+      ...(options?.imapSocketTimeoutMs !== undefined
+        ? { socketTimeoutMs: options.imapSocketTimeoutMs }
+        : {}),
+    });
+
+  const resolveHubConfig = (): HubDeliveryConfig => ({
+    baseUrl: resolveHubBaseUrl(db, defaultHubBaseUrl),
+    token: resolveHubInternalToken(db, secrets.encryptKey, secrets.internalApiToken),
+  });
+
+  const poller = new MailPoller({
+    db,
+    encryptKey: secrets.encryptKey,
+    imapFactory,
+    now,
+    logger,
+  });
+  const outbox = new PushOutboxWorker({
+    db,
+    resolveHubConfig,
+    fetchImpl,
+    now,
+    logger,
+    ...(options?.outboxPollIntervalMs !== undefined
+      ? { pollIntervalMs: options.outboxPollIntervalMs }
+      : {}),
+    ...(options?.outboxBatchSize !== undefined ? { batchSize: options.outboxBatchSize } : {}),
+    ...(options?.outboxBackoffScheduleMs !== undefined
+      ? { backoffScheduleMs: options.outboxBackoffScheduleMs }
+      : {}),
+    ...(options?.outboxRequestTimeoutMs !== undefined
+      ? { requestTimeoutMs: options.outboxRequestTimeoutMs }
+      : {}),
+  });
+  const scheduler = new MailPollScheduler({
+    db,
+    poller,
+    now,
+    logger,
+    ...(options?.pollTickIntervalMs !== undefined
+      ? { tickIntervalMs: options.pollTickIntervalMs }
+      : {}),
+  });
+
+  if (options?.startWorkers) {
+    outbox.start();
+    scheduler.start();
+  }
+
+  let closed = false;
+  return {
+    db,
+    secrets,
+    logger,
+    now,
+    fetchImpl,
+    imapFactory,
+    poller,
+    outbox,
+    scheduler,
+    defaultHubBaseUrl,
+    resolveHubConfig,
+    async close(): Promise<void> {
+      if (closed) return;
+      closed = true;
+      logger.info('runtime', 'Shutting down mail-collector runtime');
+      await scheduler.stop();
+      await outbox.stop();
+      db.close();
+    },
+  };
+}

@@ -1,0 +1,22 @@
+import { buildEmbeddedMigrations, openSqliteDatabase, type SqliteDatabaseHandle } from '@mg/shared';
+import initSql from './migrations/0000_init.sql' with { type: 'text' };
+import journal from './migrations/meta/_journal.json';
+import { mailCollectorSchema, type MailCollectorSchema } from './schema';
+
+export const MAIL_COLLECTOR_MIGRATIONS = buildEmbeddedMigrations(journal, {
+  '0000_init': initSql,
+});
+
+export type MailCollectorDbHandle = SqliteDatabaseHandle<MailCollectorSchema>;
+
+export function openMailCollectorDatabase(dbPath: string): MailCollectorDbHandle {
+  return openSqliteDatabase({
+    path: dbPath,
+    schema: mailCollectorSchema,
+    migrations: {
+      migrations: MAIL_COLLECTOR_MIGRATIONS,
+    },
+  });
+}
+
+export * from './schema';

@@ -306,7 +306,7 @@ flowchart LR
 
 ## Slice 09: Mail Collector IMAP Poller, UID Cursor & Local Outbox
 
-- **Status**: `pending`
+- **Status**: `completed`
 - **Blocked by**: `01, 05`
 - **Milestone**: M4
 
@@ -323,11 +323,11 @@ flowchart LR
 
 ### Acceptance Criteria
 
-- [ ] Mocked IMAP poller tests confirm repeated polls and simulated process restarts never emit duplicate events for already-fetched UIDs.
-- [ ] Simulated `UIDVALIDITY` change resets the folder baseline safely without throwing unhandled errors or losing subsequent new emails.
-- [ ] When Webhook Hub is unreachable, fetched emails persist in `push_outbox` and drain cleanly once Hub recovers (with deterministic `idempotencyKey` preventing duplicates).
-- [ ] Connection probe endpoint returns folder list and latest UIDs on valid credentials and returns clear structured error messages on auth/TLS failures.
-- [ ] `bun run quality` passes (`exit 0`).
+- [x] Mocked IMAP poller tests confirm repeated polls and simulated process restarts never emit duplicate events for already-fetched UIDs.
+- [x] Simulated `UIDVALIDITY` change resets the folder baseline safely without throwing unhandled errors or losing subsequent new emails.
+- [x] When Webhook Hub is unreachable, fetched emails persist in `push_outbox` and drain cleanly once Hub recovers (with deterministic `idempotencyKey` preventing duplicates).
+- [x] Connection probe endpoint returns folder list and latest UIDs on valid credentials and returns clear structured error messages on auth/TLS failures.
+- [x] `bun run quality` passes (`exit 0`).
 
 ---
 
