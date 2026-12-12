@@ -15,6 +15,13 @@
       "when": 1797062400000,
       "tag": "0001_redaction_ai",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1797152400000,
+      "tag": "0002_routing_audit",
+      "breakpoints": true
     }
   ]
 }

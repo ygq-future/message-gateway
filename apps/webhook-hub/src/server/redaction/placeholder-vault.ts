@@ -11,6 +11,19 @@ export interface RestoreResult {
   corrupted: string[];
 }
 
+/** Location of a restored placeholder in the pre-restoration text; never carries the raw value. */
+export interface RestoredSpan {
+  start: number;
+  end: number;
+  placeholder: string;
+  type: PlaceholderType;
+  restoredLength: number;
+}
+
+export interface RestoreDetailedResult extends RestoreResult {
+  spans: RestoredSpan[];
+}
+
 export interface ProtectResult {
   text: string;
   spans: RedactionSpanReport[];
@@ -32,6 +45,7 @@ export class PlaceholderVault {
   private readonly key: Buffer;
   private readonly valueByPlaceholder = new Map<string, string>();
   private readonly placeholderByValue = new Map<string, string>();
+  private readonly typeByPlaceholder = new Map<string, PlaceholderType>();
   private destroyed = false;
 
   constructor() {
@@ -70,6 +84,7 @@ export class PlaceholderVault {
 
     this.placeholderByValue.set(cacheKey, candidate);
     this.valueByPlaceholder.set(candidate, value);
+    this.typeByPlaceholder.set(candidate, type);
     return candidate;
   }
 
@@ -100,8 +115,22 @@ export class PlaceholderVault {
   }
 
   restore(text: string): RestoreResult {
+    const detailed = this.restoreDetailed(text);
+    return {
+      text: detailed.text,
+      restoredCount: detailed.restoredCount,
+      corrupted: detailed.corrupted,
+    };
+  }
+
+  /**
+   * Restores placeholders and reports where each replacement happened. Span coordinates refer to
+   * the input text and contain only placeholder/type metadata, never the restored raw value.
+   */
+  restoreDetailed(text: string): RestoreDetailedResult {
     this.assertActive();
     let restoredCount = 0;
+    const spans: RestoredSpan[] = [];
     let restored = text;
 
     if (this.valueByPlaceholder.size > 0) {
@@ -112,10 +141,27 @@ export class PlaceholderVault {
           .join('|'),
         'g',
       );
-      restored = text.replace(pattern, (token) => {
+      let cursor = 0;
+      let output = '';
+      for (const match of text.matchAll(pattern)) {
+        const placeholder = match[0];
+        const value = this.valueByPlaceholder.get(placeholder);
+        const index = match.index;
+        if (value === undefined || index === undefined) continue;
+        output += text.slice(cursor, index);
+        output += value;
+        spans.push({
+          start: index,
+          end: index + placeholder.length,
+          placeholder,
+          type: this.typeByPlaceholder.get(placeholder) ?? 'CUSTOM',
+          restoredLength: value.length,
+        });
         restoredCount += 1;
-        return this.valueByPlaceholder.get(token) ?? token;
-      });
+        cursor = index + placeholder.length;
+      }
+      output += text.slice(cursor);
+      restored = output;
     }
 
     const corrupted = new Set<string>();
@@ -125,7 +171,7 @@ export class PlaceholderVault {
       cursor = restored.indexOf('{{', cursor + 2);
     }
 
-    return { text: restored, restoredCount, corrupted: [...corrupted] };
+    return { text: restored, restoredCount, corrupted: [...corrupted], spans };
   }
 
   destroy(): void {
@@ -134,5 +180,6 @@ export class PlaceholderVault {
     this.key.fill(0);
     this.valueByPlaceholder.clear();
     this.placeholderByValue.clear();
+    this.typeByPlaceholder.clear();
   }
 }

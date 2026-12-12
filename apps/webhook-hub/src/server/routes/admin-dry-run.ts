@@ -1,0 +1,39 @@
+import type { Hono } from 'hono';
+import { DryRunError, dryRunRequestSchema, runDryRun } from '../dry-run/simulator';
+import type { WebhookHubRuntime } from '../runtime';
+import { formatZodIssues } from './validation';
+
+export function registerAdminDryRunRoutes(app: Hono, runtime: WebhookHubRuntime): void {
+  app.post('/api/dry-run', async (c) => {
+    let rawBody: unknown;
+    try {
+      rawBody = await c.req.json();
+    } catch {
+      return c.json({ ok: false, error: 'Invalid JSON request body' }, 400);
+    }
+    const parsed = dryRunRequestSchema.safeParse(rawBody);
+    if (!parsed.success) {
+      return c.json(
+        { ok: false, error: 'Invalid Dry-Run payload', issues: formatZodIssues(parsed.error) },
+        400,
+      );
+    }
+    try {
+      const result = await runDryRun(
+        {
+          db: runtime.db,
+          secrets: runtime.secrets,
+          now: runtime.now,
+          fetchImpl: runtime.fetchImpl,
+        },
+        parsed.data,
+      );
+      return c.json(result, 200);
+    } catch (err) {
+      if (err instanceof DryRunError) {
+        return c.json({ ok: false, error: err.message }, err.status as 400 | 404);
+      }
+      throw err;
+    }
+  });
+}

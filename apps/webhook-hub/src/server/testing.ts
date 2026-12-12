@@ -31,6 +31,8 @@ export interface TestRuntimeOptions {
   now?: () => number;
   onEvent?: WebhookHubEventSink;
   fetchImpl?: FetchLike;
+  gatewayBaseUrl?: string;
+  disableAuditRetention?: boolean;
 }
 
 export function createTestRuntime(options?: TestRuntimeOptions): WebhookHubRuntime {
@@ -40,6 +42,8 @@ export function createTestRuntime(options?: TestRuntimeOptions): WebhookHubRunti
     now: options?.now,
     onEvent: options?.onEvent,
     fetchImpl: options?.fetchImpl,
+    gatewayBaseUrl: options?.gatewayBaseUrl ?? 'http://gateway.test',
+    disableAuditRetention: options?.disableAuditRetention ?? true,
   });
 }
 

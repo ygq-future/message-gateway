@@ -1,15 +1,23 @@
 import { z } from 'zod';
+import { ERROR_DETAIL_MAX_CHARS } from '../errors';
 import {
   AiError,
   AiHttpError,
   AiParseError,
   AiTimeoutError,
   type AiProviderConfig,
+  type AiTokenUsage,
   type ChatMessage,
   type FetchLike,
 } from './types';
 
-const ERROR_DETAIL_MAX_CHARS = 300;
+const usageSchema = z
+  .object({
+    prompt_tokens: z.number().int().nonnegative().optional(),
+    completion_tokens: z.number().int().nonnegative().optional(),
+    total_tokens: z.number().int().nonnegative().optional(),
+  })
+  .optional();
 
 const chatCompletionResponseSchema = z.object({
   choices: z
@@ -21,6 +29,7 @@ const chatCompletionResponseSchema = z.object({
       }),
     )
     .min(1),
+  usage: usageSchema,
 });
 
 export function buildChatCompletionsUrl(baseUrl: string): string {
@@ -36,11 +45,27 @@ export interface ChatCompletionOptions {
   temperature?: number;
 }
 
+export interface ChatCompletionResult {
+  content: string;
+  usage?: AiTokenUsage;
+}
+
+function toTokenUsage(usage: z.infer<typeof usageSchema>): AiTokenUsage | undefined {
+  if (!usage) return undefined;
+  const mapped: AiTokenUsage = {};
+  if (usage.prompt_tokens !== undefined) mapped.promptTokens = usage.prompt_tokens;
+  if (usage.completion_tokens !== undefined) mapped.completionTokens = usage.completion_tokens;
+  if (usage.total_tokens !== undefined) mapped.totalTokens = usage.total_tokens;
+  return Object.keys(mapped).length > 0 ? mapped : undefined;
+}
+
 /**
  * Minimal zero-dependency OpenAI-compatible Chat Completions client with a hard abort timeout.
- * Returns the raw assistant message content for downstream tolerant JSON parsing.
+ * Returns the assistant content plus provider-reported token usage for audit records.
  */
-export async function requestChatCompletion(options: ChatCompletionOptions): Promise<string> {
+export async function requestChatCompletionDetailed(
+  options: ChatCompletionOptions,
+): Promise<ChatCompletionResult> {
   const { provider, messages } = options;
   const fetchImpl = options.fetchImpl ?? fetch;
   const controller = new AbortController();
@@ -89,7 +114,10 @@ export async function requestChatCompletion(options: ChatCompletionOptions): Pro
     if (!parsed.success) {
       throw new AiParseError('AI provider response is missing choices[0].message.content');
     }
-    return parsed.data.choices[0]?.message.content ?? '';
+    return {
+      content: parsed.data.choices[0]?.message.content ?? '',
+      usage: toTokenUsage(parsed.data.usage),
+    };
   } catch (err) {
     if (timedOut && !(err instanceof AiError)) throw new AiTimeoutError(provider.timeoutMs);
     if (err instanceof AiError) throw err;
@@ -97,4 +125,10 @@ export async function requestChatCompletion(options: ChatCompletionOptions): Pro
   } finally {
     clearTimeout(timer);
   }
+}
+
+/** Convenience wrapper returning only the assistant message content. */
+export async function requestChatCompletion(options: ChatCompletionOptions): Promise<string> {
+  const result = await requestChatCompletionDetailed(options);
+  return result.content;
 }

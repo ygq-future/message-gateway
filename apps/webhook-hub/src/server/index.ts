@@ -9,7 +9,11 @@ import {
 import { Hono } from 'hono';
 import { createWebhookHookHandler } from './ingress/hooks';
 import { registerAdminAiRoutes } from './routes/admin-ai';
+import { registerAdminAuditRoutes } from './routes/admin-audits';
+import { registerAdminDryRunRoutes } from './routes/admin-dry-run';
 import { registerAdminRedactionRoutes } from './routes/admin-redaction';
+import { registerAdminRoutingRoutes } from './routes/admin-routing';
+import { registerAdminSettingsRoutes } from './routes/admin-settings';
 import { registerAdminSourceRoutes } from './routes/admin-sources';
 import { registerInternalRoutes } from './routes/internal';
 import {
@@ -66,6 +70,10 @@ export function createWebhookHubAdminApp(
   registerAdminSourceRoutes(app, runtime);
   registerAdminRedactionRoutes(app, runtime);
   registerAdminAiRoutes(app, runtime);
+  registerAdminRoutingRoutes(app, runtime);
+  registerAdminAuditRoutes(app, runtime);
+  registerAdminDryRunRoutes(app, runtime);
+  registerAdminSettingsRoutes(app, runtime);
   registerInternalRoutes(app, runtime);
 
   app.all('/api/*', (c) => c.json({ ok: false, error: 'Not Found' }, 404));

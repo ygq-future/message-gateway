@@ -71,6 +71,7 @@ export function registerInternalRoutes(app: Hono, runtime: WebhookHubRuntime): v
         dedupKey: event.idempotencyKey,
         rawBody,
         contentType: c.req.header('content-type') ?? null,
+        headers: Object.fromEntries(c.req.raw.headers),
       });
     } catch (err) {
       releaseDedupKey(runtime.db, scope, event.idempotencyKey);

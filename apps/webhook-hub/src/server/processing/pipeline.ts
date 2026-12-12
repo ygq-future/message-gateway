@@ -1,0 +1,316 @@
+import { randomUUID } from 'node:crypto';
+import {
+  encryptSecret,
+  pushDispatchRequestSchema,
+  type CanonicalEvent,
+  type RuntimeSecrets,
+  type ServiceLogger,
+} from '@mg/shared';
+import type { AiPipelineResult } from '../ai/pipeline';
+import type { AnalyzeEventOptions } from '../runtime';
+import type { AuditAiStage, AuditRouteOutcome, AuditStatus } from '../audit/types';
+import {
+  redactEventForAudit,
+  sanitizeAuditHeaders,
+  summarizeRedactionHits,
+} from '../audit/privacy';
+import { auditRawPayloadAad, insertEventAudit } from '../audit/store';
+import { RAW_PAYLOAD_BODY_CAP_BYTES } from '../audit/types';
+import { describeError } from '../errors';
+import type { WebhookHubDbHandle } from '../db';
+import type { GatewayClient } from '../gateway/client';
+import { RegexDetector } from '../redaction/regex-detector';
+import { listEnabledRedactionRules } from '../redaction/rules';
+import {
+  describeMatchedRule,
+  deterministicDispatchId,
+  matchRoutingRules,
+  matchRoutingRulesOnAiFailure,
+  matchesStaticConditions,
+  renderRulePush,
+  resolveRoutingAiPolicy,
+} from '../routing/engine';
+import { listEnabledRoutingRules } from '../routing/store';
+import type { RoutingAiPolicy, RoutingRule } from '../routing/types';
+import { findSourceByKey } from '../sources/repository';
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+export interface EventProcessingContext {
+  origin: 'hook' | 'internal';
+  sourceKey: string;
+  sourceId?: string;
+  receivedAt: string;
+  clientIp?: string;
+  dedupKey?: string;
+  rawBody?: Buffer;
+  contentType?: string | null;
+  headers?: Record<string, string>;
+}
+
+export interface EventProcessorDeps {
+  db: WebhookHubDbHandle;
+  secrets: RuntimeSecrets;
+  logger: ServiceLogger;
+  now: () => number;
+  gateway: GatewayClient;
+  analyzeEvent(event: CanonicalEvent, options?: AnalyzeEventOptions): Promise<AiPipelineResult>;
+}
+
+export interface EventProcessingResult {
+  auditId: string;
+  status: AuditStatus;
+  aiStatus: AiPipelineResult['status'];
+  matchedRuleCount: number;
+  routeCount: number;
+}
+
+async function analyzeSafely(
+  deps: EventProcessorDeps,
+  event: CanonicalEvent,
+  policy: RoutingAiPolicy,
+): Promise<AiPipelineResult> {
+  try {
+    const result = await deps.analyzeEvent(event, { policy });
+    return result;
+  } catch (err) {
+    deps.logger.error('routing', 'AI analysis threw unexpectedly; forwarding original', {
+      sourceKey: event.sourceKey,
+      eventId: event.eventId,
+      error: err,
+    });
+    return {
+      status: 'request_error',
+      policy,
+      aiEnabled: true,
+      externalRequestMade: false,
+      latencyMs: 0,
+      error: describeError(err),
+    };
+  }
+}
+
+function buildAiStage(result: AiPipelineResult, aiFailure: boolean): AuditAiStage {
+  return {
+    status: result.status,
+    policy: result.policy,
+    aiEnabled: result.aiEnabled,
+    externalRequestMade: result.externalRequestMade,
+    latencyMs: result.latencyMs,
+    ...(result.providerId ? { providerId: result.providerId } : {}),
+    ...(result.tokenUsage ? { tokenUsage: result.tokenUsage } : {}),
+    ...(result.rawPatch ? { output: result.rawPatch } : {}),
+    fallbackApplied: aiFailure,
+    ...(aiFailure ? { fallbackReason: result.error ?? `AI status: ${result.status}` } : {}),
+    ...(result.error ? { error: result.error } : {}),
+  };
+}
+
+function resolveAuditStatus(
+  suppressed: boolean,
+  outcomes: readonly AuditRouteOutcome[],
+): AuditStatus {
+  if (suppressed) return 'suppressed';
+  if (outcomes.some((outcome) => outcome.status === 'dispatched')) return 'dispatched';
+  if (outcomes.some((outcome) => outcome.status === 'deduplicated')) return 'dispatched';
+  if (outcomes.some((outcome) => outcome.status === 'failed')) return 'dispatch_failed';
+  if (outcomes.length > 0) return 'dropped';
+  return 'unrouted';
+}
+
+/**
+ * End-to-end hub pipeline: ingress metadata → normalized snapshot (placeholder-redacted) →
+ * local redaction summary → routing/AI → gateway dispatch receipts, persisted as a 5-stage audit.
+ * AI degradation never drops the event; the matched rule's fallback policy decides.
+ */
+export async function processEvent(
+  deps: EventProcessorDeps,
+  event: CanonicalEvent,
+  context: EventProcessingContext,
+): Promise<EventProcessingResult> {
+  const nowMs = deps.now();
+  const auditId = randomUUID();
+  const source = findSourceByKey(deps.db, context.sourceKey);
+  const detector = new RegexDetector(listEnabledRedactionRules(deps.db));
+
+  const snapshot = redactEventForAudit(event, detector);
+  const hitSummary = summarizeRedactionHits(snapshot.hits);
+
+  const bodyBytes = context.rawBody?.byteLength ?? 0;
+  const rawPayloadTruncated = bodyBytes > RAW_PAYLOAD_BODY_CAP_BYTES;
+  let rawPayloadEnc: string | null = null;
+  let rawPayloadExpiresAt: number | null = null;
+  let rawPayloadState: 'retained' | 'disabled' | 'omitted' = 'disabled';
+  if (source?.retainRawPayload && context.rawBody) {
+    const capped = context.rawBody.subarray(0, RAW_PAYLOAD_BODY_CAP_BYTES);
+    rawPayloadEnc = encryptSecret(
+      capped.toString('base64'),
+      deps.secrets.encryptKey,
+      auditRawPayloadAad(auditId),
+    );
+    rawPayloadExpiresAt = nowMs + source.rawRetentionDays * DAY_MS;
+    rawPayloadState = 'retained';
+  } else if (context.rawBody) {
+    rawPayloadState = 'omitted';
+  }
+
+  const rules = listEnabledRoutingRules(deps.db);
+  const candidates = rules.filter((rule) => matchesStaticConditions(event, rule.conditions));
+  const aiPolicy = resolveRoutingAiPolicy(candidates);
+  const aiResult =
+    candidates.length === 0
+      ? {
+          status: 'skipped' as const,
+          policy: aiPolicy,
+          aiEnabled: false,
+          externalRequestMade: false,
+          latencyMs: 0,
+        }
+      : await analyzeSafely(deps, event, aiPolicy);
+
+  const patch = aiResult.status === 'ok' ? aiResult.patch : undefined;
+  const suppressed = patch?.shouldNotify === false;
+  const aiFailed = aiResult.status !== 'ok' && aiResult.status !== 'skipped';
+
+  let matchedRules: RoutingRule[] = [];
+  if (!suppressed) {
+    if (aiResult.status === 'ok' && patch) {
+      matchedRules = matchRoutingRules(candidates, event, patch);
+    } else if (aiResult.status === 'skipped') {
+      matchedRules = matchRoutingRules(candidates, event, undefined);
+    } else {
+      matchedRules = matchRoutingRulesOnAiFailure(candidates);
+    }
+  }
+
+  const outcomes: AuditRouteOutcome[] = [];
+  const dispatchedAliases = new Set<string>();
+  for (const rule of matchedRules) {
+    if (dispatchedAliases.has(rule.targetChannelAlias)) continue;
+    dispatchedAliases.add(rule.targetChannelAlias);
+
+    if (aiFailed && rule.aiFailureFallback === 'drop') {
+      outcomes.push({
+        ruleId: rule.id,
+        ruleName: rule.name,
+        channelAlias: rule.targetChannelAlias,
+        status: 'dropped',
+        reason: 'ai_failure_fallback_drop',
+      });
+      continue;
+    }
+
+    const rendered = renderRulePush(rule, event, patch, { detector });
+    const dispatchId = deterministicDispatchId(event.idempotencyKey, rule.targetChannelAlias);
+    const request = pushDispatchRequestSchema.parse({
+      dispatchId,
+      eventId: event.eventId,
+      channelAlias: rule.targetChannelAlias,
+      content: rendered.content,
+      format: 'markdown',
+      urgency: rendered.urgency,
+      metadata: {
+        sourceKey: event.sourceKey,
+        sourceType: event.sourceType,
+        ruleId: rule.id,
+        aiStatus: aiResult.status,
+        ...(patch ? { aiCategory: patch.category, aiUrgency: patch.urgency } : {}),
+        ...(aiFailed ? { aiFallback: rule.aiFailureFallback } : {}),
+      },
+    });
+
+    try {
+      const response = await deps.gateway.dispatch(request, dispatchId);
+      outcomes.push({
+        ruleId: rule.id,
+        ruleName: rule.name,
+        channelAlias: rule.targetChannelAlias,
+        status:
+          response.acceptedCount > 0
+            ? 'dispatched'
+            : response.deduplicatedCount > 0
+              ? 'deduplicated'
+              : 'failed',
+        dispatchId,
+        acceptedCount: response.acceptedCount,
+        deduplicatedCount: response.deduplicatedCount,
+        urgency: rendered.urgency,
+        ...(response.acceptedCount === 0 && response.deduplicatedCount === 0
+          ? { reason: 'Gateway queued no deliveries for this alias' }
+          : {}),
+      });
+    } catch (err) {
+      outcomes.push({
+        ruleId: rule.id,
+        ruleName: rule.name,
+        channelAlias: rule.targetChannelAlias,
+        status: 'failed',
+        dispatchId,
+        urgency: rendered.urgency,
+        reason: describeError(err),
+      });
+      deps.logger.warn('dispatch', 'Gateway dispatch failed', {
+        sourceKey: event.sourceKey,
+        eventId: event.eventId,
+        channelAlias: rule.targetChannelAlias,
+        error: err,
+      });
+    }
+  }
+
+  const status = resolveAuditStatus(suppressed, outcomes);
+
+  insertEventAudit(deps.db, {
+    id: auditId,
+    eventId: event.eventId,
+    sourceKey: event.sourceKey,
+    sourceType: event.sourceType,
+    origin: context.origin,
+    status,
+    aiStatus: aiResult.status,
+    occurredAt: event.occurredAt,
+    receivedAt: event.receivedAt,
+    ingress: {
+      origin: context.origin,
+      sourceKey: context.sourceKey,
+      ...(context.sourceId ? { sourceId: context.sourceId } : {}),
+      ...(context.clientIp ? { clientIp: context.clientIp } : {}),
+      contentType: context.contentType ?? null,
+      ...(context.dedupKey ? { dedupKey: context.dedupKey } : {}),
+      receivedAt: context.receivedAt,
+      bodyBytes,
+      headers: sanitizeAuditHeaders(context.headers),
+      rawPayload: rawPayloadState,
+      rawPayloadTruncated,
+    },
+    normalized: { event: snapshot.event },
+    redaction: { ...hitSummary, hits: snapshot.hits },
+    ai: buildAiStage(aiResult, aiFailed),
+    routing: {
+      suppressed,
+      ...(suppressed ? { suppressionReason: 'ai_should_notify_false' } : {}),
+      matchedRules: matchedRules.map(describeMatchedRule),
+      routes: outcomes,
+    },
+    rawPayloadEnc,
+    rawPayloadExpiresAt,
+    createdAt: nowMs,
+  });
+
+  deps.logger.info('routing', 'Processed event through hub pipeline', {
+    auditId,
+    eventId: event.eventId,
+    sourceKey: event.sourceKey,
+    status,
+    aiStatus: aiResult.status,
+    routes: outcomes.length,
+  });
+
+  return {
+    auditId,
+    status,
+    aiStatus: aiResult.status,
+    matchedRuleCount: matchedRules.length,
+    routeCount: outcomes.length,
+  };
+}

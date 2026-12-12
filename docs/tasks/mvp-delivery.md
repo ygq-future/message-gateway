@@ -248,7 +248,7 @@ flowchart LR
 
 ## Slice 07: Webhook Hub Routing, 5-Stage Audit Logs, Gateway Dispatch & Dry-Run API
 
-- **Status**: `pending`
+- **Status**: `completed`
 - **Blocked by**: `03, 05, 06`
 - **Milestone**: M3
 
@@ -271,10 +271,10 @@ flowchart LR
 
 ### Acceptance Criteria
 
-- [ ] `shouldNotify: false` events are recorded in `event_audits` as suppressed and produce zero calls to Chat Gateway; fast-path OTP rules bypass AI and dispatch immediately.
-- [ ] Persisted `event_audits` rows contain zero raw OTPs/API keys by default; retention pruner deletes expired audit rows and expired `raw_payload_enc` columns accurately.
-- [ ] `POST /api/dry-run` returns all 5 stages and char-level redaction/restoration previews while asserting `event_audits` row count is unchanged and Chat Gateway receives zero requests.
-- [ ] Routing Rules & Audit Logs Admin APIs (paginated filters + detail + Dry-Run import) are covered by seam tests; `bun run quality` passes (`exit 0`).
+- [x] `shouldNotify: false` events are recorded in `event_audits` as suppressed and produce zero calls to Chat Gateway; fast-path OTP rules bypass AI and dispatch immediately.
+- [x] Persisted `event_audits` rows contain zero raw OTPs/API keys by default; retention pruner deletes expired audit rows and expired `raw_payload_enc` columns accurately.
+- [x] `POST /api/dry-run` returns all 5 stages and char-level redaction/restoration previews while asserting `event_audits` row count is unchanged and Chat Gateway receives zero requests.
+- [x] Routing Rules & Audit Logs Admin APIs (paginated filters + detail + Dry-Run import) are covered by seam tests; `bun run quality` passes (`exit 0`).
 
 ---
 

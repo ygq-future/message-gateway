@@ -186,6 +186,7 @@ export function createWebhookHookHandler(runtime: WebhookHubRuntime) {
         dedupKey,
         rawBody,
         contentType: c.req.header('content-type') ?? null,
+        headers: Object.fromEntries(c.req.raw.headers),
       });
     } catch (err) {
       if (claim?.status === 'accepted') {

@@ -1,12 +1,22 @@
 import { buildEmbeddedMigrations, openSqliteDatabase, type SqliteDatabaseHandle } from '@mg/shared';
 import initSql from './migrations/0000_init.sql' with { type: 'text' };
 import redactionAiSql from './migrations/0001_redaction_ai.sql' with { type: 'text' };
+import routingAuditSql from './migrations/0002_routing_audit.sql' with { type: 'text' };
 import journal from './migrations/meta/_journal.json';
-import { aiProviders, dedupKeys, redactionRules, sources, systemSettings } from './schema';
+import {
+  aiProviders,
+  dedupKeys,
+  eventAudits,
+  redactionRules,
+  routingRules,
+  sources,
+  systemSettings,
+} from './schema';
 
 export const WEBHOOK_HUB_MIGRATIONS = buildEmbeddedMigrations(journal, {
   '0000_init': initSql,
   '0001_redaction_ai': redactionAiSql,
+  '0002_routing_audit': routingAuditSql,
 });
 
 export const webhookHubSchema = {
@@ -15,6 +25,8 @@ export const webhookHubSchema = {
   dedupKeys,
   redactionRules,
   aiProviders,
+  routingRules,
+  eventAudits,
 };
 
 export type WebhookHubSchema = typeof webhookHubSchema;

@@ -93,6 +93,12 @@ export class AiParseError extends AiError {
 
 export type AiFailureStatus = 'timeout' | 'http_error' | 'request_error' | 'parse_error';
 
+export interface AiTokenUsage {
+  promptTokens?: number;
+  completionTokens?: number;
+  totalTokens?: number;
+}
+
 /** Maps any thrown AI-layer error to the pipeline's degradation status. */
 export function classifyAiError(err: unknown): AiFailureStatus {
   if (err instanceof AiTimeoutError) return 'timeout';
@@ -125,6 +131,8 @@ export interface AiModuleContext {
   provider: AiProviderConfig;
   fetchImpl: FetchLike;
   now: () => number;
+  /** Receives provider-reported token usage when the response exposes it. */
+  onUsage?: (usage: AiTokenUsage) => void;
 }
 
 /** Modular AI extension seam. Only a branded `AiSafeEvent` may cross this boundary. */

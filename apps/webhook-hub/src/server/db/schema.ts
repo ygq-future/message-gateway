@@ -102,9 +102,63 @@ export const aiProviders = sqliteTable(
   ],
 );
 
+export const routingRules = sqliteTable(
+  'routing_rules',
+  {
+    id: text('id').primaryKey(),
+    name: text('name').notNull(),
+    enabled: integer('enabled', { mode: 'boolean' }).notNull().default(true),
+    priority: integer('priority').notNull().default(100),
+    stopOnMatch: integer('stop_on_match', { mode: 'boolean' }).notNull().default(true),
+    conditionsJson: text('conditions_json').notNull().default('{}'),
+    aiPolicy: text('ai_policy').notNull().default('inherit'),
+    aiFailureFallback: text('ai_failure_fallback').notNull().default('forward_original'),
+    targetChannelAlias: text('target_channel_alias').notNull(),
+    messageTemplate: text('message_template').notNull(),
+    maskPushContent: integer('mask_push_content', { mode: 'boolean' }).notNull().default(false),
+    createdAt: text('created_at').notNull(),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (table) => [index('idx_routing_rules_order').on(table.enabled, table.priority)],
+);
+
+export const eventAudits = sqliteTable(
+  'event_audits',
+  {
+    id: text('id').primaryKey(),
+    eventId: text('event_id').notNull(),
+    sourceKey: text('source_key').notNull(),
+    sourceType: text('source_type'),
+    origin: text('origin').notNull(),
+    status: text('status').notNull(),
+    aiStatus: text('ai_status').notNull(),
+    occurredAt: text('occurred_at').notNull(),
+    receivedAt: text('received_at').notNull(),
+    stageIngressJson: text('stage_ingress_json').notNull(),
+    stageNormalizedJson: text('stage_normalized_json').notNull(),
+    stageRedactionJson: text('stage_redaction_json').notNull(),
+    stageAiJson: text('stage_ai_json').notNull(),
+    stageRoutingJson: text('stage_routing_json').notNull(),
+    rawPayloadEnc: text('raw_payload_enc'),
+    rawPayloadExpiresAt: integer('raw_payload_expires_at'),
+    createdAt: integer('created_at').notNull(),
+  },
+  (table) => [
+    index('idx_event_audits_created').on(table.createdAt),
+    index('idx_event_audits_source').on(table.sourceKey, table.createdAt),
+    index('idx_event_audits_status').on(table.status, table.createdAt),
+    index('idx_event_audits_ai_status').on(table.aiStatus, table.createdAt),
+    index('idx_event_audits_raw_expiry').on(table.rawPayloadExpiresAt),
+  ],
+);
+
 export type SourceRow = typeof sources.$inferSelect;
 export type SourceInsert = typeof sources.$inferInsert;
 export type RedactionRuleRow = typeof redactionRules.$inferSelect;
 export type RedactionRuleInsert = typeof redactionRules.$inferInsert;
 export type AiProviderRow = typeof aiProviders.$inferSelect;
 export type AiProviderInsert = typeof aiProviders.$inferInsert;
+export type RoutingRuleRow = typeof routingRules.$inferSelect;
+export type RoutingRuleInsert = typeof routingRules.$inferInsert;
+export type EventAuditRow = typeof eventAudits.$inferSelect;
+export type EventAuditInsert = typeof eventAudits.$inferInsert;

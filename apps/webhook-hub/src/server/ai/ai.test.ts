@@ -368,9 +368,9 @@ describe('bypass AI pipeline', () => {
       expect(offResult.reports).toBeUndefined();
 
       const forcedOff = await runtime.analyzeEvent(event, { policy: 'force_on' });
-      expect(forcedOff.status).toBe('skipped');
-      expect(forcedOff.aiEnabled).toBe(false);
-      expect(calls).toBe(0);
+      expect(forcedOff.status).toBe('ok');
+      expect(forcedOff.aiEnabled).toBe(true);
+      expect(calls).toBe(1);
 
       setAiMasterSwitch(runtime.db, true, NOW_MS);
       const fastPath = await runAiPipeline(runtime.db, {
@@ -381,7 +381,7 @@ describe('bypass AI pipeline', () => {
       });
       expect(fastPath.status).toBe('skipped');
       expect(fastPath.externalRequestMade).toBe(false);
-      expect(calls).toBe(0);
+      expect(calls).toBe(1);
 
       const forced = await runAiPipeline(runtime.db, {
         event,
@@ -392,7 +392,7 @@ describe('bypass AI pipeline', () => {
       });
       expect(forced.status).toBe('ok');
       expect(forced.aiEnabled).toBe(true);
-      expect(calls).toBe(1);
+      expect(calls).toBe(2);
     } finally {
       runtime.close();
     }

@@ -1,5 +1,5 @@
 import { extractJsonObject, parseAiPatch } from './parsing';
-import { requestChatCompletion } from './openai-client';
+import { requestChatCompletionDetailed } from './openai-client';
 import { truncateForAi } from './text';
 import type { AiModule, AiPatch } from './types';
 
@@ -29,7 +29,7 @@ export function createTriageModule(): AiModule<AiPatch> {
         sender: event.sender,
         text: truncateForAi(combined),
       };
-      const content = await requestChatCompletion({
+      const result = await requestChatCompletionDetailed({
         provider: ctx.provider,
         fetchImpl: ctx.fetchImpl,
         messages: [
@@ -37,7 +37,8 @@ export function createTriageModule(): AiModule<AiPatch> {
           { role: 'user', content: JSON.stringify(userPayload) },
         ],
       });
-      return parseAiPatch(extractJsonObject(content));
+      if (result.usage) ctx.onUsage?.(result.usage);
+      return parseAiPatch(extractJsonObject(result.content));
     },
   };
 }

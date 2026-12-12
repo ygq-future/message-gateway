@@ -5,23 +5,32 @@ import { PlaceholderVault } from '../redaction/placeholder-vault';
 import { RegexDetector, RedactionInputTooLargeError } from '../redaction/regex-detector';
 import { listEnabledRedactionRules } from '../redaction/rules';
 import type { FieldRedactionReport } from '../redaction/types';
+import { describeError } from '../errors';
 import { getAiMasterSwitch, resolveActiveAiProvider } from './providers';
 import { triageModule } from './triage';
-import { classifyAiError, type AiModule, type AiPatch, type FetchLike } from './types';
+import {
+  classifyAiError,
+  type AiModule,
+  type AiPatch,
+  type AiTokenUsage,
+  type FetchLike,
+} from './types';
 
 export type AiPipelinePolicy = 'inherit' | 'force_on' | 'skip_fast_path';
 
-export type AiPipelineStatus =
-  | 'ok'
-  | 'skipped'
-  | 'no_provider'
-  | 'timeout'
-  | 'http_error'
-  | 'request_error'
-  | 'parse_error'
-  | 'redaction_error'
-  | 'provider_error'
-  | 'corrupted_placeholder';
+export const AI_PIPELINE_STATUSES = [
+  'ok',
+  'skipped',
+  'no_provider',
+  'timeout',
+  'http_error',
+  'request_error',
+  'parse_error',
+  'redaction_error',
+  'provider_error',
+  'corrupted_placeholder',
+] as const;
+export type AiPipelineStatus = (typeof AI_PIPELINE_STATUSES)[number];
 
 export interface AiPipelineResult {
   status: AiPipelineStatus;
@@ -29,10 +38,14 @@ export interface AiPipelineResult {
   aiEnabled: boolean;
   externalRequestMade: boolean;
   latencyMs: number;
+  /** Placeholders restored locally; safe for templates and downstream dispatch. */
   patch?: AiPatch;
+  /** Pre-restoration output exactly as returned by the provider's placeholder-safe copy. */
+  rawPatch?: AiPatch;
   aiSafeEvent?: AiSafeEvent;
   reports?: FieldRedactionReport[];
   providerId?: string;
+  tokenUsage?: AiTokenUsage;
   error?: string;
 }
 
@@ -43,11 +56,7 @@ export interface RunAiPipelineOptions {
   fetchImpl?: FetchLike;
   now?: () => number;
   module?: AiModule;
-}
-
-function describeError(err: unknown): string {
-  if (err instanceof Error) return err.message.slice(0, 300);
-  return String(err).slice(0, 300);
+  onUsage?: (usage: AiTokenUsage) => void;
 }
 
 /**
@@ -71,7 +80,7 @@ export async function runAiPipeline(
   }
 
   const masterEnabled = getAiMasterSwitch(handle);
-  if (!masterEnabled) {
+  if (!masterEnabled && policy !== 'force_on') {
     return { ...base, status: 'skipped', aiEnabled: false };
   }
   const aiEnabled = true;
@@ -96,6 +105,11 @@ export async function runAiPipeline(
   let externalRequestMade = false;
   let aiSafeEvent: AiSafeEvent | undefined;
   let reports: FieldRedactionReport[] | undefined;
+  let tokenUsage: AiTokenUsage | undefined;
+  const captureUsage = (usage: AiTokenUsage): void => {
+    tokenUsage = usage;
+    options.onUsage?.(usage);
+  };
 
   const failure = (
     status: AiPipelineStatus,
@@ -110,6 +124,7 @@ export async function runAiPipeline(
     aiSafeEvent,
     reports,
     providerId: provider.id,
+    tokenUsage,
     error,
   });
 
@@ -128,6 +143,7 @@ export async function runAiPipeline(
         provider,
         fetchImpl: options.fetchImpl ?? fetch,
         now,
+        onUsage: captureUsage,
       });
     } catch (err) {
       return failure(classifyAiError(err), now() - startedAt, describeError(err));
@@ -160,6 +176,8 @@ export async function runAiPipeline(
       aiSafeEvent,
       reports,
       providerId: provider.id,
+      tokenUsage,
+      rawPatch: patch,
       patch: {
         ...patch,
         summary: summary.text,
