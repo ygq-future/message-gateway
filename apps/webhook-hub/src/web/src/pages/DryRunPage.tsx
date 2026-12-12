@@ -1,0 +1,317 @@
+import { useEffect, useRef, useState } from 'react';
+import {
+  Badge,
+  Button,
+  EmptyState,
+  FormField,
+  PageHeader,
+  RadioGroup,
+  Select,
+  Skeleton,
+  Textarea,
+  useI18n,
+} from '@mg/ui';
+import { FlaskConical, Play, RotateCcw, Sparkles } from 'lucide-react';
+import {
+  hubApi,
+  type AdminSource,
+  type AiMode,
+  type DryRunResult,
+  type SourceAdapterType,
+} from '../api';
+import { StageTimeline } from '../components/dry-run/StageTimeline';
+
+const SAMPLES: Partial<Record<SourceAdapterType, string>> = {
+  android_income_sms_gateway_webhook: JSON.stringify(
+    {
+      from: '95588',
+      text: '【示例银行】您正在登录，验证码 482913，5 分钟内有效。客服电话 138 0000 0000。',
+      sentStamp: 1765000000000,
+    },
+    null,
+    2,
+  ),
+  generic_json: JSON.stringify(
+    {
+      title: 'Deploy failed',
+      content: 'Pipeline #42 failed on step build. API key sk-demo0123456789abcdefghij',
+      sender: { name: 'GitHub Actions', address: 'ci@example.com' },
+    },
+    null,
+    2,
+  ),
+  generic_form: 'title=Deploy+failed&content=Step+build+failed&sender.name=CI',
+  generic_text: '纯文本事件正文：构建失败，请检查流水线 #42。',
+  mail_collector: JSON.stringify(
+    {
+      schemaVersion: 1,
+      eventId: 'mail-demo-1',
+      idempotencyKey: 'mail-demo-1',
+      sourceType: 'email',
+      sourceKey: 'mail-demo',
+      occurredAt: '2026-12-11T01:00:00.000Z',
+      receivedAt: '2026-12-11T01:00:01.000Z',
+      sender: { address: 'alerts@example.com', name: 'Alerts' },
+      title: 'Security alert',
+      content: 'New sign-in from 138 0000 0000 with code 482913',
+      tags: ['email'],
+      metadata: {},
+    },
+    null,
+    2,
+  ),
+};
+
+export interface DryRunSeed {
+  auditId: string;
+  sourceKey: string;
+  nonce: number;
+}
+
+export interface DryRunPageProps {
+  seed: DryRunSeed | null;
+}
+
+export function DryRunPage({ seed }: DryRunPageProps) {
+  const { t } = useI18n();
+  const [sources, setSources] = useState<AdminSource[]>([]);
+  const [sourcesLoading, setSourcesLoading] = useState(true);
+  const [sourceKey, setSourceKey] = useState(seed?.sourceKey ?? '');
+  const [payload, setPayload] = useState('');
+  const [aiMode, setAiMode] = useState<AiMode>('mock');
+  const [importedAuditId, setImportedAuditId] = useState<string | null>(seed?.auditId ?? null);
+  const [running, setRunning] = useState(Boolean(seed));
+  const [result, setResult] = useState<DryRunResult | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const aiModeRef = useRef<AiMode>(aiMode);
+
+  useEffect(() => {
+    aiModeRef.current = aiMode;
+  }, [aiMode]);
+
+  useEffect(() => {
+    let active = true;
+    hubApi
+      .listSources()
+      .then((response) => {
+        if (!active) return;
+        setSources(response.sources);
+        setSourceKey((prev) => prev || (response.sources[0]?.key ?? ''));
+      })
+      .catch((err: unknown) => {
+        if (active) setError(err instanceof Error ? err.message : String(err));
+      })
+      .finally(() => {
+        if (active) setSourcesLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!seed) return;
+    let active = true;
+    hubApi
+      .runDryRun({ sourceKey: seed.sourceKey, auditId: seed.auditId, aiMode: aiModeRef.current })
+      .then((response) => {
+        if (active) setResult(response);
+      })
+      .catch((err: unknown) => {
+        if (active) {
+          setError(
+            t('hub.dryRun.error.runFailed', {
+              message: err instanceof Error ? err.message : String(err),
+            }),
+          );
+        }
+      })
+      .finally(() => {
+        if (active) setRunning(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [seed, t]);
+
+  const execute = async () => {
+    if (!sourceKey) {
+      setError(t('hub.dryRun.error.sourceRequired'));
+      return;
+    }
+    if (!importedAuditId && !payload.trim()) {
+      setError(t('hub.dryRun.error.payloadRequired'));
+      return;
+    }
+    setRunning(true);
+    setError(null);
+    try {
+      const response = await hubApi.runDryRun({
+        sourceKey,
+        ...(importedAuditId ? { auditId: importedAuditId } : { rawBody: payload }),
+        aiMode,
+      });
+      setResult(response);
+    } catch (err) {
+      setError(
+        t('hub.dryRun.error.runFailed', {
+          message: err instanceof Error ? err.message : String(err),
+        }),
+      );
+    } finally {
+      setRunning(false);
+    }
+  };
+
+  const selectedSource = sources.find((source) => source.key === sourceKey);
+  const adapterType = selectedSource?.adapter.type;
+
+  const sourceOptions = sources.map((source) => ({
+    value: source.key,
+    label: source.name,
+    description: source.key,
+  }));
+
+  return (
+    <div className="flex flex-col gap-4">
+      <PageHeader
+        title={t('hub.dryRun.title')}
+        meta={
+          <>
+            {importedAuditId ? (
+              <Badge tone="accent" mono>
+                {t('hub.dryRun.imported', { id: importedAuditId })}
+              </Badge>
+            ) : null}
+          </>
+        }
+        actions={
+          result ? (
+            <Button
+              size="sm"
+              variant="outline"
+              leadingIcon={<RotateCcw className="size-3.5" />}
+              onClick={() => {
+                setResult(null);
+                setError(null);
+              }}
+            >
+              {t('hub.dryRun.reset')}
+            </Button>
+          ) : null
+        }
+        sticky
+      />
+
+      <p className="text-xs text-fg-muted">{t('hub.dryRun.subtitle')}</p>
+
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,420px)_minmax(0,1fr)]">
+        <div className="flex flex-col gap-3 self-start lg:sticky lg:top-14">
+          <section className="flex flex-col gap-3 rounded-lg border border-border bg-surface p-3.5">
+            {importedAuditId ? (
+              <div className="rounded-md border border-accent/25 bg-accent-soft px-2.5 py-2 text-xs text-accent">
+                {t('hub.dryRun.importedHint')}
+              </div>
+            ) : null}
+            <FormField label={t('hub.dryRun.source')} required>
+              {({ id }) =>
+                sourcesLoading ? (
+                  <Skeleton className="h-8 w-full" />
+                ) : (
+                  <Select
+                    id={id}
+                    value={sourceKey || null}
+                    options={sourceOptions}
+                    placeholder={t('hub.dryRun.sourcePlaceholder')}
+                    onValueChange={(value) => {
+                      setSourceKey(value);
+                      setImportedAuditId(null);
+                    }}
+                  />
+                )
+              }
+            </FormField>
+            <FormField label={t('hub.dryRun.payload')}>
+              {({ id }) => (
+                <Textarea
+                  id={id}
+                  value={payload}
+                  onChange={(event) => {
+                    setPayload(event.target.value);
+                    setImportedAuditId(null);
+                  }}
+                  rows={8}
+                  placeholder={t('hub.dryRun.payloadPlaceholder')}
+                  className="min-h-32 font-mono text-xs"
+                />
+              )}
+            </FormField>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <Button
+                size="sm"
+                variant="outline"
+                leadingIcon={<Sparkles className="size-3.5" />}
+                disabled={!adapterType}
+                onClick={() => {
+                  if (!adapterType) return;
+                  setPayload(SAMPLES[adapterType] ?? '');
+                  setImportedAuditId(null);
+                }}
+              >
+                {t('hub.dryRun.loadSample')}
+              </Button>
+              <span className="text-[11px] text-fg-muted">{t('hub.dryRun.modeHint')}</span>
+            </div>
+            <FormField label={t('hub.dryRun.aiMode')}>
+              {() => (
+                <RadioGroup
+                  value={aiMode}
+                  options={[
+                    { value: 'live', label: t('hub.dryRun.mode.live') },
+                    { value: 'mock', label: t('hub.dryRun.mode.mock') },
+                    { value: 'skip', label: t('hub.dryRun.mode.skip') },
+                  ]}
+                  onValueChange={(value) => setAiMode(value)}
+                  aria-label={t('hub.dryRun.aiMode')}
+                />
+              )}
+            </FormField>
+            {error ? (
+              <p role="alert" className="text-xs text-danger">
+                {error}
+              </p>
+            ) : null}
+            <Button
+              variant="primary"
+              loading={running}
+              leadingIcon={<Play className="size-3.5" />}
+              onClick={() => {
+                void execute();
+              }}
+            >
+              {running ? t('hub.dryRun.running') : t('hub.dryRun.run')}
+            </Button>
+          </section>
+        </div>
+
+        <div className="min-w-0">
+          {running && !result ? (
+            <div className="flex flex-col gap-2">
+              <Skeleton className="h-28 w-full" />
+              <Skeleton className="h-28 w-full" />
+              <Skeleton className="h-40 w-full" />
+            </div>
+          ) : null}
+          {result && !running ? <StageTimeline result={result} /> : null}
+          {!result && !running ? (
+            <EmptyState
+              icon={<FlaskConical className="size-4" />}
+              title={t('hub.dryRun.emptyTitle')}
+              description={t('hub.dryRun.emptyDesc')}
+            />
+          ) : null}
+        </div>
+      </div>
+    </div>
+  );
+}

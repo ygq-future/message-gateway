@@ -1,8 +1,10 @@
 import type { Hono } from 'hono';
 import { z } from 'zod';
 import { extractJsonObject } from '../ai/parsing';
-import { requestChatCompletion } from '../ai/openai-client';
+import { requestChatCompletion, requestModelList } from '../ai/openai-client';
 import {
+  BASE_URL_RE,
+  DEFAULT_AI_TIMEOUT_MS,
   createAiProvider,
   createAiProviderSchema,
   deleteAiProvider,
@@ -18,6 +20,17 @@ import { classifyAiError } from '../ai/types';
 import type { WebhookHubRuntime } from '../runtime';
 
 const masterSwitchSchema = z.object({ enabled: z.boolean() });
+
+const modelListSchema = z.object({
+  providerId: z.string().trim().min(1).optional(),
+  baseUrl: z
+    .string()
+    .trim()
+    .max(2048)
+    .regex(BASE_URL_RE, 'Base URL must be an http(s) URL')
+    .optional(),
+  apiKey: z.string().trim().max(4096).optional(),
+});
 
 const connectionTestMessages = [
   { role: 'system' as const, content: 'Respond with a single JSON object and no prose.' },
@@ -56,6 +69,63 @@ export function registerAdminAiRoutes(app: Hono, runtime: WebhookHubRuntime): vo
 
   app.get('/api/ai/providers', (c) => {
     return c.json({ ok: true, providers: listAiProviders(runtime.db) });
+  });
+
+  app.post('/api/ai/models', async (c) => {
+    let rawBody: unknown;
+    try {
+      rawBody = await c.req.json();
+    } catch {
+      return c.json({ ok: false, error: 'Invalid JSON request body' }, 400);
+    }
+    const parsed = modelListSchema.safeParse(rawBody);
+    if (!parsed.success) {
+      return c.json(
+        {
+          ok: false,
+          error: 'Invalid model list payload',
+          issues: formatIssues(parsed.error),
+        },
+        400,
+      );
+    }
+
+    let baseUrl = parsed.data.baseUrl;
+    let apiKey = parsed.data.apiKey;
+    let timeoutMs = DEFAULT_AI_TIMEOUT_MS;
+    if (parsed.data.providerId) {
+      const provider = loadAiProviderConfig(
+        runtime.db,
+        parsed.data.providerId,
+        runtime.secrets.encryptKey,
+      );
+      if (!provider) return c.json({ ok: false, error: 'AI provider not found' }, 404);
+      baseUrl = parsed.data.baseUrl ?? provider.baseUrl;
+      apiKey = parsed.data.apiKey || provider.apiKey;
+      timeoutMs = provider.timeoutMs;
+    }
+    if (!baseUrl) {
+      return c.json({ ok: false, error: 'baseUrl or providerId is required' }, 400);
+    }
+
+    const startedAt = runtime.now();
+    try {
+      const models = await requestModelList({
+        baseUrl,
+        ...(apiKey ? { apiKey } : {}),
+        timeoutMs,
+        fetchImpl: runtime.fetchImpl,
+      });
+      return c.json({ ok: true, models, latencyMs: runtime.now() - startedAt });
+    } catch (err) {
+      return c.json({
+        ok: false,
+        models: [],
+        status: classifyAiError(err),
+        latencyMs: runtime.now() - startedAt,
+        error: err instanceof Error ? err.message.slice(0, 300) : String(err).slice(0, 300),
+      });
+    }
   });
 
   app.post('/api/ai/providers', async (c) => {

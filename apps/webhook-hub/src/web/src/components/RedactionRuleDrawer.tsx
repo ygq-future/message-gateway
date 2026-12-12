@@ -1,0 +1,215 @@
+import { useState, type SubmitEvent } from 'react';
+import {
+  Button,
+  Drawer,
+  FormField,
+  Input,
+  Select,
+  StickyFormActions,
+  Switch,
+  Textarea,
+  useI18n,
+  useToast,
+} from '@mg/ui';
+import {
+  hubApi,
+  type PlaceholderType,
+  type RedactionRule,
+  type RedactionRuleInput,
+  type RuleValidator,
+} from '../api';
+
+const PLACEHOLDER_VALUES: ReadonlyArray<PlaceholderType> = [
+  'SECRET',
+  'OTP',
+  'ID_CARD',
+  'BANK_CARD',
+  'PHONE',
+  'CUSTOM',
+];
+
+const VALIDATOR_VALUES: ReadonlyArray<RuleValidator> = ['none', 'cn_id', 'luhn'];
+
+function toDraft(rule: RedactionRule | null): RedactionRuleInput {
+  return {
+    name: rule?.name ?? '',
+    description: rule?.description ?? '',
+    placeholderType: rule?.placeholderType ?? 'CUSTOM',
+    pattern: rule?.pattern ?? '',
+    flags: rule?.flags ?? 'g',
+    validator: rule?.validator ?? 'none',
+    captureGroup: rule?.captureGroup ?? 0,
+    enabled: rule?.enabled ?? true,
+    sortOrder: rule?.sortOrder ?? 1000,
+  };
+}
+
+export interface RedactionRuleDrawerProps {
+  open: boolean;
+  rule: RedactionRule | null;
+  onOpenChange: (open: boolean) => void;
+  onSaved: (rule: RedactionRule) => void;
+}
+
+export function RedactionRuleDrawer({
+  open,
+  rule,
+  onOpenChange,
+  onSaved,
+}: RedactionRuleDrawerProps) {
+  const { t } = useI18n();
+  const toast = useToast();
+  const [draft, setDraft] = useState<RedactionRuleInput>(() => toDraft(rule));
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const patch = (next: Partial<RedactionRuleInput>) => setDraft((prev) => ({ ...prev, ...next }));
+  const placeholderOptions = PLACEHOLDER_VALUES.map((value) => ({
+    value,
+    label: t(`hub.redaction.placeholder.${value}`),
+  }));
+  const validatorOptions = VALIDATOR_VALUES.map((value) => ({
+    value,
+    label: t(`hub.redaction.validator.${value}`),
+  }));
+
+  const handleSave = async (event: SubmitEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setError(null);
+    if (!draft.name.trim() || !draft.pattern.trim()) {
+      setError(t('hub.redaction.error.required'));
+      return;
+    }
+    setSaving(true);
+    try {
+      const saved = rule
+        ? await hubApi.updateRedactionRule(rule.id, draft)
+        : await hubApi.createRedactionRule(draft);
+      toast.notify({ tone: 'success', title: t('hub.redaction.savedToast') });
+      onSaved(saved.rule);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Drawer
+      open={open}
+      onOpenChange={onOpenChange}
+      title={rule ? t('hub.redaction.editCustom') : t('hub.redaction.addCustom')}
+    >
+      <form
+        className="flex flex-col gap-3.5"
+        onSubmit={(event) => {
+          void handleSave(event);
+        }}
+      >
+        <FormField label={t('hub.redaction.field.name')} required>
+          {({ id }) => (
+            <Input
+              id={id}
+              value={draft.name}
+              onChange={(event) => patch({ name: event.target.value })}
+            />
+          )}
+        </FormField>
+        <FormField label={t('hub.redaction.field.description')}>
+          {({ id }) => (
+            <Input
+              id={id}
+              value={draft.description}
+              onChange={(event) => patch({ description: event.target.value })}
+            />
+          )}
+        </FormField>
+        <FormField label={t('hub.redaction.field.placeholderType')}>
+          {({ id }) => (
+            <Select
+              id={id}
+              value={draft.placeholderType}
+              options={placeholderOptions}
+              onValueChange={(value) => patch({ placeholderType: value })}
+            />
+          )}
+        </FormField>
+        <FormField label={t('hub.redaction.field.pattern')} required>
+          {({ id }) => (
+            <Textarea
+              id={id}
+              value={draft.pattern}
+              onChange={(event) => patch({ pattern: event.target.value })}
+              rows={3}
+              className="min-h-16 font-mono text-xs"
+            />
+          )}
+        </FormField>
+        <div className="grid grid-cols-2 gap-3">
+          <FormField label={t('hub.redaction.field.flags')}>
+            {({ id }) => (
+              <Input
+                id={id}
+                value={draft.flags}
+                onChange={(event) => patch({ flags: event.target.value })}
+                className="font-mono"
+              />
+            )}
+          </FormField>
+          <FormField label={t('hub.redaction.field.captureGroup')}>
+            {({ id }) => (
+              <Input
+                id={id}
+                value={String(draft.captureGroup)}
+                inputMode="numeric"
+                onChange={(event) => patch({ captureGroup: Number(event.target.value) })}
+                className="font-mono"
+              />
+            )}
+          </FormField>
+        </div>
+        <div className="grid grid-cols-2 gap-3">
+          <FormField label={t('hub.redaction.field.validator')}>
+            {({ id }) => (
+              <Select
+                id={id}
+                value={draft.validator}
+                options={validatorOptions}
+                onValueChange={(value) => patch({ validator: value })}
+              />
+            )}
+          </FormField>
+          <FormField label={t('hub.redaction.field.sortOrder')}>
+            {({ id }) => (
+              <Input
+                id={id}
+                value={String(draft.sortOrder)}
+                inputMode="numeric"
+                onChange={(event) => patch({ sortOrder: Number(event.target.value) })}
+                className="font-mono"
+              />
+            )}
+          </FormField>
+        </div>
+        <Switch
+          checked={draft.enabled}
+          onCheckedChange={(checked) => patch({ enabled: checked })}
+          label={t('hub.redaction.field.enabled')}
+        />
+        {error ? (
+          <p role="alert" className="text-xs text-danger">
+            {error}
+          </p>
+        ) : null}
+        <StickyFormActions>
+          <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
+            {t('common.action.cancel')}
+          </Button>
+          <Button type="submit" loading={saving}>
+            {t('common.action.save')}
+          </Button>
+        </StickyFormActions>
+      </form>
+    </Drawer>
+  );
+}

@@ -1,15 +1,11 @@
-import { useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { APP_VERSION } from '@mg/shared/version';
 import {
   AppShell,
-  Badge,
-  EmptyState,
-  LocaleToggle,
+  FirstRunSetupView,
+  LoginView,
   MgUiProvider,
-  PageHeader,
-  StatCard,
-  Switch,
-  ThemeToggle,
+  Skeleton,
   sectionPath,
   useI18n,
   useSectionRoute,
@@ -20,13 +16,20 @@ import {
   FileSearch,
   FlaskConical,
   GitBranch,
-  Globe,
   LayoutDashboard,
-  Lock,
   Settings,
   Shield,
   Webhook,
 } from 'lucide-react';
+import { hubApi, setUnauthorizedListener, type AuthStatus } from './api';
+import { AiPage } from './pages/AiPage';
+import { AuditsPage } from './pages/AuditsPage';
+import { DryRunPage, type DryRunSeed } from './pages/DryRunPage';
+import { OverviewPage } from './pages/OverviewPage';
+import { RedactionPage } from './pages/RedactionPage';
+import { RoutingPage } from './pages/RoutingPage';
+import { SettingsPage } from './pages/SettingsPage';
+import { SourcesPage } from './pages/SourcesPage';
 
 const HUB_SECTIONS = [
   'overview',
@@ -44,7 +47,43 @@ type HubSection = (typeof HUB_SECTIONS)[number];
 function HubConsole() {
   const { t } = useI18n();
   const { section, navigate } = useSectionRoute(HUB_SECTIONS, 'overview');
-  const [aiMasterEnabled, setAiMasterEnabled] = useState(true);
+  const [authStatus, setAuthStatus] = useState<AuthStatus | null>(null);
+  const [authLoading, setAuthLoading] = useState(true);
+  const [authSubmitting, setAuthSubmitting] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
+  const [dryRunSeed, setDryRunSeed] = useState<DryRunSeed | null>(null);
+
+  useEffect(() => {
+    setUnauthorizedListener(() => {
+      setAuthStatus((prev) => (prev ? { ...prev, authenticated: false } : prev));
+    });
+    return () => setUnauthorizedListener(null);
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    hubApi
+      .getAuthStatus()
+      .then((response) => {
+        if (active) setAuthStatus(response);
+      })
+      .catch(() => {
+        if (active) {
+          setAuthStatus({
+            ok: true,
+            authenticated: false,
+            needsPasswordSetup: false,
+            mode: 'production',
+          });
+        }
+      })
+      .finally(() => {
+        if (active) setAuthLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const navItems: NavItem[] = [
     {
@@ -102,6 +141,89 @@ function HubConsole() {
       ? t('hub.overview.title')
       : (navItems.find((item) => item.id === section)?.label ?? t('hub.service.name'));
 
+  useEffect(() => {
+    document.title = `${activeTitle} · ${t('hub.service.name')}`;
+  }, [activeTitle, t]);
+
+  const handleSetupPassword = async (password: string) => {
+    setAuthError(null);
+    setAuthSubmitting(true);
+    try {
+      await hubApi.setupPassword(password);
+      setAuthStatus({
+        ok: true,
+        authenticated: true,
+        needsPasswordSetup: false,
+        mode: authStatus?.mode ?? 'local',
+      });
+    } catch (err) {
+      setAuthError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setAuthSubmitting(false);
+    }
+  };
+
+  const handleLogin = async (password: string) => {
+    setAuthError(null);
+    setAuthSubmitting(true);
+    try {
+      await hubApi.login(password);
+      setAuthStatus({
+        ok: true,
+        authenticated: true,
+        needsPasswordSetup: false,
+        mode: authStatus?.mode ?? 'production',
+      });
+    } catch (err) {
+      setAuthError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setAuthSubmitting(false);
+    }
+  };
+
+  const handleLogout = useCallback(() => {
+    void hubApi.logout().finally(() => {
+      setAuthStatus((prev) => (prev ? { ...prev, authenticated: false } : prev));
+    });
+  }, []);
+
+  if (authLoading) {
+    return (
+      <div className="flex min-h-dvh items-center justify-center bg-canvas p-6">
+        <div className="flex w-full max-w-sm flex-col gap-3">
+          <Skeleton className="h-8 w-40" />
+          <Skeleton className="h-40 w-full" />
+        </div>
+      </div>
+    );
+  }
+
+  if (authStatus?.needsPasswordSetup) {
+    return (
+      <FirstRunSetupView
+        serviceName={t('hub.service.name')}
+        serviceIcon={<Webhook className="size-4" />}
+        version={APP_VERSION}
+        loading={authSubmitting}
+        error={authError}
+        onSubmit={handleSetupPassword}
+      />
+    );
+  }
+
+  if (!authStatus?.authenticated) {
+    return (
+      <LoginView
+        serviceName={t('hub.service.name')}
+        serviceIcon={<Webhook className="size-4" />}
+        version={APP_VERSION}
+        loading={authSubmitting}
+        error={authError}
+        onSubmit={handleLogin}
+      />
+    );
+  }
+
   return (
     <AppShell
       serviceId="hub"
@@ -110,88 +232,28 @@ function HubConsole() {
       version={APP_VERSION}
       navItems={navItems}
       activeNavId={section}
-      onSelectNav={(id) => navigate(id as HubSection)}
+      onSelectNav={(id) => {
+        navigate(id as HubSection);
+      }}
+      onLogout={handleLogout}
     >
-      <PageHeader
-        title={activeTitle}
-        meta={
-          <>
-            <Badge tone="success" dot>
-              {t('common.status.ready')}
-            </Badge>
-            <Badge tone="neutral" mono>
-              {t('hub.service.port')}
-            </Badge>
-          </>
-        }
-      />
-
-      {section === 'overview' ? (
-        <div className="flex flex-col gap-4">
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            <StatCard
-              label={t('hub.overview.publicPort')}
-              value=":3000"
-              mono
-              icon={<Globe className="size-4" />}
-              badge={<Badge tone="info">Ingress</Badge>}
-            />
-            <StatCard
-              label={t('hub.overview.adminPort')}
-              value=":3001"
-              mono
-              icon={<Lock className="size-4" />}
-              badge={<Badge tone="neutral">Internal</Badge>}
-            />
-            <StatCard
-              label={t('hub.overview.aiMasterSwitch')}
-              value={aiMasterEnabled ? t('common.status.enabled') : t('common.status.disabled')}
-              icon={<Bot className="size-4" />}
-              badge={
-                <Switch
-                  checked={aiMasterEnabled}
-                  onCheckedChange={setAiMasterEnabled}
-                  aria-label={t('hub.overview.aiMasterSwitch')}
-                />
-              }
-            />
-            <StatCard
-              label={t('hub.overview.privacyFirewall')}
-              value="HMAC-SHA256"
-              mono
-              icon={<Shield className="size-4" />}
-              badge={
-                <Badge tone="success" dot>
-                  {t('common.status.ready')}
-                </Badge>
-              }
-            />
-          </div>
-
-          <EmptyState
-            icon={<Webhook className="size-4" />}
-            title={t('hub.service.name')}
-            description={t('hub.overview.readyHint')}
-          />
-        </div>
+      {section === 'overview' ? <OverviewPage onNavigate={navigate} /> : null}
+      {section === 'sources' ? <SourcesPage /> : null}
+      {section === 'redaction' ? <RedactionPage /> : null}
+      {section === 'ai' ? <AiPage /> : null}
+      {section === 'routing' ? <RoutingPage /> : null}
+      {section === 'dryRun' ? (
+        <DryRunPage key={dryRunSeed?.nonce ?? 'fresh'} seed={dryRunSeed} />
       ) : null}
-
-      {section !== 'overview' && section !== 'settings' ? (
-        <EmptyState title={activeTitle} description={t('hub.overview.readyHint')} />
+      {section === 'audits' ? (
+        <AuditsPage
+          onImportAudit={(seed) => {
+            setDryRunSeed({ ...seed, nonce: Date.now() });
+            navigate('dryRun');
+          }}
+        />
       ) : null}
-
-      {section === 'settings' ? (
-        <div className="grid max-w-2xl grid-cols-1 gap-3">
-          <section className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-surface p-4">
-            <span className="text-sm font-medium text-fg">{t('common.theme.label')}</span>
-            <ThemeToggle variant="segmented" />
-          </section>
-          <section className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-surface p-4">
-            <span className="text-sm font-medium text-fg">{t('common.locale.label')}</span>
-            <LocaleToggle variant="segmented" />
-          </section>
-        </div>
-      ) : null}
+      {section === 'settings' ? <SettingsPage /> : null}
     </AppShell>
   );
 }

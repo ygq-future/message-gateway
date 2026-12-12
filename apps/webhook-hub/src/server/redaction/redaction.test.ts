@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import { canonicalEventSchema } from '@mg/shared';
+import { eq } from 'drizzle-orm';
 import { buildAiSafeEvent } from './ai-safe-event';
 import { PlaceholderVault } from './placeholder-vault';
 import {
@@ -14,9 +15,11 @@ import {
   ensureBuiltInRedactionRules,
   findRedactionRuleByKey,
   listRedactionRules,
+  updateRedactionRule,
 } from './rules';
 import type { DetectedSpan } from './types';
 import { isValidCnIdCard, isValidLuhn } from './validators';
+import { redactionRules } from '../db/schema';
 import { createTestRuntime } from '../testing';
 
 const NOW_MS = 1_700_000_000_000;
@@ -72,8 +75,45 @@ describe('built-in redaction rules', () => {
       expect(idRule?.validator).toBe('cn_id');
       expect(idRule?.placeholderType).toBe('ID_CARD');
 
+      for (const rule of listRedactionRules(runtime.db)) {
+        updateRedactionRule(runtime.db, rule.id, { enabled: false }, NOW_MS);
+      }
+      runtime.db.db
+        .update(redactionRules)
+        .set({ pattern: 'stale-pattern' })
+        .where(eq(redactionRules.id, 'builtin:cn-mobile-number'))
+        .run();
+
       ensureBuiltInRedactionRules(runtime.db, NOW_MS + 1000);
-      expect(listRedactionRules(runtime.db).length).toBe(initial.length);
+      const refreshed = listRedactionRules(runtime.db);
+      expect(refreshed.length).toBe(initial.length);
+      expect(refreshed.every((rule) => rule.enabled)).toBe(false);
+      expect(findRedactionRuleByKey(runtime.db, 'cn-mobile-number')?.pattern).toContain('1[3-9]');
+      expect(findRedactionRuleByKey(runtime.db, 'cn-id-card-shape')?.validator).toBe('none');
+    } finally {
+      runtime.close();
+    }
+  });
+
+  it('redacts short Bearer credentials and checksum-invalid ID-shaped numbers', () => {
+    const runtime = createTestRuntime({ now: () => NOW_MS });
+    try {
+      const detector = new RegexDetector(listRedactionRules(runtime.db));
+      const text = [
+        "curl -H 'Authorization: Bearer sk-short123' http://example.test",
+        `id: ${INVALID_CN_ID}`,
+        'id: 430428200005153323',
+        'mobile: 13800138000',
+      ].join('\n');
+
+      const spans = detector.detect(text);
+      const values = spans.map((span) => span.value);
+      expect(values).toContain('sk-short123');
+      expect(values).toContain(INVALID_CN_ID);
+      expect(values).toContain('13800138000');
+      expect(spans.find((span) => span.value === INVALID_CN_ID)?.type).toBe('ID_CARD');
+      expect(values).toContain('430428200005153323');
+      expect(spans.find((span) => span.value === '430428200005153323')?.type).toBe('ID_CARD');
     } finally {
       runtime.close();
     }

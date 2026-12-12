@@ -132,3 +132,78 @@ export async function requestChatCompletion(options: ChatCompletionOptions): Pro
   const result = await requestChatCompletionDetailed(options);
   return result.content;
 }
+
+const modelListResponseSchema = z.object({
+  data: z.array(z.union([z.string(), z.object({ id: z.string() })])),
+});
+
+export function buildModelsUrl(baseUrl: string): string {
+  const normalized = baseUrl.trim().replace(/\/+$/, '');
+  if (normalized.endsWith('/models')) return normalized;
+  return `${normalized}/models`;
+}
+
+export interface ModelListOptions {
+  baseUrl: string;
+  apiKey?: string;
+  timeoutMs: number;
+  fetchImpl?: FetchLike;
+}
+
+/** Fetches the provider's `GET /models` catalogue for the model picker. */
+export async function requestModelList(options: ModelListOptions): Promise<string[]> {
+  const fetchImpl = options.fetchImpl ?? fetch;
+  const controller = new AbortController();
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, options.timeoutMs);
+
+  try {
+    const response = await fetchImpl(buildModelsUrl(options.baseUrl), {
+      method: 'GET',
+      headers: {
+        ...(options.apiKey ? { authorization: `Bearer ${options.apiKey}` } : {}),
+        accept: 'application/json',
+      },
+      signal: controller.signal,
+    });
+
+    if (!response.ok) {
+      let detail = '';
+      try {
+        detail = (await response.text()).slice(0, ERROR_DETAIL_MAX_CHARS);
+      } catch {
+        // Ignore unreadable error bodies; the status code still identifies the failure.
+      }
+      throw new AiHttpError(response.status, detail);
+    }
+
+    let payload: unknown;
+    try {
+      payload = await response.json();
+    } catch (err) {
+      if (timedOut) throw new AiTimeoutError(options.timeoutMs);
+      throw new AiParseError('AI provider returned a non-JSON model list', { cause: err });
+    }
+    const parsed = modelListResponseSchema.safeParse(payload);
+    if (!parsed.success) {
+      throw new AiParseError('AI provider response is missing a data[] model list');
+    }
+
+    const models = new Set<string>();
+    for (const entry of parsed.data.data) {
+      const id = typeof entry === 'string' ? entry : entry.id;
+      const trimmed = id.trim();
+      if (trimmed.length > 0) models.add(trimmed);
+    }
+    return [...models].sort((a, b) => a.localeCompare(b));
+  } catch (err) {
+    if (timedOut && !(err instanceof AiError)) throw new AiTimeoutError(options.timeoutMs);
+    if (err instanceof AiError) throw err;
+    throw new AiError('Model list request failed before a response was received', { cause: err });
+  } finally {
+    clearTimeout(timer);
+  }
+}

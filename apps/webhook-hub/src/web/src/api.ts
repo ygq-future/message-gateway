@@ -1,0 +1,774 @@
+import type { CanonicalEvent, ChannelAliasSummary, PushUrgency } from '@mg/shared/contracts';
+
+export type SourceType = 'email' | 'sms' | 'webhook' | 'custom';
+export type SourceMode = 'pipeline' | 'reply';
+export type PlaceholderType = 'OTP' | 'SECRET' | 'ID_CARD' | 'BANK_CARD' | 'PHONE' | 'CUSTOM';
+export type RedactionCategory = 'gitleaks' | 'cn_privacy' | 'custom';
+export type RuleValidator = 'none' | 'cn_id' | 'luhn';
+export type AiPipelineStatus =
+  | 'ok'
+  | 'skipped'
+  | 'no_provider'
+  | 'timeout'
+  | 'http_error'
+  | 'request_error'
+  | 'parse_error'
+  | 'redaction_error'
+  | 'provider_error'
+  | 'corrupted_placeholder';
+export type AiPipelinePolicy = 'inherit' | 'force_on' | 'skip_fast_path';
+export type AiUrgency = PushUrgency;
+export type AiFailureFallback = 'forward_original' | 'drop';
+export type AuditStatus = 'dispatched' | 'suppressed' | 'dropped' | 'dispatch_failed' | 'unrouted';
+export type AiMode = 'live' | 'mock' | 'skip';
+
+export interface AuthStatus {
+  ok: true;
+  authenticated: boolean;
+  needsPasswordSetup: boolean;
+  mode: 'production' | 'local';
+}
+
+export interface OverviewResponse {
+  ok: true;
+  hours: number;
+  since: number;
+  audits: {
+    ingress: number;
+    filtered: number;
+    degraded: number;
+    dispatched: number;
+    suppressed: number;
+    dropped: number;
+    dispatchFailed: number;
+    unrouted: number;
+  };
+  aiMasterEnabled: boolean;
+  counts: {
+    sources: number;
+    sourcesEnabled: number;
+    redactionRules: number;
+    aiProviders: number;
+    routingRules: number;
+  };
+  settings: { auditRetentionDays: number; gatewayBaseUrl: string };
+}
+
+export interface SourceAuthNone {
+  type: 'none';
+}
+export interface SourceAuthBearer {
+  type: 'bearer';
+}
+export interface SourceAuthHeaderToken {
+  type: 'header_token';
+  headerName: string;
+}
+export interface SourceAuthQueryToken {
+  type: 'query_token';
+  queryParam: string;
+}
+export interface SourceAuthHmac {
+  type: 'hmac';
+  algorithm: 'sha256' | 'sha1' | 'sha512';
+  encoding: 'hex' | 'base64';
+  payloadMode: 'raw-body' | 'raw-body+ts' | 'query' | 'header';
+  payloadHeaderName?: string;
+  signatureHeader: string;
+  signatureQueryParam?: string;
+  signaturePrefix?: string;
+  timestampHeader: string;
+  timestampQueryParam?: string;
+  timestampToleranceSeconds: number;
+  timestampUnit: 'auto' | 's' | 'ms' | 'iso';
+  timestampOrder: 'body-first' | 'ts-first';
+  timestampSeparator: string;
+}
+export type SourceAuth =
+  SourceAuthNone | SourceAuthBearer | SourceAuthHeaderToken | SourceAuthQueryToken | SourceAuthHmac;
+
+export interface GenericMapping {
+  senderNamePath?: string;
+  senderAddressPath?: string;
+  senderPlatformIdPath?: string;
+  titlePath?: string;
+  contentPath: string;
+  occurredAtPath?: string;
+  tagsPath?: string;
+  metadataPath?: string;
+}
+
+export type SourceAdapter =
+  | { type: 'android_income_sms_gateway_webhook' }
+  | { type: 'mail_collector' }
+  | { type: 'generic_json'; mapping: GenericMapping }
+  | { type: 'generic_form'; mapping: GenericMapping }
+  | {
+      type: 'generic_text';
+      title?: string;
+      senderName?: string;
+      senderAddress?: string;
+      senderPlatformId?: string;
+      occurredAt?: string | number;
+    };
+export type SourceAdapterType = SourceAdapter['type'];
+
+export interface SourceReply {
+  status: number;
+  headers: Record<string, string>;
+  body: unknown;
+  bodyType: 'json' | 'text';
+}
+
+export interface AdminSource {
+  id: string;
+  key: string;
+  name: string;
+  enabled: boolean;
+  sourceType: SourceType;
+  mode: SourceMode;
+  auth: SourceAuth;
+  hasAuthSecret: boolean;
+  trustedInternal: boolean;
+  adapter: SourceAdapter;
+  rateLimit: { limit: number; windowSeconds: number };
+  dedupWindowSeconds: number;
+  dedupHeaderName: string | null;
+  reply: SourceReply;
+  retainRawPayload: boolean;
+  rawRetentionDays: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SourceInput {
+  key: string;
+  name: string;
+  enabled: boolean;
+  sourceType: SourceType;
+  mode: SourceMode;
+  auth: SourceAuth;
+  authSecret?: string;
+  trustedInternal: boolean;
+  adapter: SourceAdapter;
+  rateLimit: { limit: number; windowSeconds: number };
+  dedupWindowSeconds: number;
+  dedupHeaderName?: string | null;
+  reply: SourceReply;
+  retainRawPayload: boolean;
+  rawRetentionDays: number;
+}
+
+export interface RedactionRule {
+  id: string;
+  key: string;
+  name: string;
+  description: string;
+  category: RedactionCategory;
+  placeholderType: PlaceholderType;
+  pattern: string;
+  flags: string;
+  validator: RuleValidator;
+  captureGroup: number;
+  enabled: boolean;
+  builtIn: boolean;
+  sortOrder: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface RedactionRuleInput {
+  name: string;
+  description: string;
+  placeholderType: PlaceholderType;
+  pattern: string;
+  flags: string;
+  validator: RuleValidator;
+  captureGroup: number;
+  enabled: boolean;
+  sortOrder: number;
+}
+
+export interface RedactionTestResult {
+  ok: true;
+  text: string;
+  spans: Array<{
+    start: number;
+    end: number;
+    type: PlaceholderType;
+    placeholder: string;
+    ruleId: string;
+    ruleKey: string;
+  }>;
+  matchCount: number;
+}
+
+export interface AiProviderAdmin {
+  id: string;
+  name: string;
+  baseUrl: string;
+  model: string;
+  timeoutMs: number;
+  priority: number;
+  enabled: boolean;
+  hasApiKey: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AiProviderInput {
+  name: string;
+  baseUrl: string;
+  model: string;
+  apiKey?: string;
+  timeoutMs: number;
+  priority: number;
+  enabled: boolean;
+}
+
+export interface AiProviderTestResult {
+  ok: boolean;
+  status: string;
+  latencyMs: number;
+  error?: string;
+}
+
+export interface AiModelListResult {
+  ok: boolean;
+  models: string[];
+  latencyMs?: number;
+  status?: string;
+  error?: string;
+}
+
+export interface TextCondition {
+  mode: 'contains' | 'equals' | 'regex';
+  value: string;
+  caseSensitive: boolean;
+}
+
+export interface RoutingConditions {
+  sourceKeys?: string[];
+  sourceTypes?: SourceType[];
+  sender?: TextCondition;
+  title?: TextCondition;
+  content?: TextCondition;
+  aiCategories?: string[];
+  aiUrgencies?: AiUrgency[];
+  aiShouldNotify?: boolean;
+}
+
+export interface RoutingRule {
+  id: string;
+  name: string;
+  enabled: boolean;
+  priority: number;
+  stopOnMatch: boolean;
+  conditions: RoutingConditions;
+  aiPolicy: AiPipelinePolicy;
+  aiFailureFallback: AiFailureFallback;
+  targetChannelAlias: string;
+  messageTemplate: string;
+  maskPushContent: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface RoutingRuleInput {
+  name: string;
+  enabled: boolean;
+  priority: number;
+  stopOnMatch: boolean;
+  conditions: RoutingConditions;
+  aiPolicy: AiPipelinePolicy;
+  aiFailureFallback: AiFailureFallback;
+  targetChannelAlias: string;
+  messageTemplate: string;
+  maskPushContent: boolean;
+}
+
+export interface ChannelSync {
+  ok: true;
+  channels: ChannelAliasSummary[];
+  fetchedAt: number | null;
+  stale: boolean;
+  error?: string;
+}
+
+export interface AuditListItem {
+  id: string;
+  eventId: string;
+  sourceKey: string;
+  sourceType: string | null;
+  origin: 'hook' | 'internal';
+  status: AuditStatus;
+  aiStatus: AiPipelineStatus;
+  occurredAt: string;
+  receivedAt: string;
+  createdAt: number;
+  hasRawPayload: boolean;
+}
+
+export interface AuditSpanHit {
+  field: string;
+  start: number;
+  end: number;
+  type: PlaceholderType;
+  placeholder: string;
+  ruleId: string;
+  ruleKey: string;
+}
+
+export interface AuditRecord extends AuditListItem {
+  ingress: {
+    origin: 'hook' | 'internal';
+    sourceKey: string;
+    sourceId?: string;
+    clientIp?: string;
+    contentType?: string | null;
+    dedupKey?: string;
+    receivedAt: string;
+    bodyBytes: number;
+    headers: Record<string, string>;
+    rawPayload: 'retained' | 'disabled' | 'omitted';
+    rawPayloadTruncated: boolean;
+  };
+  normalized: { event: CanonicalEvent };
+  redaction: {
+    totalHits: number;
+    byType: Record<string, number>;
+    byField: Record<string, number>;
+    hits: AuditSpanHit[];
+  };
+  ai: {
+    status: AiPipelineStatus;
+    policy: AiPipelinePolicy;
+    aiEnabled: boolean;
+    externalRequestMade: boolean;
+    latencyMs: number;
+    providerId?: string;
+    tokenUsage?: { promptTokens?: number; completionTokens?: number; totalTokens?: number };
+    output?: AiPatch;
+    fallbackApplied: boolean;
+    fallbackReason?: string;
+    error?: string;
+  };
+  routing: {
+    suppressed: boolean;
+    suppressionReason?: string;
+    matchedRules: MatchedRuleSummary[];
+    routes: Array<{
+      ruleId: string;
+      ruleName: string;
+      channelAlias: string;
+      status: 'dispatched' | 'deduplicated' | 'dropped' | 'failed';
+      dispatchId?: string;
+      acceptedCount?: number;
+      deduplicatedCount?: number;
+      urgency?: AiUrgency;
+      reason?: string;
+    }>;
+  };
+  rawPayloadExpiresAt: number | null;
+}
+
+export interface MatchedRuleSummary {
+  id: string;
+  name: string;
+  priority: number;
+  stopOnMatch: boolean;
+  aiPolicy: AiPipelinePolicy;
+  aiFailureFallback: AiFailureFallback;
+  channelAlias: string;
+  maskPushContent: boolean;
+}
+
+export interface AiPatch {
+  shouldNotify: boolean;
+  urgency: AiUrgency;
+  category: string;
+  summary: string;
+  reason: string;
+  tags: string[];
+}
+
+export interface RestoredSpan {
+  start: number;
+  end: number;
+  placeholder: string;
+  type: PlaceholderType;
+  restoredLength: number;
+}
+
+export interface RestoreDetailedResult {
+  text: string;
+  restoredCount: number;
+  corrupted: string[];
+  spans: RestoredSpan[];
+}
+
+export interface RedactionSpanReport {
+  start: number;
+  end: number;
+  type: PlaceholderType;
+  placeholder: string;
+  ruleId: string;
+  ruleKey: string;
+}
+
+export interface FieldRedactionReport {
+  field: 'title' | 'content' | 'sender.name' | 'sender.address' | 'sender.platformId';
+  spans: RedactionSpanReport[];
+}
+
+export interface AiSafeEventPayload {
+  eventId: string;
+  sourceType: SourceType;
+  sourceKey: string;
+  occurredAt: string;
+  receivedAt: string;
+  title: string;
+  content: string;
+  sender: { name?: string; address?: string; platformId?: string };
+}
+
+export interface PushPreview extends MatchedRuleSummary {
+  wouldDispatch: boolean;
+  dispatchId: string;
+  content?: string;
+  urgency?: AiUrgency;
+  reason?: string;
+}
+
+export interface DryRunResult {
+  ok: true;
+  sourceKey: string;
+  sourceName: string;
+  aiMode: AiMode;
+  importedFromAuditId: string | null;
+  warnings: string[];
+  stages: {
+    ingress: {
+      origin: 'hook' | 'internal';
+      sourceKey: string;
+      sourceName: string;
+      contentType: string | null;
+      receivedAt: string;
+      bodyBytes: number;
+      rawPayload: 'provided' | 'missing';
+      headers: Record<string, string>;
+    };
+    normalized: { event: CanonicalEvent };
+    redaction: {
+      aiSafePayload: AiSafeEventPayload;
+      reports: FieldRedactionReport[];
+      totalHits: number;
+    };
+    ai: {
+      status: AiPipelineStatus;
+      policy: AiPipelinePolicy;
+      providerId: string | null;
+      latencyMs: number;
+      externalRequestMade: boolean;
+      tokenUsage: {
+        promptTokens?: number;
+        completionTokens?: number;
+        totalTokens?: number;
+      } | null;
+      rawOutput: AiPatch | null;
+      output: AiPatch | null;
+      error: string | null;
+    };
+    routing: {
+      suppressed: boolean;
+      suppressionReason: string | null;
+      matchedRules: MatchedRuleSummary[];
+      previews: PushPreview[];
+    };
+  };
+  restoration: {
+    summary: RestoreDetailedResult | null;
+    reason: RestoreDetailedResult | null;
+    tags: RestoreDetailedResult[];
+  };
+}
+
+export interface DryRunInput {
+  sourceKey?: string;
+  auditId?: string;
+  rawBody?: string;
+  headers?: Record<string, string>;
+  aiMode: AiMode;
+  mockPatch?: Partial<AiPatch>;
+}
+
+export interface HubSettings {
+  ok: true;
+  gatewayBaseUrl: string;
+  gatewayBaseUrlConfigured: boolean;
+  auditRetentionDays: number;
+}
+
+export interface GatewayTestResult {
+  ok: true;
+  reachable: boolean;
+  latencyMs: number;
+  channels: ChannelAliasSummary[];
+  fetchedAt: number | null;
+  stale: boolean;
+  error: string | null;
+}
+
+export class HubApiError extends Error {
+  readonly status: number;
+  readonly issues?: Array<{ path: string; message: string }>;
+
+  constructor(message: string, status: number, issues?: Array<{ path: string; message: string }>) {
+    super(message);
+    this.name = 'HubApiError';
+    this.status = status;
+    this.issues = issues;
+  }
+}
+
+let unauthorizedListener: (() => void) | null = null;
+
+export function setUnauthorizedListener(fn: (() => void) | null): void {
+  unauthorizedListener = fn;
+}
+
+async function requestJson<T>(
+  path: string,
+  init?: RequestInit & { skipUnauthorizedEvent?: boolean },
+): Promise<T> {
+  const { skipUnauthorizedEvent, ...fetchInit } = init ?? {};
+  const headers = new Headers(fetchInit.headers);
+  if (fetchInit.body !== undefined && !headers.has('Content-Type')) {
+    headers.set('Content-Type', 'application/json');
+  }
+
+  const response = await fetch(path, {
+    credentials: 'same-origin',
+    ...fetchInit,
+    headers,
+  });
+
+  if (response.status === 401 && !skipUnauthorizedEvent) {
+    unauthorizedListener?.();
+  }
+
+  let parsed: unknown = null;
+  const rawText = await response.text();
+  if (rawText.trim().length > 0) {
+    try {
+      parsed = JSON.parse(rawText);
+    } catch {
+      parsed = null;
+    }
+  }
+
+  if (!response.ok) {
+    const errorMessage =
+      parsed &&
+      typeof parsed === 'object' &&
+      'error' in parsed &&
+      typeof parsed.error === 'string' &&
+      parsed.error.trim().length > 0
+        ? parsed.error
+        : `HTTP ${response.status}`;
+    const issues =
+      parsed && typeof parsed === 'object' && 'issues' in parsed && Array.isArray(parsed.issues)
+        ? (parsed.issues as Array<{ path: string; message: string }>)
+        : undefined;
+    throw new HubApiError(errorMessage, response.status, issues);
+  }
+
+  return parsed as T;
+}
+
+function queryString(params: Record<string, string | number | undefined>): string {
+  const query = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) {
+    if (value !== undefined && value !== '') query.set(key, String(value));
+  }
+  const serialized = query.toString();
+  return serialized ? `?${serialized}` : '';
+}
+
+export const hubApi = {
+  // Authentication
+  getAuthStatus: () => requestJson<AuthStatus>('/api/auth/status', { skipUnauthorizedEvent: true }),
+  setupPassword: (password: string) =>
+    requestJson<{ ok: true }>('/api/auth/setup', {
+      method: 'POST',
+      body: JSON.stringify({ password }),
+      skipUnauthorizedEvent: true,
+    }),
+  login: (password: string) =>
+    requestJson<{ ok: true }>('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ password }),
+      skipUnauthorizedEvent: true,
+    }),
+  logout: () => requestJson<{ ok: true }>('/api/auth/logout', { method: 'POST' }),
+  changePassword: (currentPassword: string, newPassword: string) =>
+    requestJson<{ ok: true }>('/api/auth/change-password', {
+      method: 'POST',
+      body: JSON.stringify({ currentPassword, newPassword }),
+    }),
+
+  // Overview
+  getOverview: (hours?: number) =>
+    requestJson<OverviewResponse>(`/api/overview${queryString({ hours })}`),
+
+  // Sources
+  listSources: () => requestJson<{ ok: true; sources: AdminSource[] }>('/api/sources'),
+  createSource: (payload: SourceInput) =>
+    requestJson<{ ok: true; source: AdminSource }>('/api/sources', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateSource: (id: string, payload: Omit<Partial<SourceInput>, 'key'>) =>
+    requestJson<{ ok: true; source: AdminSource }>(`/api/sources/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  deleteSource: (id: string) =>
+    requestJson<{ ok: true }>(`/api/sources/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  generateSecret: () =>
+    requestJson<{ ok: true; secret: string }>('/api/sources/generate-secret', { method: 'POST' }),
+
+  // Redaction
+  listRedactionRules: () =>
+    requestJson<{ ok: true; rules: RedactionRule[] }>('/api/redaction/rules'),
+  createRedactionRule: (payload: RedactionRuleInput) =>
+    requestJson<{ ok: true; rule: RedactionRule }>('/api/redaction/rules', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateRedactionRule: (id: string, payload: Partial<RedactionRuleInput>) =>
+    requestJson<{ ok: true; rule: RedactionRule }>(
+      `/api/redaction/rules/${encodeURIComponent(id)}`,
+      { method: 'PATCH', body: JSON.stringify(payload) },
+    ),
+  deleteRedactionRule: (id: string) =>
+    requestJson<{ ok: true }>(`/api/redaction/rules/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+  testRedaction: (text: string, ruleIds?: string[]) =>
+    requestJson<RedactionTestResult>('/api/redaction/test', {
+      method: 'POST',
+      body: JSON.stringify({ text, ...(ruleIds ? { ruleIds } : {}) }),
+    }),
+
+  // AI
+  getAiSettings: () => requestJson<{ ok: true; enabled: boolean }>('/api/ai/settings'),
+  updateAiSettings: (enabled: boolean) =>
+    requestJson<{ ok: true; enabled: boolean }>('/api/ai/settings', {
+      method: 'PUT',
+      body: JSON.stringify({ enabled }),
+    }),
+  listAiProviders: () =>
+    requestJson<{ ok: true; providers: AiProviderAdmin[] }>('/api/ai/providers'),
+  listAiModels: (input: { providerId?: string; baseUrl?: string; apiKey?: string }) =>
+    requestJson<AiModelListResult>('/api/ai/models', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    }),
+  createAiProvider: (payload: AiProviderInput) =>
+    requestJson<{ ok: true; provider: AiProviderAdmin }>('/api/ai/providers', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateAiProvider: (id: string, payload: Partial<AiProviderInput>) =>
+    requestJson<{ ok: true; provider: AiProviderAdmin }>(
+      `/api/ai/providers/${encodeURIComponent(id)}`,
+      { method: 'PATCH', body: JSON.stringify(payload) },
+    ),
+  deleteAiProvider: (id: string) =>
+    requestJson<{ ok: true }>(`/api/ai/providers/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+  testAiProvider: (id: string) =>
+    requestJson<AiProviderTestResult>(`/api/ai/providers/${encodeURIComponent(id)}/test`, {
+      method: 'POST',
+    }),
+
+  // Routing
+  listRoutingRules: () => requestJson<{ ok: true; rules: RoutingRule[] }>('/api/routing/rules'),
+  createRoutingRule: (payload: RoutingRuleInput) =>
+    requestJson<{ ok: true; rule: RoutingRule }>('/api/routing/rules', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateRoutingRule: (id: string, payload: Partial<RoutingRuleInput>) =>
+    requestJson<{ ok: true; rule: RoutingRule }>(`/api/routing/rules/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  deleteRoutingRule: (id: string) =>
+    requestJson<{ ok: true }>(`/api/routing/rules/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+  reorderRoutingRules: (ids: string[]) =>
+    requestJson<{ ok: true; rules: RoutingRule[] }>('/api/routing/rules/order', {
+      method: 'PUT',
+      body: JSON.stringify({ ids }),
+    }),
+  listGatewayChannels: (refresh?: boolean) =>
+    requestJson<ChannelSync>(
+      `/api/gateway/channels${queryString({ refresh: refresh ? 1 : undefined })}`,
+    ),
+
+  // Audits
+  listAudits: (params: {
+    sourceKey?: string;
+    status?: AuditStatus;
+    aiStatus?: AiPipelineStatus;
+    eventId?: string;
+    from?: number;
+    to?: number;
+    limit?: number;
+    offset?: number;
+  }) =>
+    requestJson<{
+      ok: true;
+      items: AuditListItem[];
+      total: number;
+      limit: number;
+      offset: number;
+    }>(`/api/audits${queryString(params)}`),
+  getAudit: (id: string) =>
+    requestJson<{ ok: true; audit: AuditRecord }>(`/api/audits/${encodeURIComponent(id)}`),
+
+  // Dry-run
+  runDryRun: (payload: DryRunInput) =>
+    requestJson<DryRunResult>('/api/dry-run', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  // Settings
+  getSettings: () => requestJson<HubSettings>('/api/settings'),
+  updateSettings: (payload: { gatewayBaseUrl?: string; auditRetentionDays?: number }) =>
+    requestJson<HubSettings>('/api/settings', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+  testGateway: () =>
+    requestJson<GatewayTestResult>('/api/settings/gateway-test', { method: 'POST' }),
+};
+
+export function formatTimestamp(iso: string | null | undefined, locale: string): string {
+  if (!iso) return '—';
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return iso;
+  return new Intl.DateTimeFormat(locale, {
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false,
+  }).format(date);
+}

@@ -183,6 +183,77 @@ describe('AI admin API', () => {
     }
   });
 
+  it('lists provider models with the stored key and supports unsaved drafts', async () => {
+    const requests: { url: string; method: string; authorization: string }[] = [];
+    const fetchImpl: FetchLike = (input, init) => {
+      requests.push({
+        url: input instanceof Request ? input.url : String(input),
+        method: init?.method ?? 'GET',
+        authorization: new Headers(init?.headers).get('authorization') ?? '',
+      });
+      return Promise.resolve(
+        new Response(JSON.stringify({ data: [{ id: 'zeta-1' }, 'alpha-2', 'alpha-2'] }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        }),
+      );
+    };
+
+    const runtime = createTestRuntime({ now: () => NOW_MS, fetchImpl });
+    try {
+      const app = createTestAdminApp(runtime);
+      const createRes = await app.request('/api/ai/providers', {
+        method: 'POST',
+        headers: adminHeaders(),
+        body: JSON.stringify({
+          name: 'Catalogue',
+          baseUrl: 'https://ai.test/v1',
+          model: 'mock-1',
+          apiKey: 'stored-key',
+        }),
+      });
+      const created = (await createRes.json()) as ProviderEnvelope;
+
+      const stored = await app.request('/api/ai/models', {
+        method: 'POST',
+        headers: adminHeaders(),
+        body: JSON.stringify({ providerId: created.provider.id }),
+      });
+      expect(stored.status).toBe(200);
+      const storedPayload = (await stored.json()) as { ok: boolean; models: string[] };
+      expect(storedPayload.ok).toBe(true);
+      expect(storedPayload.models).toEqual(['alpha-2', 'zeta-1']);
+      expect(requests[0]?.url).toBe('https://ai.test/v1/models');
+      expect(requests[0]?.method).toBe('GET');
+      expect(requests[0]?.authorization).toBe('Bearer stored-key');
+
+      const draft = await app.request('/api/ai/models', {
+        method: 'POST',
+        headers: adminHeaders(),
+        body: JSON.stringify({ baseUrl: 'https://draft.test/v1/', apiKey: 'draft-key' }),
+      });
+      expect(draft.status).toBe(200);
+      expect(requests[1]?.url).toBe('https://draft.test/v1/models');
+      expect(requests[1]?.authorization).toBe('Bearer draft-key');
+
+      const missingBase = await app.request('/api/ai/models', {
+        method: 'POST',
+        headers: adminHeaders(),
+        body: JSON.stringify({}),
+      });
+      expect(missingBase.status).toBe(400);
+
+      const missingProvider = await app.request('/api/ai/models', {
+        method: 'POST',
+        headers: adminHeaders(),
+        body: JSON.stringify({ providerId: 'missing' }),
+      });
+      expect(missingProvider.status).toBe(404);
+    } finally {
+      runtime.close();
+    }
+  });
+
   it('validates payloads and deletes providers idempotently', async () => {
     const runtime = createTestRuntime({ now: () => NOW_MS });
     try {

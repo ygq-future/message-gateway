@@ -37,7 +37,9 @@ export function useSectionRoute<Section extends string>(
   sections: readonly Section[],
   fallback: Section,
 ): SectionRoute<Section> {
-  const sectionsKey = sections.map((section) => section.toLowerCase()).join('\u0000');
+  // Keep the original casing; `resolveSection` compares case-insensitively but must return the
+  // canonical section name (`dryRun`, not `dryrun`) so callers can switch on it.
+  const sectionsKey = sections.join('\u0000');
 
   const resolve = useCallback(
     (pathname: string) => {

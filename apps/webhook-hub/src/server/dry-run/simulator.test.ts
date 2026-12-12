@@ -82,6 +82,8 @@ interface DryRunResponse {
       rawOutput: { summary: string } | null;
       output: { summary: string } | null;
       tokenUsage: { totalTokens?: number } | null;
+      externalRequestMade?: boolean;
+      error?: string | null;
     };
     routing: {
       suppressed: boolean;
@@ -230,6 +232,48 @@ describe('Dry-Run simulator', () => {
       expect(result.stages.routing.previews[0]?.content).toContain('654321');
       const after = listEventAudits(runtime.db, { limit: 10, offset: 0 }).total;
       expect(after).toBe(before);
+    } finally {
+      runtime.close();
+    }
+  });
+
+  it('skips live AI without any outbound call when the global switch is off', async () => {
+    let aiCalls = 0;
+    const fetchImpl: FetchLike = () => {
+      aiCalls += 1;
+      return Promise.resolve(new Response('must not be called', { status: 500 }));
+    };
+    const runtime = createTestRuntime({ now: () => NOW_MS, fetchImpl });
+    try {
+      seedSourceWith(runtime);
+      seedRule(runtime);
+      createAiProvider(
+        runtime.db,
+        {
+          name: 'Mock provider',
+          baseUrl: 'https://ai.test/v1',
+          model: 'mock-1',
+          apiKey: 'provider-secret',
+          timeoutMs: 2000,
+          priority: 10,
+          enabled: true,
+        },
+        TEST_ENCRYPT_KEY,
+        NOW_MS,
+      );
+      setAiMasterSwitch(runtime.db, false, NOW_MS);
+      const app = createTestAdminApp(runtime);
+
+      const result = await requestDryRun(app, {
+        sourceKey: 'android-sms',
+        rawBody: JSON.stringify({ text: 'Your verification code is 654321' }),
+        aiMode: 'live',
+      });
+
+      expect(result.stages.ai.status).toBe('skipped');
+      expect(result.stages.ai.externalRequestMade).toBe(false);
+      expect(result.stages.ai.error).toContain('master switch');
+      expect(aiCalls).toBe(0);
     } finally {
       runtime.close();
     }

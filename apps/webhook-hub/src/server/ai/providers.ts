@@ -14,7 +14,7 @@ import type { AiProviderConfig } from './types';
 export const AI_MASTER_SWITCH_SETTING_KEY = 'ai.master.enabled';
 export const DEFAULT_AI_TIMEOUT_MS = 8000;
 
-const BASE_URL_RE = /^https?:\/\/[^\s]+$/i;
+export const BASE_URL_RE = /^https?:\/\/[^\s]+$/i;
 
 export const createAiProviderSchema = z.object({
   name: z.string().trim().min(1).max(120),

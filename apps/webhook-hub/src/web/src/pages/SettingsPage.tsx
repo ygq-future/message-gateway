@@ -1,0 +1,318 @@
+import { useEffect, useState, type SubmitEvent } from 'react';
+import {
+  Badge,
+  Button,
+  FormField,
+  Input,
+  LocaleToggle,
+  PageHeader,
+  RadioGroup,
+  SecretInput,
+  Skeleton,
+  ThemeToggle,
+  useI18n,
+  useToast,
+} from '@mg/ui';
+import { Globe, KeyRound, Palette, RefreshCw, ShieldCheck } from 'lucide-react';
+import { hubApi, type GatewayTestResult, type HubSettings } from '../api';
+
+export function SettingsPage() {
+  const { t } = useI18n();
+  const toast = useToast();
+  const [loading, setLoading] = useState(true);
+  const [settings, setSettings] = useState<HubSettings | null>(null);
+  const [gatewayUrl, setGatewayUrl] = useState('');
+  const [savingGateway, setSavingGateway] = useState(false);
+  const [gatewayError, setGatewayError] = useState<string | null>(null);
+  const [testing, setTesting] = useState(false);
+  const [testResult, setTestResult] = useState<GatewayTestResult | null>(null);
+  const [testError, setTestError] = useState<string | null>(null);
+  const [retentionSaving, setRetentionSaving] = useState(false);
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [changingPassword, setChangingPassword] = useState(false);
+  const [passwordError, setPasswordError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    hubApi
+      .getSettings()
+      .then((response) => {
+        if (!active) return;
+        setSettings(response);
+        setGatewayUrl(response.gatewayBaseUrl);
+      })
+      .catch((err: unknown) => {
+        if (!active) {
+          toast.notify({
+            tone: 'error',
+            title: t('hub.settings.loadFailed', {
+              message: err instanceof Error ? err.message : String(err),
+            }),
+          });
+        }
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [t, toast]);
+
+  const saveGateway = async (event: SubmitEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setGatewayError(null);
+    setSavingGateway(true);
+    try {
+      const response = await hubApi.updateSettings({ gatewayBaseUrl: gatewayUrl.trim() });
+      setSettings(response);
+      setGatewayUrl(response.gatewayBaseUrl);
+      toast.notify({ tone: 'success', title: t('hub.settings.gatewaySaved') });
+    } catch (err) {
+      setGatewayError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSavingGateway(false);
+    }
+  };
+
+  const testGateway = async () => {
+    setTesting(true);
+    setTestError(null);
+    try {
+      setTestResult(await hubApi.testGateway());
+    } catch (err) {
+      setTestError(
+        t('hub.settings.gatewayError', {
+          message: err instanceof Error ? err.message : String(err),
+        }),
+      );
+      setTestResult(null);
+    } finally {
+      setTesting(false);
+    }
+  };
+
+  const changeRetention = async (days: number) => {
+    if (!settings || days === settings.auditRetentionDays) return;
+    setRetentionSaving(true);
+    try {
+      const response = await hubApi.updateSettings({ auditRetentionDays: days });
+      setSettings(response);
+      toast.notify({ tone: 'success', title: t('hub.settings.retentionSaved') });
+    } catch (err) {
+      toast.notify({ tone: 'error', title: err instanceof Error ? err.message : String(err) });
+    } finally {
+      setRetentionSaving(false);
+    }
+  };
+
+  const changePassword = async (event: SubmitEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setPasswordError(null);
+    if (newPassword.length < 8) {
+      setPasswordError(t('common.auth.passwordTooShort', { minLength: 8 }));
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setPasswordError(t('common.auth.passwordMismatch'));
+      return;
+    }
+    setChangingPassword(true);
+    try {
+      await hubApi.changePassword(currentPassword, newPassword);
+      setCurrentPassword('');
+      setNewPassword('');
+      setConfirmPassword('');
+      toast.notify({ tone: 'success', title: t('hub.settings.passwordChanged') });
+    } catch (err) {
+      setPasswordError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setChangingPassword(false);
+    }
+  };
+
+  if (loading) {
+    return (
+      <div className="flex max-w-3xl flex-col gap-4">
+        <PageHeader title={t('hub.settings.title')} />
+        <Skeleton className="h-40 w-full" />
+        <Skeleton className="h-32 w-full" />
+        <Skeleton className="h-44 w-full" />
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex max-w-3xl flex-col gap-4">
+      <PageHeader
+        title={t('hub.settings.title')}
+        meta={
+          <Badge tone="neutral" mono>
+            {t('hub.service.port')}
+          </Badge>
+        }
+        sticky
+      />
+
+      <section className="flex flex-col gap-3 rounded-lg border border-border bg-surface p-4">
+        <div className="flex items-center gap-2">
+          <Globe className="size-4 text-fg-muted" aria-hidden="true" />
+          <h2 className="text-sm font-semibold text-fg">{t('hub.settings.gatewayTitle')}</h2>
+        </div>
+        <p className="text-xs text-fg-muted">{t('hub.settings.gatewayDesc')}</p>
+        <form
+          className="flex flex-col gap-3"
+          onSubmit={(event) => {
+            void saveGateway(event);
+          }}
+        >
+          <FormField label={t('hub.settings.gatewayUrl')}>
+            {({ id }) => (
+              <Input
+                id={id}
+                value={gatewayUrl}
+                onChange={(event) => setGatewayUrl(event.target.value)}
+                placeholder={t('hub.settings.gatewayUrlPlaceholder')}
+                className="font-mono"
+              />
+            )}
+          </FormField>
+          {gatewayError ? (
+            <p role="alert" className="text-xs text-danger">
+              {gatewayError}
+            </p>
+          ) : null}
+          <div className="flex flex-wrap items-center gap-2">
+            <Button type="submit" size="sm" loading={savingGateway}>
+              {t('hub.settings.gatewaySave')}
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              leadingIcon={<RefreshCw className="size-3.5" />}
+              loading={testing}
+              onClick={() => {
+                void testGateway();
+              }}
+            >
+              {testing ? t('hub.settings.gatewayTesting') : t('hub.settings.gatewayTest')}
+            </Button>
+          </div>
+        </form>
+        {testResult ? (
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Badge tone={testResult.reachable ? 'success' : 'warning'} dot>
+              {testResult.reachable
+                ? t('hub.settings.gatewayReachable')
+                : t('hub.settings.gatewayStale')}
+            </Badge>
+            <Badge tone="neutral" mono>
+              {t('hub.settings.gatewayLatency', { ms: testResult.latencyMs })}
+            </Badge>
+            <Badge tone="neutral">
+              {t('hub.settings.gatewayChannels', { count: testResult.channels.length })}
+            </Badge>
+            {testResult.error ? (
+              <span className="truncate text-xs text-danger">{testResult.error}</span>
+            ) : null}
+          </div>
+        ) : null}
+        {testError ? (
+          <p role="alert" className="text-xs text-danger">
+            {testError}
+          </p>
+        ) : null}
+      </section>
+
+      <section className="flex flex-col gap-3 rounded-lg border border-border bg-surface p-4">
+        <div className="flex items-center gap-2">
+          <ShieldCheck className="size-4 text-fg-muted" aria-hidden="true" />
+          <h2 className="text-sm font-semibold text-fg">{t('hub.settings.retentionTitle')}</h2>
+        </div>
+        <p className="text-xs text-fg-muted">{t('hub.settings.retentionDesc')}</p>
+        <RadioGroup
+          value={String(settings?.auditRetentionDays ?? 30)}
+          options={[7, 30, 90].map((days) => ({
+            value: String(days),
+            label: t('hub.settings.retentionDays', { days }),
+          }))}
+          onValueChange={(value) => {
+            void changeRetention(Number(value));
+          }}
+          aria-label={t('hub.settings.retentionTitle')}
+          className={retentionSaving ? 'pointer-events-none opacity-60' : undefined}
+        />
+      </section>
+
+      <section className="flex flex-col gap-3 rounded-lg border border-border bg-surface p-4">
+        <div className="flex items-center gap-2">
+          <KeyRound className="size-4 text-fg-muted" aria-hidden="true" />
+          <h2 className="text-sm font-semibold text-fg">{t('hub.settings.securityTitle')}</h2>
+        </div>
+        <p className="text-xs text-fg-muted">{t('hub.settings.securityDesc')}</p>
+        <form
+          className="flex flex-col gap-3"
+          onSubmit={(event) => {
+            void changePassword(event);
+          }}
+        >
+          <FormField label={t('hub.settings.currentPassword')} required>
+            {({ id }) => (
+              <SecretInput
+                id={id}
+                value={currentPassword}
+                onChange={(event) => setCurrentPassword(event.target.value)}
+              />
+            )}
+          </FormField>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <FormField label={t('hub.settings.newPassword')} required>
+              {({ id }) => (
+                <SecretInput
+                  id={id}
+                  value={newPassword}
+                  onChange={(event) => setNewPassword(event.target.value)}
+                />
+              )}
+            </FormField>
+            <FormField label={t('hub.settings.confirmPassword')} required>
+              {({ id }) => (
+                <SecretInput
+                  id={id}
+                  value={confirmPassword}
+                  onChange={(event) => setConfirmPassword(event.target.value)}
+                />
+              )}
+            </FormField>
+          </div>
+          {passwordError ? (
+            <p role="alert" className="text-xs text-danger">
+              {passwordError}
+            </p>
+          ) : null}
+          <Button type="submit" size="sm" loading={changingPassword}>
+            {t('hub.settings.changePassword')}
+          </Button>
+        </form>
+      </section>
+
+      <section className="flex flex-col gap-3 rounded-lg border border-border bg-surface p-4">
+        <div className="flex items-center gap-2">
+          <Palette className="size-4 text-fg-muted" aria-hidden="true" />
+          <h2 className="text-sm font-semibold text-fg">{t('hub.settings.appearanceTitle')}</h2>
+        </div>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <span className="text-xs font-medium text-fg">{t('common.theme.label')}</span>
+          <ThemeToggle variant="segmented" />
+        </div>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <span className="text-xs font-medium text-fg">{t('common.locale.label')}</span>
+          <LocaleToggle variant="segmented" />
+        </div>
+      </section>
+    </div>
+  );
+}

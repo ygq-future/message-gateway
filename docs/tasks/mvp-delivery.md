@@ -280,7 +280,7 @@ flowchart LR
 
 ## Slice 08: Webhook Hub Responsive Admin UI & Dry-Run Workbench
 
-- **Status**: `pending`
+- **Status**: `completed`
 - **Blocked by**: `02, 07`
 - **Milestone**: M3
 
@@ -297,10 +297,10 @@ flowchart LR
 
 ### Acceptance Criteria
 
-- [ ] Toggling the Global AI Master Switch updates backend state immediately and is reflected in subsequent Dry-Run executions.
-- [ ] Importing an audit record into Dry-Run pre-populates the source and sample payload and renders all 5 diagnostic stages cleanly.
-- [ ] All 7 pages build cleanly into `out/dist/webhook-hub/` and operate without overflow or broken dialogs at both `1280px` and `375px` viewports.
-- [ ] `bun run quality` passes (`exit 0`).
+- [x] Toggling the Global AI Master Switch updates backend state immediately and is reflected in subsequent Dry-Run executions.
+- [x] Importing an audit record into Dry-Run pre-populates the source and sample payload and renders all 5 diagnostic stages cleanly.
+- [x] All 7 pages build cleanly into `out/dist/webhook-hub/` and operate without overflow or broken dialogs at both `1280px` and `375px` viewports.
+- [x] `bun run quality` passes (`exit 0`).
 
 ---
 

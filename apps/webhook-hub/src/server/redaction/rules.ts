@@ -63,6 +63,8 @@ function secretRule(
   };
 }
 
+const CN_ID_PATTERN = String.raw`(?<!\d)[1-9]\d{5}(?:18|19|20)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])\d{3}[\dXx](?!\d)`;
+
 /**
  * Curated high-signal subset of Gitleaks (MIT) rules plus Chinese personal-privacy detectors.
  * Patterns are bounded by `RegexDetector` input caps and overlap resolution.
@@ -158,15 +160,10 @@ export const BUILT_IN_REDACTION_RULES: readonly BuiltInRuleDefinition[] = [
       captureGroup: 1,
     },
   ),
-  secretRule(
-    'gitleaks-bearer-token',
-    'Bearer token',
-    String.raw`\bBearer\s+([A-Za-z0-9\-._~+/]{20,}={0,2})`,
-    {
-      flags: 'gi',
-      captureGroup: 1,
-    },
-  ),
+  secretRule('gitleaks-bearer-token', 'Bearer token', String.raw`\bBearer\s+([^\s'"]{8,})`, {
+    flags: 'gi',
+    captureGroup: 1,
+  }),
   secretRule(
     'gitleaks-shopify-token',
     'Shopify access token',
@@ -221,8 +218,17 @@ export const BUILT_IN_REDACTION_RULES: readonly BuiltInRuleDefinition[] = [
     description: 'GB 11643-1999 checksum-validated 18-digit ID card number.',
     category: 'cn_privacy',
     placeholderType: 'ID_CARD',
-    pattern: String.raw`(?<!\d)[1-9]\d{5}(?:18|19|20)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])\d{3}[\dXx](?!\d)`,
+    pattern: CN_ID_PATTERN,
     validator: 'cn_id',
+  },
+  {
+    key: 'cn-id-card-shape',
+    name: 'Chinese resident ID card (shape fallback)',
+    description:
+      '18-digit ID-shaped number whose checksum fails; still redacted so malformed or synthetic IDs never leak.',
+    category: 'cn_privacy',
+    placeholderType: 'ID_CARD',
+    pattern: CN_ID_PATTERN,
   },
   {
     key: 'cn-bank-card',
@@ -329,30 +335,50 @@ export function findRedactionRuleByKey(
 }
 
 /**
- * Inserts missing built-in rules idempotently. Existing rows are preserved so operator
- * enable/disable decisions and custom edits survive restarts.
+ * Inserts missing built-in rules and refreshes code-owned fields on existing rows idempotently.
+ * Operator enable/disable decisions survive restarts; patterns, flags, validators and ordering are
+ * owned by the definitions so detector fixes ship with the binary.
  */
 export function ensureBuiltInRedactionRules(handle: WebhookHubDbHandle, nowMs = Date.now()): void {
   const nowIso = new Date(nowMs).toISOString();
-  const values: RedactionRuleInsert[] = BUILT_IN_REDACTION_RULES.map((rule, index) => ({
-    id: `builtin:${rule.key}`,
-    key: rule.key,
-    name: rule.name,
-    description: rule.description ?? '',
-    category: rule.category,
-    placeholderType: rule.placeholderType,
-    pattern: rule.pattern,
-    flags: rule.flags ?? 'g',
-    validator: rule.validator ?? 'none',
-    captureGroup: rule.captureGroup ?? 0,
-    enabled: true,
-    builtIn: true,
-    sortOrder: (index + 1) * 10,
-    createdAt: nowIso,
-    updatedAt: nowIso,
-  }));
-
-  handle.db.insert(redactionRules).values(values).onConflictDoNothing().run();
+  BUILT_IN_REDACTION_RULES.forEach((rule, index) => {
+    const values: RedactionRuleInsert = {
+      id: `builtin:${rule.key}`,
+      key: rule.key,
+      name: rule.name,
+      description: rule.description ?? '',
+      category: rule.category,
+      placeholderType: rule.placeholderType,
+      pattern: rule.pattern,
+      flags: rule.flags ?? 'g',
+      validator: rule.validator ?? 'none',
+      captureGroup: rule.captureGroup ?? 0,
+      enabled: true,
+      builtIn: true,
+      sortOrder: (index + 1) * 10,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+    handle.db
+      .insert(redactionRules)
+      .values(values)
+      .onConflictDoUpdate({
+        target: redactionRules.id,
+        set: {
+          name: values.name,
+          description: values.description,
+          category: values.category,
+          placeholderType: values.placeholderType,
+          pattern: values.pattern,
+          flags: values.flags,
+          validator: values.validator,
+          captureGroup: values.captureGroup,
+          sortOrder: values.sortOrder,
+          updatedAt: values.updatedAt,
+        },
+      })
+      .run();
+  });
 }
 
 export function createCustomRedactionRule(

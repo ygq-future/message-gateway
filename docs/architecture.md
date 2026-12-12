@@ -67,7 +67,9 @@ flowchart LR
 | Webhook Hub Dry-Run   | `apps/webhook-hub/src/server/dry-run/simulator.ts`   | 纯内存 5 阶段模拟、字符级脱敏/还原 Diff、live/mock/skip AI 与审计导入，零写库零派发                            |
 | Webhook Hub Sources   | `apps/webhook-hub/src/server/sources/`               | 接入源配置校验/序列化、加密密钥留空沿用与 Sources CRUD 仓储                                                    |
 | Webhook Hub Routes    | `apps/webhook-hub/src/server/routes/`                | 会话鉴权 Sources/脱敏/AI/路由/审计/Dry-Run/设置管理 API 与 Bearer 内部事件接收                                 |
-| Webhook Hub Web       | `apps/webhook-hub/src/web/src/App.tsx`               | 中枢层响应式管理后台（接入 `@mg/ui` `AppShell`、全局 AI 总开关占位、主题与语言切换）                           |
+| Webhook Hub Web       | `apps/webhook-hub/src/web/src/App.tsx`               | 中枢层响应式管理后台外壳（登录/首次设密、8 个分区路由、全局 AI 总开关、Dry-Run 审计导入种子）                  |
+| Webhook Hub Pages     | `apps/webhook-hub/src/web/src/pages/`                | 总览 KPI、接入源、脱敏实时测试、AI 节点、路由规则、Dry-Run 五段模拟台、审计日志与系统设置页                    |
+| Webhook Hub Drawers   | `apps/webhook-hub/src/web/src/components/`           | 接入源适配/鉴权表单、自定义正则与 AI 节点抽屉、路由条件/模板编辑、审计详情与 Dry-Run 阶段时间线                |
 | Chat Gateway Entry    | `apps/chat-gateway/src/server/index.ts`              | 推送网关 HTTP 入口（`:3200`）、认证/管理/内部路由装配与优雅停机                                                |
 | Chat Gateway Runtime  | `apps/chat-gateway/src/server/runtime.ts`            | 推送网关运行时装配（DB、双模式密钥、多账号 Provider 注册表、临时绑定会话引擎、持久化投递 Worker）              |
 | Chat Gateway DB       | `apps/chat-gateway/src/server/db/`                   | `chat-gateway.db` Drizzle Schema、内嵌 SQL 迁移、系统设置与每日配额原子计数                                    |
