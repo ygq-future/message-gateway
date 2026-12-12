@@ -1,19 +1,22 @@
+import { useCallback, useEffect, useState } from 'react';
 import { APP_VERSION } from '@mg/shared/version';
 import {
   AppShell,
-  Badge,
-  EmptyState,
-  LocaleToggle,
+  FirstRunSetupView,
+  LoginView,
   MgUiProvider,
-  PageHeader,
-  StatCard,
-  ThemeToggle,
+  Skeleton,
   sectionPath,
   useI18n,
   useSectionRoute,
   type NavItem,
 } from '@mg/ui';
-import { Activity, Clock, Inbox, LayoutDashboard, Mail, Settings } from 'lucide-react';
+import { Activity, LayoutDashboard, Mail, Settings } from 'lucide-react';
+import { collectorApi, setUnauthorizedListener, type AuthStatus } from './api';
+import { AccountsPage } from './pages/AccountsPage';
+import { LogsPage } from './pages/LogsPage';
+import { OverviewPage } from './pages/OverviewPage';
+import { SettingsPage } from './pages/SettingsPage';
 
 const COLLECTOR_SECTIONS = ['overview', 'accounts', 'logs', 'settings'] as const;
 
@@ -22,6 +25,42 @@ type CollectorSection = (typeof COLLECTOR_SECTIONS)[number];
 function CollectorConsole() {
   const { t } = useI18n();
   const { section, navigate } = useSectionRoute(COLLECTOR_SECTIONS, 'overview');
+  const [authStatus, setAuthStatus] = useState<AuthStatus | null>(null);
+  const [authLoading, setAuthLoading] = useState(true);
+  const [authSubmitting, setAuthSubmitting] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setUnauthorizedListener(() => {
+      setAuthStatus((prev) => (prev ? { ...prev, authenticated: false } : prev));
+    });
+    return () => setUnauthorizedListener(null);
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    collectorApi
+      .getAuthStatus()
+      .then((response) => {
+        if (active) setAuthStatus(response);
+      })
+      .catch(() => {
+        if (active) {
+          setAuthStatus({
+            ok: true,
+            authenticated: false,
+            needsPasswordSetup: false,
+            mode: 'production',
+          });
+        }
+      })
+      .finally(() => {
+        if (active) setAuthLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const navItems: NavItem[] = [
     {
@@ -55,6 +94,89 @@ function CollectorConsole() {
       ? t('collector.overview.title')
       : (navItems.find((item) => item.id === section)?.label ?? t('collector.service.name'));
 
+  useEffect(() => {
+    document.title = `${activeTitle} · ${t('collector.service.name')}`;
+  }, [activeTitle, t]);
+
+  const handleSetupPassword = async (password: string) => {
+    setAuthError(null);
+    setAuthSubmitting(true);
+    try {
+      await collectorApi.setupPassword(password);
+      setAuthStatus({
+        ok: true,
+        authenticated: true,
+        needsPasswordSetup: false,
+        mode: authStatus?.mode ?? 'local',
+      });
+    } catch (err) {
+      setAuthError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setAuthSubmitting(false);
+    }
+  };
+
+  const handleLogin = async (password: string) => {
+    setAuthError(null);
+    setAuthSubmitting(true);
+    try {
+      await collectorApi.login(password);
+      setAuthStatus({
+        ok: true,
+        authenticated: true,
+        needsPasswordSetup: false,
+        mode: authStatus?.mode ?? 'production',
+      });
+    } catch (err) {
+      setAuthError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setAuthSubmitting(false);
+    }
+  };
+
+  const handleLogout = useCallback(() => {
+    void collectorApi.logout().finally(() => {
+      setAuthStatus((prev) => (prev ? { ...prev, authenticated: false } : prev));
+    });
+  }, []);
+
+  if (authLoading) {
+    return (
+      <div className="flex min-h-dvh items-center justify-center bg-canvas p-6">
+        <div className="flex w-full max-w-sm flex-col gap-3">
+          <Skeleton className="h-8 w-40" />
+          <Skeleton className="h-40 w-full" />
+        </div>
+      </div>
+    );
+  }
+
+  if (authStatus?.needsPasswordSetup) {
+    return (
+      <FirstRunSetupView
+        serviceName={t('collector.service.name')}
+        serviceIcon={<Mail className="size-4" />}
+        version={APP_VERSION}
+        loading={authSubmitting}
+        error={authError}
+        onSubmit={handleSetupPassword}
+      />
+    );
+  }
+
+  if (!authStatus?.authenticated) {
+    return (
+      <LoginView
+        serviceName={t('collector.service.name')}
+        serviceIcon={<Mail className="size-4" />}
+        version={APP_VERSION}
+        loading={authSubmitting}
+        error={authError}
+        onSubmit={handleLogin}
+      />
+    );
+  }
+
   return (
     <AppShell
       serviceId="collector"
@@ -63,79 +185,21 @@ function CollectorConsole() {
       version={APP_VERSION}
       navItems={navItems}
       activeNavId={section}
-      onSelectNav={(id) => navigate(id as CollectorSection)}
+      onSelectNav={(id) => {
+        navigate(id as CollectorSection);
+      }}
+      onLogout={handleLogout}
     >
-      <PageHeader
-        title={activeTitle}
-        meta={
-          <>
-            <Badge tone="success" dot>
-              {t('common.status.ready')}
-            </Badge>
-            <Badge tone="neutral" mono>
-              {t('collector.service.port')}
-            </Badge>
-          </>
-        }
-      />
-
       {section === 'overview' ? (
-        <div className="flex flex-col gap-4">
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            <StatCard
-              label={t('collector.overview.activeAccounts')}
-              value="0"
-              mono
-              icon={<Mail className="size-4" />}
-            />
-            <StatCard
-              label={t('collector.overview.outboxPending')}
-              value="0"
-              mono
-              icon={<Inbox className="size-4" />}
-            />
-            <StatCard
-              label={t('collector.overview.hubStatus')}
-              value={t('common.status.ready')}
-              icon={<Activity className="size-4" />}
-              badge={
-                <Badge tone="info" dot>
-                  HTTP
-                </Badge>
-              }
-            />
-            <StatCard
-              label={t('collector.overview.pollInterval')}
-              value="60s"
-              mono
-              icon={<Clock className="size-4" />}
-            />
-          </div>
-
-          <EmptyState
-            icon={<Mail className="size-4" />}
-            title={t('collector.service.name')}
-            description={t('collector.overview.readyHint')}
-          />
-        </div>
+        <OverviewPage
+          onNavigate={(next) => {
+            navigate(next);
+          }}
+        />
       ) : null}
-
-      {section === 'accounts' || section === 'logs' ? (
-        <EmptyState title={activeTitle} description={t('collector.overview.readyHint')} />
-      ) : null}
-
-      {section === 'settings' ? (
-        <div className="grid max-w-2xl grid-cols-1 gap-3">
-          <section className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-surface p-4">
-            <span className="text-sm font-medium text-fg">{t('common.theme.label')}</span>
-            <ThemeToggle variant="segmented" />
-          </section>
-          <section className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-surface p-4">
-            <span className="text-sm font-medium text-fg">{t('common.locale.label')}</span>
-            <LocaleToggle variant="segmented" />
-          </section>
-        </div>
-      ) : null}
+      {section === 'accounts' ? <AccountsPage /> : null}
+      {section === 'logs' ? <LogsPage /> : null}
+      {section === 'settings' ? <SettingsPage /> : null}
     </AppShell>
   );
 }

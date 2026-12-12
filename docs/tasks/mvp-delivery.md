@@ -333,7 +333,7 @@ flowchart LR
 
 ## Slice 10: Mail Collector Responsive Admin UI
 
-- **Status**: `pending`
+- **Status**: `completed`
 - **Blocked by**: `02, 09`
 - **Milestone**: M4
 
@@ -347,10 +347,10 @@ flowchart LR
 
 ### Acceptance Criteria
 
-- [ ] Selecting QQ/163/Gmail presets auto-fills IMAP connection defaults; editing an account with blank password preserves the stored encrypted secret.
-- [ ] "Test Connection & Probe Folders" populates selectable folders inside the dialog before saving.
-- [ ] All 4 pages build cleanly into `out/dist/mail-collector/` and operate cleanly at both `1280px` and `375px` viewports.
-- [ ] `bun run quality` passes (`exit 0`).
+- [x] Selecting QQ/163/Gmail presets auto-fills IMAP connection defaults; editing an account with blank password preserves the stored encrypted secret.
+- [x] "Test Connection & Probe Folders" populates selectable folders inside the dialog before saving.
+- [x] All 4 pages build cleanly into `out/dist/mail-collector/` and operate cleanly at both `1280px` and `375px` viewports.
+- [x] `bun run quality` passes (`exit 0`).
 
 ---
 

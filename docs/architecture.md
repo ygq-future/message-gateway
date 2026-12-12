@@ -57,7 +57,7 @@ flowchart LR
 | Mail Collector IMAP    | `apps/mail-collector/src/server/imap/`               | `imapflow` 连接封装、`mailparser` 解析、文件夹探测、UID/UIDVALIDITY 游标轮询与定时调度                         |
 | Mail Collector Outbox  | `apps/mail-collector/src/server/outbox/worker.ts`    | 本地出站队列：Bearer 推送 Hub、指数退避、永久失败停泊与单条/批量补推/清理                                      |
 | Mail Collector Routes  | `apps/mail-collector/src/server/routes/`             | 会话鉴权管理 API（账号 CRUD、连接探测、手动轮询、游标重置、日志/总览、Outbox 补推与 Hub 设置）                 |
-| Mail Collector Web     | `apps/mail-collector/src/web/src/App.tsx`            | 邮箱采集响应式管理后台（接入 `@mg/ui` `AppShell`、主题与语言切换）                                             |
+| Mail Collector Web     | `apps/mail-collector/src/web/src/App.tsx`            | 邮箱采集 4 页响应式管理后台（登录/首次设密、总览、邮箱账号、轮询与 Outbox 日志、系统设置）                     |
 | Webhook Hub Entry      | `apps/webhook-hub/src/server/index.ts`               | 中枢层双端口物理隔离 HTTP 入口（公网 `:3000` / 管理 `:3001`）与运行时装配                                      |
 | Webhook Hub Runtime    | `apps/webhook-hub/src/server/runtime.ts`             | 中枢运行时装配（DB、双模式密钥、结构化日志、网关客户端、路由/审计/派发流水线与保留期 Worker）                  |
 | Webhook Hub DB         | `apps/webhook-hub/src/server/db/`                    | `webhook-hub.db` Drizzle Schema、内嵌 SQL 迁移、接入源、脱敏规则、AI 节点、路由规则与 5 段审计表               |
