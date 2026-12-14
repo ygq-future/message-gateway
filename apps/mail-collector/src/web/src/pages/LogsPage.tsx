@@ -24,7 +24,7 @@ import {
   type PollLogEntry,
   type PollLogStatus,
 } from '../api';
-import { outboxStatusTone, pollStatusTone } from '../presentation';
+import { localizedImapError, outboxStatusTone, pollStatusTone } from '../presentation';
 
 const ALL = '__all__';
 
@@ -303,14 +303,19 @@ export function LogsPage() {
       key: 'error',
       header: t('collector.logs.poll.column.error'),
       hideOnMobile: true,
-      cell: (entry) =>
-        entry.error ? (
-          <span className="block max-w-56 truncate text-xs text-danger" title={entry.error}>
-            {entry.error}
+      cell: (entry) => {
+        const message = localizedImapError(t, entry.errorCode, entry.error);
+        return message ? (
+          <span
+            className="block max-w-56 truncate text-xs text-danger"
+            title={entry.error ?? message}
+          >
+            {message}
           </span>
         ) : (
           <span className="text-xs text-fg-muted">—</span>
-        ),
+        );
+      },
     },
   ];
 
@@ -566,7 +571,7 @@ export function LogsPage() {
         title={t('collector.logs.title')}
         meta={
           <Badge tone="neutral" mono>
-            {t('collector.service.port')}
+            {typeof window === 'undefined' ? t('collector.service.port') : window.location.host}
           </Badge>
         }
         sticky

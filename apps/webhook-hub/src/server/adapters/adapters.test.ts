@@ -1,5 +1,4 @@
 import { describe, expect, it } from 'bun:test';
-import { canonicalEventSchema } from '@mg/shared';
 import { adaptInboundEvent, AdapterError } from './index';
 import type { SourceAdapter, SourceConfig } from '../sources/config';
 
@@ -134,36 +133,6 @@ describe('webhook adapters', () => {
     expect(normalized.title).toBe('Plain text hook');
     expect(normalized.sender).toEqual({ name: 'System' });
     expect(normalized.content).toBe('line one\nline two');
-  });
-
-  it('passes a mail-collector CanonicalEvent through unchanged', () => {
-    const source = testSource({ type: 'mail_collector' });
-    const event = canonicalEventSchema.parse({
-      schemaVersion: 1,
-      eventId: 'evt-mail-1',
-      idempotencyKey: 'mail-1:uid-9',
-      sourceType: 'email',
-      sourceKey: 'mail-account-1',
-      occurredAt: '2026-12-11T01:00:00.000Z',
-      receivedAt: '2026-12-11T01:00:01.000Z',
-      sender: { address: 'sender@example.com' },
-      title: 'Subject',
-      content: 'Body',
-      tags: ['email'],
-      metadata: { uid: 9 },
-    });
-
-    const normalized = adaptInboundEvent({
-      source,
-      rawBody: Buffer.from(JSON.stringify(event)),
-      nowMs: NOW_MS,
-    });
-
-    expect(normalized.eventId).toBe(event.eventId);
-    expect(normalized.idempotencyKey).toBe(event.idempotencyKey);
-    expect(normalized.sourceType).toBe('email');
-    expect(normalized.content).toBe('Body');
-    expect(normalized.metadata).toEqual({ uid: 9 });
   });
 
   it('returns a 400-friendly error when a required mapped field is missing', () => {

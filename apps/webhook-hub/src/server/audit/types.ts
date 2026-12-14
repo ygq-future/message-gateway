@@ -1,3 +1,4 @@
+import type { MailDedupMatch } from '@mg/shared';
 import type { AiPatch, AiTokenUsage } from '../ai/types';
 import type { AiPipelinePolicy, AiPipelineStatus } from '../ai/pipeline';
 import type { PlaceholderType } from '../redaction/types';
@@ -9,6 +10,7 @@ export const AUDIT_STATUSES = [
   'dropped',
   'dispatch_failed',
   'unrouted',
+  'deduplicated',
 ] as const;
 export type AuditStatus = (typeof AUDIT_STATUSES)[number];
 
@@ -98,6 +100,8 @@ export interface AuditRoutingStage {
   suppressionReason?: string;
   matchedRules: MatchedRuleSummary[];
   routes: AuditRouteOutcome[];
+  /** Present when the event was skipped because its mail body matched an earlier event. */
+  dedup?: MailDedupMatch;
 }
 
 export interface EventAuditRecord {

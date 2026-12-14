@@ -1,5 +1,6 @@
 import type { ServiceLogger } from '@mg/shared';
-import type { WebhookHubDbHandle } from '../db';
+import { lte } from 'drizzle-orm';
+import { mailBodyClaims, type WebhookHubDbHandle } from '../db';
 import { getAuditRetentionDays } from '../settings';
 import { pruneAudits, type AuditPruneResult } from './store';
 
@@ -18,6 +19,7 @@ export function runAuditRetentionPass(
   nowMs: number,
 ): AuditPruneResult & { retentionDays: number } {
   const retentionDays = getAuditRetentionDays(handle);
+  handle.db.delete(mailBodyClaims).where(lte(mailBodyClaims.expiresAt, nowMs)).run();
   return { retentionDays, ...pruneAudits(handle, { nowMs, retentionDays }) };
 }
 

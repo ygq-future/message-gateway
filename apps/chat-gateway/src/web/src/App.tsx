@@ -5,9 +5,12 @@ import {
   FirstRunSetupView,
   LoginView,
   MgUiProvider,
-  Skeleton,
+  ModuleConnectionsDialog,
+  SessionLoader,
+  clearDrawerDrafts,
   sectionPath,
   useI18n,
+  useModuleConnections,
   useSectionRoute,
   type NavItem,
 } from '@mg/ui';
@@ -32,46 +35,38 @@ function GatewayConsole() {
   const { t } = useI18n();
   const { section, navigate } = useSectionRoute(GATEWAY_SECTIONS, 'overview');
   const [authStatus, setAuthStatus] = useState<AuthStatusResponse | null>(null);
-  const [authLoading, setAuthLoading] = useState(true);
   const [authSubmitting, setAuthSubmitting] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
 
   const [deadLetterCount, setDeadLetterCount] = useState(0);
+  const [connectionsOpen, setConnectionsOpen] = useState(false);
   const [wizardRequest, setWizardRequest] = useState<{
     account?: ProviderAccount;
     nonce: number;
   } | null>(null);
 
+  const connections = useModuleConnections({
+    currentId: 'chat-gateway',
+    enabled: authStatus?.authenticated === true,
+    onSignedOut: (result) => {
+      setAuthStatus((prev) => (prev ? { ...prev, authenticated: false } : prev));
+      setAuthError(
+        result.unreachable.length > 0
+          ? t('common.shell.signedOutPartial', { count: result.unreachable.length })
+          : null,
+      );
+    },
+    onUnauthorized: () => {
+      setAuthStatus((prev) => (prev ? { ...prev, authenticated: false } : prev));
+    },
+  });
+
   useEffect(() => {
     setUnauthorizedListener(() => {
+      clearDrawerDrafts();
       setAuthStatus((prev) => (prev ? { ...prev, authenticated: false } : prev));
     });
     return () => setUnauthorizedListener(null);
-  }, []);
-
-  useEffect(() => {
-    let active = true;
-    gatewayApi
-      .getAuthStatus()
-      .then((res) => {
-        if (active) setAuthStatus(res);
-      })
-      .catch(() => {
-        if (active) {
-          setAuthStatus({
-            ok: true,
-            authenticated: false,
-            needsPasswordSetup: false,
-            mode: 'production',
-          });
-        }
-      })
-      .finally(() => {
-        if (active) setAuthLoading(false);
-      });
-    return () => {
-      active = false;
-    };
   }, []);
 
   const navItems: NavItem[] = [
@@ -161,6 +156,8 @@ function GatewayConsole() {
 
   const handleLogout = useCallback(() => {
     void gatewayApi.logout().finally(() => {
+      clearDrawerDrafts();
+      setAuthError(null);
       setAuthStatus((prev) => (prev ? { ...prev, authenticated: false } : prev));
     });
   }, []);
@@ -173,15 +170,8 @@ function GatewayConsole() {
     [navigate],
   );
 
-  if (authLoading) {
-    return (
-      <div className="flex min-h-dvh items-center justify-center bg-canvas p-6">
-        <div className="flex w-full max-w-sm flex-col gap-3">
-          <Skeleton className="h-8 w-40" />
-          <Skeleton className="h-40 w-full" />
-        </div>
-      </div>
-    );
+  if (!authStatus) {
+    return <SessionLoader load={gatewayApi.getAuthStatus} onLoaded={setAuthStatus} />;
   }
 
   if (authStatus?.needsPasswordSetup) {
@@ -211,36 +201,46 @@ function GatewayConsole() {
   }
 
   return (
-    <AppShell
-      serviceId="gateway"
-      serviceName={t('gateway.service.name')}
-      serviceIcon={<Send className="size-4" />}
-      version={APP_VERSION}
-      navItems={navItems}
-      activeNavId={section}
-      onSelectNav={(id) => {
-        navigate(id as GatewaySection);
-      }}
-      onLogout={handleLogout}
-    >
-      {section === 'overview' ? (
-        <OverviewPage
-          onNavigate={navigate}
-          onStartWizard={handleStartWizard}
-          onSummaryChange={setDeadLetterCount}
-        />
-      ) : null}
+    <>
+      <AppShell
+        serviceId="chat-gateway"
+        serviceName={t('gateway.service.name')}
+        serviceIcon={<Send className="size-4" />}
+        version={APP_VERSION}
+        navItems={navItems}
+        activeNavId={section}
+        onSelectNav={(id) => {
+          navigate(id as GatewaySection);
+        }}
+        modules={connections.modules}
+        onManageModules={() => setConnectionsOpen(true)}
+        onLogout={handleLogout}
+      >
+        {section === 'overview' ? (
+          <OverviewPage
+            onNavigate={navigate}
+            onStartWizard={handleStartWizard}
+            onSummaryChange={setDeadLetterCount}
+          />
+        ) : null}
 
-      {section === 'providers' ? <ProvidersPage initialWizardRequest={wizardRequest} /> : null}
+        {section === 'providers' ? <ProvidersPage initialWizardRequest={wizardRequest} /> : null}
 
-      {section === 'channels' ? <ChannelsPage /> : null}
+        {section === 'channels' ? <ChannelsPage /> : null}
 
-      {section === 'deliveries' ? (
-        <DeliveriesPage onDeadLetterCountChange={setDeadLetterCount} />
-      ) : null}
+        {section === 'deliveries' ? (
+          <DeliveriesPage onDeadLetterCountChange={setDeadLetterCount} />
+        ) : null}
 
-      {section === 'settings' ? <SettingsPage /> : null}
-    </AppShell>
+        {section === 'settings' ? <SettingsPage /> : null}
+      </AppShell>
+      <ModuleConnectionsDialog
+        open={connectionsOpen}
+        onOpenChange={setConnectionsOpen}
+        currentId="chat-gateway"
+        controller={connections}
+      />
+    </>
   );
 }
 

@@ -157,7 +157,12 @@ export async function runDryRun(deps: DryRunDeps, input: DryRunRequest) {
   const sourceKey = input.sourceKey ?? auditRecord?.sourceKey;
   if (!sourceKey) throw new DryRunError('sourceKey is required');
   const source = findSourceByKey(deps.db, sourceKey);
-  if (!source) throw new DryRunError(`Source "${sourceKey}" not found`, 404);
+  const internalAudit = auditRecord?.origin === 'internal';
+  if (!source && !internalAudit) {
+    throw new DryRunError(`Source "${sourceKey}" not found`, 404);
+  }
+  const effectiveSourceKey = source?.key ?? sourceKey;
+  const sourceName = source?.name ?? 'Mail Collector';
 
   const warnings: string[] = [];
   let rawBody: Buffer | undefined;
@@ -183,14 +188,28 @@ export async function runDryRun(deps: DryRunDeps, input: DryRunRequest) {
   const nowMs = deps.now();
   let event: CanonicalEvent;
   if (rawBody) {
-    let normalized: NormalizedEvent;
-    try {
-      normalized = adaptInboundEvent({ source, rawBody, nowMs });
-    } catch (err) {
-      if (err instanceof AdapterError) throw new DryRunError(err.message, 400);
-      throw err;
+    if (source) {
+      let normalized: NormalizedEvent;
+      try {
+        normalized = adaptInboundEvent({ source, rawBody, nowMs });
+      } catch (err) {
+        if (err instanceof AdapterError) throw new DryRunError(err.message, 400);
+        throw err;
+      }
+      event = buildEventFromPayload(source.key, normalized, nowMs, rawBody);
+    } else {
+      let payload: unknown;
+      try {
+        payload = JSON.parse(rawBody.toString('utf8'));
+      } catch {
+        throw new DryRunError('Internal audit raw payload is not valid JSON', 400);
+      }
+      const parsed = canonicalEventSchema.safeParse(payload);
+      if (!parsed.success) {
+        throw new DryRunError('Internal audit raw payload is not a CanonicalEvent', 400);
+      }
+      event = parsed.data;
     }
-    event = buildEventFromPayload(source.key, normalized, nowMs, rawBody);
   } else if (auditRecord) {
     event = canonicalEventSchema.parse({
       schemaVersion: 1,
@@ -207,8 +226,8 @@ export async function runDryRun(deps: DryRunDeps, input: DryRunRequest) {
   const bodyBytes = rawBody?.byteLength ?? 0;
   const ingress = {
     origin: auditRecord?.origin ?? 'hook',
-    sourceKey: source.key,
-    sourceName: source.name,
+    sourceKey: effectiveSourceKey,
+    sourceName,
     contentType: auditRecord?.ingress.contentType ?? 'application/json',
     receivedAt: event.receivedAt,
     bodyBytes,
@@ -236,15 +255,18 @@ export async function runDryRun(deps: DryRunDeps, input: DryRunRequest) {
     });
 
     const catalog = listEnabledRoutingRules(deps.db);
-    const candidates = catalog.filter((rule) => matchesStaticConditions(event, rule.conditions));
+    const matchOptions = { internal: (auditRecord?.origin ?? 'hook') === 'internal' };
+    const candidates = catalog.filter((rule) =>
+      matchesStaticConditions(event, rule.conditions, matchOptions),
+    );
     const aiFailed = ai.status !== 'ok' && ai.status !== 'skipped';
     const suppressed = ai.output?.shouldNotify === false;
     const matchedRules = suppressed
       ? []
       : ai.status === 'ok' && ai.output
-        ? matchRoutingRules(candidates, event, ai.output)
+        ? matchRoutingRules(candidates, event, ai.output, matchOptions)
         : ai.status === 'skipped'
-          ? matchRoutingRules(candidates, event, undefined)
+          ? matchRoutingRules(candidates, event, undefined, matchOptions)
           : matchRoutingRulesOnAiFailure(candidates);
 
     const previews: PushPreview[] = [];
@@ -274,8 +296,8 @@ export async function runDryRun(deps: DryRunDeps, input: DryRunRequest) {
 
     return {
       ok: true,
-      sourceKey: source.key,
-      sourceName: source.name,
+      sourceKey: effectiveSourceKey,
+      sourceName,
       aiMode: input.aiMode,
       importedFromAuditId: auditRecord?.id ?? null,
       warnings,

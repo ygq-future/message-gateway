@@ -91,6 +91,14 @@ export interface DrawerProps {
   side?: DrawerSide;
   children: ReactNode;
   footer?: ReactNode;
+  /**
+   * When false, backdrop presses and swipe gestures never dismiss the drawer. Esc, the X
+   * button and caller-owned buttons still route through `onOpenChange` so a dirty-form
+   * guard can decide. Defaults to true for viewer/navigation drawers.
+   */
+  dismissible?: boolean;
+  /** Blocks every close attempt while a save is in flight. */
+  saving?: boolean;
   className?: string;
 }
 
@@ -119,6 +127,8 @@ export function Drawer({
   side = 'responsive',
   children,
   footer,
+  dismissible = true,
+  saving = false,
   className,
 }: DrawerProps) {
   const { t } = useI18n();
@@ -155,12 +165,19 @@ export function Drawer({
   return (
     <BaseDrawer.Root
       open={open}
-      onOpenChange={(next) => onOpenChange(next)}
+      onOpenChange={(next) => {
+        if (!next && saving) return;
+        onOpenChange(next);
+      }}
       swipeDirection={swipeDirection}
+      disablePointerDismissal={!dismissible}
     >
       <BaseDrawer.Portal>
         <BaseDrawer.Backdrop className="fixed inset-0 z-50 bg-scrim backdrop-blur-[1px] transition-opacity duration-200 data-ending-style:opacity-0 data-starting-style:opacity-0" />
-        <BaseDrawer.Viewport className={cn('fixed inset-0 z-50 flex', viewportAlign)}>
+        <BaseDrawer.Viewport
+          className={cn('fixed inset-0 z-50 flex', viewportAlign)}
+          {...(!dismissible ? { 'data-base-ui-swipe-ignore': '' } : {})}
+        >
           <BaseDrawer.Popup
             className={cn(
               'flex flex-col border-border bg-surface text-fg shadow-xl transition-transform duration-200 ease-out outline-none',
@@ -171,7 +188,7 @@ export function Drawer({
             {side === 'bottom' || side === 'responsive' ? (
               <div
                 className={cn(
-                  'flex justify-center pt-2 pb-1',
+                  'flex shrink-0 justify-center pt-2 pb-1',
                   side === 'responsive' && 'md:hidden',
                 )}
                 aria-hidden="true"
@@ -179,7 +196,7 @@ export function Drawer({
                 <span className="h-1 w-9 rounded-full bg-border-strong" />
               </div>
             ) : null}
-            <div className="flex items-start justify-between gap-3 border-b border-border px-4 py-3">
+            <div className="sticky top-0 z-10 flex w-full shrink-0 items-start justify-between gap-3 border-b border-border bg-surface px-4 py-3">
               <div className="min-w-0">
                 <BaseDrawer.Title className="text-sm font-semibold text-fg">
                   {title}
@@ -192,16 +209,17 @@ export function Drawer({
               </div>
               <BaseDrawer.Close
                 aria-label={t('common.action.close')}
-                className="inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-md text-fg-muted transition-colors hover:bg-subtle hover:text-fg"
+                disabled={saving}
+                className="inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-md text-fg-muted transition-colors hover:bg-subtle hover:text-fg disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <X className="size-4" aria-hidden="true" />
               </BaseDrawer.Close>
             </div>
-            <BaseDrawer.Content className="min-h-0 flex-1 overflow-y-auto px-4 py-4">
+            <BaseDrawer.Content className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4">
               {children}
             </BaseDrawer.Content>
             {footer ? (
-              <div className="mg-sticky-actions flex flex-wrap items-center justify-end gap-2 border-t border-border bg-surface px-4 pt-3 md:pb-3">
+              <div className="mg-sticky-actions sticky bottom-0 z-10 flex w-full shrink-0 flex-wrap items-center justify-end gap-2 border-t border-border bg-surface px-4 pt-3 [&>button]:min-w-0 [&>button]:flex-1 sm:[&>button]:flex-none">
                 {footer}
               </div>
             ) : null}

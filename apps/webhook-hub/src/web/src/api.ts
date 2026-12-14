@@ -1,8 +1,14 @@
-import type { CanonicalEvent, ChannelAliasSummary, PushUrgency } from '@mg/shared/contracts';
+import type {
+  CanonicalEvent,
+  ChannelAliasSummary,
+  MailDedupMatch,
+  MailDedupSettings,
+  PushUrgency,
+} from '@mg/shared/contracts';
 import type { GuardInstallation, GuardSettings, GuardStatus, GuardTestResult } from '../../guard';
 import type { PlaceholderType } from '../../server/redaction/types';
 
-export type { PlaceholderType };
+export type { MailDedupMatch, PlaceholderType };
 export type SourceType = 'email' | 'sms' | 'webhook' | 'custom';
 export type SourceMode = 'pipeline' | 'reply';
 export type RedactionCategory = 'gitleaks' | 'cn_privacy' | 'custom';
@@ -21,7 +27,8 @@ export type AiPipelineStatus =
 export type AiPipelinePolicy = 'inherit' | 'force_on' | 'skip_fast_path';
 export type AiUrgency = PushUrgency;
 export type AiFailureFallback = 'forward_original' | 'drop';
-export type AuditStatus = 'dispatched' | 'suppressed' | 'dropped' | 'dispatch_failed' | 'unrouted';
+export type AuditStatus =
+  'dispatched' | 'suppressed' | 'dropped' | 'dispatch_failed' | 'unrouted' | 'deduplicated';
 export type AiMode = 'live' | 'mock' | 'skip';
 
 export interface AuthStatus {
@@ -102,7 +109,6 @@ export interface GenericMapping {
 
 export type SourceAdapter =
   | { type: 'android_income_sms_gateway_webhook' }
-  | { type: 'mail_collector' }
   | { type: 'generic_json'; mapping: GenericMapping }
   | { type: 'generic_form'; mapping: GenericMapping }
   | {
@@ -251,6 +257,7 @@ export interface TextCondition {
 
 export interface RoutingConditions {
   sourceKeys?: string[];
+  mailboxIds?: string[];
   sourceTypes?: SourceType[];
   sender?: TextCondition;
   title?: TextCondition;
@@ -292,6 +299,31 @@ export interface RoutingRuleInput {
 export interface ChannelSync {
   ok: true;
   channels: ChannelAliasSummary[];
+  fetchedAt: number | null;
+  stale: boolean;
+  error?: string;
+}
+
+export interface InternalMailbox {
+  id: string;
+  name: string;
+  emailAddress: string;
+  providerPreset: string;
+  enabled: boolean;
+  folders: string[];
+  pollIntervalSeconds: number;
+  lastPolledAt: string | null;
+  lastPollStatus: string | null;
+  lastError: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface MailboxDiscovery {
+  ok: true;
+  paired: boolean;
+  sourceKey: string;
+  mailboxes: InternalMailbox[];
   fetchedAt: number | null;
   stale: boolean;
   error?: string;
@@ -370,6 +402,7 @@ export interface AuditRecord extends AuditListItem {
       urgency?: AiUrgency;
       reason?: string;
     }>;
+    dedup?: MailDedupMatch;
   };
   rawPayloadExpiresAt: number | null;
 }
@@ -506,9 +539,56 @@ export interface DryRunInput {
 
 export interface HubSettings {
   ok: true;
+  defaultProxyUrl: string | null;
   gatewayBaseUrl: string;
   gatewayBaseUrlConfigured: boolean;
+  gatewayPaired: boolean;
   auditRetentionDays: number;
+  internalMailRetention: {
+    retainRawPayload: boolean;
+    rawRetentionDays: number;
+    sourceSpecific?: boolean;
+  };
+}
+
+export interface MailDedupSettingsResponse {
+  ok: true;
+  settings: MailDedupSettings;
+  todayCount: number;
+}
+
+export type NetworkMode = 'loopback' | 'lan' | 'all' | 'custom';
+
+export interface NetworkInterfaceAddress {
+  name: string;
+  address: string;
+}
+
+export interface HubNetworkState {
+  ok: true;
+  mode: NetworkMode;
+  port: number;
+  interfaceName: string | null;
+  address: string | null;
+  customBindHost: string | null;
+  externalBaseUrl: string | null;
+  interfaces: NetworkInterfaceAddress[];
+  selectedInterface: NetworkInterfaceAddress | null;
+  bindHost: string;
+  publicBaseUrl: string;
+  adminPort: number;
+  stale: boolean;
+  staleReason: 'interface_missing' | 'address_changed' | null;
+  restartRequired: boolean;
+}
+
+export interface NetworkUpdateInput {
+  mode: NetworkMode;
+  port: number;
+  interfaceName?: string | null;
+  address?: string | null;
+  customBindHost?: string | null;
+  externalBaseUrl?: string | null;
 }
 
 export interface GatewayTestResult {
@@ -721,6 +801,10 @@ export const hubApi = {
     requestJson<ChannelSync>(
       `/api/gateway/channels${queryString({ refresh: refresh ? 1 : undefined })}`,
     ),
+  listMailboxes: (refresh?: boolean) =>
+    requestJson<MailboxDiscovery>(
+      `/api/discovery/mailboxes${queryString({ refresh: refresh ? 1 : undefined })}`,
+    ),
 
   // Audits
   listAudits: (params: {
@@ -752,13 +836,36 @@ export const hubApi = {
 
   // Settings
   getSettings: () => requestJson<HubSettings>('/api/settings'),
-  updateSettings: (payload: { gatewayBaseUrl?: string; auditRetentionDays?: number }) =>
+  updateSettings: (payload: {
+    defaultProxyUrl?: string | null;
+    gatewayBaseUrl?: string;
+    auditRetentionDays?: number;
+    internalMailRetention?: { retainRawPayload: boolean; rawRetentionDays: number };
+  }) =>
     requestJson<HubSettings>('/api/settings', {
       method: 'PUT',
       body: JSON.stringify(payload),
     }),
   testGateway: () =>
     requestJson<GatewayTestResult>('/api/settings/gateway-test', { method: 'POST' }),
+  getMailDedupSettings: () => requestJson<MailDedupSettingsResponse>('/api/settings/mail-dedup'),
+  updateMailDedupSettings: (settings: MailDedupSettings) =>
+    requestJson<MailDedupSettingsResponse>('/api/settings/mail-dedup', {
+      method: 'PUT',
+      body: JSON.stringify(settings),
+    }),
+  clearMailDedupRecords: () =>
+    requestJson<MailDedupSettingsResponse>('/api/settings/mail-dedup/records', {
+      method: 'DELETE',
+    }),
+
+  // Ingress network
+  getNetwork: () => requestJson<{ ok: true; network: HubNetworkState }>('/api/network'),
+  updateNetwork: (payload: NetworkUpdateInput) =>
+    requestJson<{ ok: true; network: HubNetworkState }>('/api/network', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
 
   // AstrLink Guard
   getGuard: () => requestJson<GuardStatus>('/api/guard'),

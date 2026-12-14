@@ -31,6 +31,7 @@ export function createTestRuntime(
   return createMailCollectorRuntime({
     dbPath: ':memory:',
     secrets: createTestSecrets(),
+    resolvePeer: () => undefined,
     ...options,
   });
 }

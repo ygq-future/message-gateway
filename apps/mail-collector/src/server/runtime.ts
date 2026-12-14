@@ -1,6 +1,7 @@
 import path from 'node:path';
 import {
   createServiceLogger,
+  getPeer as getSharedPeer,
   loadRuntimeSecrets,
   type LoadRuntimeSecretsOptions,
   type RuntimeSecrets,
@@ -12,6 +13,12 @@ import { MailPoller, MailPollScheduler } from './imap/poller';
 import type { MailConnectionFactory } from './imap/types';
 import { PushOutboxWorker, type FetchLike, type HubDeliveryConfig } from './outbox/worker';
 import { DEFAULT_HUB_BASE_URL, resolveHubBaseUrl, resolveHubInternalToken } from './settings';
+
+export interface PeerConnection {
+  url: string;
+  token: string;
+}
+export type ResolvePeer = (serviceId: string) => PeerConnection | undefined;
 
 export interface CreateMailCollectorRuntimeOptions {
   /** Path to `mail-collector.db` or `':memory:'`. Defaults to `<secrets.dataDir>/mail-collector.db`. */
@@ -46,6 +53,8 @@ export interface CreateMailCollectorRuntimeOptions {
   imapConnectionTimeoutMs?: number;
   /** IMAP socket inactivity timeout in ms. */
   imapSocketTimeoutMs?: number;
+  /** Federation peer resolver; defaults to `@mg/shared` `getPeer` (tests inject a stub). */
+  resolvePeer?: ResolvePeer;
 }
 
 export interface MailCollectorRuntime {
@@ -59,6 +68,7 @@ export interface MailCollectorRuntime {
   readonly outbox: PushOutboxWorker;
   readonly scheduler: MailPollScheduler;
   readonly defaultHubBaseUrl: string;
+  readonly resolvePeer: ResolvePeer;
   resolveHubConfig(): HubDeliveryConfig;
   close(): Promise<void>;
 }
@@ -74,6 +84,8 @@ export function createMailCollectorRuntime(
   const fetchImpl = options?.fetchImpl ?? fetch;
   const defaultHubBaseUrl =
     options?.hubBaseUrl ?? Bun.env.WEBHOOK_HUB_INTERNAL_URL ?? DEFAULT_HUB_BASE_URL;
+  const resolvePeer: ResolvePeer =
+    options?.resolvePeer ?? ((serviceId) => getSharedPeer(serviceId));
   const imapFactory =
     options?.imapFactory ??
     createImapConnectionFactory({
@@ -85,10 +97,14 @@ export function createMailCollectorRuntime(
         : {}),
     });
 
-  const resolveHubConfig = (): HubDeliveryConfig => ({
-    baseUrl: resolveHubBaseUrl(db, defaultHubBaseUrl),
-    token: resolveHubInternalToken(db, secrets.encryptKey, secrets.internalApiToken),
-  });
+  const resolveHubConfig = (): HubDeliveryConfig => {
+    const peer = resolvePeer('webhook-hub');
+    if (peer) return { baseUrl: peer.url.replace(/\/+$/, ''), token: peer.token };
+    return {
+      baseUrl: resolveHubBaseUrl(db, defaultHubBaseUrl),
+      token: resolveHubInternalToken(db, secrets.encryptKey, secrets.internalApiToken),
+    };
+  };
 
   const poller = new MailPoller({
     db,
@@ -141,6 +157,7 @@ export function createMailCollectorRuntime(
     outbox,
     scheduler,
     defaultHubBaseUrl,
+    resolvePeer,
     resolveHubConfig,
     async close(): Promise<void> {
       if (closed) return;

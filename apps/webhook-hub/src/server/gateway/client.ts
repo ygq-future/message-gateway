@@ -31,6 +31,8 @@ export interface GatewayClientOptions {
   now?: () => number;
   defaultBaseUrl?: string;
   timeoutMs?: number;
+  /** Federation resolver; a paired Chat Gateway overrides the stored URL and token. */
+  resolvePeer?: (serviceId: string) => { url: string; token: string } | undefined;
 }
 
 export interface ChannelsSyncResult {
@@ -53,8 +55,10 @@ export class GatewayClient {
   private readonly now: () => number;
   private readonly defaultBaseUrl: string;
   private readonly timeoutMs: number;
+  private readonly resolvePeer: GatewayClientOptions['resolvePeer'];
   private cache: { channels: ChannelAliasSummary[]; fetchedAt: number } | null = null;
   private inflightChannels: Promise<ChannelsSyncResult> | null = null;
+  private owner?: { url: string; token: string };
 
   constructor(options: GatewayClientOptions) {
     this.handle = options.handle;
@@ -63,24 +67,38 @@ export class GatewayClient {
     this.now = options.now ?? Date.now;
     this.defaultBaseUrl = options.defaultBaseUrl ?? resolveGatewayBaseUrl(options.handle);
     this.timeoutMs = options.timeoutMs ?? DEFAULT_GATEWAY_TIMEOUT_MS;
+    this.resolvePeer = options.resolvePeer;
   }
 
-  private async request(path: string, init: RequestInit): Promise<Response> {
+  private connection() {
+    const peer = this.resolvePeer?.('chat-gateway');
+    return (
+      peer ?? {
+        url: resolveGatewayBaseUrl(this.handle, this.defaultBaseUrl),
+        token: this.internalApiToken,
+      }
+    );
+  }
+
+  private async request(
+    path: string,
+    init: RequestInit,
+    peer = this.connection(),
+  ): Promise<Response> {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), this.timeoutMs);
+    const baseUrl = peer.url.replace(/\/+$/, '');
     try {
-      return await this.fetchImpl(
-        `${resolveGatewayBaseUrl(this.handle, this.defaultBaseUrl)}${path}`,
-        {
-          ...init,
-          headers: {
-            authorization: `Bearer ${this.internalApiToken}`,
-            accept: 'application/json',
-            ...(init.headers as Record<string, string> | undefined),
-          },
-          signal: controller.signal,
+      return await this.fetchImpl(`${baseUrl}${path}`, {
+        ...init,
+        redirect: 'error',
+        headers: {
+          authorization: `Bearer ${peer.token}`,
+          accept: 'application/json',
+          ...(init.headers as Record<string, string> | undefined),
         },
-      );
+        signal: controller.signal,
+      });
     } catch (err) {
       if (controller.signal.aborted) {
         throw new GatewayRequestError(`Gateway request timed out after ${this.timeoutMs}ms`);
@@ -93,12 +111,12 @@ export class GatewayClient {
     }
   }
 
-  private async fetchChannels(): Promise<ChannelsSyncResult> {
+  private async fetchChannels(peer: { url: string; token: string }): Promise<ChannelsSyncResult> {
     const fetchedAt = this.now();
     try {
-      const response = await this.request('/internal/v1/channels', { method: 'GET' });
+      const response = await this.request('/internal/v1/channels', { method: 'GET' }, peer);
       if (!response.ok) {
-        const detail = await response.text().catch(() => '');
+        const detail = await response.text();
         throw new GatewayRequestError(
           `Gateway returned HTTP ${response.status}${detail ? `: ${detail.slice(0, ERROR_DETAIL_MAX_CHARS)}` : ''}`,
           response.status,
@@ -108,10 +126,11 @@ export class GatewayClient {
       if (!parsed.success) {
         throw new GatewayRequestError('Gateway returned an invalid channel list payload');
       }
+      if (peer !== this.owner) throw new GatewayRequestError('Gateway connection changed');
       this.cache = { channels: parsed.data.channels, fetchedAt };
       return { channels: parsed.data.channels, fetchedAt, stale: false };
     } catch (err) {
-      if (this.cache) {
+      if (this.cache && this.owner === peer) {
         return {
           channels: this.cache.channels,
           fetchedAt: this.cache.fetchedAt,
@@ -124,6 +143,12 @@ export class GatewayClient {
   }
 
   async listChannels(options?: { force?: boolean }): Promise<ChannelsSyncResult> {
+    const peer = this.connection();
+    if (!this.owner || this.owner.url !== peer.url || this.owner.token !== peer.token) {
+      this.cache = null;
+      this.inflightChannels = null;
+      this.owner = peer;
+    }
     if (
       !options?.force &&
       this.cache &&
@@ -132,11 +157,12 @@ export class GatewayClient {
       return { channels: this.cache.channels, fetchedAt: this.cache.fetchedAt, stale: false };
     }
     if (this.inflightChannels) return this.inflightChannels;
-    this.inflightChannels = this.fetchChannels();
+    const request = this.fetchChannels(this.owner);
+    this.inflightChannels = request;
     try {
       return await this.inflightChannels;
     } finally {
-      this.inflightChannels = null;
+      if (this.inflightChannels === request) this.inflightChannels = null;
     }
   }
 

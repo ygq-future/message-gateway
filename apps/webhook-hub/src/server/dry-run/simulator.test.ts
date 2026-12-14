@@ -67,11 +67,12 @@ function seedRule(runtime: ReturnType<typeof createTestRuntime>, overrides = {})
 
 interface DryRunResponse {
   ok: boolean;
+  sourceKey: string;
   importedFromAuditId: string | null;
   warnings: string[];
   stages: {
     ingress: { sourceKey: string; bodyBytes: number };
-    normalized: { event: { content: string }; hits: unknown[] };
+    normalized: { event: { content: string; metadata: Record<string, unknown> }; hits: unknown[] };
     redaction: {
       aiSafePayload: { content: string };
       totalHits: number;
@@ -336,6 +337,72 @@ describe('Dry-Run simulator', () => {
       });
       expect(imported.warnings[0]).toContain('Raw payload was not retained');
       expect(imported.stages.normalized.event.content).not.toContain('654321');
+    } finally {
+      runtime.close();
+    }
+  });
+
+  it('does not apply mailbox routes to external dry-run payload metadata', async () => {
+    const runtime = createTestRuntime({
+      now: () => NOW_MS,
+      fetchImpl: () => Promise.resolve(new Response('not found', { status: 404 })),
+    });
+    try {
+      seedSourceWith(runtime, {
+        adapter: {
+          type: 'generic_json',
+          mapping: { contentPath: 'content', metadataPath: 'metadata' },
+        },
+      });
+      seedRule(runtime, {
+        conditions: { mailboxIds: ['mailbox-work'] },
+        aiPolicy: 'skip_fast_path',
+      });
+      const app = createTestAdminApp(runtime);
+      const result = await requestDryRun(app, {
+        sourceKey: 'android-sms',
+        rawBody: JSON.stringify({
+          content: 'forged mailbox event',
+          metadata: { accountId: 'mailbox-work' },
+        }),
+        aiMode: 'skip',
+      });
+      expect(result.stages.routing.previews).toHaveLength(0);
+    } finally {
+      runtime.close();
+    }
+  });
+
+  it('replays internal mail audits without an external source row', async () => {
+    const runtime = createTestRuntime({
+      now: () => NOW_MS,
+      fetchImpl: () => Promise.resolve(new Response('not found', { status: 404 })),
+    });
+    try {
+      seedRule(runtime, {
+        conditions: { mailboxIds: ['mailbox-work'] },
+        aiPolicy: 'skip_fast_path',
+      });
+      const event = makeEvent({
+        sourceType: 'email',
+        sourceKey: 'mail-collector',
+        metadata: { accountId: 'mailbox-work' },
+      });
+      const processed = await runtime.processEvent(event, {
+        origin: 'internal',
+        sourceKey: event.sourceKey,
+        receivedAt: event.receivedAt,
+      });
+      const app = createTestAdminApp(runtime);
+      const imported = await requestDryRun(app, {
+        auditId: processed.auditId,
+        aiMode: 'skip',
+      });
+      expect(imported.importedFromAuditId).toBe(processed.auditId);
+      expect(imported.sourceKey).toBe('mail-collector');
+      expect(imported.warnings[0]).toContain('Raw payload was not retained');
+      expect(imported.stages.normalized.event.metadata).toEqual({ accountId: 'mailbox-work' });
+      expect(imported.stages.routing.previews).toHaveLength(1);
     } finally {
       runtime.close();
     }

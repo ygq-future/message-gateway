@@ -1,6 +1,7 @@
 import path from 'node:path';
 import {
   createServiceLogger,
+  getPeer as getSharedPeer,
   loadRuntimeSecrets,
   type CanonicalEvent,
   type LoadRuntimeSecretsOptions,
@@ -13,6 +14,7 @@ import { runAiPipeline, type AiPipelinePolicy, type AiPipelineResult } from './a
 import type { AiModule, AiTokenUsage, FetchLike } from './ai/types';
 import { startAuditRetentionWorker } from './audit/retention';
 import { GatewayClient } from './gateway/client';
+import { MailSourceClient, type ResolvePeer } from './sources/internal';
 import {
   processEvent as runEventProcessor,
   type EventProcessingContext,
@@ -25,7 +27,19 @@ import { GuardedRedactionDetector } from './redaction/guarded-detector';
 import { RegexDetector } from './redaction/regex-detector';
 import { listEnabledRedactionRules, ensureBuiltInRedactionRules } from './redaction/rules';
 import type { RedactionDetector } from './redaction/types';
-import { DEFAULT_GATEWAY_BASE_URL, getGuardSettings, setGuardSettings } from './settings';
+import {
+  createIngressNetwork,
+  type IngressBindTarget,
+  type IngressNetworkController,
+  type NetworkInterfaceAddress,
+} from './network';
+import {
+  DEFAULT_GATEWAY_BASE_URL,
+  getDefaultProxyUrl,
+  getGuardSettings,
+  setGuardSettings,
+} from './settings';
+import { createOutboundFetch } from './outbound-proxy';
 
 /**
  * Runtime seam for the optional AstrLink Guard lifecycle. `GuardManager` satisfies this
@@ -85,7 +99,11 @@ export interface CreateWebhookHubRuntimeOptions {
   now?: () => number;
   /** Custom structured logger. */
   logger?: ServiceLogger;
-  /** Fetch implementation used for AI and Chat Gateway calls (tests inject deterministic mocks). */
+  /**
+   * Base fetch used for AI, Guard downloads and Chat Gateway calls (tests inject deterministic
+   * mocks). External AI/model requests add the persisted global proxy on top of this; paired
+   * gateway and mail-collector calls stay direct.
+   */
   fetchImpl?: FetchLike;
   /** Default Chat Gateway base URL when `system_settings.gateway.baseUrl` is unset. */
   gatewayBaseUrl?: string;
@@ -97,6 +115,16 @@ export interface CreateWebhookHubRuntimeOptions {
   disableAuditRetention?: boolean;
   /** Overrides the AstrLink Guard manager (tests inject a fake lifecycle controller). */
   guard?: GuardController;
+  /** Injectable NIC discovery for deterministic network-settings tests. */
+  networkInterfaces?: () => NetworkInterfaceAddress[];
+  /** Rebind hook owned by the server entry; route-only test runtimes omit it. */
+  applyIngressBind?: (target: IngressBindTarget) => Promise<void>;
+  /** Env/explicit bind used only when no operator network settings were persisted. */
+  defaultPublicBind?: IngressBindTarget;
+  /** Admin/internal listener port shown to operators; never changed by network settings. */
+  adminPort?: number;
+  /** Federation peer resolver; defaults to `@mg/shared` `getPeer` (tests inject a stub). */
+  resolvePeer?: ResolvePeer;
 }
 
 export interface AnalyzeEventOptions {
@@ -113,10 +141,17 @@ export interface WebhookHubRuntime {
   readonly secrets: RuntimeSecrets;
   readonly logger: ServiceLogger;
   readonly now: () => number;
+  /** Base fetch without proxy handling, used by internal/paired-service clients. */
   readonly fetchImpl: FetchLike;
+  /** External AI, model-download and probe fetch honouring the saved global proxy. */
+  readonly outboundFetch: FetchLike;
   readonly gateway: GatewayClient;
+  readonly mailSources: MailSourceClient;
   readonly guard: GuardController;
+  readonly network: IngressNetworkController;
+  readonly adminPort: number;
   readonly defaultGatewayBaseUrl: string;
+  readonly resolvePeer: ResolvePeer;
   emitEvent(event: CanonicalEvent, context: WebhookHubEventContext): Promise<void>;
   processEvent(
     event: CanonicalEvent,
@@ -137,7 +172,21 @@ export function createWebhookHubRuntime(
   const dbPath = options?.dbPath ?? path.join(secrets.dataDir, 'webhook-hub.db');
   const db = openWebhookHubDatabase(dbPath);
   ensureBuiltInRedactionRules(db, now());
+  const adminPort = options?.adminPort ?? Number(Bun.env.WEBHOOK_HUB_ADMIN_PORT ?? 3001);
+  const network = createIngressNetwork({
+    db,
+    now,
+    ...(options?.networkInterfaces ? { interfaces: options.networkInterfaces } : {}),
+    ...(options?.applyIngressBind ? { applyBind: options.applyIngressBind } : {}),
+    ...(options?.defaultPublicBind ? { defaultBind: options.defaultPublicBind } : {}),
+  });
   const runtimeFetch = options?.fetchImpl ?? fetch;
+  const outboundFetch = createOutboundFetch({
+    fetchImpl: runtimeFetch,
+    resolveProxyUrl: () => getDefaultProxyUrl(db),
+  });
+  const resolvePeer: ResolvePeer =
+    options?.resolvePeer ?? ((serviceId) => getSharedPeer(serviceId));
   const defaultGatewayBaseUrl =
     options?.gatewayBaseUrl ?? Bun.env.CHAT_GATEWAY_URL ?? DEFAULT_GATEWAY_BASE_URL;
   const gateway = new GatewayClient({
@@ -146,14 +195,20 @@ export function createWebhookHubRuntime(
     fetchImpl: runtimeFetch,
     now,
     defaultBaseUrl: defaultGatewayBaseUrl,
+    resolvePeer,
     ...(options?.gatewayTimeoutMs !== undefined ? { timeoutMs: options.gatewayTimeoutMs } : {}),
+  });
+  const mailSources = new MailSourceClient({
+    resolvePeer,
+    fetchImpl: runtimeFetch,
+    now,
   });
 
   let guardSettings = getGuardSettings(db);
   const guard: GuardController =
     options?.guard ??
     new GuardManager(secrets.dataDir, guardSettings, {
-      fetchImpl: runtimeFetch,
+      fetchImpl: outboundFetch,
       // Release/cleanup/install anomalies never carry URLs or payloads into the log: only the
       // closed operation code reaches the operator, while status() keeps the user-facing reason.
       onError: (error) => {
@@ -193,7 +248,7 @@ export function createWebhookHubRuntime(
       encryptKey: secrets.encryptKey,
       policy: analyzeOptions?.policy,
       module: analyzeOptions?.module,
-      fetchImpl: analyzeOptions?.fetchImpl ?? runtimeFetch,
+      fetchImpl: analyzeOptions?.fetchImpl ?? outboundFetch,
       detector: analyzeOptions?.detector ?? resolveAiDetector(),
       now,
       onUsage: analyzeOptions?.onUsage,
@@ -227,9 +282,14 @@ export function createWebhookHubRuntime(
     logger,
     now,
     fetchImpl: runtimeFetch,
+    outboundFetch,
     gateway,
+    mailSources,
     guard,
+    network,
+    adminPort,
     defaultGatewayBaseUrl,
+    resolvePeer,
     async emitEvent(event, context): Promise<void> {
       if (options?.onEvent) {
         await options.onEvent(event, context);

@@ -29,6 +29,12 @@ describe('@mg/ui exports and SSR/accessibility contracts', () => {
       'StickyFormActions',
       'Dialog',
       'Drawer',
+      'DrawerDraftGuard',
+      'useDrawerDraft',
+      'useDrawerCloseGuard',
+      'hasDirtyDrawerDrafts',
+      'clearDrawerDrafts',
+      'confirmDiscardDrawerDrafts',
       'ConfirmDialog',
       'Popover',
       'Tooltip',
@@ -47,6 +53,14 @@ describe('@mg/ui exports and SSR/accessibility contracts', () => {
       'AppShell',
       'PageHeader',
       'ModuleSwitcher',
+      'ModuleConnectionsDialog',
+      'ModuleConnectionsPanel',
+      'useModuleConnections',
+      'openModule',
+      'resolveModuleUrl',
+      'buildModuleUrl',
+      'setModuleDirectory',
+      'setModuleNavigationGuard',
       'LoginView',
       'FirstRunSetupView',
     ];
@@ -54,6 +68,19 @@ describe('@mg/ui exports and SSR/accessibility contracts', () => {
     for (const name of expectedExports) {
       expect(typeof UI[name]).not.toBe('undefined');
     }
+  });
+  test('empty, loading and unavailable selections have visible localized feedback', () => {
+    const html = renderToStaticMarkup(
+      <UI.MgUiProvider defaultLocale="zh-CN" defaultTheme="light">
+        <UI.Select options={[]} emptyAction={{ label: '配置频道', onClick: () => {} }} />
+        <UI.Select options={[]} loading />
+        <UI.Select options={[]} loadError="连接失败" onRetry={() => {}} />
+        <UI.Select options={[{ value: 'active', label: '当前频道' }]} value="removed" />
+      </UI.MgUiProvider>,
+    );
+    for (const text of ['暂无可用选项', '配置频道', '加载中…', '连接失败', '重试', '已选项不可用'])
+      expect(html).toContain(text);
+    expect(html.match(/role="combobox"/g)).toHaveLength(1);
   });
 
   test('field shells highlight on focus instead of hover and radio group exposes radio semantics', () => {

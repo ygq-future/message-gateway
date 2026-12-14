@@ -114,7 +114,7 @@ export function registerAdminAiRoutes(app: Hono, runtime: WebhookHubRuntime): vo
         baseUrl,
         ...(apiKey ? { apiKey } : {}),
         timeoutMs,
-        fetchImpl: runtime.fetchImpl,
+        fetchImpl: runtime.outboundFetch,
       });
       return c.json({ ok: true, models, latencyMs: runtime.now() - startedAt });
     } catch (err) {
@@ -200,7 +200,7 @@ export function registerAdminAiRoutes(app: Hono, runtime: WebhookHubRuntime): vo
     try {
       const content = await requestChatCompletion({
         provider,
-        fetchImpl: runtime.fetchImpl,
+        fetchImpl: runtime.outboundFetch,
         messages: connectionTestMessages,
       });
       extractJsonObject(content);

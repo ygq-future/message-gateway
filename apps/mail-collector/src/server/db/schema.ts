@@ -14,6 +14,10 @@ export const mailAccounts = sqliteTable(
     secretEnc: text('secret_enc').notNull(),
     authType: text('auth_type').notNull().default('password'),
     oauthConfigEnc: text('oauth_config_enc'),
+    /**
+     * Stable event `sourceKey` emitted for this mailbox. Legacy custom values are preserved so
+     * existing routing rules keep working; it is no longer exposed or editable in the admin API.
+     */
     hubSourceKey: text('hub_source_key').notNull().default('mail-collector'),
     foldersJson: text('folders_json').notNull().default('["INBOX"]'),
     pollIntervalSeconds: integer('poll_interval_seconds').notNull().default(300),
@@ -21,9 +25,12 @@ export const mailAccounts = sqliteTable(
     latestN: integer('latest_n').notNull().default(10),
     bodyMaxChars: integer('body_max_chars').notNull().default(8000),
     enabled: integer('enabled', { mode: 'boolean' }).notNull().default(true),
+    proxyMode: text('proxy_mode').notNull().default('inherit'),
+    proxyUrl: text('proxy_url'),
     lastPolledAt: text('last_polled_at'),
     lastPollStatus: text('last_poll_status'),
     lastError: text('last_error'),
+    lastErrorCode: text('last_error_code'),
     createdAt: text('created_at').notNull(),
     updatedAt: text('updated_at').notNull(),
   },
@@ -87,6 +94,7 @@ export const pollLogs = sqliteTable(
     emittedCount: integer('emitted_count').notNull().default(0),
     durationMs: integer('duration_ms').notNull().default(0),
     error: text('error'),
+    errorCode: text('error_code'),
     startedAt: text('started_at').notNull(),
     finishedAt: text('finished_at').notNull(),
   },

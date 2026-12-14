@@ -6,7 +6,7 @@ import { runAuditRetentionPass } from '../audit/retention';
 import { findEventAudit, listEventAudits, readAuditRawPayload } from '../audit/store';
 import { createRoutingRule } from '../routing/store';
 import { routingRuleInputSchema, type RoutingRuleInput } from '../routing/types';
-import { setAuditRetentionDays } from '../settings';
+import { setAuditRetentionDays, setInternalMailRetention } from '../settings';
 import type { DetectedSpan, RedactionDetector } from '../redaction/types';
 import { createTestRuntime, FakeGuardController, seedSource, TEST_ENCRYPT_KEY } from '../testing';
 
@@ -321,6 +321,78 @@ describe('hub event processor', () => {
       expect(audit?.ai.fallbackApplied).toBe(true);
     } finally {
       forwardRuntime.close();
+    }
+  });
+
+  it('routes mailbox conditions only for trusted internal events, not forged external metadata', async () => {
+    const harness = createHarness();
+    const runtime = createTestRuntime({ now: () => NOW_MS, fetchImpl: harness.fetchImpl });
+    try {
+      seedSourceWith(runtime);
+      seedRule(runtime, {
+        conditions: { mailboxIds: ['mailbox-work'] },
+        aiPolicy: 'skip_fast_path',
+      });
+      const forged = makeEvent({ metadata: { accountId: 'mailbox-work' } });
+      const external = await process(runtime, forged);
+      expect(external.status).toBe('unrouted');
+      expect(harness.dispatchCalls).toHaveLength(0);
+
+      const internal = await runtime.processEvent(forged, {
+        origin: 'internal',
+        sourceKey: forged.sourceKey,
+        receivedAt: forged.receivedAt,
+      });
+      expect(internal.status).toBe('dispatched');
+      expect(harness.dispatchCalls).toHaveLength(1);
+    } finally {
+      runtime.close();
+    }
+  });
+
+  it('isolates internal mail raw retention from external source keys', async () => {
+    const harness = createHarness();
+    const runtime = createTestRuntime({ now: () => NOW_MS, fetchImpl: harness.fetchImpl });
+    try {
+      seedSourceWith(runtime, {
+        key: 'mail-collector',
+        retainRawPayload: true,
+        rawRetentionDays: 7,
+      });
+      seedRule(runtime, { aiPolicy: 'skip_fast_path' });
+      setInternalMailRetention(
+        runtime.db,
+        { retainRawPayload: false, rawRetentionDays: 7 },
+        NOW_MS,
+      );
+
+      const internalEvent = makeEvent({
+        sourceType: 'email',
+        sourceKey: 'mail-collector',
+        metadata: { accountId: 'mailbox-1' },
+      });
+      const hidden = await runtime.processEvent(internalEvent, {
+        origin: 'internal',
+        sourceKey: internalEvent.sourceKey,
+        receivedAt: internalEvent.receivedAt,
+        rawBody: Buffer.from('{"secret":"mail-body"}', 'utf8'),
+        contentType: 'application/json',
+      });
+      expect(findEventAudit(runtime.db, hidden.auditId)?.hasRawPayload).toBe(false);
+
+      setInternalMailRetention(runtime.db, { retainRawPayload: true, rawRetentionDays: 3 }, NOW_MS);
+      const retained = await runtime.processEvent(internalEvent, {
+        origin: 'internal',
+        sourceKey: internalEvent.sourceKey,
+        receivedAt: internalEvent.receivedAt,
+        rawBody: Buffer.from('{"secret":"mail-body"}', 'utf8'),
+        contentType: 'application/json',
+      });
+      const audit = findEventAudit(runtime.db, retained.auditId);
+      expect(audit?.hasRawPayload).toBe(true);
+      expect(audit?.rawPayloadExpiresAt).toBe(NOW_MS + 3 * DAY_MS);
+    } finally {
+      runtime.close();
     }
   });
 

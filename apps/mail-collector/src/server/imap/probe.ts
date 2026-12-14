@@ -1,5 +1,6 @@
 import { decryptSecret } from '@mg/shared';
 import { z } from 'zod';
+import { normalizeMailSecret } from '../accounts';
 import type { MailConnectionFactory, MailFolderSummary } from './types';
 import { ImapConnectionError, type ImapConnectConfig } from './types';
 
@@ -42,6 +43,7 @@ export function readAccountSecret(
   secretEnc: string,
   accountId: string,
   encryptKey: string,
+  providerPreset?: string,
 ): string {
   let raw: unknown;
   try {
@@ -55,5 +57,11 @@ export function readAccountSecret(
   if (!parsed.success) {
     throw new ImapConnectionError('Stored mailbox credential is empty', 'auth_failed');
   }
-  return parsed.data.password;
+  const password = providerPreset
+    ? normalizeMailSecret(providerPreset, parsed.data.password)
+    : parsed.data.password;
+  if (password.length === 0) {
+    throw new ImapConnectionError('Stored mailbox credential is empty', 'auth_failed');
+  }
+  return password;
 }

@@ -1,4 +1,5 @@
-import { decryptSecret } from '@mg/shared';
+import { randomUUID } from 'node:crypto';
+import { decryptSecret, type CanonicalEvent, type MailDedupMatch } from '@mg/shared';
 import { and, count, desc, eq, gte, lt, lte, type SQL } from 'drizzle-orm';
 import type { WebhookHubDbHandle } from '../db';
 import { eventAudits, type EventAuditRow } from '../db/schema';
@@ -113,6 +114,103 @@ export function insertEventAudit(handle: WebhookHubDbHandle, input: AuditWriteIn
       createdAt: input.createdAt,
     })
     .run();
+}
+
+/**
+ * Persists a privacy-safe audit for an internal mail event that was skipped because its body
+ * matched an earlier event. The snapshot carries identity only: no mail body, sender, tags or
+ * body hashes are written, and AI/routing are explicitly marked as skipped.
+ */
+export function recordMailDuplicate(
+  handle: WebhookHubDbHandle,
+  event: CanonicalEvent,
+  match: MailDedupMatch,
+  nowMs: number,
+): void {
+  // A replay of the same duplicate must not add another row; existing audits stay immutable.
+  const existing = handle.db
+    .select({ routingJson: eventAudits.stageRoutingJson })
+    .from(eventAudits)
+    .where(and(eq(eventAudits.eventId, event.eventId), eq(eventAudits.status, 'deduplicated')))
+    .all();
+  for (const row of existing) {
+    const routing = parseJsonColumn<AuditRoutingStage>(row.routingJson, 'stage_routing_json');
+    if (routing.dedup && sameMailDedupMatch(routing.dedup, match)) return;
+  }
+
+  const routing: AuditRoutingStage = {
+    suppressed: false,
+    matchedRules: [],
+    routes: [],
+    dedup: match,
+  };
+
+  const metadata: Record<string, unknown> = {};
+  const accountId = event.metadata.accountId;
+  if (typeof accountId === 'string' && accountId.length > 0) metadata.accountId = accountId;
+
+  insertEventAudit(handle, {
+    id: randomUUID(),
+    eventId: event.eventId,
+    sourceKey: event.sourceKey,
+    sourceType: event.sourceType,
+    origin: 'internal',
+    status: 'deduplicated',
+    aiStatus: 'skipped',
+    occurredAt: event.occurredAt,
+    receivedAt: event.receivedAt,
+    ingress: {
+      origin: 'internal',
+      sourceKey: event.sourceKey,
+      receivedAt: event.receivedAt,
+      contentType: null,
+      bodyBytes: 0,
+      headers: {},
+      rawPayload: 'disabled',
+      rawPayloadTruncated: false,
+    },
+    normalized: {
+      event: {
+        eventId: event.eventId,
+        idempotencyKey: event.idempotencyKey,
+        sourceType: event.sourceType,
+        sourceKey: event.sourceKey,
+        occurredAt: event.occurredAt,
+        receivedAt: event.receivedAt,
+        sender: {},
+        title: '',
+        content: '',
+        tags: [],
+        metadata,
+      },
+    },
+    redaction: { totalHits: 0, byType: {}, byField: {}, hits: [] },
+    ai: {
+      status: 'skipped',
+      policy: 'inherit',
+      aiEnabled: false,
+      externalRequestMade: false,
+      latencyMs: 0,
+      fallbackApplied: false,
+    },
+    routing,
+    rawPayloadEnc: null,
+    rawPayloadExpiresAt: null,
+    createdAt: nowMs,
+  });
+}
+
+function sameMailDedupMatch(left: MailDedupMatch, right: MailDedupMatch): boolean {
+  return (
+    left.firstEventId === right.firstEventId &&
+    left.firstAccountId === right.firstAccountId &&
+    left.accountId === right.accountId &&
+    left.mode === right.mode &&
+    left.scope === right.scope &&
+    left.windowMinutes === right.windowMinutes &&
+    left.stripForwardHeaders === right.stripForwardHeaders &&
+    (left.groupName ?? null) === (right.groupName ?? null)
+  );
 }
 
 function buildAuditFilter(filter: AuditListFilter): SQL | undefined {

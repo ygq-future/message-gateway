@@ -1,9 +1,56 @@
-import { useRef, useState, type ReactNode, type SubmitEvent } from 'react';
+import { useEffect, useRef, useState, type ReactNode, type SubmitEvent } from 'react';
 import { ShieldCheck } from 'lucide-react';
 import { cn } from '../cn';
 import { LocaleToggle, useI18n } from '../i18n';
 import { ThemeToggle } from '../theme';
 import { Button, FormField, SecretInput } from './forms';
+
+export function SessionLoader<T>({
+  load,
+  onLoaded,
+}: {
+  load: () => Promise<T>;
+  onLoaded: (status: T) => void;
+}) {
+  const { t } = useI18n();
+  const [attempt, setAttempt] = useState(0);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    let active = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    void load().then(
+      (status) => {
+        if (active) onLoaded(status);
+      },
+      () => {
+        if (!active) return;
+        setFailed(true);
+        timer = setTimeout(() => setAttempt((n) => n + 1), Math.min(1000 * 2 ** attempt, 15000));
+      },
+    );
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [attempt, load, onLoaded]);
+  return (
+    <main className="flex min-h-dvh items-center justify-center gap-3 bg-canvas p-6 text-sm text-fg-muted">
+      <span role="status">
+        {t(failed ? 'common.status.reconnecting' : 'common.status.loading')}
+      </span>
+      {failed && (
+        <Button
+          onClick={() => {
+            setFailed(false);
+            setAttempt((n) => n + 1);
+          }}
+        >
+          {t('common.action.retry')}
+        </Button>
+      )}
+    </main>
+  );
+}
 
 interface AuthShellProps {
   serviceName: string;

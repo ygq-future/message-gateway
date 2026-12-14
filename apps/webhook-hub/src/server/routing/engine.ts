@@ -44,11 +44,25 @@ function matchesSender(event: CanonicalEvent, condition: RoutingTextCondition): 
   );
 }
 
+export interface StaticMatchOptions {
+  /**
+   * True only for events that arrived through the authenticated internal service path (or a
+   * replayed internal audit). Mailbox conditions must never trust external metadata.
+   */
+  internal?: boolean;
+}
+
 export function matchesStaticConditions(
   event: CanonicalEvent,
   conditions: RoutingConditions,
+  options?: StaticMatchOptions,
 ): boolean {
   if (conditions.sourceKeys && !conditions.sourceKeys.includes(event.sourceKey)) return false;
+  if (conditions.mailboxIds) {
+    if (options?.internal !== true) return false;
+    const mailboxId = event.metadata.accountId;
+    if (typeof mailboxId !== 'string' || !conditions.mailboxIds.includes(mailboxId)) return false;
+  }
   if (conditions.sourceTypes && !conditions.sourceTypes.includes(event.sourceType)) {
     return false;
   }
@@ -89,11 +103,12 @@ export function matchRoutingRules(
   rules: readonly RoutingRule[],
   event: CanonicalEvent,
   patch: AiPatch | undefined,
+  options?: StaticMatchOptions,
 ): RoutingRule[] {
   const matched: RoutingRule[] = [];
   for (const rule of rules) {
     if (!rule.enabled) continue;
-    if (!matchesStaticConditions(event, rule.conditions)) continue;
+    if (!matchesStaticConditions(event, rule.conditions, options)) continue;
     if (hasAiConditions(rule.conditions)) {
       if (!patch) continue;
       if (!matchesAiConditions(rule.conditions, patch)) continue;

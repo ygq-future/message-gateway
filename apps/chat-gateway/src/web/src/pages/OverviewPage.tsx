@@ -69,7 +69,7 @@ export function OverviewPage({ onNavigate, onStartWizard, onSummaryChange }: Ove
             {t('common.status.ready')}
           </Badge>
           <Badge tone="neutral" mono>
-            {t('gateway.service.port')}
+            {typeof window === 'undefined' ? t('gateway.service.port') : window.location.host}
           </Badge>
         </>
       }

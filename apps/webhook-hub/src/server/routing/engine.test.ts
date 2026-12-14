@@ -76,6 +76,36 @@ describe('routing condition matcher', () => {
     expect(matchesStaticConditions(event, { sourceKeys: ['other-source'] })).toBe(false);
   });
 
+  it('routes internal mail by mailbox id only for trusted internal events', () => {
+    const event = makeEvent({
+      sourceType: 'email',
+      sourceKey: 'mail-collector',
+      metadata: { accountId: 'mailbox-work' },
+    });
+    expect(matchesStaticConditions(event, { mailboxIds: ['mailbox-work'] })).toBe(false);
+    expect(
+      matchesStaticConditions(event, { mailboxIds: ['mailbox-work'] }, { internal: true }),
+    ).toBe(true);
+    expect(
+      matchesStaticConditions(event, { mailboxIds: ['mailbox-personal'] }, { internal: true }),
+    ).toBe(false);
+    expect(
+      matchesStaticConditions(
+        event,
+        { sourceKeys: ['mail-collector'], mailboxIds: ['mailbox-work'] },
+        { internal: true },
+      ),
+    ).toBe(true);
+    expect(
+      matchesStaticConditions(makeEvent(), { mailboxIds: ['mailbox-work'] }, { internal: true }),
+    ).toBe(false);
+    expect(
+      matchesStaticConditions(makeEvent({ metadata: { accountId: 'mailbox-work' } }), {
+        mailboxIds: ['mailbox-work'],
+      }),
+    ).toBe(false);
+  });
+
   it('evaluates AI conditions against the triage patch', () => {
     const event = makeEvent();
     const rule = makeRule({

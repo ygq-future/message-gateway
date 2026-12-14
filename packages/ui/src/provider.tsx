@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import { ToastProvider, UiMotionProvider } from './components/feedback';
+import { DrawerDraftGuard } from './components/drawer-draft-dialog';
 import { TooltipProvider } from './components/overlays';
 import { I18nProvider, type Locale } from './i18n';
 import { ThemeProvider, type ThemeMode } from './theme';
@@ -20,7 +21,9 @@ export function MgUiProvider({
       <ThemeProvider defaultTheme={defaultTheme}>
         <UiMotionProvider>
           <TooltipProvider>
-            <ToastProvider>{children}</ToastProvider>
+            <ToastProvider>
+              <DrawerDraftGuard>{children}</DrawerDraftGuard>
+            </ToastProvider>
           </TooltipProvider>
         </UiMotionProvider>
       </ThemeProvider>

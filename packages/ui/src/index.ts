@@ -97,6 +97,30 @@ export {
   type TooltipProviderProps,
 } from './components/overlays';
 
+export { DrawerDraftGuard } from './components/drawer-draft-dialog';
+
+export {
+  clearDrawerDrafts,
+  confirmDiscardDrawerDrafts,
+  discardDrawerDraft,
+  drawerDraftsEqual,
+  focusDrawerField,
+  focusFirstInvalid,
+  hasActiveDirtyDrawerDrafts,
+  hasDirtyDrawerDrafts,
+  readDrawerDraft,
+  registerActiveDrawerDraft,
+  requestDrawerDraftResolution,
+  resolveDrawerDraftsForNavigation,
+  retainDrawerDraft,
+  useDrawerCloseGuard,
+  useDrawerDraft,
+  type DrawerCloseGuardOptions,
+  type DrawerDraftAction,
+  type DrawerDraftController,
+  type UseDrawerDraftOptions,
+} from './components/drawer-drafts';
+
 export {
   StepWizard,
   Tabs,
@@ -135,6 +159,13 @@ export {
 } from './components/data-display';
 
 export {
+  ModuleConnectionsDialog,
+  ModuleConnectionsPanel,
+  type ModuleConnectionsDialogProps,
+  type ModuleConnectionsPanelProps,
+} from './components/module-connections';
+
+export {
   AppShell,
   ModuleSwitcher,
   PageHeader,
@@ -147,6 +178,7 @@ export {
 
 export {
   FirstRunSetupView,
+  SessionLoader,
   LoginView,
   type FirstRunSetupViewProps,
   type LoginViewProps,
@@ -155,3 +187,40 @@ export {
 export { MgUiProvider, type MgUiProviderProps } from './provider';
 
 export { resolveSection, sectionPath, useSectionRoute, type SectionRoute } from './router';
+
+export {
+  ModuleDirectoryError,
+  UntrustedModuleHandoffError,
+  buildModuleUrl,
+  createPairingInvite,
+  fetchModuleDirectory,
+  findModulePeer,
+  getModuleDirectory,
+  isTrustedHandoffUrl,
+  openModule,
+  pairWithInvite,
+  requestSsoHandoff,
+  resolveModuleUrl,
+  restoreLocalDefaults,
+  revokeModulePeer,
+  setModuleDirectory,
+  setModuleNavigationErrorHandler,
+  setModuleNavigationGuard,
+  signOutEverywhere,
+  toModuleLinks,
+  useModuleConnections,
+  type FetchModuleDirectoryOptions,
+  type ModuleConnectionsController,
+  type ModuleDirectory,
+  type ModuleInvite,
+  type ModuleNavigationErrorHandler,
+  type ModuleNavigationFailure,
+  type ModuleNavigationGuard,
+  type ModulePeer,
+  type ModulePeerPairResult,
+  type ModulePeerSource,
+  type ModulePeerStatus,
+  type SsoHandoff,
+  type SsoLogoutResult,
+  type UseModuleConnectionsOptions,
+} from './federation';

@@ -1,8 +1,11 @@
 import {
+  bindPeerScope,
   createHealthPayload,
   createRequestLoggerMiddleware,
-  createSessionAuthMiddleware,
-  registerAdminAuthRoutes,
+  configurePeers,
+  getPeer,
+  registerConsoleAuth,
+  registerPeerRoutes,
   resolveDistRoot,
   serveSpaAsset,
 } from '@mg/shared';
@@ -32,17 +35,14 @@ export function createChatGatewayApp(
 
   app.use('*', createRequestLoggerMiddleware({ logger: runtime.logger, now: runtime.now }));
   app.get('/api/health', (c) => c.json(createHealthPayload('chat-gateway')));
-  registerAdminAuthRoutes(app, {
+  const requireSession = registerConsoleAuth(app, {
+    id: 'chat-gateway',
     provider: runtime.secrets,
-    basePath: '/api/auth',
-    cookieSecure: options?.cookieSecure ?? false,
+    getPeer,
+    cookieSecure: options?.cookieSecure,
     now: runtime.now,
   });
-
-  const requireSession = createSessionAuthMiddleware({
-    secret: () => runtime.secrets.sessionSecret,
-    now: runtime.now,
-  });
+  registerPeerRoutes(app, requireSession);
   app.use('/api/*', requireSession);
 
   registerAdminProviderRoutes(app, runtime);
@@ -59,11 +59,55 @@ export function createChatGatewayApp(
   return app;
 }
 
-export interface StartChatGatewayServerOptions extends CreateChatGatewayRuntimeOptions {
-  host?: string;
-  port?: number;
+export interface CreateChatGatewayBackendOptions extends CreateChatGatewayRuntimeOptions {
   distRoot?: string;
   cookieSecure?: boolean;
+}
+
+export interface ChatGatewayBackendHandle {
+  readonly runtime: ChatGatewayRuntime;
+  readonly app: Hono;
+  /** Peer-scoped fetch handler for callers that own the console listener (dev middleware). */
+  readonly fetch: Hono['fetch'];
+  stop(): Promise<void>;
+}
+
+/**
+ * Builds the runtime, peer scope and Hono app without binding the console port. Used by the dev
+ * entry, which dispatches API traffic through the Vite listener on the same port.
+ */
+export function createChatGatewayBackend(
+  options?: CreateChatGatewayBackendOptions,
+): ChatGatewayBackendHandle {
+  const runtime = createChatGatewayRuntime({
+    ...options,
+    startWorker: options?.startWorker ?? true,
+  });
+  configurePeers({
+    id: 'chat-gateway',
+    dataDir: runtime.secrets.dataDir,
+    token: runtime.secrets.internalApiToken,
+    currentToken: () => runtime.secrets.internalApiToken,
+  });
+
+  const app = createChatGatewayApp(runtime, {
+    distRoot: options?.distRoot,
+    cookieSecure: options?.cookieSecure,
+  });
+
+  return {
+    runtime,
+    app,
+    fetch: bindPeerScope(app.fetch),
+    async stop(): Promise<void> {
+      await runtime.close();
+    },
+  };
+}
+
+export interface StartChatGatewayServerOptions extends CreateChatGatewayBackendOptions {
+  host?: string;
+  port?: number;
 }
 
 export interface ChatGatewayServerHandle {
@@ -79,36 +123,28 @@ export function startChatGatewayServer(
 ): ChatGatewayServerHandle {
   const host = options?.host ?? Bun.env.CHAT_GATEWAY_HOST ?? '127.0.0.1';
   const port = options?.port ?? Number(Bun.env.CHAT_GATEWAY_PORT ?? 3200);
-  const runtime = createChatGatewayRuntime({
-    ...options,
-    startWorker: options?.startWorker ?? true,
-  });
-
-  const app = createChatGatewayApp(runtime, {
-    distRoot: options?.distRoot,
-    cookieSecure: options?.cookieSecure,
-  });
+  const backend = createChatGatewayBackend(options);
 
   let server: Bun.Server<undefined>;
   try {
     server = Bun.serve({
       hostname: host,
       port,
-      fetch: app.fetch,
+      fetch: backend.fetch,
     });
   } catch (err) {
-    void runtime.close();
+    void backend.stop();
     throw err;
   }
 
   return {
     hostname: server.hostname ?? host,
     port: server.port ?? port,
-    runtime,
-    app,
+    runtime: backend.runtime,
+    app: backend.app,
     async stop(): Promise<void> {
       await server.stop(true);
-      await runtime.close();
+      await backend.stop();
     },
   };
 }

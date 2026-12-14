@@ -16,7 +16,7 @@ export class CollectorSettingValidationError extends Error {
   }
 }
 
-function readSetting(handle: MailCollectorDbHandle, key: string): unknown {
+export function readSetting(handle: MailCollectorDbHandle, key: string): unknown {
   const row = handle.db.select().from(systemSettings).where(eq(systemSettings.key, key)).get();
   if (!row) return undefined;
   try {
@@ -26,7 +26,7 @@ function readSetting(handle: MailCollectorDbHandle, key: string): unknown {
   }
 }
 
-function writeSetting(
+export function writeSetting(
   handle: MailCollectorDbHandle,
   key: string,
   value: unknown,

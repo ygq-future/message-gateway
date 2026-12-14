@@ -224,6 +224,11 @@ export interface SelectProps<T extends string = string> {
   onValueChange?: (value: T) => void;
   options: ReadonlyArray<SelectOption<T>>;
   placeholder?: string;
+  emptyText?: string;
+  emptyAction?: { label: string; onClick: () => void };
+  loading?: boolean;
+  loadError?: string;
+  onRetry?: () => void;
   disabled?: boolean;
   invalid?: boolean;
   id?: string;
@@ -240,6 +245,11 @@ export function Select<T extends string = string>({
   onValueChange,
   options,
   placeholder,
+  emptyText,
+  emptyAction,
+  loading = false,
+  loadError,
+  onRetry,
   disabled = false,
   invalid = false,
   id,
@@ -250,6 +260,47 @@ export function Select<T extends string = string>({
   className,
 }: SelectProps<T>) {
   const { t } = useI18n();
+  const selected = value === undefined ? defaultValue : value;
+  const stale = Boolean(selected) && !options.some((option) => option.value === selected);
+  if (loading || loadError || options.length === 0) {
+    const message = loading
+      ? t('common.status.loading')
+      : loadError ||
+        (stale ? t('common.form.unavailable') : (emptyText ?? t('common.form.noOptions')));
+    const action = loading
+      ? undefined
+      : loadError
+        ? onRetry && { label: t('common.action.retry'), onClick: onRetry }
+        : emptyAction;
+    return (
+      <div className="flex flex-wrap items-center gap-2" aria-busy={loading}>
+        <button
+          type="button"
+          disabled
+          id={id}
+          aria-label={ariaLabel}
+          aria-labelledby={ariaLabelledBy}
+          aria-describedby={ariaDescribedBy}
+          className={cn(
+            'mg-field flex min-h-8 flex-1 items-center rounded-md border bg-subtle px-2.5 py-1 text-left text-[13px] text-fg-muted',
+            className,
+          )}
+        >
+          <span role="status">{message}</span>
+        </button>
+        {action && (
+          <button
+            type="button"
+            disabled={disabled}
+            className="text-xs text-accent hover:underline disabled:opacity-50"
+            onClick={action.onClick}
+          >
+            {action.label}
+          </button>
+        )}
+      </div>
+    );
+  }
   const items = options.map((opt) => ({ value: opt.value, label: opt.label }));
 
   return (
@@ -270,17 +321,21 @@ export function Select<T extends string = string>({
         aria-label={ariaLabel}
         aria-labelledby={ariaLabelledBy}
         aria-describedby={ariaDescribedBy}
-        aria-invalid={invalid || undefined}
-        data-invalid={invalid || undefined}
+        aria-invalid={invalid || stale || undefined}
+        data-invalid={invalid || stale || undefined}
         className={cn(
           'mg-field inline-flex min-h-8 w-full cursor-pointer items-center justify-between gap-2 rounded-md border bg-surface px-2.5 text-left text-[13px] text-fg transition-colors disabled:cursor-not-allowed disabled:bg-subtle disabled:opacity-60',
           className,
         )}
       >
-        <BaseSelect.Value
-          className="truncate data-placeholder:text-fg-subtle"
-          placeholder={placeholder ?? t('common.form.selectPlaceholder')}
-        />
+        {stale && value !== undefined ? (
+          <span className="truncate">{t('common.form.unavailable')}</span>
+        ) : (
+          <BaseSelect.Value
+            className="truncate data-placeholder:text-fg-subtle"
+            placeholder={placeholder ?? t('common.form.selectPlaceholder')}
+          />
+        )}
         <BaseSelect.Icon className="shrink-0 text-fg-muted">
           <ChevronDown className="size-3.5" aria-hidden="true" />
         </BaseSelect.Icon>
@@ -600,7 +655,7 @@ export function StickyFormActions({ children, className }: StickyFormActionsProp
   return (
     <div
       className={cn(
-        'mg-sticky-actions sticky bottom-0 z-20 -mx-4 mt-4 flex flex-wrap items-center justify-end gap-2 border-t border-border bg-surface/95 px-4 pt-3 backdrop-blur-xs md:static md:mx-0 md:border-t md:bg-transparent md:px-0 md:pb-0 md:backdrop-blur-none',
+        'mg-sticky-actions sticky bottom-0 z-20 -mx-4 mt-4 flex flex-wrap items-center justify-end gap-2 border-t border-border bg-surface/95 px-4 pt-3 backdrop-blur-xs md:static md:mx-0 md:border-t md:bg-transparent md:px-0 md:pb-0 md:backdrop-blur-none [&>button]:min-w-0 [&>button]:flex-1 sm:[&>button]:flex-none',
         className,
       )}
     >

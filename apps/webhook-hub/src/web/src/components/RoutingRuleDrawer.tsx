@@ -1,4 +1,4 @@
-import { useState, type SubmitEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type SubmitEvent } from 'react';
 import {
   Button,
   Checkbox,
@@ -9,6 +9,11 @@ import {
   StickyFormActions,
   Switch,
   Textarea,
+  focusDrawerField,
+  focusFirstInvalid,
+  openModule,
+  useDrawerCloseGuard,
+  useDrawerDraft,
   useI18n,
   useToast,
   type SelectOption,
@@ -47,6 +52,7 @@ interface RoutingDraft {
   fallback: AiFailureFallback;
   sourceKeys: string;
   sourceTypes: SourceType[];
+  mailboxIds: string[];
   sender: TextConditionDraft;
   title: TextConditionDraft;
   content: TextConditionDraft;
@@ -88,6 +94,7 @@ function toDraft(rule: RoutingRule | null): RoutingDraft {
     fallback: rule?.aiFailureFallback ?? 'forward_original',
     sourceKeys: conditions.sourceKeys?.join(', ') ?? '',
     sourceTypes: conditions.sourceTypes ?? [],
+    mailboxIds: conditions.mailboxIds ?? [],
     sender: textDraft(conditions.sender),
     title: textDraft(conditions.title),
     content: textDraft(conditions.content),
@@ -120,6 +127,7 @@ function buildConditions(draft: RoutingDraft): RoutingConditions {
   return {
     ...(sourceKeys.length > 0 ? { sourceKeys } : {}),
     ...(draft.sourceTypes.length > 0 ? { sourceTypes: draft.sourceTypes } : {}),
+    ...(draft.mailboxIds.length > 0 ? { mailboxIds: draft.mailboxIds } : {}),
     ...(sender ? { sender } : {}),
     ...(title ? { title } : {}),
     ...(content ? { content } : {}),
@@ -182,6 +190,8 @@ export interface RoutingRuleDrawerProps {
   open: boolean;
   rule: RoutingRule | null;
   channels: ReadonlyArray<ChannelAliasSummary>;
+  mailboxes?: ReadonlyArray<{ id: string; name: string; emailAddress: string }>;
+  gatewayPaired?: boolean;
   onOpenChange: (open: boolean) => void;
   onSaved: (rule: RoutingRule) => void;
 }
@@ -190,6 +200,8 @@ export function RoutingRuleDrawer({
   open,
   rule,
   channels,
+  mailboxes = [],
+  gatewayPaired = false,
   onOpenChange,
   onSaved,
 }: RoutingRuleDrawerProps) {
@@ -198,6 +210,30 @@ export function RoutingRuleDrawer({
   const [draft, setDraft] = useState<RoutingDraft>(() => toDraft(rule));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const formRef = useRef<HTMLFormElement>(null);
+  const initializedKeyRef = useRef<string | null>(null);
+
+  const draftKey = rule ? `hub:routing:${rule.id}` : 'hub:routing:new';
+  const baseline = useMemo(() => toDraft(rule), [rule]);
+  const formDraft = useDrawerDraft({ key: draftKey, baseline, value: draft, enabled: open });
+  const close = useDrawerCloseGuard({
+    isDirty: formDraft.isDirty,
+    saving,
+    onClose: () => onOpenChange(false),
+    onDiscard: formDraft.discard,
+    onRetain: formDraft.retain,
+  });
+
+  useEffect(() => {
+    if (!open) {
+      initializedKeyRef.current = null;
+      return;
+    }
+    if (initializedKeyRef.current === draftKey) return;
+    initializedKeyRef.current = draftKey;
+    setDraft(formDraft.restoredValue ?? formDraft.baselineValue);
+    setError(null);
+  }, [open, draftKey, formDraft.baselineValue, formDraft.restoredValue]);
 
   const patch = (next: Partial<RoutingDraft>) => setDraft((prev) => ({ ...prev, ...next }));
 
@@ -222,6 +258,18 @@ export function RoutingRuleDrawer({
     { value: 'high', label: t('hub.routing.urgency.high') },
     { value: 'critical', label: t('hub.routing.urgency.critical') },
   ];
+  const mailboxOptions = mailboxes.map((mailbox) => ({
+    value: mailbox.id,
+    label: `${mailbox.name} (${mailbox.emailAddress})`,
+  }));
+  for (const id of draft.mailboxIds) {
+    if (!mailboxOptions.some((option) => option.value === id)) {
+      mailboxOptions.push({
+        value: id,
+        label: t('hub.routing.conditions.unavailableMailbox', { id }),
+      });
+    }
+  }
   const chips: ReadonlyArray<{ label: string; token: string }> = [
     { label: t('hub.routing.template.chip.eventTitle'), token: '{{event.title}}' },
     { label: t('hub.routing.template.chip.eventContent'), token: '{{event.content}}' },
@@ -245,22 +293,36 @@ export function RoutingRuleDrawer({
         ? [...draft.sourceTypes, value]
         : draft.sourceTypes.filter((entry) => entry !== value),
     });
+  const toggleMailbox = (value: string, checked: boolean) =>
+    patch({
+      mailboxIds: checked
+        ? [...draft.mailboxIds, value]
+        : draft.mailboxIds.filter((entry) => entry !== value),
+    });
 
   const handleSave = async (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (saving) return;
     setError(null);
     if (!draft.name.trim()) {
       setError(t('hub.routing.error.nameRequired'));
+      if (!focusDrawerField(formRef.current, 'routing-name')) focusFirstInvalid(formRef.current);
       return;
     }
     const alias = draft.manualChannel.trim() || draft.channel.trim();
     if (!alias) {
       setError(t('hub.routing.error.channelRequired'));
+      if (!focusDrawerField(formRef.current, 'routing-channel')) {
+        focusFirstInvalid(formRef.current);
+      }
       return;
     }
     const priority = Number(draft.priority);
     if (!Number.isInteger(priority) || priority < 0 || priority > 10_000) {
       setError(t('hub.routing.error.priority'));
+      if (!focusDrawerField(formRef.current, 'routing-priority')) {
+        focusFirstInvalid(formRef.current);
+      }
       return;
     }
 
@@ -283,6 +345,7 @@ export function RoutingRuleDrawer({
         ? await hubApi.updateRoutingRule(rule.id, payload)
         : await hubApi.createRoutingRule(payload);
       toast.notify({ tone: 'success', title: t('hub.routing.savedToast') });
+      formDraft.markSaved();
       onSaved(saved.rule);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -294,17 +357,23 @@ export function RoutingRuleDrawer({
   return (
     <Drawer
       open={open}
-      onOpenChange={onOpenChange}
+      onOpenChange={(next) => {
+        if (next) onOpenChange(true);
+        else close();
+      }}
+      dismissible={false}
+      saving={saving}
       title={rule ? t('hub.routing.editRule') : t('hub.routing.add')}
     >
       <form
+        ref={formRef}
         className="flex flex-col gap-4"
         onSubmit={(event) => {
           void handleSave(event);
         }}
       >
         <section className="grid grid-cols-1 gap-3">
-          <FormField label={t('hub.routing.field.name')} required>
+          <FormField label={t('hub.routing.field.name')} htmlFor="routing-name" required>
             {({ id }) => (
               <Input
                 id={id}
@@ -314,7 +383,7 @@ export function RoutingRuleDrawer({
             )}
           </FormField>
           <div className="grid grid-cols-2 gap-3">
-            <FormField label={t('hub.routing.field.priority')}>
+            <FormField label={t('hub.routing.field.priority')} htmlFor="routing-priority">
               {({ id }) => (
                 <Input
                   id={id}
@@ -341,18 +410,32 @@ export function RoutingRuleDrawer({
         </section>
 
         <section className="flex flex-col gap-3 rounded-lg border border-border bg-surface p-3">
-          <FormField label={t('hub.routing.field.channel')}>
+          <FormField label={t('hub.routing.field.channel')} htmlFor="routing-channel">
             {({ id }) => (
               <Select
                 id={id}
                 value={draft.channel || null}
                 options={channelOptions}
+                emptyText={
+                  gatewayPaired
+                    ? t('hub.routing.field.channelEmptyPaired')
+                    : t('hub.routing.field.channelEmptyUnpaired')
+                }
+                emptyAction={
+                  gatewayPaired
+                    ? {
+                        label: t('hub.routing.field.channelEmptyAction'),
+                        onClick: () => openModule('chat-gateway', '/channels'),
+                      }
+                    : undefined
+                }
                 onValueChange={(value) => patch({ channel: value })}
               />
             )}
           </FormField>
           <FormField
             label={t('hub.routing.field.channelManual')}
+            htmlFor="routing-channel-manual"
             hint={t('hub.routing.field.channelManualHint')}
           >
             {({ id }) => (
@@ -428,6 +511,26 @@ export function RoutingRuleDrawer({
               ))}
             </div>
           </div>
+          {mailboxOptions.length > 0 ? (
+            <div className="flex flex-col gap-1.5">
+              <span className="text-xs font-medium text-fg">
+                {t('hub.routing.conditions.mailboxes')}
+              </span>
+              <p className="text-[11px] leading-snug text-fg-muted">
+                {t('hub.routing.conditions.mailboxesHint')}
+              </p>
+              <div className="grid max-h-48 grid-cols-1 gap-1 overflow-y-auto sm:grid-cols-2">
+                {mailboxOptions.map((option) => (
+                  <Checkbox
+                    key={option.value}
+                    checked={draft.mailboxIds.includes(option.value)}
+                    onCheckedChange={(checked) => toggleMailbox(option.value, checked)}
+                    label={option.label}
+                  />
+                ))}
+              </div>
+            </div>
+          ) : null}
           <TextConditionEditor
             label={t('hub.routing.conditions.sender')}
             draft={draft.sender}
@@ -531,7 +634,7 @@ export function RoutingRuleDrawer({
         ) : null}
 
         <StickyFormActions>
-          <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
+          <Button type="button" variant="outline" onClick={close} disabled={saving}>
             {t('common.action.cancel')}
           </Button>
           <Button type="submit" loading={saving}>

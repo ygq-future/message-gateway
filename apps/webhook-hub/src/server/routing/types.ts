@@ -20,7 +20,10 @@ const routingTextConditionSchema = z.object({
 export type RoutingTextCondition = z.infer<typeof routingTextConditionSchema>;
 
 export const routingConditionsSchema = z.object({
+  /** External webhook source keys. Internal mail routing should use `mailboxIds`. */
   sourceKeys: z.array(z.string().trim().min(1).max(128)).max(50).optional(),
+  /** Internal Mail Collector mailbox ids (`event.metadata.accountId`). */
+  mailboxIds: z.array(z.string().trim().min(1).max(128)).max(50).optional(),
   sourceTypes: z.array(sourceTypeSchema).max(4).optional(),
   sender: routingTextConditionSchema.optional(),
   title: routingTextConditionSchema.optional(),

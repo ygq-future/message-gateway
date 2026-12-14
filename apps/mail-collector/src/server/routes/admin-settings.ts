@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { Hono } from 'hono';
+import { getStoredGlobalMailProxyUrl, mailProxyUrlSchema, setGlobalMailProxyUrl } from '../proxy';
 import type { MailCollectorRuntime } from '../runtime';
 import {
   CollectorSettingValidationError,
@@ -16,14 +17,20 @@ const settingsPatchSchema = z.object({
   hubBaseUrl: z.string().trim().min(1).max(500).optional(),
   internalApiToken: z.string().max(500).optional(),
   clearInternalToken: z.boolean().optional(),
+  proxyUrl: z.union([mailProxyUrlSchema, z.literal(''), z.null()]).optional(),
 });
 
 function readSettings(runtime: MailCollectorRuntime) {
   const config = runtime.resolveHubConfig();
+  const peer = runtime.resolvePeer('webhook-hub');
   return {
-    hubBaseUrl: resolveHubBaseUrl(runtime.db, runtime.defaultHubBaseUrl),
+    hubBaseUrl: peer
+      ? peer.url.replace(/\/+$/, '')
+      : resolveHubBaseUrl(runtime.db, runtime.defaultHubBaseUrl),
+    paired: Boolean(peer),
     hasCustomInternalToken: hasStoredHubInternalToken(runtime.db),
     internalApiTokenConfigured: config.token.length > 0,
+    proxyUrl: getStoredGlobalMailProxyUrl(runtime.db),
   };
 }
 
@@ -54,6 +61,9 @@ export function registerAdminSettingsRoutes(app: Hono, runtime: MailCollectorRun
           runtime.secrets.encryptKey,
           runtime.now(),
         );
+      }
+      if (parsed.data.proxyUrl !== undefined) {
+        setGlobalMailProxyUrl(runtime.db, parsed.data.proxyUrl, runtime.now());
       }
     } catch (err) {
       if (err instanceof CollectorSettingValidationError) {

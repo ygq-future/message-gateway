@@ -123,6 +123,7 @@ export function registerAdminOperationRoutes(app: Hono, runtime: MailCollectorRu
               fetchedCount: lastLog.fetchedCount,
               emittedCount: lastLog.emittedCount,
               error: lastLog.error,
+              errorCode: lastLog.errorCode,
             }
           : null,
       },

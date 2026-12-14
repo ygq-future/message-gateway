@@ -1,12 +1,15 @@
-import type {
-  FirstSyncPolicy,
-  MailAccount,
-  MailAccountInput,
-  MailAccountUpdate,
-  MailProviderPreset,
-  MailProviderPresetId,
-  OutboxStatus,
-  PollLogStatus,
+import type { TranslateFn } from '@mg/ui';
+import {
+  CollectorApiError,
+  type FirstSyncPolicy,
+  type MailAccount,
+  type MailAccountInput,
+  type MailAccountUpdate,
+  type MailProviderPreset,
+  type MailProviderPresetId,
+  type MailProxyMode,
+  type OutboxStatus,
+  type PollLogStatus,
 } from './api';
 
 export interface AccountFormState {
@@ -18,7 +21,8 @@ export interface AccountFormState {
   imapSecure: boolean;
   username: string;
   password: string;
-  hubSourceKey: string;
+  proxyMode: MailProxyMode;
+  proxyUrl: string;
   folders: string[];
   pollIntervalSeconds: string;
   firstSyncPolicy: FirstSyncPolicy;
@@ -33,6 +37,7 @@ export type AccountFormIssue =
   | 'invalidPollInterval'
   | 'invalidLatestN'
   | 'invalidBodyMaxChars'
+  | 'invalidProxyUrl'
   | 'noFolders';
 
 export function emptyAccountForm(): AccountFormState {
@@ -45,7 +50,8 @@ export function emptyAccountForm(): AccountFormState {
     imapSecure: true,
     username: '',
     password: '',
-    hubSourceKey: 'mail-collector',
+    proxyMode: 'inherit',
+    proxyUrl: '',
     folders: ['INBOX'],
     pollIntervalSeconds: '300',
     firstSyncPolicy: 'future_only',
@@ -53,6 +59,80 @@ export function emptyAccountForm(): AccountFormState {
     bodyMaxChars: '8000',
     enabled: true,
   };
+}
+
+export function normalizeFormSecret(providerPreset: MailProviderPresetId, secret: string): string {
+  const trimmed = secret.trim();
+  return providerPreset === 'gmail' ? trimmed.replace(/\s+/g, '') : trimmed;
+}
+
+/** Consumer domains whose provider preset can be inferred without asking the user. */
+const PRESET_BY_EMAIL_DOMAIN: Record<string, MailProviderPresetId> = {
+  'gmail.com': 'gmail',
+  'googlemail.com': 'gmail',
+  'qq.com': 'qq',
+  'foxmail.com': 'qq',
+  '163.com': 'mail_163',
+  '126.com': 'mail_163',
+  'yeah.net': 'mail_163',
+  'icloud.com': 'icloud',
+  'me.com': 'icloud',
+  'mac.com': 'icloud',
+  'outlook.com': 'outlook',
+  'hotmail.com': 'outlook',
+  'live.com': 'outlook',
+  'msn.com': 'outlook',
+};
+
+export function inferPresetFromEmail(emailAddress: string): MailProviderPresetId | null {
+  const at = emailAddress.lastIndexOf('@');
+  if (at < 0) return null;
+  const domain = emailAddress
+    .slice(at + 1)
+    .trim()
+    .toLowerCase();
+  return PRESET_BY_EMAIL_DOMAIN[domain] ?? null;
+}
+
+/**
+ * Fills the email-derived defaults while leaving anything the user typed by hand intact.
+ * A name/username still equal to the previous address (or its local part) is considered
+ * derived and follows the new address; an edited value is preserved. When presets are
+ * supplied, a recognized consumer domain also selects its preset unless the current
+ * IMAP server was edited away from that preset's default.
+ */
+export function applyEmailToForm(
+  form: AccountFormState,
+  emailAddress: string,
+  presets?: ReadonlyArray<MailProviderPreset>,
+): AccountFormState {
+  const previousEmail = form.emailAddress.trim();
+  const previousLocal = previousEmail.includes('@')
+    ? previousEmail.slice(0, previousEmail.indexOf('@'))
+    : previousEmail;
+  const currentName = form.name.trim();
+  const currentUsername = form.username.trim();
+  const nameIsDerived =
+    currentName.length === 0 || currentName === previousEmail || currentName === previousLocal;
+  const usernameIsDerived =
+    currentUsername.length === 0 ||
+    currentUsername === previousEmail ||
+    currentUsername === previousLocal;
+  const next: AccountFormState = {
+    ...form,
+    emailAddress,
+    name: nameIsDerived ? emailAddress : form.name,
+    username: usernameIsDerived ? emailAddress : form.username,
+  };
+
+  if (!presets) return next;
+  const inferredId = inferPresetFromEmail(emailAddress);
+  if (inferredId === null || inferredId === form.providerPreset) return next;
+  const currentPreset = presets.find((preset) => preset.id === form.providerPreset);
+  const serverIsPresetDefault = form.imapHost.trim() === (currentPreset?.host ?? '');
+  if (!serverIsPresetDefault) return next;
+  const inferredPreset = presets.find((preset) => preset.id === inferredId);
+  return inferredPreset ? applyPresetToForm(next, inferredPreset) : next;
 }
 
 export function accountToForm(account: MailAccount): AccountFormState {
@@ -65,7 +145,8 @@ export function accountToForm(account: MailAccount): AccountFormState {
     imapSecure: account.imapSecure,
     username: account.username,
     password: '',
-    hubSourceKey: account.hubSourceKey,
+    proxyMode: account.proxyMode,
+    proxyUrl: account.proxyUrl ?? '',
     folders: [...account.folders],
     pollIntervalSeconds: String(account.pollIntervalSeconds),
     firstSyncPolicy: account.firstSyncPolicy,
@@ -96,17 +177,32 @@ function parseInteger(raw: string): number | null {
   return Number.isInteger(value) ? value : null;
 }
 
+/** Same HTTP/HTTPS contract the server enforces for global and account proxy URLs. */
+export function isValidProxyUrl(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (trimmed.length === 0) return false;
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
+/** Hides userinfo so a proxy hint never exposes credentials embedded in the URL. */
+export function redactProxyUrlCredentials(value: string): string {
+  return value.replace(/([a-z][a-z0-9+.-]*:\/\/)([^/\s@]+)@/gi, '$1***@');
+}
+
 export function validateAccountForm(
   form: AccountFormState,
   options: { requirePassword: boolean },
 ): AccountFormIssue | null {
   if (
-    form.name.trim().length === 0 ||
     form.emailAddress.trim().length === 0 ||
     form.imapHost.trim().length === 0 ||
-    form.username.trim().length === 0 ||
-    form.hubSourceKey.trim().length === 0 ||
-    (options.requirePassword && form.password.trim().length === 0)
+    (options.requirePassword &&
+      normalizeFormSecret(form.providerPreset, form.password).length === 0)
   ) {
     return 'required';
   }
@@ -122,6 +218,7 @@ export function validateAccountForm(
   if (bodyMaxChars === null || bodyMaxChars < 500 || bodyMaxChars > 200_000) {
     return 'invalidBodyMaxChars';
   }
+  if (form.proxyMode === 'custom' && !isValidProxyUrl(form.proxyUrl)) return 'invalidProxyUrl';
   if (form.folders.length === 0) return 'noFolders';
   return null;
 }
@@ -136,15 +233,17 @@ function numericFields(form: AccountFormState) {
 }
 
 export function buildCreatePayload(form: AccountFormState): MailAccountInput {
+  const emailAddress = form.emailAddress.trim();
   return {
-    name: form.name.trim(),
+    name: form.name.trim() || emailAddress,
     providerPreset: form.providerPreset,
-    emailAddress: form.emailAddress.trim(),
+    emailAddress,
     imapHost: form.imapHost.trim(),
     imapSecure: form.imapSecure,
-    username: form.username.trim(),
-    password: form.password,
-    hubSourceKey: form.hubSourceKey.trim(),
+    username: form.username.trim() || emailAddress,
+    password: normalizeFormSecret(form.providerPreset, form.password),
+    proxyMode: form.proxyMode,
+    proxyUrl: form.proxyMode === 'custom' ? form.proxyUrl.trim() : null,
     folders: [...form.folders],
     firstSyncPolicy: form.firstSyncPolicy,
     enabled: form.enabled,
@@ -153,16 +252,18 @@ export function buildCreatePayload(form: AccountFormState): MailAccountInput {
 }
 
 export function buildUpdatePayload(form: AccountFormState): MailAccountUpdate {
-  const password = form.password.trim();
+  const emailAddress = form.emailAddress.trim();
+  const password = normalizeFormSecret(form.providerPreset, form.password);
   return {
-    name: form.name.trim(),
+    name: form.name.trim() || emailAddress,
     providerPreset: form.providerPreset,
-    emailAddress: form.emailAddress.trim(),
+    emailAddress,
     imapHost: form.imapHost.trim(),
     imapSecure: form.imapSecure,
-    username: form.username.trim(),
+    username: form.username.trim() || emailAddress,
     ...(password.length > 0 ? { password: password } : {}),
-    hubSourceKey: form.hubSourceKey.trim(),
+    proxyMode: form.proxyMode,
+    proxyUrl: form.proxyMode === 'custom' ? form.proxyUrl.trim() : null,
     folders: [...form.folders],
     firstSyncPolicy: form.firstSyncPolicy,
     enabled: form.enabled,
@@ -179,6 +280,31 @@ export function toggleFolder(
     return folders.includes(folder) ? [...folders] : [...folders, folder];
   }
   return folders.filter((item) => item !== folder);
+}
+
+/** Failure codes whose server text is not actionable enough for operators. */
+type CollectorErrorKey = 'collector.errors.timeout' | 'collector.errors.proxyError';
+
+const IMAP_FAILURE_KEYS: Record<string, CollectorErrorKey> = {
+  timeout: 'collector.errors.timeout',
+  proxy_error: 'collector.errors.proxyError',
+};
+
+export function imapFailureText(t: TranslateFn, err: unknown): string {
+  const code = err instanceof CollectorApiError ? err.code : undefined;
+  const key = code ? IMAP_FAILURE_KEYS[code] : undefined;
+  if (key) return t(key);
+  return err instanceof Error ? err.message : String(err);
+}
+
+export function localizedImapError(
+  t: TranslateFn,
+  code: string | null | undefined,
+  fallback: string | null,
+): string | null {
+  if (!code) return fallback;
+  const key = IMAP_FAILURE_KEYS[code];
+  return key ? t(key) : fallback;
 }
 
 export function providerLabel(

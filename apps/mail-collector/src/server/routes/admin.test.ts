@@ -1,5 +1,6 @@
+import { createHash } from 'node:crypto';
 import { afterEach, describe, expect, it } from 'bun:test';
-import { decryptSecret } from '@mg/shared';
+import { decryptSecret, INTERNAL_MAIL_SOURCE_KEY } from '@mg/shared';
 import { eq } from 'drizzle-orm';
 import type { Hono } from 'hono';
 import { mailAccounts } from '../db';
@@ -80,11 +81,11 @@ class FakeConnection implements MailConnection {
 
 function createFakeFactory(
   folders: Map<string, FakeFolder>,
-  onConnect?: () => void,
+  onConnect?: (config: ImapConnectConfig) => void,
 ): MailConnectionFactory {
   return {
     connect: (config: ImapConnectConfig) => {
-      onConnect?.();
+      onConnect?.(config);
       return Promise.resolve(new FakeConnection(folders, config));
     },
   };
@@ -117,7 +118,7 @@ const accountPayload = {
   imapSecure: true,
   username: 'me@example.com',
   password: 'mail-secret',
-  hubSourceKey: 'mail-collector',
+  hubSourceKey: 'custom-legacy',
   folders: ['INBOX'],
   pollIntervalSeconds: 300,
   firstSyncPolicy: 'future_only',
@@ -137,7 +138,7 @@ afterEach(async () => {
 
 async function createHarness(options?: {
   folders?: Map<string, FakeFolder>;
-  onConnect?: () => void;
+  onConnect?: (config: ImapConnectConfig) => void;
   fetchImpl?: (input: string, init?: RequestInit) => Promise<Response>;
 }): Promise<{
   runtime: MailCollectorRuntime;
@@ -190,6 +191,7 @@ describe('mail-collector admin HTTP seams', () => {
     expect(created.account.id).toBeString();
     expect(created.account.hasSecret).toBe(true);
     expect(created.account).not.toHaveProperty('secretEnc');
+    expect(created.account).not.toHaveProperty('hubSourceKey');
     expect(JSON.stringify(created)).not.toContain('mail-secret');
 
     const accountId = created.account.id;
@@ -198,6 +200,7 @@ describe('mail-collector admin HTTP seams', () => {
       .from(mailAccounts)
       .where(eq(mailAccounts.id, accountId))
       .get();
+    expect(stored?.hubSourceKey).toBe(INTERNAL_MAIL_SOURCE_KEY);
     expect(stored?.secretEnc).toBeString();
     const decrypted = JSON.parse(
       decryptSecret(
@@ -252,6 +255,122 @@ describe('mail-collector admin HTTP seams', () => {
     expect(((await storedProbe.json()) as { folders: { path: string }[] }).folders[0]?.path).toBe(
       'INBOX',
     );
+  });
+
+  it('creates a Gmail account from email and app password and normalizes pasted spaces', async () => {
+    const { runtime, app, cookie } = await createHarness();
+    const createdRes = await app.request('/api/accounts', {
+      method: 'POST',
+      headers: jsonHeaders(cookie),
+      body: JSON.stringify({
+        providerPreset: 'gmail',
+        emailAddress: 'a@gmail.com',
+        password: 'aaaaaaaa bbbb cccc dddd',
+      }),
+    });
+    expect(createdRes.status).toBe(201);
+    const created = (await createdRes.json()) as {
+      account: Record<string, unknown> & { id: string };
+    };
+    expect(created.account).toMatchObject({
+      providerPreset: 'gmail',
+      emailAddress: 'a@gmail.com',
+      name: 'a@gmail.com',
+      username: 'a@gmail.com',
+      imapHost: 'imap.gmail.com',
+      imapPort: 993,
+      imapSecure: true,
+    });
+
+    const stored = runtime.db.db
+      .select()
+      .from(mailAccounts)
+      .where(eq(mailAccounts.id, created.account.id))
+      .get();
+    const decrypted = JSON.parse(
+      decryptSecret(
+        stored?.secretEnc ?? '',
+        runtime.secrets.encryptKey,
+        mailAccountSecretAad(created.account.id),
+      ),
+    ) as { password: string };
+    expect(decrypted.password).toBe('aaaaaaaabbbbccccdddd');
+
+    const patchedRes = await app.request(`/api/accounts/${created.account.id}`, {
+      method: 'PATCH',
+      headers: jsonHeaders(cookie),
+      body: JSON.stringify({ password: 'wwww xxxx yyyy zzzz' }),
+    });
+    expect(patchedRes.status).toBe(200);
+    const patched = runtime.db.db
+      .select()
+      .from(mailAccounts)
+      .where(eq(mailAccounts.id, created.account.id))
+      .get();
+    const patchedSecret = JSON.parse(
+      decryptSecret(
+        patched?.secretEnc ?? '',
+        runtime.secrets.encryptKey,
+        mailAccountSecretAad(created.account.id),
+      ),
+    ) as { password: string };
+    expect(patchedSecret.password).toBe('wwwwxxxxyyyyzzzz');
+  });
+
+  it('still requires an explicit host for a custom IMAP server', async () => {
+    const { app, cookie } = await createHarness();
+    const res = await app.request('/api/accounts', {
+      method: 'POST',
+      headers: jsonHeaders(cookie),
+      body: JSON.stringify({
+        emailAddress: 'a@gmail.com',
+        password: 'fake-auth-code',
+      }),
+    });
+    expect(res.status).toBe(400);
+    const body = (await res.json()) as { issues?: { path: string }[] };
+    expect(body.issues?.some((issue) => issue.path === 'imapHost')).toBe(true);
+  });
+
+  it('normalizes app password whitespace before probing and reading stored secrets', async () => {
+    const seen: string[] = [];
+    const { app, cookie } = await createHarness({
+      onConnect: (config) => {
+        seen.push(config.password);
+      },
+    });
+    const probeRes = await app.request('/api/accounts/probe', {
+      method: 'POST',
+      headers: jsonHeaders(cookie),
+      body: JSON.stringify({
+        providerPreset: 'gmail',
+        imapHost: 'imap.gmail.com',
+        imapPort: 993,
+        imapSecure: true,
+        username: 'a@gmail.com',
+        password: 'iiii jjjj kkkk',
+      }),
+    });
+    expect(probeRes.status).toBe(200);
+
+    const createdRes = await app.request('/api/accounts', {
+      method: 'POST',
+      headers: jsonHeaders(cookie),
+      body: JSON.stringify({
+        providerPreset: 'gmail',
+        emailAddress: 'a@gmail.com',
+        password: 'eeee ffff gggg hhhh',
+      }),
+    });
+    const createdBody = (await createdRes.json()) as { account: { id: string } };
+    const accountId = createdBody.account.id;
+    const storedProbe = await app.request(`/api/accounts/${accountId}/probe`, {
+      method: 'POST',
+      headers: jsonHeaders(cookie),
+      body: JSON.stringify({}),
+    });
+    expect(storedProbe.status).toBe(200);
+    expect(seen).toEqual(['iiiijjjjkkkk', 'eeeeffffgggghhhh']);
   });
 
   it('probes folders without saving and returns structured auth/TLS failures', async () => {
@@ -345,7 +464,8 @@ describe('mail-collector admin HTTP seams', () => {
       ((await firstPoll.json()) as { result: { emittedCount: number } }).result.emittedCount,
     ).toBe(0);
 
-    folders.get('INBOX')?.messages.push(mailSource(2, 'Fresh mail', 'new body'));
+    const fresh = mailSource(2, 'Fresh mail', 'new body');
+    folders.get('INBOX')?.messages.push(fresh);
     const secondPoll = await app.request(`/api/accounts/${accountId}/poll`, {
       method: 'POST',
       headers: jsonHeaders(cookie),
@@ -365,7 +485,8 @@ describe('mail-collector admin HTTP seams', () => {
     };
     expect(outbox.entries).toHaveLength(1);
     expect(outbox.entries[0]?.title).toBe('Fresh mail');
-    expect(outbox.entries[0]?.idempotencyKey).toBe(`mail:${accountId}:INBOX:100:2`);
+    const digest = createHash('sha256').update(fresh.source).digest('hex');
+    expect(outbox.entries[0]?.idempotencyKey).toBe(`mail:${accountId}:source:${digest}`);
 
     const cursorsRes = await app.request(`/api/accounts/${accountId}/cursors`, {
       headers: { cookie },
@@ -471,5 +592,169 @@ describe('mail-collector admin HTTP seams', () => {
       ((await cleared.json()) as { settings: { hasCustomInternalToken: boolean } }).settings
         .hasCustomInternalToken,
     ).toBe(false);
+  });
+
+  it('persists global and per-account proxies and applies them to probes and polling', async () => {
+    const seen: Array<string | null> = [];
+    const { app, cookie } = await createHarness({
+      onConnect: (config) => {
+        seen.push(config.proxyUrl);
+      },
+    });
+
+    const initialSettings = await app.request('/api/settings', { headers: { cookie } });
+    expect(initialSettings.status).toBe(200);
+    const initialBody = (await initialSettings.json()) as {
+      settings: { proxyUrl: string | null };
+    };
+    expect(initialBody.settings.proxyUrl).toBeNull();
+
+    const invalidSettings = await app.request('/api/settings', {
+      method: 'PATCH',
+      headers: jsonHeaders(cookie),
+      body: JSON.stringify({ proxyUrl: 'socks5://127.0.0.1:1080' }),
+    });
+    expect(invalidSettings.status).toBe(400);
+
+    const settingsRes = await app.request('/api/settings', {
+      method: 'PATCH',
+      headers: jsonHeaders(cookie),
+      body: JSON.stringify({ proxyUrl: ' http://127.0.0.1:7890 ' }),
+    });
+    expect(settingsRes.status).toBe(200);
+    const settingsBody = (await settingsRes.json()) as {
+      settings: { proxyUrl: string | null };
+    };
+    expect(settingsBody.settings.proxyUrl).toBe('http://127.0.0.1:7890');
+
+    const createdRes = await app.request('/api/accounts', {
+      method: 'POST',
+      headers: jsonHeaders(cookie),
+      body: JSON.stringify(accountPayload),
+    });
+    expect(createdRes.status).toBe(201);
+    const created = (await createdRes.json()) as {
+      account: { id: string; proxyMode: string; proxyUrl: string | null };
+    };
+    expect(created.account).toMatchObject({ proxyMode: 'inherit', proxyUrl: null });
+    const accountId = created.account.id;
+
+    const invalidAccount = await app.request('/api/accounts', {
+      method: 'POST',
+      headers: jsonHeaders(cookie),
+      body: JSON.stringify({
+        ...accountPayload,
+        proxyMode: 'custom',
+        proxyUrl: 'socks5://127.0.0.1:1080',
+      }),
+    });
+    expect(invalidAccount.status).toBe(400);
+
+    const inferredRes = await app.request('/api/accounts', {
+      method: 'POST',
+      headers: jsonHeaders(cookie),
+      body: JSON.stringify({
+        ...accountPayload,
+        emailAddress: 'proxy@example.com',
+        proxyUrl: 'http://10.0.0.3:8080',
+      }),
+    });
+    expect(inferredRes.status).toBe(201);
+    const inferred = (await inferredRes.json()) as {
+      account: { proxyMode: string; proxyUrl: string | null };
+    };
+    expect(inferred.account).toMatchObject({
+      proxyMode: 'custom',
+      proxyUrl: 'http://10.0.0.3:8080',
+    });
+
+    const inheritedProbe = await app.request('/api/accounts/probe', {
+      method: 'POST',
+      headers: jsonHeaders(cookie),
+      body: JSON.stringify({
+        imapHost: 'imap.example.com',
+        imapPort: 993,
+        imapSecure: true,
+        username: 'me@example.com',
+        password: 'mail-secret',
+      }),
+    });
+    expect(inheritedProbe.status).toBe(200);
+    expect(seen[seen.length - 1]).toBe('http://127.0.0.1:7890');
+
+    const directProbe = await app.request(`/api/accounts/${accountId}/probe`, {
+      method: 'POST',
+      headers: jsonHeaders(cookie),
+      body: JSON.stringify({ proxyMode: 'direct' }),
+    });
+    expect(directProbe.status).toBe(200);
+    expect(seen[seen.length - 1]).toBeNull();
+
+    const missingCustomUrl = await app.request(`/api/accounts/${accountId}`, {
+      method: 'PATCH',
+      headers: jsonHeaders(cookie),
+      body: JSON.stringify({ proxyMode: 'custom' }),
+    });
+    expect(missingCustomUrl.status).toBe(400);
+
+    const customPatch = await app.request(`/api/accounts/${accountId}`, {
+      method: 'PATCH',
+      headers: jsonHeaders(cookie),
+      body: JSON.stringify({ proxyMode: 'custom', proxyUrl: 'http://10.0.0.2:8080' }),
+    });
+    expect(customPatch.status).toBe(200);
+    const customAccount = (await customPatch.json()) as {
+      account: { proxyMode: string; proxyUrl: string | null };
+    };
+    expect(customAccount.account).toMatchObject({
+      proxyMode: 'custom',
+      proxyUrl: 'http://10.0.0.2:8080',
+    });
+
+    const customProbe = await app.request(`/api/accounts/${accountId}/probe`, {
+      method: 'POST',
+      headers: jsonHeaders(cookie),
+      body: JSON.stringify({}),
+    });
+    expect(customProbe.status).toBe(200);
+    expect(seen[seen.length - 1]).toBe('http://10.0.0.2:8080');
+
+    const customPoll = await app.request(`/api/accounts/${accountId}/poll`, {
+      method: 'POST',
+      headers: jsonHeaders(cookie),
+      body: JSON.stringify({}),
+    });
+    expect(customPoll.status).toBe(200);
+    expect(seen[seen.length - 1]).toBe('http://10.0.0.2:8080');
+
+    const directPatch = await app.request(`/api/accounts/${accountId}`, {
+      method: 'PATCH',
+      headers: jsonHeaders(cookie),
+      body: JSON.stringify({ proxyMode: 'direct' }),
+    });
+    expect(directPatch.status).toBe(200);
+    const directAccount = (await directPatch.json()) as {
+      account: { proxyMode: string; proxyUrl: string | null };
+    };
+    expect(directAccount.account).toMatchObject({ proxyMode: 'direct', proxyUrl: null });
+
+    const directPoll = await app.request(`/api/accounts/${accountId}/poll`, {
+      method: 'POST',
+      headers: jsonHeaders(cookie),
+      body: JSON.stringify({}),
+    });
+    expect(directPoll.status).toBe(200);
+    expect(seen[seen.length - 1]).toBeNull();
+
+    const clearedSettings = await app.request('/api/settings', {
+      method: 'PATCH',
+      headers: jsonHeaders(cookie),
+      body: JSON.stringify({ proxyUrl: '' }),
+    });
+    expect(clearedSettings.status).toBe(200);
+    const clearedBody = (await clearedSettings.json()) as {
+      settings: { proxyUrl: string | null };
+    };
+    expect(clearedBody.settings.proxyUrl).toBeNull();
   });
 });

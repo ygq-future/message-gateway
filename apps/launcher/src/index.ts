@@ -1,6 +1,6 @@
 import { startChatGatewayServer } from '@mg/chat-gateway';
 import { startMailCollectorServer } from '@mg/mail-collector';
-import { APP_VERSION } from '@mg/shared';
+import { APP_VERSION, loadRuntimeSecrets, localConsolePeers, runWithPeerScope } from '@mg/shared';
 import { startWebhookHubServers } from '@mg/webhook-hub';
 
 export type LauncherMode = 'all' | 'collector' | 'hub' | 'gateway';
@@ -59,18 +59,24 @@ export function runLauncher(argv: readonly string[] = process.argv.slice(2)): vo
     return;
   }
 
+  const secrets = loadRuntimeSecrets({ argv });
+  if (options.mode === 'all') {
+    process.env.MG_LOCAL_PEERS = JSON.stringify(localConsolePeers(secrets, process.env));
+  }
   if (options.mode === 'all' || options.mode === 'collector') {
-    const s = startMailCollectorServer();
+    const s = runWithPeerScope(() => startMailCollectorServer({ secrets }));
     console.log(`[launcher] mail-collector http://${s.hostname}:${s.port}`);
   }
   if (options.mode === 'all' || options.mode === 'hub') {
-    const { publicServer, adminServer } = startWebhookHubServers();
+    const { publicServer, adminServer } = runWithPeerScope(() =>
+      startWebhookHubServers({ secrets }),
+    );
     console.log(
       `[launcher] webhook-hub public=http://${publicServer.hostname}:${publicServer.port} admin=http://${adminServer.hostname}:${adminServer.port}`,
     );
   }
   if (options.mode === 'all' || options.mode === 'gateway') {
-    const s = startChatGatewayServer();
+    const s = runWithPeerScope(() => startChatGatewayServer({ secrets }));
     console.log(`[launcher] chat-gateway http://${s.hostname}:${s.port}`);
   }
 }

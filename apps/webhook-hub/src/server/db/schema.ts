@@ -43,6 +43,17 @@ export const systemSettings = sqliteTable('system_settings', {
   updatedAt: text('updated_at').notNull(),
 });
 
+export const mailBodyClaims = sqliteTable(
+  'mail_body_claims',
+  {
+    key: text('key').primaryKey(),
+    eventId: text('event_id').notNull(),
+    accountId: text('account_id').notNull(),
+    expiresAt: integer('expires_at').notNull(),
+  },
+  (table) => [index('idx_mail_body_expiry').on(table.expiresAt)],
+);
+
 export const dedupKeys = sqliteTable(
   'dedup_keys',
   {

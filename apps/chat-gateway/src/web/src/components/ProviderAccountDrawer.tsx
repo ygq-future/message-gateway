@@ -1,4 +1,4 @@
-import { useEffect, useState, type SubmitEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type SubmitEvent } from 'react';
 import type { PushProviderType } from '@mg/shared/contracts';
 import {
   Button,
@@ -9,6 +9,10 @@ import {
   Select,
   StickyFormActions,
   Switch,
+  focusDrawerField,
+  focusFirstInvalid,
+  useDrawerCloseGuard,
+  useDrawerDraft,
   useI18n,
 } from '@mg/ui';
 import { gatewayApi, type ProviderAccount } from '../api';
@@ -40,45 +44,122 @@ export function ProviderAccountDrawer({
   const [formEnabled, setFormEnabled] = useState(true);
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+  const formRef = useRef<HTMLFormElement>(null);
+  const initializedKeyRef = useRef<string | null>(null);
 
-  useEffect(() => {
-    if (!open) return;
-    const timer = window.setTimeout(() => {
-      if (editingAccount) {
-        setFormType(editingAccount.providerType);
-        setFormName(editingAccount.name);
-        setFormAppId(
-          typeof editingAccount.config.appId === 'string' ? editingAccount.config.appId : '',
-        );
-        setFormAppSecret('');
-        setFormSandbox(Boolean(editingAccount.config.sandbox));
-        setFormBotToken('');
-        setFormApiBaseUrl(
+  const draftKey = editingAccount
+    ? `gateway:provider-account:${editingAccount.id}`
+    : 'gateway:provider-account:new';
+  const baseline = useMemo(() => {
+    if (editingAccount) {
+      return {
+        type: editingAccount.providerType,
+        name: editingAccount.name,
+        appId: typeof editingAccount.config.appId === 'string' ? editingAccount.config.appId : '',
+        appSecret: '',
+        sandbox: Boolean(editingAccount.config.sandbox),
+        botToken: '',
+        apiBaseUrl:
           typeof editingAccount.config.apiBaseUrl === 'string'
             ? editingAccount.config.apiBaseUrl
             : '',
-        );
-        setFormProxyUrl(editingAccount.proxyUrl ?? '');
-        setFormEnabled(editingAccount.enabled);
-      } else {
-        setFormType(defaultType);
-        setFormName('');
-        setFormAppId('');
-        setFormAppSecret('');
-        setFormSandbox(false);
-        setFormBotToken('');
-        setFormApiBaseUrl('');
-        setFormProxyUrl('');
-        setFormEnabled(true);
-      }
-      setFormError(null);
-    }, 0);
-    return () => window.clearTimeout(timer);
-  }, [open, editingAccount, defaultType]);
+        proxyUrl: editingAccount.proxyUrl ?? '',
+        enabled: editingAccount.enabled,
+      };
+    }
+    return {
+      type: defaultType,
+      name: '',
+      appId: '',
+      appSecret: '',
+      sandbox: false,
+      botToken: '',
+      apiBaseUrl: '',
+      proxyUrl: '',
+      enabled: true,
+    };
+  }, [editingAccount, defaultType]);
+  const value = useMemo(
+    () => ({
+      type: formType,
+      name: formName,
+      appId: formAppId,
+      appSecret: formAppSecret,
+      sandbox: formSandbox,
+      botToken: formBotToken,
+      apiBaseUrl: formApiBaseUrl,
+      proxyUrl: formProxyUrl,
+      enabled: formEnabled,
+    }),
+    [
+      formType,
+      formName,
+      formAppId,
+      formAppSecret,
+      formSandbox,
+      formBotToken,
+      formApiBaseUrl,
+      formProxyUrl,
+      formEnabled,
+    ],
+  );
+  const formDraft = useDrawerDraft({ key: draftKey, baseline, value, enabled: open });
+  const close = useDrawerCloseGuard({
+    isDirty: formDraft.isDirty,
+    saving,
+    onClose: () => onOpenChange(false),
+    onDiscard: formDraft.discard,
+    onRetain: formDraft.retain,
+  });
+
+  useEffect(() => {
+    if (!open) {
+      initializedKeyRef.current = null;
+      return;
+    }
+    if (initializedKeyRef.current === draftKey) return;
+    initializedKeyRef.current = draftKey;
+    const restored = formDraft.restoredValue;
+    setFormType(restored?.type ?? formDraft.baselineValue.type);
+    setFormName(restored?.name ?? formDraft.baselineValue.name);
+    setFormAppId(restored?.appId ?? formDraft.baselineValue.appId);
+    setFormAppSecret(restored?.appSecret ?? formDraft.baselineValue.appSecret);
+    setFormSandbox(restored?.sandbox ?? formDraft.baselineValue.sandbox);
+    setFormBotToken(restored?.botToken ?? formDraft.baselineValue.botToken);
+    setFormApiBaseUrl(restored?.apiBaseUrl ?? formDraft.baselineValue.apiBaseUrl);
+    setFormProxyUrl(restored?.proxyUrl ?? formDraft.baselineValue.proxyUrl);
+    setFormEnabled(restored?.enabled ?? formDraft.baselineValue.enabled);
+    setFormError(null);
+  }, [open, draftKey, formDraft.baselineValue, formDraft.restoredValue]);
 
   const handleSubmit = async (e: SubmitEvent<HTMLFormElement>) => {
     e.preventDefault();
+    if (saving) return;
     setFormError(null);
+    if (!formName.trim()) {
+      if (!focusDrawerField(formRef.current, 'provider-account-name')) {
+        focusFirstInvalid(formRef.current);
+      }
+      return;
+    }
+    if (formType === 'qq_official' && !formAppId.trim()) {
+      if (!focusDrawerField(formRef.current, 'provider-account-app-id')) {
+        focusFirstInvalid(formRef.current);
+      }
+      return;
+    }
+    if (!editingAccount && formType === 'qq_official' && !formAppSecret.trim()) {
+      if (!focusDrawerField(formRef.current, 'provider-account-app-secret')) {
+        focusFirstInvalid(formRef.current);
+      }
+      return;
+    }
+    if (!editingAccount && formType === 'telegram' && !formBotToken.trim()) {
+      if (!focusDrawerField(formRef.current, 'provider-account-bot-token')) {
+        focusFirstInvalid(formRef.current);
+      }
+      return;
+    }
     setSaving(true);
     try {
       const config: Record<string, unknown> =
@@ -117,6 +198,7 @@ export function ProviderAccountDrawer({
       }
 
       await onSaved();
+      formDraft.markSaved();
       onOpenChange(false);
     } catch (err) {
       setFormError(err instanceof Error ? err.message : String(err));
@@ -128,19 +210,29 @@ export function ProviderAccountDrawer({
   return (
     <Drawer
       open={open}
-      onOpenChange={onOpenChange}
+      onOpenChange={(next) => {
+        if (next) onOpenChange(true);
+        else close();
+      }}
+      dismissible={false}
+      saving={saving}
       title={
         editingAccount ? t('gateway.providers.editAccount') : t('gateway.providers.addAccount')
       }
     >
       <form
+        ref={formRef}
         onSubmit={(e) => {
           void handleSubmit(e);
         }}
         className="flex flex-col gap-3.5"
       >
         {!editingAccount ? (
-          <FormField label={t('gateway.providers.field.type')} required>
+          <FormField
+            label={t('gateway.providers.field.type')}
+            htmlFor="provider-account-type"
+            required
+          >
             {({ id }) => (
               <Select<PushProviderType>
                 id={id}
@@ -155,7 +247,11 @@ export function ProviderAccountDrawer({
           </FormField>
         ) : null}
 
-        <FormField label={t('gateway.providers.field.name')} required>
+        <FormField
+          label={t('gateway.providers.field.name')}
+          htmlFor="provider-account-name"
+          required
+        >
           {({ id }) => (
             <Input
               id={id}
@@ -169,7 +265,11 @@ export function ProviderAccountDrawer({
 
         {formType === 'qq_official' ? (
           <>
-            <FormField label={t('gateway.providers.field.appId')} required>
+            <FormField
+              label={t('gateway.providers.field.appId')}
+              htmlFor="provider-account-app-id"
+              required
+            >
               {({ id }) => (
                 <Input
                   id={id}
@@ -184,7 +284,11 @@ export function ProviderAccountDrawer({
                 />
               )}
             </FormField>
-            <FormField label={t('gateway.providers.field.appSecret')} required={!editingAccount}>
+            <FormField
+              label={t('gateway.providers.field.appSecret')}
+              htmlFor="provider-account-app-secret"
+              required={!editingAccount}
+            >
               {({ id }) => (
                 <SecretInput
                   id={id}
@@ -205,7 +309,11 @@ export function ProviderAccountDrawer({
             />
           </>
         ) : (
-          <FormField label={t('gateway.providers.field.botToken')} required={!editingAccount}>
+          <FormField
+            label={t('gateway.providers.field.botToken')}
+            htmlFor="provider-account-bot-token"
+            required={!editingAccount}
+          >
             {({ id }) => (
               <SecretInput
                 id={id}
@@ -265,7 +373,7 @@ export function ProviderAccountDrawer({
         ) : null}
 
         <StickyFormActions>
-          <Button variant="outline" onClick={() => onOpenChange(false)}>
+          <Button variant="outline" onClick={close} disabled={saving}>
             {t('common.action.cancel')}
           </Button>
           <Button type="submit" variant="primary" loading={saving}>

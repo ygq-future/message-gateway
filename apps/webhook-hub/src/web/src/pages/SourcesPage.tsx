@@ -6,19 +6,25 @@ import {
   PageHeader,
   ResponsiveTable,
   Switch,
+  openModule,
   useI18n,
   useToast,
   type TableColumn,
 } from '@mg/ui';
-import { Copy, Pencil, Plus, RefreshCw, Trash2 } from 'lucide-react';
-import { hubApi, formatTimestamp, type AdminSource } from '../api';
+import { Copy, ExternalLink, Pencil, Plus, QrCode, RefreshCw, Trash2 } from 'lucide-react';
+import { hubApi, formatTimestamp, type AdminSource, type MailboxDiscovery } from '../api';
 import { copyText, publicHookUrl } from '../presentation';
+import { IngressQrDialog } from '../components/network/IngressQr';
+import { useIngressBaseUrl } from '../components/network/model';
 import { SourceDrawer } from '../components/SourceDrawer';
 
 export function SourcesPage() {
   const { t, locale } = useI18n();
   const toast = useToast();
   const [sources, setSources] = useState<AdminSource[]>([]);
+  const [mailboxes, setMailboxes] = useState<MailboxDiscovery | null>(null);
+  const [mailboxLoading, setMailboxLoading] = useState(true);
+  const [mailboxError, setMailboxError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -26,6 +32,8 @@ export function SourcesPage() {
   const [editing, setEditing] = useState<AdminSource | null>(null);
   const [deleting, setDeleting] = useState<AdminSource | null>(null);
   const [deleteBusy, setDeleteBusy] = useState(false);
+  const [qrSource, setQrSource] = useState<AdminSource | null>(null);
+  useIngressBaseUrl();
 
   useEffect(() => {
     let active = true;
@@ -46,10 +54,54 @@ export function SourcesPage() {
       .finally(() => {
         if (active) setLoading(false);
       });
+    hubApi
+      .listMailboxes()
+      .then((response) => {
+        if (active) setMailboxes(response);
+      })
+      .catch((err: unknown) => {
+        if (active) {
+          setMailboxes(null);
+          setMailboxError(err instanceof Error ? err.message : String(err));
+        }
+      })
+      .finally(() => {
+        if (active) setMailboxLoading(false);
+      });
     return () => {
       active = false;
     };
   }, [t]);
+
+  const refreshMailboxes = () => {
+    setMailboxLoading(true);
+    setMailboxError(null);
+    void hubApi
+      .listMailboxes(true)
+      .then((response) => setMailboxes(response))
+      .catch((err: unknown) => {
+        setMailboxes(null);
+        setMailboxError(err instanceof Error ? err.message : String(err));
+      })
+      .finally(() => setMailboxLoading(false));
+  };
+
+  const refreshAll = () => {
+    setLoading(true);
+    setError(null);
+    refreshMailboxes();
+    void hubApi
+      .listSources()
+      .then((response) => setSources(response.sources))
+      .catch((err: unknown) =>
+        setError(
+          t('hub.sources.loadFailed', {
+            message: err instanceof Error ? err.message : String(err),
+          }),
+        ),
+      )
+      .finally(() => setLoading(false));
+  };
 
   const toggleSource = async (source: AdminSource, enabled: boolean) => {
     setBusyId(source.id);
@@ -81,7 +133,6 @@ export function SourcesPage() {
 
   const adapterLabels: Record<AdminSource['adapter']['type'], string> = {
     android_income_sms_gateway_webhook: t('hub.sources.adapter.android'),
-    mail_collector: t('hub.sources.adapter.mailCollector'),
     generic_json: t('hub.sources.adapter.genericJson'),
     generic_form: t('hub.sources.adapter.genericForm'),
     generic_text: t('hub.sources.adapter.genericText'),
@@ -176,6 +227,14 @@ export function SourcesPage() {
           <Button
             size="icon"
             variant="ghost"
+            aria-label={t('hub.network.qr')}
+            onClick={() => setQrSource(source)}
+          >
+            <QrCode className="size-3.5" />
+          </Button>
+          <Button
+            size="icon"
+            variant="ghost"
             aria-label={t('common.action.edit')}
             onClick={() => {
               setEditing(source);
@@ -212,21 +271,7 @@ export function SourcesPage() {
               size="sm"
               variant="outline"
               leadingIcon={<RefreshCw className="size-3.5" />}
-              onClick={() => {
-                setLoading(true);
-                setError(null);
-                void hubApi
-                  .listSources()
-                  .then((response) => setSources(response.sources))
-                  .catch((err: unknown) =>
-                    setError(
-                      t('hub.sources.loadFailed', {
-                        message: err instanceof Error ? err.message : String(err),
-                      }),
-                    ),
-                  )
-                  .finally(() => setLoading(false));
-              }}
+              onClick={refreshAll}
             >
               {t('common.action.refresh')}
             </Button>
@@ -251,6 +296,117 @@ export function SourcesPage() {
           {error}
         </p>
       ) : null}
+
+      <section
+        className="flex flex-col gap-3 rounded-lg border border-border bg-surface p-4"
+        aria-labelledby="hub-internal-sources-title"
+      >
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 id="hub-internal-sources-title" className="text-sm font-semibold text-fg">
+                {t('hub.sources.internal.title')}
+              </h2>
+              <Badge tone={mailboxes?.paired ? 'success' : 'neutral'} dot>
+                {mailboxes?.paired
+                  ? t('hub.sources.internal.paired')
+                  : t('hub.sources.internal.unpaired')}
+              </Badge>
+              <Badge tone="neutral" mono>
+                {t('hub.sources.count', { count: mailboxes?.mailboxes.length ?? 0 })}
+              </Badge>
+            </div>
+            <p className="mt-1 text-xs text-fg-muted">{t('hub.sources.internal.desc')}</p>
+          </div>
+          <Button
+            size="sm"
+            variant="outline"
+            leadingIcon={<ExternalLink className="size-3.5" />}
+            disabled={!mailboxes?.paired}
+            onClick={() => openModule('mail-collector')}
+          >
+            {t('hub.sources.internal.manage')}
+          </Button>
+        </div>
+
+        {mailboxError || mailboxes?.error ? (
+          <div role="alert" className="flex flex-wrap items-center gap-2 text-xs text-danger">
+            <span>
+              {t('hub.sources.internal.loadFailed', {
+                message: mailboxError ?? mailboxes?.error ?? '',
+              })}
+            </span>
+            <Button size="sm" variant="ghost" onClick={refreshMailboxes}>
+              {t('hub.sources.internal.retry')}
+            </Button>
+          </div>
+        ) : null}
+
+        {mailboxLoading ? (
+          <p className="text-xs text-fg-muted">{t('hub.sources.internal.loading')}</p>
+        ) : !mailboxes?.paired ? (
+          mailboxError ? null : (
+            <p className="text-xs text-fg-muted">{t('hub.sources.internal.unpairedHint')}</p>
+          )
+        ) : mailboxes.mailboxes.length === 0 ? (
+          <p className="text-xs text-fg-muted">{t('hub.sources.internal.empty')}</p>
+        ) : (
+          <ul className="flex flex-col">
+            {mailboxes.mailboxes.map((mailbox) => (
+              <li
+                key={mailbox.id}
+                className="flex flex-wrap items-center justify-between gap-2 border-t border-border/70 py-2 first:border-t-0 first:pt-0"
+              >
+                <div className="min-w-0">
+                  <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                    <span className="truncate text-[13px] font-medium text-fg">{mailbox.name}</span>
+                    <Badge tone="neutral" mono>
+                      {t('hub.sources.internal.readOnly')}
+                    </Badge>
+                    {!mailbox.enabled ? (
+                      <Badge tone="warning">{t('hub.sources.field.enabled')}</Badge>
+                    ) : null}
+                  </div>
+                  <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-fg-muted">
+                    <span className="truncate font-mono">{mailbox.emailAddress}</span>
+                    <span>·</span>
+                    <span>
+                      {t('hub.sources.internal.folders', { count: mailbox.folders.length })}
+                    </span>
+                    {mailbox.lastPolledAt ? (
+                      <>
+                        <span>·</span>
+                        <span>
+                          {t('hub.sources.internal.lastPolled', {
+                            time: formatTimestamp(mailbox.lastPolledAt, locale),
+                          })}
+                        </span>
+                      </>
+                    ) : null}
+                  </div>
+                </div>
+                <Badge
+                  tone={
+                    !mailbox.lastPollStatus
+                      ? 'neutral'
+                      : mailbox.lastPollStatus === 'error'
+                        ? 'warning'
+                        : 'success'
+                  }
+                  dot
+                >
+                  {mailbox.lastPollStatus ?? t('hub.sources.internal.neverPolled')}
+                </Badge>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
+      <div className="flex flex-col gap-1">
+        <h2 className="text-sm font-semibold text-fg">{t('hub.sources.external.title')}</h2>
+        <p className="text-xs text-fg-muted">{t('hub.sources.external.desc')}</p>
+      </div>
 
       <ResponsiveTable
         columns={columns}
@@ -291,6 +447,15 @@ export function SourcesPage() {
           }}
         />
       ) : null}
+
+      <IngressQrDialog
+        open={qrSource !== null}
+        onOpenChange={(open) => {
+          if (!open) setQrSource(null);
+        }}
+        url={qrSource ? publicHookUrl(qrSource.key) : ''}
+        title={t('hub.network.qrTitle')}
+      />
 
       <ConfirmDialog
         open={deleting !== null}

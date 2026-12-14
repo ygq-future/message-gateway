@@ -15,7 +15,13 @@ import {
 import { AlertTriangle, Pencil, Play, Plus, RefreshCw, RotateCcw, Trash2 } from 'lucide-react';
 import { collectorApi, formatTimestamp, type MailAccount, type MailProviderPreset } from '../api';
 import { AccountDrawer } from '../components/AccountDrawer';
-import { isPollLogStatus, pollStatusTone, providerLabel } from '../presentation';
+import {
+  imapFailureText,
+  isPollLogStatus,
+  localizedImapError,
+  pollStatusTone,
+  providerLabel,
+} from '../presentation';
 
 export function AccountsPage() {
   const { locale, t } = useI18n();
@@ -23,6 +29,7 @@ export function AccountsPage() {
 
   const [accounts, setAccounts] = useState<MailAccount[]>([]);
   const [presets, setPresets] = useState<MailProviderPreset[]>([]);
+  const [globalProxyUrl, setGlobalProxyUrl] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -38,12 +45,14 @@ export function AccountsPage() {
     setLoading(true);
     setError(null);
     try {
-      const [accountsRes, presetsRes] = await Promise.all([
+      const [accountsRes, presetsRes, settingsRes] = await Promise.all([
         collectorApi.listAccounts(),
         collectorApi.listPresets(),
+        collectorApi.getSettings(),
       ]);
       setAccounts(accountsRes.accounts);
       setPresets(presetsRes.presets);
+      setGlobalProxyUrl(settingsRes.settings.proxyUrl);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -53,11 +62,16 @@ export function AccountsPage() {
 
   useEffect(() => {
     let active = true;
-    Promise.all([collectorApi.listAccounts(), collectorApi.listPresets()])
-      .then(([accountsRes, presetsRes]) => {
+    Promise.all([
+      collectorApi.listAccounts(),
+      collectorApi.listPresets(),
+      collectorApi.getSettings(),
+    ])
+      .then(([accountsRes, presetsRes, settingsRes]) => {
         if (!active) return;
         setAccounts(accountsRes.accounts);
         setPresets(presetsRes.presets);
+        setGlobalProxyUrl(settingsRes.settings.proxyUrl);
         setError(null);
       })
       .catch((err: unknown) => {
@@ -108,7 +122,7 @@ export function AccountsPage() {
       toast.notify({
         tone: 'error',
         title: t('collector.accounts.pollFailed', {
-          message: err instanceof Error ? err.message : String(err),
+          message: imapFailureText(t, err),
         }),
       });
     } finally {
@@ -269,6 +283,11 @@ export function AccountsPage() {
               {formatTimestamp(account.lastPolledAt, locale)}
             </span>
           ) : null}
+          {account.lastPollStatus === 'error' && account.lastError ? (
+            <span className="max-w-40 truncate text-[11px] text-danger" title={account.lastError}>
+              {localizedImapError(t, account.lastErrorCode, account.lastError)}
+            </span>
+          ) : null}
         </div>
       ),
     },
@@ -377,6 +396,7 @@ export function AccountsPage() {
         onOpenChange={setDrawerOpen}
         editingAccount={editingAccount}
         presets={presets}
+        globalProxyUrl={globalProxyUrl}
         onSaved={reloadAccounts}
       />
 

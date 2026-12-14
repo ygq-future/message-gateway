@@ -1,3 +1,4 @@
+import { consoleSessionSecret } from '@mg/shared';
 import { issueSessionToken, type RuntimeSecrets, type ServiceLogger } from '@mg/shared';
 import type { Hono } from 'hono';
 import {
@@ -11,6 +12,7 @@ import { createWebhookHubAdminApp, createWebhookHubPublicApp } from './index';
 import type { FetchLike } from './ai/types';
 import { PlaceholderVault } from './redaction/placeholder-vault';
 import type { RedactionDetector } from './redaction/types';
+import type { IngressBindTarget, NetworkInterfaceAddress } from './network';
 import {
   createWebhookHubRuntime,
   type GuardController,
@@ -23,6 +25,12 @@ import { createSource } from './sources/repository';
 const TEST_SESSION_SECRET = 's'.repeat(64);
 export const TEST_ENCRYPT_KEY = 'e'.repeat(64);
 export const TEST_INTERNAL_TOKEN = 't'.repeat(64);
+
+/** Reads Bun's per-request proxy from a captured fetch init in tests. */
+export function readProxyFromInit(init: RequestInit | undefined): string | undefined {
+  if (!init || !('proxy' in init)) return undefined;
+  return typeof init.proxy === 'string' ? init.proxy : undefined;
+}
 
 export function createTestSecrets(): RuntimeSecrets {
   return {
@@ -45,6 +53,10 @@ export interface TestRuntimeOptions {
   disableAuditRetention?: boolean;
   guard?: GuardController;
   logger?: ServiceLogger;
+  networkInterfaces?: () => NetworkInterfaceAddress[];
+  applyIngressBind?: (target: IngressBindTarget) => Promise<void>;
+  adminPort?: number;
+  resolvePeer?: (serviceId: string) => { url: string; token: string } | undefined;
 }
 
 export function createTestRuntime(options?: TestRuntimeOptions): WebhookHubRuntime {
@@ -58,6 +70,10 @@ export function createTestRuntime(options?: TestRuntimeOptions): WebhookHubRunti
     disableAuditRetention: options?.disableAuditRetention ?? true,
     guard: options?.guard ?? new FakeGuardController(),
     logger: options?.logger,
+    adminPort: options?.adminPort ?? 3001,
+    resolvePeer: options?.resolvePeer ?? (() => undefined),
+    ...(options?.networkInterfaces ? { networkInterfaces: options.networkInterfaces } : {}),
+    ...(options?.applyIngressBind ? { applyIngressBind: options.applyIngressBind } : {}),
   });
 }
 
@@ -260,6 +276,8 @@ export function createTestAdminApp(runtime: WebhookHubRuntime): Hono {
 }
 
 export function adminCookieHeader(nowMs = Date.now()): string {
-  const { token } = issueSessionToken(TEST_SESSION_SECRET, { nowMs });
-  return `mg_session=${token}`;
+  const { token } = issueSessionToken(consoleSessionSecret(TEST_SESSION_SECRET, 'webhook-hub'), {
+    nowMs,
+  });
+  return `mg_session_webhook-hub=${token}`;
 }

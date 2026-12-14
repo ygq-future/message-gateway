@@ -7,8 +7,9 @@ import {
   type GuardStatus,
   type GuardTestResult,
 } from '../../guard';
-import type { DryRunResult } from './api';
+import type { DryRunResult, MailDedupMatch } from './api';
 import { App } from './App';
+import { AuditDedupSummary } from './components/AuditDetailDrawer';
 import {
   GuardCardView,
   type GuardCardHandlers,
@@ -260,6 +261,44 @@ describe('Webhook Hub Slice 08 Web UI contracts', () => {
     expect(restored.map((segment) => segment.kind)).toEqual(['plain', 'restored', 'plain']);
     expect(restored[1]?.text).toBe('654321');
     expect(restored[2]?.text).toBe(' now');
+  });
+
+  it('renders deduplicated audit status, origins and rule in both locales', () => {
+    const match: MailDedupMatch = {
+      firstEventId: 'evt-original',
+      firstAccountId: 'acct-original',
+      accountId: 'acct-current',
+      mode: 'normalized',
+      scope: 'groups',
+      groupName: 'Work group',
+      windowMinutes: 30,
+      stripForwardHeaders: true,
+    };
+    const zh = renderToStaticMarkup(
+      <MgUiProvider defaultLocale="zh-CN" defaultTheme="light">
+        <AuditDedupSummary match={match} />
+      </MgUiProvider>,
+    );
+    expect(zh).toContain('邮件正文去重');
+    expect(zh).toContain('evt-original');
+    expect(zh).toContain('acct-original');
+    expect(zh).toContain('acct-current');
+    expect(zh).toContain('Work group');
+    expect(zh).toContain('归一化匹配');
+    expect(zh).toContain('指定分组');
+    expect(zh).toContain('30 分钟窗口');
+    expect(zh).toContain('已忽略');
+
+    const en = renderToStaticMarkup(
+      <MgUiProvider defaultLocale="en-US" defaultTheme="dark">
+        <AuditDedupSummary match={match} />
+      </MgUiProvider>,
+    );
+    expect(en).toContain('Mail body dedup');
+    expect(en).toContain('Normalized match');
+    expect(en).toContain('Group');
+    expect(en).toContain('30-minute window');
+    expect(en).toContain('Stripped');
   });
 });
 

@@ -8,19 +8,25 @@ import {
   PageHeader,
   RadioGroup,
   SecretInput,
+  Select,
   Skeleton,
   ThemeToggle,
   useI18n,
   useToast,
 } from '@mg/ui';
-import { Globe, KeyRound, Palette, RefreshCw, ShieldCheck } from 'lucide-react';
+import { Globe, KeyRound, Network, Palette, RefreshCw, ShieldCheck } from 'lucide-react';
 import { hubApi, type GatewayTestResult, type HubSettings } from '../api';
+import { MailDedupSettings } from '../components/MailDedupSettings';
+import { NetworkSettings } from '../components/network/NetworkSettings';
 
 export function SettingsPage() {
   const { t } = useI18n();
   const toast = useToast();
   const [loading, setLoading] = useState(true);
   const [settings, setSettings] = useState<HubSettings | null>(null);
+  const [proxyUrl, setProxyUrl] = useState('');
+  const [savingProxy, setSavingProxy] = useState(false);
+  const [proxyError, setProxyError] = useState<string | null>(null);
   const [gatewayUrl, setGatewayUrl] = useState('');
   const [savingGateway, setSavingGateway] = useState(false);
   const [gatewayError, setGatewayError] = useState<string | null>(null);
@@ -41,6 +47,7 @@ export function SettingsPage() {
       .then((response) => {
         if (!active) return;
         setSettings(response);
+        setProxyUrl(response.defaultProxyUrl ?? '');
         setGatewayUrl(response.gatewayBaseUrl);
       })
       .catch((err: unknown) => {
@@ -77,6 +84,24 @@ export function SettingsPage() {
     }
   };
 
+  const saveProxy = async (event: SubmitEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setProxyError(null);
+    setSavingProxy(true);
+    try {
+      const response = await hubApi.updateSettings({
+        defaultProxyUrl: proxyUrl.trim() || null,
+      });
+      setSettings(response);
+      setProxyUrl(response.defaultProxyUrl ?? '');
+      toast.notify({ tone: 'success', title: t('hub.settings.proxySaved') });
+    } catch (err) {
+      setProxyError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSavingProxy(false);
+    }
+  };
+
   const testGateway = async () => {
     setTesting(true);
     setTestError(null);
@@ -94,11 +119,16 @@ export function SettingsPage() {
     }
   };
 
-  const changeRetention = async (days: number) => {
-    if (!settings || days === settings.auditRetentionDays) return;
+  const changeRetention = async (
+    update: Pick<
+      Parameters<typeof hubApi.updateSettings>[0],
+      'auditRetentionDays' | 'internalMailRetention'
+    >,
+  ) => {
+    if (!settings || retentionSaving) return;
     setRetentionSaving(true);
     try {
-      const response = await hubApi.updateSettings({ auditRetentionDays: days });
+      const response = await hubApi.updateSettings(update);
       setSettings(response);
       toast.notify({ tone: 'success', title: t('hub.settings.retentionSaved') });
     } catch (err) {
@@ -146,22 +176,66 @@ export function SettingsPage() {
 
   return (
     <div className="flex max-w-3xl flex-col gap-4">
-      <PageHeader
-        title={t('hub.settings.title')}
-        meta={
-          <Badge tone="neutral" mono>
-            {t('hub.service.port')}
-          </Badge>
-        }
-        sticky
-      />
+      <PageHeader title={t('hub.settings.title')} sticky />
+
+      <NetworkSettings />
 
       <section className="flex flex-col gap-3 rounded-lg border border-border bg-surface p-4">
         <div className="flex items-center gap-2">
+          <Network className="size-4 text-fg-muted" aria-hidden="true" />
+          <h2 className="text-sm font-semibold text-fg">{t('hub.settings.proxyTitle')}</h2>
+        </div>
+        <p className="text-xs text-fg-muted">{t('hub.settings.proxyDesc')}</p>
+        <form
+          className="flex flex-col gap-3"
+          onSubmit={(event) => {
+            void saveProxy(event);
+          }}
+        >
+          <FormField label={t('hub.settings.proxyUrl')} hint={t('hub.settings.proxyHint')}>
+            {({ id, describedBy }) => (
+              <Input
+                id={id}
+                type="url"
+                aria-describedby={describedBy}
+                value={proxyUrl}
+                onChange={(event) => setProxyUrl(event.target.value)}
+                placeholder={t('hub.settings.proxyUrlPlaceholder')}
+                autoCorrect="off"
+                autoCapitalize="none"
+                spellCheck={false}
+                className="font-mono"
+              />
+            )}
+          </FormField>
+          {proxyError ? (
+            <p role="alert" className="text-xs text-danger">
+              {proxyError}
+            </p>
+          ) : null}
+          <div>
+            <Button type="submit" size="sm" loading={savingProxy}>
+              {t('hub.settings.proxySave')}
+            </Button>
+          </div>
+        </form>
+      </section>
+
+      <section className="flex flex-col gap-3 rounded-lg border border-border bg-surface p-4">
+        <div className="flex flex-wrap items-center gap-2">
           <Globe className="size-4 text-fg-muted" aria-hidden="true" />
           <h2 className="text-sm font-semibold text-fg">{t('hub.settings.gatewayTitle')}</h2>
+          {settings?.gatewayPaired ? (
+            <Badge tone="success" dot>
+              {t('hub.settings.gatewayPaired')}
+            </Badge>
+          ) : null}
         </div>
-        <p className="text-xs text-fg-muted">{t('hub.settings.gatewayDesc')}</p>
+        <p className="text-xs text-fg-muted">
+          {settings?.gatewayPaired
+            ? t('hub.settings.gatewayPairedHint')
+            : t('hub.settings.gatewayDesc')}
+        </p>
         <form
           className="flex flex-col gap-3"
           onSubmit={(event) => {
@@ -173,6 +247,7 @@ export function SettingsPage() {
               <Input
                 id={id}
                 value={gatewayUrl}
+                disabled={settings?.gatewayPaired ?? false}
                 onChange={(event) => setGatewayUrl(event.target.value)}
                 placeholder={t('hub.settings.gatewayUrlPlaceholder')}
                 className="font-mono"
@@ -185,7 +260,12 @@ export function SettingsPage() {
             </p>
           ) : null}
           <div className="flex flex-wrap items-center gap-2">
-            <Button type="submit" size="sm" loading={savingGateway}>
+            <Button
+              type="submit"
+              size="sm"
+              loading={savingGateway}
+              disabled={settings?.gatewayPaired ?? false}
+            >
               {t('hub.settings.gatewaySave')}
             </Button>
             <Button
@@ -240,12 +320,60 @@ export function SettingsPage() {
             label: t('hub.settings.retentionDays', { days }),
           }))}
           onValueChange={(value) => {
-            void changeRetention(Number(value));
+            void changeRetention({ auditRetentionDays: Number(value) });
           }}
           aria-label={t('hub.settings.retentionTitle')}
           className={retentionSaving ? 'pointer-events-none opacity-60' : undefined}
         />
+        {settings && (
+          <FormField
+            label={t('hub.settings.mailRetention')}
+            hint={t('hub.settings.mailRetentionHint')}
+          >
+            {({ id, describedBy }) => (
+              <Select
+                id={id}
+                aria-describedby={describedBy}
+                disabled={retentionSaving}
+                value={
+                  settings.internalMailRetention.sourceSpecific
+                    ? 'specific'
+                    : settings.internalMailRetention.retainRawPayload
+                      ? String(settings.internalMailRetention.rawRetentionDays)
+                      : '0'
+                }
+                options={[
+                  ...(settings.internalMailRetention.sourceSpecific
+                    ? [
+                        {
+                          value: 'specific',
+                          label: t('hub.settings.mailRetentionSpecific'),
+                          disabled: true,
+                        },
+                      ]
+                    : []),
+                  { value: '0', label: t('hub.settings.mailRetentionOff') },
+                  ...Array.from({ length: 30 }, (_, i) => ({
+                    value: String(i + 1),
+                    label: t('hub.settings.retentionDays', { days: i + 1 }),
+                  })),
+                ]}
+                onValueChange={(value) =>
+                  void changeRetention({
+                    internalMailRetention: {
+                      retainRawPayload: value !== '0',
+                      rawRetentionDays:
+                        Number(value) || settings.internalMailRetention.rawRetentionDays,
+                    },
+                  })
+                }
+              />
+            )}
+          </FormField>
+        )}
       </section>
+
+      <MailDedupSettings />
 
       <section className="flex flex-col gap-3 rounded-lg border border-border bg-surface p-4">
         <div className="flex items-center gap-2">

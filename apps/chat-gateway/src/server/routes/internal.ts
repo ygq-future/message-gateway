@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import {
   INTERNAL_REQUEST_ID_HEADER,
   channelAliasListResponseSchema,
-  createBearerAuthMiddleware,
+  createPeerAuthMiddleware,
   pushDispatchRequestSchema,
   pushDispatchResponseSchema,
   pushProviderTypeSchema,
@@ -16,8 +16,9 @@ import { channelAliases, channelBindings, deliveryJobs, providerAccounts } from 
 import type { ChatGatewayRuntime } from '../runtime';
 
 export function registerInternalRoutes(app: Hono, runtime: ChatGatewayRuntime): void {
-  const requireBearer = createBearerAuthMiddleware({
-    token: () => runtime.secrets.internalApiToken,
+  const requireBearer = createPeerAuthMiddleware({
+    localToken: () => runtime.secrets.internalApiToken,
+    expectedPeerIds: 'webhook-hub',
     realm: 'chat-gateway-internal',
   });
 

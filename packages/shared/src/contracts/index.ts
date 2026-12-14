@@ -1,5 +1,66 @@
 import { z } from 'zod';
 
+export * from './internal';
+
+const bodyDigest = z.string().regex(/^[a-f0-9]{64}$/);
+export const mailBodyHashesSchema = z.object({
+  exact: bodyDigest.optional(),
+  normalized: bodyDigest.optional(),
+  exactUnquoted: bodyDigest.optional(),
+  normalizedUnquoted: bodyDigest.optional(),
+});
+export type MailBodyHashes = z.infer<typeof mailBodyHashesSchema>;
+
+export const mailDedupSettingsSchema = z
+  .strictObject({
+    enabled: z.boolean(),
+    mode: z.enum(['exact', 'normalized']),
+    windowMinutes: z.number().int().min(1).max(10080),
+    scope: z.enum(['all', 'account', 'groups']),
+    groups: z.array(
+      z.strictObject({
+        name: z.string().trim().min(1).max(100),
+        accountIds: z.array(z.string().trim().min(1)).min(2),
+      }),
+    ),
+    stripForwardHeaders: z.boolean(),
+    logDuplicates: z.boolean(),
+  })
+  .superRefine((value, ctx) => {
+    if (value.scope === 'groups' && !value.groups.length)
+      ctx.addIssue({ code: 'custom', path: ['groups'], message: 'At least one group is required' });
+    const names = new Set<string>();
+    const accounts = new Set<string>();
+    for (const [index, group] of value.groups.entries()) {
+      if (names.has(group.name))
+        ctx.addIssue({
+          code: 'custom',
+          path: ['groups', index, 'name'],
+          message: 'Duplicate group name',
+        });
+      names.add(group.name);
+      for (const id of group.accountIds) {
+        if (accounts.has(id))
+          ctx.addIssue({
+            code: 'custom',
+            path: ['groups', index, 'accountIds'],
+            message: 'A mailbox may belong to only one group',
+          });
+        accounts.add(id);
+      }
+    }
+  });
+export type MailDedupSettings = z.infer<typeof mailDedupSettingsSchema>;
+export interface MailDedupMatch extends Pick<
+  MailDedupSettings,
+  'mode' | 'scope' | 'windowMinutes' | 'stripForwardHeaders'
+> {
+  firstEventId: string;
+  firstAccountId: string;
+  accountId: string;
+  groupName?: string;
+}
+
 export const CANONICAL_EVENT_SCHEMA_VERSION = 1 as const;
 export const INTERNAL_REQUEST_ID_HEADER = 'x-request-id';
 

@@ -1,10 +1,12 @@
 import { randomUUID } from 'node:crypto';
+import { INTERNAL_MAIL_SOURCE_KEY } from '@mg/shared';
 import { z } from 'zod';
 import { and, asc, eq } from 'drizzle-orm';
 import type { Hono } from 'hono';
 import {
   createMailAccountSchema,
   encryptMailAccountSecret,
+  normalizeMailSecret,
   sanitizeMailAccount,
   updateMailAccountSchema,
 } from '../accounts';
@@ -12,17 +14,38 @@ import { mailAccounts, mailboxCursors } from '../db';
 import { mailAccountSecretAad, probeMailbox, readAccountSecret } from '../imap/probe';
 import { AccountDisabledError, AccountNotFoundError } from '../imap/poller';
 import { ImapConnectionError } from '../imap/types';
-import { MAIL_PROVIDER_PRESETS } from '../presets';
+import { MAIL_PROVIDER_PRESETS, mailProviderPresetSchema } from '../presets';
+import {
+  MAIL_PROXY_MODES,
+  getStoredGlobalMailProxyUrl,
+  mailProxyUrlSchema,
+  normalizeMailProxyUrl,
+  resolveMailProxyUrl,
+  type MailProxyMode,
+} from '../proxy';
 import type { MailCollectorRuntime } from '../runtime';
 import { formatIssues, readJsonBody } from './http';
 
-const probeSchema = z.object({
-  imapHost: z.string().trim().min(1).max(255),
-  imapPort: z.number().int().min(1).max(65535).default(993),
-  imapSecure: z.boolean().default(true),
-  username: z.string().trim().min(1).max(320),
-  password: z.string().min(1).max(500),
-});
+const probeSchema = z
+  .object({
+    providerPreset: mailProviderPresetSchema.default('custom'),
+    imapHost: z.string().trim().min(1).max(255),
+    imapPort: z.number().int().min(1).max(65535).default(993),
+    imapSecure: z.boolean().default(true),
+    username: z.string().trim().min(1).max(320),
+    password: z.string().min(1).max(500),
+    proxyMode: z.enum(MAIL_PROXY_MODES).default('inherit'),
+    proxyUrl: z.union([mailProxyUrlSchema, z.literal(''), z.null()]).optional(),
+  })
+  .superRefine((value, ctx) => {
+    if (value.proxyMode === 'custom' && !value.proxyUrl) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['proxyUrl'],
+        message: 'Proxy URL is required when a custom proxy is selected',
+      });
+    }
+  });
 
 const cursorResetSchema = z.object({
   folder: z.string().trim().min(1).max(255).optional(),
@@ -34,7 +57,45 @@ const pollSchema = z.object({
 
 const storedProbeSchema = z.object({
   password: z.string().max(500).optional(),
+  proxyMode: z.enum(MAIL_PROXY_MODES).optional(),
+  proxyUrl: z.union([mailProxyUrlSchema, z.literal(''), z.null()]).optional(),
 });
+
+type ProxyPatchResult =
+  { ok: true; proxyMode: MailProxyMode; proxyUrl: string | null } | { ok: false; error: string };
+
+/**
+ * Applies a proxy patch without ever keeping a stale custom URL behind a mode change. A custom
+ * mode must end up with a usable URL; otherwise the patch is rejected instead of connecting direct.
+ */
+function resolveProxyPatch(
+  existing: { proxyMode: string; proxyUrl: string | null },
+  patch: { proxyMode?: MailProxyMode; proxyUrl?: string | null },
+): ProxyPatchResult {
+  let mode: MailProxyMode;
+  if (patch.proxyMode !== undefined) {
+    mode = patch.proxyMode;
+  } else if (patch.proxyUrl !== undefined) {
+    mode = patch.proxyUrl && patch.proxyUrl.trim().length > 0 ? 'custom' : 'inherit';
+  } else {
+    mode = existing.proxyMode as MailProxyMode;
+  }
+  if (mode !== 'custom') return { ok: true, proxyMode: mode, proxyUrl: null };
+  const candidate =
+    patch.proxyUrl !== undefined
+      ? patch.proxyUrl
+      : existing.proxyMode === 'custom'
+        ? existing.proxyUrl
+        : null;
+  if (candidate === null || candidate.trim().length === 0) {
+    return { ok: false, error: 'Proxy URL is required when a custom proxy is selected' };
+  }
+  try {
+    return { ok: true, proxyMode: 'custom', proxyUrl: normalizeMailProxyUrl(candidate) };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : 'Invalid proxy URL' };
+  }
+}
 
 export function registerAdminAccountRoutes(app: Hono, runtime: MailCollectorRuntime): void {
   app.get('/api/presets', (c) => c.json({ ok: true, presets: MAIL_PROVIDER_PRESETS }));
@@ -79,7 +140,7 @@ export function registerAdminAccountRoutes(app: Hono, runtime: MailCollectorRunt
     const id = randomUUID();
     const nowIso = new Date(runtime.now()).toISOString();
     const secretEnc = encryptMailAccountSecret(
-      input.password,
+      normalizeMailSecret(input.providerPreset, input.password),
       runtime.secrets.encryptKey,
       mailAccountSecretAad(id),
     );
@@ -95,16 +156,19 @@ export function registerAdminAccountRoutes(app: Hono, runtime: MailCollectorRunt
       secretEnc,
       authType: input.authType,
       oauthConfigEnc: null,
-      hubSourceKey: input.hubSourceKey,
+      hubSourceKey: INTERNAL_MAIL_SOURCE_KEY,
       foldersJson: JSON.stringify(input.folders),
       pollIntervalSeconds: input.pollIntervalSeconds,
       firstSyncPolicy: input.firstSyncPolicy,
       latestN: input.latestN,
       bodyMaxChars: input.bodyMaxChars,
       enabled: input.enabled,
+      proxyMode: input.proxyMode,
+      proxyUrl: input.proxyUrl,
       lastPolledAt: null,
       lastPollStatus: null,
       lastError: null,
+      lastErrorCode: null,
       createdAt: nowIso,
       updatedAt: nowIso,
     };
@@ -139,10 +203,17 @@ export function registerAdminAccountRoutes(app: Hono, runtime: MailCollectorRunt
     }
 
     const incomingPassword = patch.password;
+    const proxy = resolveProxyPatch(existing, patch);
+    if (!proxy.ok) return c.json({ ok: false, error: proxy.error }, 400);
+    const nextProviderPreset = patch.providerPreset ?? existing.providerPreset;
+    const normalizedPassword =
+      incomingPassword === undefined
+        ? null
+        : normalizeMailSecret(nextProviderPreset, incomingPassword);
     const nextSecretEnc =
-      incomingPassword !== undefined && incomingPassword.trim().length > 0
+      normalizedPassword !== null && normalizedPassword.length > 0
         ? encryptMailAccountSecret(
-            incomingPassword,
+            normalizedPassword,
             runtime.secrets.encryptKey,
             mailAccountSecretAad(existing.id),
           )
@@ -159,13 +230,14 @@ export function registerAdminAccountRoutes(app: Hono, runtime: MailCollectorRunt
       username: patch.username ?? existing.username,
       secretEnc: nextSecretEnc,
       authType: patch.authType ?? existing.authType,
-      hubSourceKey: patch.hubSourceKey ?? existing.hubSourceKey,
       foldersJson: patch.folders ? JSON.stringify(patch.folders) : existing.foldersJson,
       pollIntervalSeconds: patch.pollIntervalSeconds ?? existing.pollIntervalSeconds,
       firstSyncPolicy: patch.firstSyncPolicy ?? existing.firstSyncPolicy,
       latestN: patch.latestN ?? existing.latestN,
       bodyMaxChars: patch.bodyMaxChars ?? existing.bodyMaxChars,
       enabled: patch.enabled ?? existing.enabled,
+      proxyMode: proxy.proxyMode,
+      proxyUrl: proxy.proxyUrl,
       updatedAt: new Date(runtime.now()).toISOString(),
     };
 
@@ -181,13 +253,14 @@ export function registerAdminAccountRoutes(app: Hono, runtime: MailCollectorRunt
         username: updated.username,
         secretEnc: updated.secretEnc,
         authType: updated.authType,
-        hubSourceKey: updated.hubSourceKey,
         foldersJson: updated.foldersJson,
         pollIntervalSeconds: updated.pollIntervalSeconds,
         firstSyncPolicy: updated.firstSyncPolicy,
         latestN: updated.latestN,
         bodyMaxChars: updated.bodyMaxChars,
         enabled: updated.enabled,
+        proxyMode: updated.proxyMode,
+        proxyUrl: updated.proxyUrl,
         updatedAt: updated.updatedAt,
       })
       .where(eq(mailAccounts.id, id))
@@ -225,7 +298,12 @@ export function registerAdminAccountRoutes(app: Hono, runtime: MailCollectorRunt
           port: parsed.data.imapPort,
           secure: parsed.data.imapSecure,
           username: parsed.data.username,
-          password: parsed.data.password,
+          password: normalizeMailSecret(parsed.data.providerPreset, parsed.data.password),
+          proxyUrl: resolveMailProxyUrl(
+            parsed.data.proxyMode,
+            parsed.data.proxyUrl ?? null,
+            getStoredGlobalMailProxyUrl(runtime.db),
+          ),
         },
         { now: runtime.now },
       );
@@ -255,10 +333,37 @@ export function registerAdminAccountRoutes(app: Hono, runtime: MailCollectorRunt
       );
     }
     const incoming = parsed.data.password;
+    const normalizedIncoming =
+      incoming === undefined ? null : normalizeMailSecret(account.providerPreset, incoming);
     const password =
-      incoming !== undefined && incoming.trim().length > 0
-        ? incoming
-        : readAccountSecret(account.secretEnc, account.id, runtime.secrets.encryptKey);
+      normalizedIncoming !== null && normalizedIncoming.length > 0
+        ? normalizedIncoming
+        : readAccountSecret(
+            account.secretEnc,
+            account.id,
+            runtime.secrets.encryptKey,
+            account.providerPreset,
+          );
+
+    const proxyMode: MailProxyMode =
+      parsed.data.proxyMode ??
+      (parsed.data.proxyUrl !== undefined
+        ? parsed.data.proxyUrl
+          ? 'custom'
+          : 'inherit'
+        : (account.proxyMode as MailProxyMode));
+    const proxyUrlInput =
+      proxyMode === 'custom'
+        ? parsed.data.proxyUrl !== undefined
+          ? parsed.data.proxyUrl
+          : account.proxyUrl
+        : null;
+    if (proxyMode === 'custom' && (!proxyUrlInput || proxyUrlInput.trim().length === 0)) {
+      return c.json(
+        { ok: false, error: 'Proxy URL is required when a custom proxy is selected' },
+        400,
+      );
+    }
 
     try {
       const result = await probeMailbox(
@@ -269,6 +374,11 @@ export function registerAdminAccountRoutes(app: Hono, runtime: MailCollectorRunt
           secure: account.imapSecure,
           username: account.username,
           password: password,
+          proxyUrl: resolveMailProxyUrl(
+            proxyMode,
+            proxyUrlInput,
+            getStoredGlobalMailProxyUrl(runtime.db),
+          ),
         },
         { now: runtime.now },
       );

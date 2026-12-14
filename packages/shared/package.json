@@ -10,7 +10,8 @@
     "./contracts": "./src/contracts/index.ts",
     "./security": "./src/security/index.ts",
     "./runtime": "./src/runtime/index.ts",
-    "./expr": "./src/expr/index.ts"
+    "./expr": "./src/expr/index.ts",
+    "./federation": "./src/federation/index.ts"
   },
   "dependencies": {
     "drizzle-orm": "^0.45.4",

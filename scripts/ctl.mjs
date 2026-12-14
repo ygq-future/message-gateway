@@ -30,40 +30,62 @@ const SERVICES = [
   {
     name: 'mail-collector',
     entry: 'apps/mail-collector/src/server/index.ts',
-    port: Number(process.env.MAIL_COLLECTOR_PORT ?? 3100),
+    portEnv: 'MAIL_COLLECTOR_PORT',
+    defaultPort: 3100,
+    hostEnv: 'MAIL_COLLECTOR_HOST',
+    defaultHost: '127.0.0.1',
     healthPath: '/api/health',
   },
   {
     name: 'webhook-hub',
     entry: 'apps/webhook-hub/src/server/index.ts',
-    port: Number(process.env.WEBHOOK_HUB_ADMIN_PORT ?? 3001),
+    portEnv: 'WEBHOOK_HUB_ADMIN_PORT',
+    defaultPort: 3001,
+    hostEnv: 'WEBHOOK_HUB_ADMIN_HOST',
+    defaultHost: '127.0.0.1',
     healthPath: '/api/health',
+    publicPortEnv: 'WEBHOOK_HUB_PUBLIC_PORT',
+    publicDefaultPort: 3000,
+    publicHostEnv: 'WEBHOOK_HUB_PUBLIC_HOST',
+    publicDefaultHost: '127.0.0.1',
   },
   {
     name: 'chat-gateway',
     entry: 'apps/chat-gateway/src/server/index.ts',
-    port: Number(process.env.CHAT_GATEWAY_PORT ?? 3200),
+    portEnv: 'CHAT_GATEWAY_PORT',
+    defaultPort: 3200,
+    hostEnv: 'CHAT_GATEWAY_HOST',
+    defaultHost: '127.0.0.1',
     healthPath: '/api/health',
   },
-];
+].map((service) => ({
+  ...service,
+  port: Number(process.env[service.portEnv] ?? service.defaultPort),
+  host: process.env[service.hostEnv] ?? service.defaultHost,
+  ...(service.publicPortEnv
+    ? {
+        publicPort: Number(process.env[service.publicPortEnv] ?? service.publicDefaultPort),
+        publicHost: process.env[service.publicHostEnv] ?? service.publicDefaultHost,
+      }
+    : {}),
+}));
 
 const WEB_APPS = ['mail-collector', 'webhook-hub', 'chat-gateway'];
 /**
- * `bun run dev` keeps every console on the same port as `bun run start` (Vite HMR front door) and
- * moves the Bun API process to a hidden loopback port that Vite proxies `/api` and `/internal` to.
+ * `bun run dev` keeps every console on the same port as `bun run start`. Vite owns that port
+ * (HMR WebSocket included) and the Bun backend runs in a restartable in-process worker, so there
+ * are no hidden backend or HMR ports. `WEBHOOK_HUB_PUBLIC_PORT` remains a real listener.
  */
-const DEV_BACKENDS = {
-  'mail-collector': { port: 13100, env: 'MAIL_COLLECTOR_PORT' },
-  'webhook-hub': { port: 13001, env: 'WEBHOOK_HUB_ADMIN_PORT' },
-  'chat-gateway': { port: 13200, env: 'CHAT_GATEWAY_PORT' },
-};
-const HUB_PUBLIC_PORT = Number(process.env.WEBHOOK_HUB_PUBLIC_PORT ?? 3000);
-/** Extra process args for dev; hub and gateway need `--local` to auto-provision single-machine secrets. */
-const DEV_ARGS = {
-  'mail-collector': [],
-  'webhook-hub': ['--local'],
-  'chat-gateway': ['--local'],
-};
+// Provision shared local secrets once before children race to create the file.
+async function serviceEnvironment(targets, dev) {
+  const { loadRuntimeSecrets, localConsolePeers } =
+    await import('../packages/shared/src/runtime/bootstrap.ts');
+  const env = dev ? { ...process.env, MG_LOCAL_MODE: '1' } : process.env;
+  const secrets = loadRuntimeSecrets({ env, argv: [] });
+  if (targets.length < 2) return env;
+  const peers = localConsolePeers(secrets, env);
+  return { ...env, MG_LOCAL_PEERS: JSON.stringify(peers) };
+}
 const WORKSPACE_MANIFESTS = [
   'packages/shared/package.json',
   'packages/ui/package.json',
@@ -125,6 +147,16 @@ function isPortOpen(port, host = '127.0.0.1') {
   });
 }
 
+/** Wildcard binds are probed through loopback; other host overrides (e.g. 127.0.0.2) stay intact. */
+function connectHost(host) {
+  return host === '0.0.0.0' || host === '::' ? '127.0.0.1' : host;
+}
+
+function httpHost(host) {
+  const resolved = connectHost(host);
+  return resolved.includes(':') ? `[${resolved}]` : resolved;
+}
+
 async function waitForHealth(url, timeoutMs = 15_000) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
@@ -139,22 +171,13 @@ async function waitForHealth(url, timeoutMs = 15_000) {
   return false;
 }
 
-async function waitForPortClosed(port, timeoutMs = 8000) {
+async function waitForPortClosed(port, timeoutMs = 8000, host = '127.0.0.1') {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
-    if (!(await isPortOpen(port))) return true;
+    if (!(await isPortOpen(port, host))) return true;
     await sleep(150);
   }
-  return !(await isPortOpen(port));
-}
-
-async function waitForPortOpen(port, timeoutMs = 15_000) {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    if (await isPortOpen(port)) return true;
-    await sleep(200);
-  }
-  return false;
+  return !(await isPortOpen(port, host));
 }
 
 function stateFile(name) {
@@ -198,6 +221,7 @@ async function startServices(args) {
   const daemon = args.includes('--daemon');
   const only = parseFlagValue(args, '--only');
   const targets = selectServices(only);
+  const env = await serviceEnvironment(targets, false);
 
   mkdirSync(RUN_DIR, { recursive: true });
   mkdirSync(LOG_DIR, { recursive: true });
@@ -211,6 +235,7 @@ async function startServices(args) {
       logStreams.push(logStream);
 
       const child = spawn('bun', ['run', svc.entry], {
+        env,
         cwd: ROOT_DIR,
         stdio: ['inherit', 'pipe', 'pipe'],
       });
@@ -256,7 +281,7 @@ async function startServices(args) {
       console.log(`[start] ${svc.name} already running (pid=${existing.pid}, port=${svc.port})`);
       continue;
     }
-    if (await isPortOpen(svc.port)) {
+    if (await isPortOpen(svc.port, connectHost(svc.host))) {
       throw new Error(
         `Port ${svc.port} for ${svc.name} is already occupied by an unmanaged process.`,
       );
@@ -265,6 +290,7 @@ async function startServices(args) {
     const logPath = logFile(svc.name);
     const outFd = openSync(logPath, 'a');
     const child = spawn('bun', ['run', svc.entry], {
+      env,
       cwd: ROOT_DIR,
       detached: true,
       stdio: ['ignore', outFd, outFd],
@@ -282,7 +308,7 @@ async function startServices(args) {
     };
     writeFileSync(stateFile(svc.name), `${JSON.stringify(record, null, 2)}\n`, 'utf8');
 
-    const healthUrl = `http://127.0.0.1:${svc.port}${svc.healthPath}`;
+    const healthUrl = `http://${httpHost(svc.host)}:${svc.port}${svc.healthPath}`;
     const ready = await waitForHealth(healthUrl, 15_000);
     if (!ready) {
       await stopOne(svc);
@@ -326,21 +352,23 @@ async function startDev(args) {
   const targets = selectServices(only);
 
   for (const svc of targets) {
-    const dev = DEV_BACKENDS[svc.name];
-    if (await isPortOpen(svc.port)) {
+    if (await isPortOpen(svc.port, connectHost(svc.host))) {
       throw new Error(
-        `[dev] ${svc.name} UI port ${svc.port} is already in use. Run \`bun run stop -- --only ${svc.name}\` first.`,
+        `[dev] ${svc.name} console port ${svc.port} on ${svc.host} is already in use. Run \`bun run stop -- --only ${svc.name}\` first.`,
       );
     }
-    if (await isPortOpen(dev.port)) {
-      throw new Error(`[dev] ${svc.name} internal API port ${dev.port} is already in use.`);
-    }
-    if (svc.name === 'webhook-hub' && (await isPortOpen(HUB_PUBLIC_PORT))) {
-      throw new Error(`[dev] webhook-hub public port ${HUB_PUBLIC_PORT} is already in use.`);
+    if (
+      svc.publicPort !== undefined &&
+      (await isPortOpen(svc.publicPort, connectHost(svc.publicHost)))
+    ) {
+      throw new Error(
+        `[dev] ${svc.name} public ingress port ${svc.publicPort} on ${svc.publicHost} is already in use.`,
+      );
     }
   }
 
   const children = [];
+  const env = await serviceEnvironment(targets, true);
   let shuttingDown = false;
   const shutdown = (code = 0) => {
     if (shuttingDown) return;
@@ -352,66 +380,34 @@ async function startDev(args) {
   process.on('SIGTERM', () => shutdown(0));
 
   for (const svc of targets) {
-    const dev = DEV_BACKENDS[svc.name];
-    const backend = spawn(
-      'bun',
-      ['--watch', '--no-clear-screen', 'run', svc.entry, ...DEV_ARGS[svc.name]],
-      {
-        cwd: ROOT_DIR,
-        stdio: ['inherit', 'pipe', 'pipe'],
-        env: { ...process.env, [dev.env]: String(dev.port) },
-      },
-    );
-    forwardPrefixed(backend, `${svc.name}:api`);
-
-    const web = spawn(
-      'bun',
-      [
-        'x',
-        'vite',
-        'dev',
-        '--config',
-        path.join('apps', svc.name, 'vite.config.ts'),
-        '--port',
-        String(svc.port),
-        '--clearScreen',
-        'false',
-      ],
-      {
-        cwd: ROOT_DIR,
-        stdio: ['inherit', 'pipe', 'pipe'],
-        env: { ...process.env, MG_DEV_BACKEND_PORT: String(dev.port) },
-      },
-    );
-    forwardPrefixed(web, `${svc.name}:web`);
-
-    children.push(backend, web);
-    for (const child of [backend, web]) {
-      child.once('exit', (code, signal) => {
-        if (shuttingDown) return;
-        console.error(
-          `[dev] ${svc.name} exited unexpectedly (code=${String(code)}, signal=${String(signal)}); shutting down.`,
-        );
-        shutdown(1);
-      });
-    }
+    const child = spawn('bun', ['scripts/dev.mjs', svc.name], {
+      cwd: ROOT_DIR,
+      stdio: ['inherit', 'pipe', 'pipe'],
+      env,
+    });
+    forwardPrefixed(child, svc.name);
+    children.push(child);
+    child.once('exit', (code, signal) => {
+      if (shuttingDown) return;
+      console.error(
+        `[dev] ${svc.name} exited unexpectedly (code=${String(code)}, signal=${String(signal)}); shutting down.`,
+      );
+      shutdown(1);
+    });
   }
 
   for (const svc of targets) {
-    const dev = DEV_BACKENDS[svc.name];
-    const [healthy, webReady] = await Promise.all([
-      waitForHealth(`http://127.0.0.1:${svc.port}${svc.healthPath}`, 30_000),
-      waitForPortOpen(svc.port, 30_000),
-    ]);
-    if (!healthy || !webReady) {
-      console.error(
-        `[dev] ${svc.name} did not become ready (api=${healthy ? 'ready' : 'failed'}, web=${webReady ? 'ready' : 'failed'}).`,
-      );
+    const healthy = await waitForHealth(
+      `http://${httpHost(svc.host)}:${svc.port}${svc.healthPath}`,
+      30_000,
+    );
+    if (!healthy) {
+      console.error(`[dev] ${svc.name} did not become ready on port ${svc.port}.`);
       shutdown(1);
       return;
     }
     console.log(
-      `[dev] ${svc.name.padEnd(14)} http://127.0.0.1:${svc.port}/  (HMR; api -> 127.0.0.1:${dev.port})`,
+      `[dev] ${svc.name.padEnd(14)} http://${httpHost(svc.host)}:${svc.port}/  (HMR; API on the same port)`,
     );
   }
 
@@ -457,7 +453,7 @@ async function stopOne(svc) {
     }
   }
 
-  const closed = await waitForPortClosed(svc.port, 8000);
+  const closed = await waitForPortClosed(svc.port, 8000, connectHost(svc.host));
   rmSync(stateFile(svc.name), { force: true });
   if (!closed) {
     throw new Error(`${svc.name} stopped (pid=${state.pid}), but port ${svc.port} is still open.`);
@@ -480,7 +476,7 @@ async function statusServices() {
     const state = readState(svc.name);
     const alive = state ? isPidAlive(state.pid) : false;
     const healthy = alive
-      ? await waitForHealth(`http://127.0.0.1:${svc.port}${svc.healthPath}`, 800)
+      ? await waitForHealth(`http://${httpHost(svc.host)}:${svc.port}${svc.healthPath}`, 800)
       : false;
     const status = healthy ? 'running' : alive ? 'unready' : 'stopped';
     const pid = state ? String(state.pid) : '-';

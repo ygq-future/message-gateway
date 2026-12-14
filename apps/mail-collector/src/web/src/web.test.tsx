@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'bun:test';
-import { MgUiProvider } from '@mg/ui';
+import { createTranslator, MgUiProvider } from '@mg/ui';
 import { renderToStaticMarkup } from 'react-dom/server';
-import type { MailAccount, MailProviderPreset } from './api';
+import { CollectorApiError, type MailAccount, type MailProviderPreset } from './api';
 import { App } from './App';
 import { AccountsPage } from './pages/AccountsPage';
 import { LogsPage } from './pages/LogsPage';
@@ -9,9 +9,16 @@ import { OverviewPage } from './pages/OverviewPage';
 import { SettingsPage } from './pages/SettingsPage';
 import {
   accountToForm,
+  applyEmailToForm,
   applyPresetToForm,
+  buildCreatePayload,
   buildUpdatePayload,
   emptyAccountForm,
+  imapFailureText,
+  inferPresetFromEmail,
+  isValidProxyUrl,
+  localizedImapError,
+  redactProxyUrlCredentials,
   toggleFolder,
   validateAccountForm,
 } from './presentation';
@@ -27,16 +34,18 @@ const SAMPLE_ACCOUNT: MailAccount = {
   username: 'work@qq.com',
   authType: 'password',
   hasSecret: true,
-  hubSourceKey: 'mail-collector',
   folders: ['INBOX'],
   pollIntervalSeconds: 300,
   firstSyncPolicy: 'future_only',
   latestN: 10,
   bodyMaxChars: 8000,
   enabled: true,
+  proxyMode: 'inherit',
+  proxyUrl: null,
   lastPolledAt: '2026-12-12T08:00:00.000Z',
   lastPollStatus: 'success',
   lastError: null,
+  lastErrorCode: null,
   createdAt: '2026-12-01T08:00:00.000Z',
   updatedAt: '2026-12-12T08:00:00.000Z',
 };
@@ -122,6 +131,99 @@ describe('Mail Collector Slice 10 Web UI contracts', () => {
     expect(gmail.name).toBe(qq.name);
   });
 
+  it('derives advanced fields from the email and preserves hand-edited values', () => {
+    const base = applyPresetToForm(emptyAccountForm(), GMAIL_PRESET);
+    const emailed = applyEmailToForm(base, 'a@gmail.com');
+    expect(emailed.name).toBe('a@gmail.com');
+    expect(emailed.username).toBe('a@gmail.com');
+
+    const edited = applyEmailToForm(
+      { ...emailed, name: 'Work Mailbox', username: 'login-name' },
+      '{{EMAIL_4aqggx7g}}',
+    );
+    expect(edited.emailAddress).toBe('{{EMAIL_4aqggx7g}}');
+    expect(edited.name).toBe('Work Mailbox');
+    expect(edited.username).toBe('login-name');
+
+    const derivedAgain = applyEmailToForm(
+      { ...emailed, name: '', username: 'a@gmail.com' },
+      '{{EMAIL_4aqggx7g}}',
+    );
+    expect(derivedAgain.name).toBe('{{EMAIL_4aqggx7g}}');
+    expect(derivedAgain.username).toBe('{{EMAIL_4aqggx7g}}');
+  });
+
+  it('infers the provider preset from consumer email domains', () => {
+    expect(inferPresetFromEmail(`user${'@'}gmail.com`)).toBe('gmail');
+    expect(inferPresetFromEmail(`user${'@'}qq.com`)).toBe('qq');
+    expect(inferPresetFromEmail(`user${'@'}163.com`)).toBe('mail_163');
+    expect(inferPresetFromEmail(`user${'@'}icloud.com`)).toBe('icloud');
+    expect(inferPresetFromEmail(`user${'@'}outlook.com`)).toBe('outlook');
+    expect(inferPresetFromEmail(`user${'@'}corp.example`)).toBeNull();
+    expect(inferPresetFromEmail('')).toBeNull();
+  });
+
+  it('switches to the inferred preset but keeps a hand-edited server', () => {
+    const presets = [QQ_PRESET, GMAIL_PRESET];
+    const qq = applyPresetToForm(emptyAccountForm(), QQ_PRESET);
+    const inferred = applyEmailToForm(qq, `user${'@'}gmail.com`, presets);
+    expect(inferred.providerPreset).toBe('gmail');
+    expect(inferred.imapHost).toBe('imap.gmail.com');
+
+    const custom = { ...qq, providerPreset: 'custom' as const, imapHost: 'imap.internal.example' };
+    const preserved = applyEmailToForm(custom, `user${'@'}gmail.com`, presets);
+    expect(preserved.providerPreset).toBe('custom');
+    expect(preserved.imapHost).toBe('imap.internal.example');
+  });
+
+  it('builds an email-only Gmail payload and strips app password whitespace', () => {
+    const form = applyEmailToForm(
+      applyPresetToForm(emptyAccountForm(), GMAIL_PRESET),
+      'a@gmail.com',
+    );
+    const payload = buildCreatePayload({
+      ...form,
+      name: '',
+      username: '',
+      password: 'abcd efgh ijkl mnop',
+    });
+    expect(payload).toMatchObject({
+      name: 'a@gmail.com',
+      username: 'a@gmail.com',
+      imapHost: 'imap.gmail.com',
+      password: 'abcdefghijklmnop',
+    });
+    expect(
+      validateAccountForm({ ...form, password: 'abcd efgh ijkl mnop' }, { requirePassword: true }),
+    ).toBeNull();
+
+    const custom = {
+      ...form,
+      providerPreset: 'custom' as const,
+      imapHost: 'imap.example.com',
+      password: ' pass word ',
+    };
+    expect(buildCreatePayload(custom).password).toBe('pass word');
+
+    const updated = buildUpdatePayload({
+      ...form,
+      password: 'wxyz abcd efgh ijkl',
+    });
+    expect(updated.password).toBe('wxyzabcdefghijkl');
+  });
+
+  it('keeps name and username optional on the streamlined form', () => {
+    const form = {
+      ...applyPresetToForm(emptyAccountForm(), GMAIL_PRESET),
+      emailAddress: 'a@gmail.com',
+      password: 'abcd efgh ijkl mnop',
+    };
+    expect(validateAccountForm(form, { requirePassword: true })).toBeNull();
+    expect(validateAccountForm({ ...form, password: '   ' }, { requirePassword: true })).toBe(
+      'required',
+    );
+  });
+
   it('preserves the stored secret when the edit form leaves the password blank', () => {
     const form = accountToForm(SAMPLE_ACCOUNT);
     expect(form.password).toBe('');
@@ -160,5 +262,52 @@ describe('Mail Collector Slice 10 Web UI contracts', () => {
 
     expect(toggleFolder(['INBOX'], 'Archive', true)).toEqual(['INBOX', 'Archive']);
     expect(toggleFolder(['INBOX', 'Archive'], 'INBOX', false)).toEqual(['Archive']);
+  });
+
+  it('builds proxy payloads and localizes timeout failures in both locales', () => {
+    const base = {
+      ...applyPresetToForm(emptyAccountForm(), QQ_PRESET),
+      emailAddress: 'work@qq.com',
+      password: 'auth-code',
+    };
+
+    expect(buildCreatePayload(base)).toMatchObject({ proxyMode: 'inherit', proxyUrl: null });
+    expect(
+      buildCreatePayload({ ...base, proxyMode: 'direct', proxyUrl: 'http://ignored:1' }).proxyUrl,
+    ).toBeNull();
+    expect(
+      buildCreatePayload({
+        ...base,
+        proxyMode: 'custom',
+        proxyUrl: ' http://127.0.0.1:7890 ',
+      }).proxyUrl,
+    ).toBe('http://127.0.0.1:7890');
+    expect(
+      validateAccountForm(
+        { ...base, proxyMode: 'custom', proxyUrl: 'socks5://127.0.0.1:1080' },
+        { requirePassword: true },
+      ),
+    ).toBe('invalidProxyUrl');
+    expect(isValidProxyUrl('https://proxy.example:8443')).toBe(true);
+    expect(isValidProxyUrl('socks5://proxy:1080')).toBe(false);
+    expect(redactProxyUrlCredentials('http://user:pass@proxy:8080')).toBe('http://***@proxy:8080');
+
+    const timeout = new CollectorApiError(
+      'Failed to establish connection in required time',
+      502,
+      undefined,
+      'timeout',
+    );
+    expect(imapFailureText(createTranslator('zh-CN'), timeout)).toBe(
+      '连接超时，请检查网络、代理或防火墙设置。',
+    );
+    expect(imapFailureText(createTranslator('en-US'), timeout)).toBe(
+      'Connection timed out. Check the network, proxy, or firewall settings.',
+    );
+    expect(imapFailureText(createTranslator('en-US'), new Error('boom'))).toBe('boom');
+    expect(localizedImapError(createTranslator('zh-CN'), 'timeout', 'raw timeout')).toBe(
+      '连接超时，请检查网络、代理或防火墙设置。',
+    );
+    expect(localizedImapError(createTranslator('en-US'), null, 'raw timeout')).toBe('raw timeout');
   });
 });

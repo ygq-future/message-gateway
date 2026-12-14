@@ -1,4 +1,4 @@
-import { useEffect, useState, type SubmitEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type SubmitEvent } from 'react';
 import {
   Badge,
   Button,
@@ -10,6 +10,11 @@ import {
   SecretInput,
   Select,
   Switch,
+  drawerDraftsEqual,
+  focusDrawerField,
+  focusFirstInvalid,
+  useDrawerCloseGuard,
+  useDrawerDraft,
   useI18n,
   useToast,
 } from '@mg/ui';
@@ -17,10 +22,15 @@ import { PlugZap, X } from 'lucide-react';
 import { collectorApi, type MailAccount, type MailProviderPreset, type ProbeFolder } from '../api';
 import {
   accountToForm,
+  applyEmailToForm,
   applyPresetToForm,
   buildCreatePayload,
   buildUpdatePayload,
   emptyAccountForm,
+  imapFailureText,
+  isValidProxyUrl,
+  normalizeFormSecret,
+  redactProxyUrlCredentials,
   toggleFolder,
   validateAccountForm,
   type AccountFormIssue,
@@ -32,6 +42,7 @@ export interface AccountDrawerProps {
   onOpenChange: (open: boolean) => void;
   editingAccount: MailAccount | null;
   presets: ReadonlyArray<MailProviderPreset>;
+  globalProxyUrl: string | null;
   onSaved: () => Promise<void>;
 }
 
@@ -40,6 +51,7 @@ export function AccountDrawer({
   onOpenChange,
   editingAccount,
   presets,
+  globalProxyUrl,
   onSaved,
 }: AccountDrawerProps) {
   const { t } = useI18n();
@@ -52,15 +64,54 @@ export function AccountDrawer({
   const [probeFolders, setProbeFolders] = useState<ProbeFolder[] | null>(null);
   const [probeLatency, setProbeLatency] = useState<number | null>(null);
   const [probeError, setProbeError] = useState<string | null>(null);
+  const [advancedOpen, setAdvancedOpen] = useState(false);
+  const formRef = useRef<HTMLFormElement>(null);
+  const initializedKeyRef = useRef<string | null>(null);
+  const appliedBaselineRef = useRef<AccountFormState | null>(null);
+
+  const draftKey = editingAccount
+    ? `collector:account:${editingAccount.id}`
+    : 'collector:account:new';
+  const baseline = useMemo(() => {
+    const base = editingAccount ? accountToForm(editingAccount) : emptyAccountForm();
+    const defaultPreset = presets.find(
+      (preset) => preset.id === (editingAccount?.providerPreset ?? presets[0]?.id),
+    );
+    return !editingAccount && defaultPreset ? applyPresetToForm(base, defaultPreset) : base;
+  }, [editingAccount, presets]);
+  const draft = useDrawerDraft({ key: draftKey, baseline, value: form, enabled: open });
+  const close = useDrawerCloseGuard({
+    isDirty: draft.isDirty,
+    saving,
+    onClose: () => onOpenChange(false),
+    onDiscard: draft.discard,
+    onRetain: draft.retain,
+  });
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      initializedKeyRef.current = null;
+      appliedBaselineRef.current = null;
+      return;
+    }
+    const isNewKey = initializedKeyRef.current !== draftKey;
+    const baselineChanged =
+      appliedBaselineRef.current !== null &&
+      !drawerDraftsEqual(appliedBaselineRef.current, draft.baselineValue);
+    const untouched =
+      appliedBaselineRef.current !== null && drawerDraftsEqual(form, appliedBaselineRef.current);
+    if (!isNewKey && !(baselineChanged && untouched)) return;
+    initializedKeyRef.current = draftKey;
+    appliedBaselineRef.current = draft.baselineValue;
     const timer = window.setTimeout(() => {
-      const base = editingAccount ? accountToForm(editingAccount) : emptyAccountForm();
-      const defaultPreset = presets.find(
-        (preset) => preset.id === (editingAccount?.providerPreset ?? presets[0]?.id),
+      const nextForm = draft.restoredValue ?? draft.baselineValue;
+      setForm(nextForm);
+      setAdvancedOpen(
+        editingAccount !== null ||
+          nextForm.providerPreset === 'custom' ||
+          nextForm.name.trim().length > 0 ||
+          nextForm.username.trim().length > 0,
       );
-      setForm(!editingAccount && defaultPreset ? applyPresetToForm(base, defaultPreset) : base);
       setSaving(false);
       setFormError(null);
       setProbing(false);
@@ -69,7 +120,7 @@ export function AccountDrawer({
       setProbeError(null);
     }, 0);
     return () => window.clearTimeout(timer);
-  }, [open, editingAccount, presets]);
+  }, [open, draftKey, draft.baselineValue, draft.restoredValue, form, editingAccount]);
 
   const issueMessage = (issue: AccountFormIssue): string => {
     switch (issue) {
@@ -83,6 +134,8 @@ export function AccountDrawer({
         return t('collector.accounts.form.invalidLatestN');
       case 'invalidBodyMaxChars':
         return t('collector.accounts.form.invalidBodyMaxChars');
+      case 'invalidProxyUrl':
+        return t('collector.accounts.form.invalidProxyUrl');
       default:
         return t('collector.accounts.form.noFolders');
     }
@@ -103,12 +156,14 @@ export function AccountDrawer({
     setProbeFolders(null);
     setProbeLatency(null);
     const typedPassword = form.password;
+    const normalizedPassword = normalizeFormSecret(form.providerPreset, typedPassword);
+    const username = form.username.trim() || form.emailAddress.trim();
     const needsTypedPassword = connectionFieldsChanged() || !editingAccount;
-    if (needsTypedPassword && typedPassword.trim().length === 0) {
+    if (needsTypedPassword && normalizedPassword.length === 0) {
       setProbeError(t('collector.accounts.form.probeNeedPassword'));
       return;
     }
-    if (form.imapHost.trim().length === 0 || form.username.trim().length === 0) {
+    if (form.imapHost.trim().length === 0 || username.length === 0) {
       setProbeError(t('collector.accounts.form.required'));
       return;
     }
@@ -117,21 +172,31 @@ export function AccountDrawer({
       setProbeError(t('collector.accounts.form.invalidPort'));
       return;
     }
+    if (form.proxyMode === 'custom' && !isValidProxyUrl(form.proxyUrl)) {
+      setProbeError(t('collector.accounts.form.invalidProxyUrl'));
+      return;
+    }
 
+    const proxyMode = form.proxyMode;
+    const proxyUrl = proxyMode === 'custom' ? form.proxyUrl.trim() : null;
     setProbing(true);
     try {
       const response =
         editingAccount && !connectionFieldsChanged()
-          ? await collectorApi.probeAccount(
-              editingAccount.id,
-              typedPassword.trim().length > 0 ? typedPassword : undefined,
-            )
+          ? await collectorApi.probeAccount(editingAccount.id, {
+              ...(normalizedPassword.length > 0 ? { password: normalizedPassword } : {}),
+              proxyMode,
+              proxyUrl,
+            })
           : await collectorApi.probeConnection({
+              providerPreset: form.providerPreset,
               imapHost: form.imapHost.trim(),
               imapPort: Number(form.imapPort),
               imapSecure: form.imapSecure,
-              username: form.username.trim(),
-              password: typedPassword,
+              username,
+              password: normalizedPassword,
+              proxyMode,
+              proxyUrl,
             });
       setProbeFolders(response.folders);
       setProbeLatency(response.latencyMs);
@@ -142,7 +207,7 @@ export function AccountDrawer({
     } catch (err) {
       setProbeError(
         t('collector.accounts.form.probeFailed', {
-          message: err instanceof Error ? err.message : String(err),
+          message: imapFailureText(t, err),
         }),
       );
     } finally {
@@ -152,10 +217,37 @@ export function AccountDrawer({
 
   const handleSubmit = async (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (saving) return;
     setFormError(null);
     const issue = validateAccountForm(form, { requirePassword: !editingAccount });
     if (issue) {
       setFormError(issueMessage(issue));
+      const fieldId =
+        issue === 'required'
+          ? !form.emailAddress.trim()
+            ? 'account-email'
+            : normalizeFormSecret(form.providerPreset, form.password).length === 0
+              ? 'account-password'
+              : 'account-imap-host'
+          : issue === 'invalidPort'
+            ? 'account-imap-port'
+            : issue === 'invalidPollInterval'
+              ? 'account-poll-interval'
+              : issue === 'invalidLatestN'
+                ? 'account-latest-n'
+                : issue === 'invalidBodyMaxChars'
+                  ? 'account-body-max'
+                  : issue === 'invalidProxyUrl'
+                    ? 'account-proxy-url'
+                    : 'account-probe-folders';
+      if (issue === 'required' && fieldId === 'account-imap-host') {
+        setAdvancedOpen(true);
+        window.setTimeout(() => {
+          if (!focusDrawerField(formRef.current, fieldId)) focusFirstInvalid(formRef.current);
+        }, 0);
+      } else if (!focusDrawerField(formRef.current, fieldId)) {
+        focusFirstInvalid(formRef.current);
+      }
       return;
     }
 
@@ -168,6 +260,7 @@ export function AccountDrawer({
       }
       toast.notify({ tone: 'success', title: t('collector.accounts.form.saved') });
       await onSaved();
+      draft.markSaved();
       onOpenChange(false);
     } catch (err) {
       setFormError(
@@ -181,11 +274,17 @@ export function AccountDrawer({
   };
 
   const activePreset = presets.find((preset) => preset.id === form.providerPreset);
+  const isGmail = form.providerPreset === 'gmail';
 
   return (
     <Drawer
       open={open}
-      onOpenChange={onOpenChange}
+      onOpenChange={(next) => {
+        if (next) onOpenChange(true);
+        else close();
+      }}
+      dismissible={false}
+      saving={saving}
       title={
         editingAccount ? t('collector.accounts.editTitle') : t('collector.accounts.createTitle')
       }
@@ -194,12 +293,7 @@ export function AccountDrawer({
       }
       footer={
         <>
-          <Button
-            type="button"
-            variant="outline"
-            onClick={() => onOpenChange(false)}
-            disabled={saving}
-          >
+          <Button type="button" variant="outline" onClick={close} disabled={saving}>
             {t('common.action.cancel')}
           </Button>
           <Button type="submit" form="mail-account-form" loading={saving}>
@@ -211,13 +305,22 @@ export function AccountDrawer({
       }
     >
       <form
+        autoComplete="off"
+        data-bwignore="true"
+        data-1p-ignore="true"
+        data-lpignore="true"
         id="mail-account-form"
+        ref={formRef}
         className="flex flex-col gap-4"
         onSubmit={(event) => {
           void handleSubmit(event);
         }}
       >
-        <FormField label={t('collector.accounts.form.preset')} hint={activePreset?.hint}>
+        <FormField
+          label={t('collector.accounts.form.preset')}
+          htmlFor="account-provider-preset"
+          hint={isGmail ? t('collector.accounts.form.emailGmailHint') : activePreset?.hint}
+        >
           {({ id }) => (
             <Select
               id={id}
@@ -225,110 +328,217 @@ export function AccountDrawer({
               options={presets.map((preset) => ({
                 value: preset.id,
                 label: preset.label,
-                description: preset.hint,
+                description:
+                  preset.id === 'gmail' ? t('collector.accounts.form.emailGmailHint') : preset.hint,
               }))}
               onValueChange={(value) => {
                 const preset = presets.find((item) => item.id === value);
-                if (preset) setForm((prev) => applyPresetToForm(prev, preset));
+                if (preset) {
+                  setForm((prev) => applyPresetToForm(prev, preset));
+                  if (preset.id === 'custom') setAdvancedOpen(true);
+                }
               }}
             />
           )}
         </FormField>
 
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <FormField label={t('collector.accounts.form.name')} required>
+          <FormField label={t('collector.accounts.form.email')} htmlFor="account-email" required>
             {({ id }) => (
               <Input
                 id={id}
-                value={form.name}
-                onChange={(event) => setForm((prev) => ({ ...prev, name: event.target.value }))}
-              />
-            )}
-          </FormField>
-          <FormField label={t('collector.accounts.form.email')} required>
-            {({ id }) => (
-              <Input
-                id={id}
+                type="email"
+                autoComplete="off"
+                data-bwignore="true"
+                data-1p-ignore="true"
+                data-lpignore="true"
                 value={form.emailAddress}
                 onChange={(event) =>
-                  setForm((prev) => ({ ...prev, emailAddress: event.target.value }))
+                  setForm((prev) => applyEmailToForm(prev, event.target.value, presets))
                 }
               />
             )}
           </FormField>
-        </div>
-
-        <FormField label={t('collector.accounts.form.imapHost')} required>
-          {({ id }) => (
-            <Input
-              id={id}
-              value={form.imapHost}
-              mono
-              onChange={(event) => setForm((prev) => ({ ...prev, imapHost: event.target.value }))}
-            />
-          )}
-        </FormField>
-
-        <div className="grid grid-cols-1 items-end gap-3 sm:grid-cols-[120px_1fr]">
-          <FormField label={t('collector.accounts.form.imapPort')} required>
-            {({ id }) => (
-              <Input
-                id={id}
-                value={form.imapPort}
-                inputMode="numeric"
-                mono
-                onChange={(event) => setForm((prev) => ({ ...prev, imapPort: event.target.value }))}
-              />
-            )}
-          </FormField>
-          <div className="flex min-h-8 items-center pb-0.5">
-            <Switch
-              checked={form.imapSecure}
-              label={t('collector.accounts.form.imapSecure')}
-              onCheckedChange={(checked) => setForm((prev) => ({ ...prev, imapSecure: checked }))}
-            />
-          </div>
-        </div>
-
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <FormField label={t('collector.accounts.form.username')} required>
-            {({ id }) => (
-              <Input
-                id={id}
-                value={form.username}
-                mono
-                onChange={(event) => setForm((prev) => ({ ...prev, username: event.target.value }))}
-              />
-            )}
-          </FormField>
           <FormField
-            label={t('collector.accounts.form.password')}
+            label={
+              isGmail
+                ? t('collector.accounts.form.appPassword')
+                : t('collector.accounts.form.password')
+            }
+            htmlFor="account-password"
             required={!editingAccount}
-            hint={editingAccount ? t('collector.accounts.form.passwordHintKeep') : undefined}
+            hint={
+              editingAccount
+                ? t('collector.accounts.form.passwordHintKeep')
+                : isGmail
+                  ? t('collector.accounts.form.appPasswordHint')
+                  : undefined
+            }
           >
             {({ id }) => (
               <SecretInput
                 id={id}
+                autoComplete="off"
+                data-bwignore="true"
+                data-1p-ignore="true"
+                data-lpignore="true"
                 value={form.password}
                 preserveExisting={Boolean(editingAccount)}
+                placeholder={isGmail && !editingAccount ? 'xxxx xxxx xxxx xxxx' : undefined}
                 onChange={(event) => setForm((prev) => ({ ...prev, password: event.target.value }))}
               />
             )}
           </FormField>
         </div>
 
-        <FormField label={t('collector.accounts.form.hubSourceKey')}>
-          {({ id }) => (
-            <Input
-              id={id}
-              value={form.hubSourceKey}
-              mono
-              onChange={(event) =>
-                setForm((prev) => ({ ...prev, hubSourceKey: event.target.value }))
-              }
-            />
-          )}
-        </FormField>
+        <details
+          open={advancedOpen}
+          onToggle={(event) => setAdvancedOpen(event.currentTarget.open)}
+          className="rounded-md border border-border bg-canvas/40"
+        >
+          <summary className="flex cursor-pointer list-none flex-wrap items-center justify-between gap-x-3 gap-y-1 px-3 py-2 [&::-webkit-details-marker]:hidden">
+            <span className="text-xs font-medium text-fg">
+              {t('collector.accounts.form.advanced')}
+            </span>
+            <span className="text-[11px] text-fg-muted">
+              {t('collector.accounts.form.advancedHint')}
+            </span>
+          </summary>
+          <div className="flex flex-col gap-3 border-t border-border p-3">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <FormField
+                label={t('collector.accounts.form.name')}
+                htmlFor="account-name"
+                hint={t('collector.accounts.form.nameHint')}
+              >
+                {({ id }) => (
+                  <Input
+                    id={id}
+                    value={form.name}
+                    onChange={(event) => setForm((prev) => ({ ...prev, name: event.target.value }))}
+                  />
+                )}
+              </FormField>
+              <FormField
+                label={t('collector.accounts.form.username')}
+                htmlFor="account-username"
+                hint={t('collector.accounts.form.usernameHint')}
+              >
+                {({ id }) => (
+                  <Input
+                    id={id}
+                    autoComplete="off"
+                    data-bwignore="true"
+                    data-1p-ignore="true"
+                    data-lpignore="true"
+                    value={form.username}
+                    mono
+                    onChange={(event) =>
+                      setForm((prev) => ({ ...prev, username: event.target.value }))
+                    }
+                  />
+                )}
+              </FormField>
+            </div>
+
+            <FormField
+              label={t('collector.accounts.form.imapHost')}
+              htmlFor="account-imap-host"
+              required={form.providerPreset === 'custom'}
+              hint={t('collector.accounts.form.imapHostHint')}
+            >
+              {({ id }) => (
+                <Input
+                  id={id}
+                  value={form.imapHost}
+                  mono
+                  onChange={(event) =>
+                    setForm((prev) => ({ ...prev, imapHost: event.target.value }))
+                  }
+                />
+              )}
+            </FormField>
+
+            <div className="grid grid-cols-1 items-end gap-3 sm:grid-cols-[120px_1fr]">
+              <FormField
+                label={t('collector.accounts.form.imapPort')}
+                htmlFor="account-imap-port"
+                required
+              >
+                {({ id }) => (
+                  <Input
+                    id={id}
+                    value={form.imapPort}
+                    inputMode="numeric"
+                    mono
+                    onChange={(event) =>
+                      setForm((prev) => ({ ...prev, imapPort: event.target.value }))
+                    }
+                  />
+                )}
+              </FormField>
+              <div className="flex min-h-8 items-center pb-0.5">
+                <Switch
+                  checked={form.imapSecure}
+                  label={t('collector.accounts.form.imapSecure')}
+                  onCheckedChange={(checked) =>
+                    setForm((prev) => ({ ...prev, imapSecure: checked }))
+                  }
+                />
+              </div>
+            </div>
+
+            <div className="flex flex-col gap-2">
+              <span className="text-xs font-medium text-fg">
+                {t('collector.accounts.form.proxyMode')}
+              </span>
+              <RadioGroup
+                value={form.proxyMode}
+                options={[
+                  {
+                    value: 'inherit',
+                    label: t('collector.accounts.form.proxyInherit'),
+                    description: t('collector.accounts.form.proxyInheritHint', {
+                      proxy: globalProxyUrl
+                        ? redactProxyUrlCredentials(globalProxyUrl)
+                        : t('collector.accounts.form.proxyNone'),
+                    }),
+                  },
+                  {
+                    value: 'direct',
+                    label: t('collector.accounts.form.proxyDirect'),
+                    description: t('collector.accounts.form.proxyDirectHint'),
+                  },
+                  {
+                    value: 'custom',
+                    label: t('collector.accounts.form.proxyCustom'),
+                    description: t('collector.accounts.form.proxyCustomHint'),
+                  },
+                ]}
+                onValueChange={(value) => setForm((prev) => ({ ...prev, proxyMode: value }))}
+                aria-label={t('collector.accounts.form.proxyMode')}
+              />
+              {form.proxyMode === 'custom' ? (
+                <FormField
+                  label={t('collector.accounts.form.proxyUrl')}
+                  htmlFor="account-proxy-url"
+                >
+                  {({ id }) => (
+                    <Input
+                      id={id}
+                      value={form.proxyUrl}
+                      mono
+                      placeholder={t('collector.accounts.form.proxyUrlPlaceholder')}
+                      onChange={(event) =>
+                        setForm((prev) => ({ ...prev, proxyUrl: event.target.value }))
+                      }
+                    />
+                  )}
+                </FormField>
+              ) : null}
+            </div>
+          </div>
+        </details>
 
         <section className="flex flex-col gap-2 rounded-md border border-border bg-canvas/40 p-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -336,6 +546,7 @@ export function AccountDrawer({
               {t('collector.accounts.form.folders')}
             </span>
             <Button
+              id="account-probe-folders"
               type="button"
               size="sm"
               variant="outline"
@@ -421,7 +632,10 @@ export function AccountDrawer({
         </section>
 
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <FormField label={t('collector.accounts.form.pollInterval')}>
+          <FormField
+            label={t('collector.accounts.form.pollInterval')}
+            htmlFor="account-poll-interval"
+          >
             {({ id }) => (
               <Input
                 id={id}
@@ -434,7 +648,7 @@ export function AccountDrawer({
               />
             )}
           </FormField>
-          <FormField label={t('collector.accounts.form.bodyMaxChars')}>
+          <FormField label={t('collector.accounts.form.bodyMaxChars')} htmlFor="account-body-max">
             {({ id }) => (
               <Input
                 id={id}
@@ -471,7 +685,7 @@ export function AccountDrawer({
             aria-label={t('collector.accounts.form.firstSync')}
           />
           {form.firstSyncPolicy === 'latest_n' ? (
-            <FormField label={t('collector.accounts.form.latestN')}>
+            <FormField label={t('collector.accounts.form.latestN')} htmlFor="account-latest-n">
               {({ id }) => (
                 <Input
                   id={id}

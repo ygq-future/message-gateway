@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'bun:test';
-import { canonicalEventSchema, type CanonicalEvent } from '@mg/shared';
+import { canonicalEventSchema, type CanonicalEvent, type MailDedupMatch } from '@mg/shared';
 import { createAiProvider, setAiMasterSwitch } from '../ai/providers';
 import type { FetchLike } from '../ai/types';
+import { recordMailDuplicate } from '../audit/store';
 import { createRoutingRule } from '../routing/store';
 import { routingRuleInputSchema } from '../routing/types';
 import {
@@ -102,10 +103,21 @@ interface AuditDetailEnvelope {
     id: string;
     status: string;
     ingress: { headers: Record<string, string> };
-    normalized: { event: { content: string } };
+    normalized: {
+      event: {
+        content: string;
+        title: string;
+        sender: object;
+        tags: string[];
+        metadata: Record<string, unknown>;
+      };
+    };
     redaction: { totalHits: number };
     ai: { status: string };
-    routing: { routes: Array<{ channelAlias: string; status: string }> };
+    routing: {
+      routes: Array<{ channelAlias: string; status: string }>;
+      dedup?: MailDedupMatch;
+    };
   };
 }
 
@@ -206,6 +218,97 @@ describe('audit admin API', () => {
       expect(detail.audit.normalized.event.content).not.toContain('654321');
       expect(detail.audit.ingress.headers.authorization).toBe('[redacted]');
       expect(detail.audit.routing.routes[0]?.status).toBe('dispatched');
+    } finally {
+      runtime.close();
+    }
+  });
+
+  it('records privacy-safe deduplicated mail audits and exposes them through filters', async () => {
+    const runtime = createTestRuntime({ now: () => NOW_MS });
+    try {
+      const event = canonicalEventSchema.parse({
+        schemaVersion: 1,
+        eventId: 'evt-dedup-1',
+        idempotencyKey: 'idem-dedup-1',
+        sourceType: 'email',
+        sourceKey: 'mail-work',
+        occurredAt: '2026-12-11T01:00:00.000Z',
+        receivedAt: '2026-12-11T01:00:01.000Z',
+        sender: { address: 'sender@example.test', name: 'Sender' },
+        title: 'Sensitive subject',
+        content: 'Sensitive body with 654321',
+        tags: ['email', '163'],
+        metadata: {
+          accountId: 'acct-2',
+          folder: 'INBOX',
+          bodyHashes: { exact: 'a'.repeat(64), normalized: 'b'.repeat(64) },
+        },
+      });
+      const match: MailDedupMatch = {
+        firstEventId: 'evt-original',
+        firstAccountId: 'acct-1',
+        accountId: 'acct-2',
+        mode: 'normalized',
+        scope: 'groups',
+        groupName: 'Work',
+        windowMinutes: 30,
+        stripForwardHeaders: true,
+      };
+
+      const original = await runtime.processEvent(event, {
+        origin: 'internal',
+        sourceKey: event.sourceKey,
+        receivedAt: event.receivedAt,
+      });
+      expect(original.status).toBe('unrouted');
+
+      recordMailDuplicate(runtime.db, event, match, NOW_MS);
+      recordMailDuplicate(runtime.db, event, match, NOW_MS + 1000);
+
+      const app = createTestAdminApp(runtime);
+      const listRes = await app.request('/api/audits?status=deduplicated&sourceKey=mail-work', {
+        headers: headers(),
+      });
+      const list = (await listRes.json()) as AuditListEnvelope;
+      expect(list.total).toBe(1);
+      expect(list.items[0]?.status).toBe('deduplicated');
+      expect(list.items[0]?.aiStatus).toBe('skipped');
+
+      const byEventRes = await app.request('/api/audits?eventId=evt-dedup-1', {
+        headers: headers(),
+      });
+      const byEvent = (await byEventRes.json()) as AuditListEnvelope;
+      expect(byEvent.total).toBe(2);
+      expect(byEvent.items.map((item) => item.status).sort()).toEqual(['deduplicated', 'unrouted']);
+
+      const originalRes = await app.request(`/api/audits/${original.auditId}`, {
+        headers: headers(),
+      });
+      const originalDetail = (await originalRes.json()) as AuditDetailEnvelope;
+      expect(originalDetail.audit.status).toBe('unrouted');
+      expect(originalDetail.audit.routing.dedup).toBeUndefined();
+
+      const detailRes = await app.request(`/api/audits/${list.items[0]?.id}`, {
+        headers: headers(),
+      });
+      expect(detailRes.status).toBe(200);
+      const detail = (await detailRes.json()) as AuditDetailEnvelope;
+      expect(detail.audit.status).toBe('deduplicated');
+      expect(detail.audit.ai.status).toBe('skipped');
+      expect(detail.audit.routing.routes).toEqual([]);
+      expect(detail.audit.routing.dedup).toEqual(match);
+      expect(detail.audit.normalized.event).toMatchObject({
+        title: '',
+        content: '',
+        sender: {},
+        tags: [],
+        metadata: { accountId: 'acct-2' },
+      });
+      const serialized = JSON.stringify(detail.audit);
+      expect(serialized).not.toContain('Sensitive subject');
+      expect(serialized).not.toContain('Sensitive body');
+      expect(serialized).not.toContain('a'.repeat(64));
+      expect(serialized).not.toContain('b'.repeat(64));
     } finally {
       runtime.close();
     }

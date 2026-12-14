@@ -1,17 +1,20 @@
 import {
   canonicalEventSchema,
-  createBearerAuthMiddleware,
+  createPeerAuthMiddleware,
   eventIngestResponseSchema,
 } from '@mg/shared';
 import type { Hono } from 'hono';
 import type { WebhookHubRuntime } from '../runtime';
 import { claimDedupKey, releaseDedupKey } from '../ingress/dedup';
+import { createMailDeduplicator } from '../ingress/mail-dedup';
 
 export const INTERNAL_EVENT_DEDUP_WINDOW_SECONDS = 300;
 
 export function registerInternalRoutes(app: Hono, runtime: WebhookHubRuntime): void {
-  const requireBearer = createBearerAuthMiddleware({
-    token: () => runtime.secrets.internalApiToken,
+  const processMail = createMailDeduplicator(runtime.db, runtime.now);
+  const requireBearer = createPeerAuthMiddleware({
+    localToken: () => runtime.secrets.internalApiToken,
+    expectedPeerIds: 'mail-collector',
     realm: 'webhook-hub-internal',
   });
 
@@ -64,15 +67,27 @@ export function registerInternalRoutes(app: Hono, runtime: WebhookHubRuntime): v
     }
 
     try {
-      await runtime.emitEvent(event, {
-        origin: 'internal',
-        sourceKey: event.sourceKey,
-        receivedAt: event.receivedAt,
-        dedupKey: event.idempotencyKey,
-        rawBody,
-        contentType: c.req.header('content-type') ?? null,
-        headers: Object.fromEntries(c.req.raw.headers),
-      });
+      const status = await processMail(event, () =>
+        runtime.emitEvent(event, {
+          origin: 'internal',
+          sourceKey: event.sourceKey,
+          receivedAt: event.receivedAt,
+          dedupKey: event.idempotencyKey,
+          rawBody,
+          contentType: c.req.header('content-type') ?? null,
+          headers: Object.fromEntries(c.req.raw.headers),
+        }),
+      );
+      if (status === 'deduplicated')
+        return c.json(
+          eventIngestResponseSchema.parse({
+            ok: true,
+            eventId: event.eventId,
+            idempotencyKey: event.idempotencyKey,
+            status,
+          }),
+          200,
+        );
     } catch (err) {
       releaseDedupKey(runtime.db, scope, event.idempotencyKey);
       runtime.logger.error('internal', 'Downstream event processing failed', {

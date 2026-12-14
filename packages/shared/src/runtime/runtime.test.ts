@@ -1,4 +1,12 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'bun:test';
@@ -14,6 +22,7 @@ import {
   hashPassword,
   isLocalMode,
   loadRuntimeSecrets,
+  localConsolePeers,
   openSqliteDatabase,
   readSqlitePragmas,
   resolveDataDir,
@@ -92,6 +101,21 @@ describe('@mg/shared runtime bootstrap & data directory resolver', () => {
     expect(isLocalMode({ argv: ['--local'], env: {} })).toBe(true);
     expect(isLocalMode({ argv: [], env: { MG_LOCAL_MODE: 'true' } })).toBe(true);
     expect(isLocalMode({ argv: [], env: {} })).toBe(false);
+  });
+
+  it('builds local peer seeds on the console host/ports so an isolated loopback stack works', () => {
+    const secrets = loadRuntimeSecrets({ localMode: true, dataDir: createTempDir(), env: {} });
+    const peers = localConsolePeers(secrets, {
+      MAIL_COLLECTOR_HOST: '127.0.0.2',
+      WEBHOOK_HUB_ADMIN_HOST: '0.0.0.0',
+      CHAT_GATEWAY_PORT: '4200',
+    });
+
+    expect(peers['mail-collector']?.url).toBe('http://127.0.0.2:3100');
+    expect(peers['webhook-hub']?.url).toBe('http://127.0.0.1:3001');
+    expect(peers['chat-gateway']?.url).toBe('http://127.0.0.1:4200');
+    expect(peers['chat-gateway']?.adminUrl).toBe(peers['chat-gateway']?.url);
+    expect(peers['mail-collector']?.ssoKey).toHaveLength(64);
   });
 
   it('fails fast in production mode listing every missing required environment variable', () => {
@@ -176,10 +200,19 @@ describe('@mg/shared runtime bootstrap & data directory resolver', () => {
   it('persists changeAdminPassword across reloads and rejects short local env overrides before writing disk', async () => {
     const dir = createTempDir();
     const secrets = loadRuntimeSecrets({ argv: ['--local'], dataDir: dir, env: {} });
+    const sibling = loadRuntimeSecrets({ localMode: true, dataDir: dir, env: {} });
+    const lock = `${secrets.secretsFilePath}.lock`;
+    mkdirSync(lock);
+    utimesSync(lock, 1, 1);
+    if (!secrets.rotateInternalApiToken) throw new Error('Expected local token rotation');
+    const rotated = secrets.rotateInternalApiToken();
+    expect(sibling.internalApiToken).toBe(rotated);
     if (!secrets.setupAdminPassword || !secrets.changeAdminPassword) {
       throw new Error('Expected local mode password mutators');
     }
     await secrets.setupAdminPassword('InitialLocalPass1!');
+    expect(sibling.needsPasswordSetup).toBe(false);
+    expect(await sibling.verifyAdminPassword('InitialLocalPass1!')).toBe(true);
 
     let mismatchErr: unknown;
     try {
@@ -190,6 +223,8 @@ describe('@mg/shared runtime bootstrap & data directory resolver', () => {
     expect(mismatchErr).toBeInstanceOf(InvalidCredentialsError);
 
     await secrets.changeAdminPassword('InitialLocalPass1!', 'RotatedLocalPass2!');
+    expect(await sibling.verifyAdminPassword('InitialLocalPass1!')).toBe(false);
+    expect(await sibling.verifyAdminPassword('RotatedLocalPass2!')).toBe(true);
 
     const reloaded = loadRuntimeSecrets({ argv: ['--local'], dataDir: dir, env: {} });
     expect(await reloaded.verifyAdminPassword('InitialLocalPass1!')).toBe(false);

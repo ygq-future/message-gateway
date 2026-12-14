@@ -1,5 +1,6 @@
 export type MailProviderPresetId = 'qq' | 'mail_163' | 'gmail' | 'icloud' | 'outlook' | 'custom';
 export type FirstSyncPolicy = 'future_only' | 'latest_n';
+export type MailProxyMode = 'inherit' | 'direct' | 'custom';
 export type PollLogStatus = 'success' | 'baseline' | 'uidvalidity_reset' | 'error';
 export type OutboxStatus = 'pending' | 'processing' | 'delivered' | 'failed';
 
@@ -30,36 +31,40 @@ export interface MailAccount {
   username: string;
   authType: string;
   hasSecret: boolean;
-  hubSourceKey: string;
   folders: string[];
   pollIntervalSeconds: number;
   firstSyncPolicy: FirstSyncPolicy;
   latestN: number;
   bodyMaxChars: number;
   enabled: boolean;
+  proxyMode: MailProxyMode;
+  proxyUrl: string | null;
   lastPolledAt: string | null;
   lastPollStatus: string | null;
   lastError: string | null;
+  lastErrorCode: string | null;
   createdAt: string;
   updatedAt: string;
 }
 
 export interface MailAccountInput {
-  name: string;
+  /** Optional: the server derives these from the email address and provider preset. */
+  name?: string;
   providerPreset: MailProviderPresetId;
   emailAddress: string;
-  imapHost: string;
+  imapHost?: string;
   imapPort: number;
   imapSecure: boolean;
-  username: string;
+  username?: string;
   password: string;
-  hubSourceKey: string;
   folders: string[];
   pollIntervalSeconds: number;
   firstSyncPolicy: FirstSyncPolicy;
   latestN: number;
   bodyMaxChars: number;
   enabled: boolean;
+  proxyMode: MailProxyMode;
+  proxyUrl: string | null;
 }
 
 export type MailAccountUpdate = Partial<Omit<MailAccountInput, 'password'>> & {
@@ -67,11 +72,14 @@ export type MailAccountUpdate = Partial<Omit<MailAccountInput, 'password'>> & {
 };
 
 export interface ProbeInstruction {
+  providerPreset: MailProviderPresetId;
   imapHost: string;
   imapPort: number;
   imapSecure: boolean;
   username: string;
   password: string;
+  proxyMode: MailProxyMode;
+  proxyUrl: string | null;
 }
 
 export interface ProbeFolder {
@@ -97,6 +105,7 @@ export interface PollFolderResult {
   emittedCount: number;
   durationMs: number;
   error?: string;
+  errorCode?: string | null;
 }
 
 export interface PollAccountResult {
@@ -118,6 +127,7 @@ export interface PollLogEntry {
   emittedCount: number;
   durationMs: number;
   error: string | null;
+  errorCode: string | null;
   startedAt: string;
   finishedAt: string;
 }
@@ -159,13 +169,16 @@ export interface CollectorOverview {
     fetchedCount: number;
     emittedCount: number;
     error: string | null;
+    errorCode: string | null;
   } | null;
 }
 
 export interface CollectorSettings {
   hubBaseUrl: string;
+  paired: boolean;
   hasCustomInternalToken: boolean;
   internalApiTokenConfigured: boolean;
+  proxyUrl: string | null;
 }
 
 export interface SettingsTestResult {
@@ -192,12 +205,19 @@ export interface PurgeResult {
 export class CollectorApiError extends Error {
   readonly status: number;
   readonly issues?: Array<{ path: string; message: string }>;
+  readonly code?: string;
 
-  constructor(message: string, status: number, issues?: Array<{ path: string; message: string }>) {
+  constructor(
+    message: string,
+    status: number,
+    issues?: Array<{ path: string; message: string }>,
+    code?: string,
+  ) {
     super(message);
     this.name = 'CollectorApiError';
     this.status = status;
     this.issues = issues;
+    this.code = code;
   }
 }
 
@@ -250,7 +270,15 @@ async function requestJson<T>(
       parsed && typeof parsed === 'object' && 'issues' in parsed && Array.isArray(parsed.issues)
         ? (parsed.issues as Array<{ path: string; message: string }>)
         : undefined;
-    throw new CollectorApiError(errorMessage, response.status, issues);
+    const code =
+      parsed &&
+      typeof parsed === 'object' &&
+      'code' in parsed &&
+      typeof parsed.code === 'string' &&
+      parsed.code.length > 0
+        ? parsed.code
+        : undefined;
+    throw new CollectorApiError(errorMessage, response.status, issues, code);
   }
 
   return parsed as T;
@@ -309,10 +337,17 @@ export const collectorApi = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
-  probeAccount: (id: string, password?: string) =>
+  probeAccount: (
+    id: string,
+    options?: {
+      password?: string;
+      proxyMode?: MailProxyMode;
+      proxyUrl?: string | null;
+    },
+  ) =>
     requestJson<ProbeResponse>(`/api/accounts/${encodeURIComponent(id)}/probe`, {
       method: 'POST',
-      body: JSON.stringify(password ? { password } : {}),
+      body: JSON.stringify(options ?? {}),
     }),
   resetCursors: (id: string, folder?: string) =>
     requestJson<{ ok: true; deletedCount: number }>(
@@ -355,6 +390,7 @@ export const collectorApi = {
     hubBaseUrl?: string;
     internalApiToken?: string;
     clearInternalToken?: boolean;
+    proxyUrl?: string | null;
   }) =>
     requestJson<{ ok: true; settings: CollectorSettings }>('/api/settings', {
       method: 'PATCH',

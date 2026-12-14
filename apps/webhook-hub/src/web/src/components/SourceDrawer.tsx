@@ -1,4 +1,4 @@
-import { useState, type SubmitEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type SubmitEvent } from 'react';
 import {
   Button,
   CodeBlock,
@@ -9,11 +9,17 @@ import {
   StickyFormActions,
   Switch,
   Textarea,
+  focusDrawerField,
+  focusFirstInvalid,
+  useDrawerCloseGuard,
+  useDrawerDraft,
   useI18n,
   useToast,
 } from '@mg/ui';
+import { QrCode } from 'lucide-react';
 import { hubApi, HubApiError, type AdminSource, type SourceInput, type SourceType } from '../api';
 import { publicHookUrl } from '../presentation';
+import { IngressQrDialog } from './network/IngressQr';
 import { AdapterSection } from './source/AdapterSection';
 import { AuthSection } from './source/AuthSection';
 import { buildSourcePayload, draftFromSource, emptyDraft, type SourceDraft } from './source/model';
@@ -33,6 +39,31 @@ export function SourceDrawer({ open, source, onOpenChange, onSaved }: SourceDraw
   );
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [qrOpen, setQrOpen] = useState(false);
+  const formRef = useRef<HTMLFormElement>(null);
+  const initializedKeyRef = useRef<string | null>(null);
+
+  const draftKey = source ? `hub:source:${source.id}` : 'hub:source:new';
+  const baseline = useMemo(() => (source ? draftFromSource(source) : emptyDraft()), [source]);
+  const formDraft = useDrawerDraft({ key: draftKey, baseline, value: draft, enabled: open });
+  const close = useDrawerCloseGuard({
+    isDirty: formDraft.isDirty,
+    saving,
+    onClose: () => onOpenChange(false),
+    onDiscard: formDraft.discard,
+    onRetain: formDraft.retain,
+  });
+
+  useEffect(() => {
+    if (!open) {
+      initializedKeyRef.current = null;
+      return;
+    }
+    if (initializedKeyRef.current === draftKey) return;
+    initializedKeyRef.current = draftKey;
+    setDraft(formDraft.restoredValue ?? formDraft.baselineValue);
+    setError(null);
+  }, [open, draftKey, formDraft.baselineValue, formDraft.restoredValue]);
 
   const patch = (next: Partial<SourceDraft>) => setDraft((prev) => ({ ...prev, ...next }));
   const patchHmac = (next: Partial<SourceDraft['hmac']>) =>
@@ -40,38 +71,45 @@ export function SourceDrawer({ open, source, onOpenChange, onSaved }: SourceDraw
   const patchMapping = (next: Partial<SourceDraft['mapping']>) =>
     setDraft((prev) => ({ ...prev, mapping: { ...prev.mapping, ...next } }));
 
+  const fail = (message: string, fieldId: string) => {
+    setError(message);
+    if (!focusDrawerField(formRef.current, fieldId)) focusFirstInvalid(formRef.current);
+  };
+
   const handleSave = async (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (saving) return;
     setError(null);
     if (!draft.name.trim()) {
-      setError(t('hub.sources.error.nameRequired'));
+      fail(t('hub.sources.error.nameRequired'), 'source-name');
       return;
     }
     if (!source && !/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/.test(draft.key.trim())) {
-      setError(t('hub.sources.error.keyInvalid'));
+      fail(t('hub.sources.error.keyInvalid'), 'source-key');
       return;
     }
-    const numbers = [
-      Number(draft.rateLimit),
-      Number(draft.rateWindow),
-      Number(draft.dedupWindow),
-      Number(draft.replyStatus),
-      Number(draft.rawRetentionDays),
-      Number(draft.hmac.timestampToleranceSeconds),
+    const numericFields = [
+      { id: 'source-rate-limit', value: Number(draft.rateLimit) },
+      { id: 'source-rate-window', value: Number(draft.rateWindow) },
+      { id: 'source-dedup-window', value: Number(draft.dedupWindow) },
+      { id: 'source-reply-status', value: Number(draft.replyStatus) },
+      { id: 'source-retention-days', value: Number(draft.rawRetentionDays) },
+      { id: 'source-hmac-tolerance', value: Number(draft.hmac.timestampToleranceSeconds) },
     ];
-    if (numbers.some((value) => !Number.isInteger(value))) {
-      setError(t('hub.sources.error.number'));
+    const invalidNumber = numericFields.find((field) => !Number.isInteger(field.value));
+    if (invalidNumber) {
+      fail(t('hub.sources.error.number'), invalidNumber.id);
       return;
     }
     if (draft.authType !== 'none' && !source && !draft.secret.trim()) {
-      setError(t('hub.sources.error.secretRequired'));
+      fail(t('hub.sources.error.secretRequired'), 'source-secret');
       return;
     }
     if (
       (draft.adapterType === 'generic_json' || draft.adapterType === 'generic_form') &&
       !draft.mapping.contentPath.trim()
     ) {
-      setError(t('hub.sources.error.contentPathRequired'));
+      fail(t('hub.sources.error.contentPathRequired'), 'source-mapping-content');
       return;
     }
 
@@ -80,7 +118,7 @@ export function SourceDrawer({ open, source, onOpenChange, onSaved }: SourceDraw
       try {
         replyBody = JSON.parse(draft.replyBody);
       } catch {
-        setError(t('hub.sources.error.json'));
+        fail(t('hub.sources.error.json'), 'source-reply-body');
         return;
       }
     }
@@ -97,6 +135,7 @@ export function SourceDrawer({ open, source, onOpenChange, onSaved }: SourceDraw
         saved = await hubApi.createSource(payload);
       }
       toast.notify({ tone: 'success', title: t('hub.sources.savedToast') });
+      formDraft.markSaved();
       onSaved(saved.source);
     } catch (err) {
       if (err instanceof HubApiError && err.issues && err.issues.length > 0) {
@@ -121,17 +160,23 @@ export function SourceDrawer({ open, source, onOpenChange, onSaved }: SourceDraw
   return (
     <Drawer
       open={open}
-      onOpenChange={onOpenChange}
+      onOpenChange={(next) => {
+        if (next) onOpenChange(true);
+        else close();
+      }}
+      dismissible={false}
+      saving={saving}
       title={source ? t('hub.sources.editTitle') : t('hub.sources.add')}
     >
       <form
+        ref={formRef}
         className="flex flex-col gap-4"
         onSubmit={(event) => {
           void handleSave(event);
         }}
       >
         <section className="grid grid-cols-1 gap-3">
-          <FormField label={t('hub.sources.field.name')} required>
+          <FormField label={t('hub.sources.field.name')} htmlFor="source-name" required>
             {({ id }) => (
               <Input
                 id={id}
@@ -143,6 +188,7 @@ export function SourceDrawer({ open, source, onOpenChange, onSaved }: SourceDraw
           </FormField>
           <FormField
             label={t('hub.sources.field.key')}
+            htmlFor="source-key"
             hint={source ? undefined : t('hub.sources.field.keyHint')}
             required={!source}
           >
@@ -157,7 +203,19 @@ export function SourceDrawer({ open, source, onOpenChange, onSaved }: SourceDraw
               />
             )}
           </FormField>
-          <CodeBlock label={t('hub.sources.guide.urlLabel')} code={hookUrl} language="url" />
+          <div className="flex flex-col gap-2">
+            <CodeBlock label={t('hub.sources.guide.urlLabel')} code={hookUrl} language="url" />
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              leadingIcon={<QrCode className="size-3.5" />}
+              onClick={() => setQrOpen(true)}
+              className="self-start"
+            >
+              {t('hub.network.qr')}
+            </Button>
+          </div>
         </section>
 
         <section className="flex flex-col gap-3 rounded-lg border border-border bg-surface p-3">
@@ -200,7 +258,7 @@ export function SourceDrawer({ open, source, onOpenChange, onSaved }: SourceDraw
         <section className="flex flex-col gap-3 rounded-lg border border-border bg-surface p-3">
           <h3 className="text-sm font-semibold text-fg">{t('hub.sources.rate.title')}</h3>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <FormField label={t('hub.sources.rate.limit')}>
+            <FormField label={t('hub.sources.rate.limit')} htmlFor="source-rate-limit">
               {({ id }) => (
                 <Input
                   id={id}
@@ -211,7 +269,7 @@ export function SourceDrawer({ open, source, onOpenChange, onSaved }: SourceDraw
                 />
               )}
             </FormField>
-            <FormField label={t('hub.sources.rate.window')}>
+            <FormField label={t('hub.sources.rate.window')} htmlFor="source-rate-window">
               {({ id }) => (
                 <Input
                   id={id}
@@ -228,7 +286,7 @@ export function SourceDrawer({ open, source, onOpenChange, onSaved }: SourceDraw
         <section className="flex flex-col gap-3 rounded-lg border border-border bg-surface p-3">
           <h3 className="text-sm font-semibold text-fg">{t('hub.sources.dedup.title')}</h3>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <FormField label={t('hub.sources.dedup.window')}>
+            <FormField label={t('hub.sources.dedup.window')} htmlFor="source-dedup-window">
               {({ id }) => (
                 <Input
                   id={id}
@@ -259,7 +317,7 @@ export function SourceDrawer({ open, source, onOpenChange, onSaved }: SourceDraw
           <section className="flex flex-col gap-3 rounded-lg border border-border bg-surface p-3">
             <h3 className="text-sm font-semibold text-fg">{t('hub.sources.reply.title')}</h3>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <FormField label={t('hub.sources.reply.status')}>
+              <FormField label={t('hub.sources.reply.status')} htmlFor="source-reply-status">
                 {({ id }) => (
                   <Input
                     id={id}
@@ -284,7 +342,11 @@ export function SourceDrawer({ open, source, onOpenChange, onSaved }: SourceDraw
                 )}
               </FormField>
             </div>
-            <FormField label={t('hub.sources.reply.body')} hint={t('hub.sources.reply.bodyHint')}>
+            <FormField
+              label={t('hub.sources.reply.body')}
+              htmlFor="source-reply-body"
+              hint={t('hub.sources.reply.bodyHint')}
+            >
               {({ id }) => (
                 <Textarea
                   id={id}
@@ -307,7 +369,7 @@ export function SourceDrawer({ open, source, onOpenChange, onSaved }: SourceDraw
             description={t('hub.sources.retain.enabledHint')}
           />
           {draft.retainRawPayload ? (
-            <FormField label={t('hub.sources.retain.days')}>
+            <FormField label={t('hub.sources.retain.days')} htmlFor="source-retention-days">
               {({ id }) => (
                 <Input
                   id={id}
@@ -328,7 +390,7 @@ export function SourceDrawer({ open, source, onOpenChange, onSaved }: SourceDraw
         ) : null}
 
         <StickyFormActions>
-          <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
+          <Button type="button" variant="outline" onClick={close} disabled={saving}>
             {t('common.action.cancel')}
           </Button>
           <Button type="submit" loading={saving}>
@@ -336,6 +398,12 @@ export function SourceDrawer({ open, source, onOpenChange, onSaved }: SourceDraw
           </Button>
         </StickyFormActions>
       </form>
+      <IngressQrDialog
+        open={qrOpen}
+        onOpenChange={setQrOpen}
+        url={hookUrl}
+        title={t('hub.network.qrTitle')}
+      />
     </Drawer>
   );
 }

@@ -6,7 +6,7 @@ import {
   pushDispatchResponseSchema,
 } from '@mg/shared';
 import { z } from 'zod';
-import { createChatGatewayApp } from './index';
+import { createChatGatewayApp, createChatGatewayBackend } from './index';
 import type { FetchLike } from './providers';
 import { createChatGatewayRuntime, type ChatGatewayRuntime } from './runtime';
 
@@ -92,7 +92,7 @@ async function createTestHarness(options?: {
   expect(loginRes.status).toBe(200);
   const setCookie = loginRes.headers.get('set-cookie') ?? '';
   const sessionCookie = setCookie.split(';')[0] ?? '';
-  expect(sessionCookie).toContain('mg_session=');
+  expect(sessionCookie).toContain('mg_session_chat-gateway=');
 
   return {
     runtime,
@@ -616,5 +616,26 @@ describe('Chat Gateway HTTP API seams (multi-account, auth, idempotent dispatch 
       headers: { Cookie: sessionCookie },
     });
     expect(preservedDeliveriesRes.status).toBe(200);
+  });
+
+  it('serves health without binding a console listener (dev mount seam)', async () => {
+    const secrets = loadRuntimeSecrets({
+      localMode: false,
+      env: TEST_ENV,
+      dataDir: '/tmp/mg-chat-gateway-test',
+    });
+    const backend = createChatGatewayBackend({
+      dbPath: ':memory:',
+      secrets,
+      startWorker: false,
+      distRoot: ':memory:',
+    });
+    try {
+      const res = await backend.fetch(new Request('http://127.0.0.1:3200/api/health'));
+      expect(res.status).toBe(200);
+      expect(healthPayloadSchema.parse(await res.json()).service).toBe('chat-gateway');
+    } finally {
+      await backend.stop();
+    }
   });
 });

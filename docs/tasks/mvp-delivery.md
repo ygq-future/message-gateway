@@ -198,7 +198,7 @@ flowchart LR
   - 5-minute idempotency deduplication window (custom dedup header or SHA-256 fingerprint of `sourceKey + sender + title + content`)
 - Implement heterogeneous Adapter engine:
   - Built-in preset for **`android_income_sms_gateway_webhook`** (`{ from, text, sentStamp, receivedStamp, sim }` + optional HMAC-SHA256)
-  - Built-in preset for **`mail-collector`** (internal `CanonicalEvent` pass-through)
+  - Receive Mail Collector `CanonicalEvent` payloads through the authenticated internal endpoint independently of public webhook registrations.
   - Generic configurable JSON / Form / Plain-Text dot-path adapter mapping to `CanonicalEvent v1`
 - Implement Sources CRUD Admin APIs with encrypted auth secrets and one-click random secret generator helper.
 
@@ -343,7 +343,7 @@ flowchart LR
   1. **Overview**: mailbox online summary, 24h collected count, Outbox backlog badge, one-click **"Poll Now"** trigger
   2. **Mailboxes**: account list (desktop table / mobile cards), provider preset selector auto-filling IMAP Host/Port/TLS, edit modal with leave-blank password preservation, inline **"Test Connection & Probe Folders"** flow with multi-folder checkboxes, first-sync policy selector, and confirmed cursor reset action
   3. **Poll & Outbox Logs**: tabbed view of recent poll runs (duration, fetched count, errors) and local Outbox queue with single/batch **"Retry Push Now"** and clear actions
-  4. **Settings**: Webhook Hub internal URL & `INTERNAL_API_TOKEN` with live connectivity test, change admin password
+  4. **Settings**: use the trusted Hub connection when available, retain manual Hub URL and Bearer credentials for independent deployments, test connectivity and change the admin password.
 
 ### Acceptance Criteria
 

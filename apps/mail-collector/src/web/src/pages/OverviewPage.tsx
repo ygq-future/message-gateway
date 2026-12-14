@@ -17,7 +17,7 @@ import {
   type CollectorSettings,
   type MailAccount,
 } from '../api';
-import { pollStatusTone } from '../presentation';
+import { localizedImapError, pollStatusTone } from '../presentation';
 
 export interface OverviewPageProps {
   onNavigate: (section: 'accounts' | 'logs' | 'settings') => void;
@@ -130,7 +130,7 @@ export function OverviewPage({ onNavigate }: OverviewPageProps) {
             {t('common.status.ready')}
           </Badge>
           <Badge tone="neutral" mono>
-            {t('collector.service.port')}
+            {typeof window === 'undefined' ? t('collector.service.port') : window.location.host}
           </Badge>
         </>
       }
@@ -320,7 +320,9 @@ export function OverviewPage({ onNavigate }: OverviewPageProps) {
                 <span className="text-xs text-fg">
                   {formatTimestamp(lastPoll.finishedAt, locale)}
                   {lastPoll.error ? (
-                    <span className="mt-1 block text-danger">{lastPoll.error}</span>
+                    <span className="mt-1 block text-danger">
+                      {localizedImapError(t, lastPoll.errorCode, lastPoll.error)}
+                    </span>
                   ) : null}
                 </span>
               </div>

@@ -1,4 +1,4 @@
-import { useState, type SubmitEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type SubmitEvent } from 'react';
 import {
   Button,
   Drawer,
@@ -8,6 +8,10 @@ import {
   StickyFormActions,
   Switch,
   Textarea,
+  focusDrawerField,
+  focusFirstInvalid,
+  useDrawerCloseGuard,
+  useDrawerDraft,
   useI18n,
   useToast,
 } from '@mg/ui';
@@ -69,6 +73,30 @@ export function RedactionRuleDrawer({
   const [draft, setDraft] = useState<RedactionRuleInput>(() => toDraft(rule));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const formRef = useRef<HTMLFormElement>(null);
+  const initializedKeyRef = useRef<string | null>(null);
+
+  const draftKey = rule ? `hub:redaction:${rule.id}` : 'hub:redaction:new';
+  const baseline = useMemo(() => toDraft(rule), [rule]);
+  const formDraft = useDrawerDraft({ key: draftKey, baseline, value: draft, enabled: open });
+  const close = useDrawerCloseGuard({
+    isDirty: formDraft.isDirty,
+    saving,
+    onClose: () => onOpenChange(false),
+    onDiscard: formDraft.discard,
+    onRetain: formDraft.retain,
+  });
+
+  useEffect(() => {
+    if (!open) {
+      initializedKeyRef.current = null;
+      return;
+    }
+    if (initializedKeyRef.current === draftKey) return;
+    initializedKeyRef.current = draftKey;
+    setDraft(formDraft.restoredValue ?? formDraft.baselineValue);
+    setError(null);
+  }, [open, draftKey, formDraft.baselineValue, formDraft.restoredValue]);
 
   const patch = (next: Partial<RedactionRuleInput>) => setDraft((prev) => ({ ...prev, ...next }));
   const placeholderOptions = PLACEHOLDER_VALUES.map((value) => ({
@@ -82,9 +110,18 @@ export function RedactionRuleDrawer({
 
   const handleSave = async (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (saving) return;
     setError(null);
-    if (!draft.name.trim() || !draft.pattern.trim()) {
+    if (!draft.name.trim()) {
       setError(t('hub.redaction.error.required'));
+      if (!focusDrawerField(formRef.current, 'redaction-name')) focusFirstInvalid(formRef.current);
+      return;
+    }
+    if (!draft.pattern.trim()) {
+      setError(t('hub.redaction.error.required'));
+      if (!focusDrawerField(formRef.current, 'redaction-pattern')) {
+        focusFirstInvalid(formRef.current);
+      }
       return;
     }
     setSaving(true);
@@ -93,6 +130,7 @@ export function RedactionRuleDrawer({
         ? await hubApi.updateRedactionRule(rule.id, draft)
         : await hubApi.createRedactionRule(draft);
       toast.notify({ tone: 'success', title: t('hub.redaction.savedToast') });
+      formDraft.markSaved();
       onSaved(saved.rule);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -104,16 +142,22 @@ export function RedactionRuleDrawer({
   return (
     <Drawer
       open={open}
-      onOpenChange={onOpenChange}
+      onOpenChange={(next) => {
+        if (next) onOpenChange(true);
+        else close();
+      }}
+      dismissible={false}
+      saving={saving}
       title={rule ? t('hub.redaction.editCustom') : t('hub.redaction.addCustom')}
     >
       <form
+        ref={formRef}
         className="flex flex-col gap-3.5"
         onSubmit={(event) => {
           void handleSave(event);
         }}
       >
-        <FormField label={t('hub.redaction.field.name')} required>
+        <FormField label={t('hub.redaction.field.name')} htmlFor="redaction-name" required>
           {({ id }) => (
             <Input
               id={id}
@@ -141,7 +185,7 @@ export function RedactionRuleDrawer({
             />
           )}
         </FormField>
-        <FormField label={t('hub.redaction.field.pattern')} required>
+        <FormField label={t('hub.redaction.field.pattern')} htmlFor="redaction-pattern" required>
           {({ id }) => (
             <Textarea
               id={id}
@@ -209,7 +253,7 @@ export function RedactionRuleDrawer({
           </p>
         ) : null}
         <StickyFormActions>
-          <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
+          <Button type="button" variant="outline" onClick={close} disabled={saving}>
             {t('common.action.cancel')}
           </Button>
           <Button type="submit" loading={saving}>

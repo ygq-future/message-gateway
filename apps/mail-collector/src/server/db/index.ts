@@ -1,10 +1,12 @@
 import { buildEmbeddedMigrations, openSqliteDatabase, type SqliteDatabaseHandle } from '@mg/shared';
 import initSql from './migrations/0000_init.sql' with { type: 'text' };
+import mailProxySql from './migrations/0001_mail_proxy.sql' with { type: 'text' };
 import journal from './migrations/meta/_journal.json';
 import { mailCollectorSchema, type MailCollectorSchema } from './schema';
 
 export const MAIL_COLLECTOR_MIGRATIONS = buildEmbeddedMigrations(journal, {
   '0000_init': initSql,
+  '0001_mail_proxy': mailProxySql,
 });
 
 export type MailCollectorDbHandle = SqliteDatabaseHandle<MailCollectorSchema>;

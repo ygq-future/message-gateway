@@ -1,14 +1,41 @@
 import type { DiffSegment } from '@mg/ui';
-import type { RestoredSpan } from './api';
+import { hubApi, type RestoredSpan } from './api';
 
 const PLACEHOLDER_RE = /\{\{[A-Z_]+_[0-9a-f]+\}\}/g;
+const FALLBACK_PUBLIC_ORIGIN = 'http://127.0.0.1:3000';
+
+let ingressBaseUrl: string | null = null;
+
+/** Public ingress origin used by hook links when network settings have not loaded yet. */
+export function fallbackIngressBaseUrl(): string {
+  if (typeof window === 'undefined') return FALLBACK_PUBLIC_ORIGIN;
+  return `${window.location.protocol}//${window.location.hostname}:3000`;
+}
+
+export function setIngressBaseUrl(baseUrl: string | null | undefined): void {
+  ingressBaseUrl = baseUrl?.trim().replace(/\/+$/, '') || null;
+}
+
+export function getIngressBaseUrl(): string {
+  return ingressBaseUrl ?? fallbackIngressBaseUrl();
+}
+
+export function hookUrlFor(baseUrl: string, key: string): string {
+  return `${baseUrl.replace(/\/+$/, '')}/hooks/${encodeURIComponent(key)}`;
+}
+
+/**
+ * Reads the persisted LAN/all-IPv4/advertised ingress address once per page load so source URLs
+ * and QR codes reflect the actual public listener instead of the admin console's hostname.
+ */
+export async function refreshIngressBaseUrl(): Promise<string> {
+  const response = await hubApi.getNetwork();
+  setIngressBaseUrl(response.network.publicBaseUrl);
+  return response.network.publicBaseUrl;
+}
 
 export function publicHookUrl(key: string): string {
-  const origin =
-    typeof window === 'undefined'
-      ? 'http://127.0.0.1:3000'
-      : `${window.location.protocol}//${window.location.hostname}:3000`;
-  return `${origin}/hooks/${key}`;
+  return hookUrlFor(getIngressBaseUrl(), key);
 }
 
 /** Highlights every `{{TYPE_digest}}` placeholder inside an AI-safe string. */

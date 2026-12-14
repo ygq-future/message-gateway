@@ -12,8 +12,9 @@ import {
   useI18n,
   useToast,
 } from '@mg/ui';
-import { Globe, KeyRound, Palette, PlugZap, ShieldCheck } from 'lucide-react';
+import { Globe, KeyRound, Network, Palette, PlugZap, ShieldCheck } from 'lucide-react';
 import { collectorApi, type CollectorSettings, type SettingsTestResult } from '../api';
+import { isValidProxyUrl } from '../presentation';
 
 export function SettingsPage() {
   const { t } = useI18n();
@@ -23,7 +24,10 @@ export function SettingsPage() {
   const [settings, setSettings] = useState<CollectorSettings | null>(null);
   const [hubUrl, setHubUrl] = useState('');
   const [token, setToken] = useState('');
+  const [proxyUrl, setProxyUrl] = useState('');
   const [saving, setSaving] = useState(false);
+  const [savingProxy, setSavingProxy] = useState(false);
+  const [proxyError, setProxyError] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<SettingsTestResult | null>(null);
@@ -44,6 +48,7 @@ export function SettingsPage() {
         if (!active) return;
         setSettings(response.settings);
         setHubUrl(response.settings.hubBaseUrl);
+        setProxyUrl(response.settings.proxyUrl ?? '');
       })
       .catch((err: unknown) => {
         if (!active) return;
@@ -67,10 +72,14 @@ export function SettingsPage() {
     setSaving(true);
     try {
       const trimmedToken = token.trim();
-      const response = await collectorApi.updateSettings({
-        hubBaseUrl: hubUrl.trim(),
-        ...(trimmedToken.length > 0 ? { internalApiToken: trimmedToken } : {}),
-      });
+      const response = await collectorApi.updateSettings(
+        settings?.paired
+          ? {}
+          : {
+              hubBaseUrl: hubUrl.trim(),
+              ...(trimmedToken.length > 0 ? { internalApiToken: trimmedToken } : {}),
+            },
+      );
       setSettings(response.settings);
       setHubUrl(response.settings.hubBaseUrl);
       setToken('');
@@ -83,6 +92,31 @@ export function SettingsPage() {
       );
     } finally {
       setSaving(false);
+    }
+  };
+
+  const saveProxy = async (event: SubmitEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setProxyError(null);
+    const trimmed = proxyUrl.trim();
+    if (trimmed.length > 0 && !isValidProxyUrl(trimmed)) {
+      setProxyError(t('collector.settings.proxyInvalid'));
+      return;
+    }
+    setSavingProxy(true);
+    try {
+      const response = await collectorApi.updateSettings({ proxyUrl: trimmed });
+      setSettings(response.settings);
+      setProxyUrl(response.settings.proxyUrl ?? '');
+      toast.notify({ tone: 'success', title: t('collector.settings.proxySaved') });
+    } catch (err) {
+      setProxyError(
+        t('collector.settings.saveFailed', {
+          message: err instanceof Error ? err.message : String(err),
+        }),
+      );
+    } finally {
+      setSavingProxy(false);
     }
   };
 
@@ -170,7 +204,7 @@ export function SettingsPage() {
         title={t('collector.settings.title')}
         meta={
           <Badge tone="neutral" mono>
-            {t('collector.service.port')}
+            {typeof window === 'undefined' ? t('collector.service.port') : window.location.host}
           </Badge>
         }
         sticky
@@ -197,44 +231,56 @@ export function SettingsPage() {
                 mono
                 placeholder={t('collector.settings.hubUrlPlaceholder')}
                 onChange={(event) => setHubUrl(event.target.value)}
+                disabled={settings?.paired}
               />
             )}
           </FormField>
 
-          <FormField
-            label={t('collector.settings.tokenLabel')}
-            hint={t('collector.settings.tokenHint')}
-          >
-            {({ id }) => (
-              <SecretInput
-                id={id}
-                value={token}
-                preserveExisting
-                onChange={(event) => setToken(event.target.value)}
-              />
-            )}
-          </FormField>
-
-          <div className="flex flex-wrap items-center gap-1.5">
-            <Badge tone={tokenTone} dot>
-              {settings?.hasCustomInternalToken
-                ? t('collector.settings.tokenCustom')
-                : t('collector.settings.tokenRuntime')}
-            </Badge>
-            {settings?.hasCustomInternalToken ? (
-              <Button
-                type="button"
-                size="sm"
-                variant="ghost"
-                loading={clearingToken}
-                onClick={() => {
-                  void clearCustomToken();
-                }}
+          {settings?.paired ? (
+            <div className="flex flex-col gap-1 rounded-md border border-border/80 bg-canvas/40 p-2.5">
+              <Badge tone="success" dot>
+                {t('collector.settings.paired')}
+              </Badge>
+              <p className="text-xs text-fg-muted">{t('collector.settings.pairedDesc')}</p>
+            </div>
+          ) : (
+            <>
+              <FormField
+                label={t('collector.settings.tokenLabel')}
+                hint={t('collector.settings.tokenHint')}
               >
-                {t('collector.settings.tokenClear')}
-              </Button>
-            ) : null}
-          </div>
+                {({ id }) => (
+                  <SecretInput
+                    id={id}
+                    value={token}
+                    preserveExisting
+                    onChange={(event) => setToken(event.target.value)}
+                  />
+                )}
+              </FormField>
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                <Badge tone={tokenTone} dot>
+                  {settings?.hasCustomInternalToken
+                    ? t('collector.settings.tokenCustom')
+                    : t('collector.settings.tokenRuntime')}
+                </Badge>
+                {settings?.hasCustomInternalToken ? (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    loading={clearingToken}
+                    onClick={() => {
+                      void clearCustomToken();
+                    }}
+                  >
+                    {t('collector.settings.tokenClear')}
+                  </Button>
+                ) : null}
+              </div>
+            </>
+          )}
 
           {formError ? (
             <p role="alert" className="text-xs text-danger">
@@ -286,6 +332,43 @@ export function SettingsPage() {
             {testError}
           </p>
         ) : null}
+      </section>
+
+      <section className="flex flex-col gap-3 rounded-lg border border-border bg-surface p-4">
+        <div className="flex items-center gap-2">
+          <Network className="size-4 text-fg-muted" aria-hidden="true" />
+          <h2 className="text-sm font-semibold text-fg">{t('collector.settings.proxyTitle')}</h2>
+        </div>
+        <p className="text-xs text-fg-muted">{t('collector.settings.proxyDesc')}</p>
+        <form
+          className="flex flex-col gap-3"
+          onSubmit={(event) => {
+            void saveProxy(event);
+          }}
+        >
+          <FormField
+            label={t('collector.settings.proxyUrl')}
+            hint={t('collector.settings.proxyHint')}
+          >
+            {({ id }) => (
+              <Input
+                id={id}
+                value={proxyUrl}
+                mono
+                placeholder={t('collector.settings.proxyUrlPlaceholder')}
+                onChange={(event) => setProxyUrl(event.target.value)}
+              />
+            )}
+          </FormField>
+          {proxyError ? (
+            <p role="alert" className="text-xs text-danger">
+              {proxyError}
+            </p>
+          ) : null}
+          <Button type="submit" size="sm" loading={savingProxy}>
+            {t('collector.settings.save')}
+          </Button>
+        </form>
       </section>
 
       <section className="flex flex-col gap-3 rounded-lg border border-border bg-surface p-4">

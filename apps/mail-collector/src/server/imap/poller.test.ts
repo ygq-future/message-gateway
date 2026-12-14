@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, it } from 'bun:test';
+import { createHash } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { canonicalEventSchema, encryptSecret } from '@mg/shared';
+import { canonicalEventSchema, encryptSecret, type MailBodyHashes } from '@mg/shared';
 import { eq } from 'drizzle-orm';
 import {
   mailAccounts,
@@ -12,15 +13,17 @@ import {
   type MailCollectorDbHandle,
 } from '../db';
 import { mailAccountSecretAad } from './probe';
-import { buildMailIdempotencyKey, MailPoller, truncateMailBody } from './poller';
-import type {
-  ImapConnectConfig,
-  MailboxState,
-  MailConnection,
-  MailConnectionFactory,
-  MailFolderSummary,
-  RawMailMessage,
+import { MailPoller, truncateMailBody } from './poller';
+import {
+  ImapConnectionError,
+  type ImapConnectConfig,
+  type MailboxState,
+  type MailConnection,
+  type MailConnectionFactory,
+  type MailFolderSummary,
+  type RawMailMessage,
 } from './types';
+import { setGlobalMailProxyUrl } from '../proxy';
 import { createTestRuntime } from '../testing';
 import type { MailCollectorRuntime } from '../runtime';
 
@@ -113,11 +116,15 @@ function mailSource(uid: number, subject: string, body: string): RawMailMessage 
 
 interface InsertAccountOptions {
   id?: string;
+  providerPreset?: string;
+  secret?: string;
   folders?: string[];
   firstSyncPolicy?: 'future_only' | 'latest_n';
   latestN?: number;
   bodyMaxChars?: number;
   enabled?: boolean;
+  proxyMode?: 'inherit' | 'direct' | 'custom';
+  proxyUrl?: string | null;
 }
 
 function insertAccount(
@@ -132,14 +139,14 @@ function insertAccount(
     .values({
       id,
       name: 'Primary Mail',
-      providerPreset: 'qq',
+      providerPreset: options?.providerPreset ?? 'qq',
       emailAddress: 'me@example.com',
       imapHost: 'imap.example.com',
       imapPort: 993,
       imapSecure: true,
       username: 'me@example.com',
       secretEnc: encryptSecret(
-        JSON.stringify({ password: 'mail-secret' }),
+        JSON.stringify({ password: options?.secret ?? 'mail-secret' }),
         encryptKey,
         mailAccountSecretAad(id),
       ),
@@ -152,9 +159,12 @@ function insertAccount(
       latestN: options?.latestN ?? 10,
       bodyMaxChars: options?.bodyMaxChars ?? 8000,
       enabled: options?.enabled ?? true,
+      proxyMode: options?.proxyMode ?? 'inherit',
+      proxyUrl: options?.proxyUrl ?? null,
       lastPolledAt: null,
       lastPollStatus: null,
       lastError: null,
+      lastErrorCode: null,
       createdAt: nowIso,
       updatedAt: nowIso,
     })
@@ -211,7 +221,7 @@ describe('MailPoller UID cursor and outbox seam', () => {
       const rows = first.db.db.select().from(pushOutbox).all();
       expect(rows).toHaveLength(1);
       const event = canonicalEventSchema.parse(JSON.parse(rows[0]?.payloadJson ?? '{}'));
-      expect(event.idempotencyKey).toBe(buildMailIdempotencyKey(accountId, 'INBOX', 100, 3));
+      expect(event.metadata).toMatchObject({ uid: 3, uidValidity: 100 });
       expect(event.sourceKey).toBe('mail-collector');
       expect(event.title).toBe('Three');
       expect(event.sender.address).toBe('alerts@example.com');
@@ -283,6 +293,51 @@ describe('MailPoller UID cursor and outbox seam', () => {
     });
   });
 
+  it('normalizes a stored Gmail app password with spaces before connecting', async () => {
+    const folders = new Map<string, FakeFolder>([['INBOX', { uidValidity: 100, messages: [] }]]);
+    let seenSecret = '';
+    const runtime = createTestRuntime({
+      now: () => NOW_MS,
+      imapFactory: {
+        connect: (config: ImapConnectConfig) => {
+          seenSecret = config.password;
+          return Promise.resolve(new FakeConnection(folders, config));
+        },
+      },
+    });
+    runtimes.push(runtime);
+    const accountId = insertAccount(runtime.db, runtime.secrets.encryptKey, {
+      providerPreset: 'gmail',
+      secret: 'aaaa bbbb cccc dddd',
+    });
+
+    const result = await makePoller(runtime).pollAccount(accountId);
+    expect(result.folders[0]?.status).toBe('baseline');
+    expect(seenSecret).toBe('aaaabbbbccccdddd');
+  });
+
+  it('queues overlapping labels once while advancing each folder cursor', async () => {
+    const original = mailSource(1, 'Alert', 'body');
+    const folders = new Map<string, FakeFolder>([
+      ['INBOX', { uidValidity: 100, messages: [original] }],
+      ['[Gmail]/All Mail', { uidValidity: 200, messages: [{ ...original, uid: 42 }] }],
+    ]);
+    const runtime = createTestRuntime({
+      imapFactory: createFakeFactory(folders),
+      now: () => NOW_MS,
+    });
+    runtimes.push(runtime);
+    const accountId = insertAccount(runtime.db, runtime.secrets.encryptKey, {
+      folders: [...folders.keys()],
+      firstSyncPolicy: 'latest_n',
+    });
+    const result = await makePoller(runtime).pollAccount(accountId);
+    expect(result.emittedCount).toBe(1);
+    expect(runtime.db.db.select().from(pushOutbox).all()).toHaveLength(1);
+    const cursors = runtime.db.db.select().from(mailboxCursors).all();
+    expect(cursors.map((cursor) => cursor.lastUid).sort((a, b) => a - b)).toEqual([1, 42]);
+  });
+
   it('resets the folder baseline on UIDVALIDITY change without throwing or losing new mail', async () => {
     const folders = new Map<string, FakeFolder>([
       [
@@ -326,13 +381,256 @@ describe('MailPoller UID cursor and outbox seam', () => {
     const logs = runtime.db.db.select().from(pollLogs).all();
     expect(logs.some((log) => log.status === 'uidvalidity_reset')).toBe(true);
 
-    folder.messages.push(mailSource(3, 'After reset', 'third after reset'));
+    folder.messages.push({ ...mailSource(4, 'After reset', 'third after reset'), uid: 3 });
     const afterReset = await poller.pollAccount(accountId);
     expect(afterReset.emittedCount).toBe(1);
     const latest = runtime.db.db.select().from(pushOutbox).orderBy(pushOutbox.createdAt).all();
     const latestEvent = canonicalEventSchema.parse(
       JSON.parse(latest[latest.length - 1]?.payloadJson ?? '{}'),
     );
-    expect(latestEvent.idempotencyKey).toBe(buildMailIdempotencyKey(accountId, 'INBOX', 200, 3));
+    expect(latestEvent.metadata).toMatchObject({ uid: 3, uidValidity: 200 });
+  });
+
+  it('applies the global proxy to inherited accounts and honours direct and custom overrides', async () => {
+    const folders = new Map<string, FakeFolder>([['INBOX', { uidValidity: 100, messages: [] }]]);
+    const seen: Array<string | null> = [];
+    const runtime = createTestRuntime({
+      now: () => NOW_MS,
+      imapFactory: {
+        connect: (config: ImapConnectConfig) => {
+          seen.push(config.proxyUrl);
+          return Promise.resolve(new FakeConnection(folders, config));
+        },
+      },
+    });
+    runtimes.push(runtime);
+    const inheritId = insertAccount(runtime.db, runtime.secrets.encryptKey, { id: 'inherit' });
+    const directId = insertAccount(runtime.db, runtime.secrets.encryptKey, {
+      id: 'direct',
+      proxyMode: 'direct',
+    });
+    const customId = insertAccount(runtime.db, runtime.secrets.encryptKey, {
+      id: 'custom',
+      proxyMode: 'custom',
+      proxyUrl: 'http://10.0.0.2:8080',
+    });
+    setGlobalMailProxyUrl(runtime.db, 'http://127.0.0.1:7890');
+
+    const poller = makePoller(runtime);
+    await poller.pollAccount(inheritId);
+    expect(seen[seen.length - 1]).toBe('http://127.0.0.1:7890');
+    await poller.pollAccount(directId);
+    expect(seen[seen.length - 1]).toBeNull();
+    await poller.pollAccount(customId);
+    expect(seen[seen.length - 1]).toBe('http://10.0.0.2:8080');
+  });
+
+  it('rejects a custom-proxy account without a URL instead of connecting directly', async () => {
+    const folders = new Map<string, FakeFolder>([['INBOX', { uidValidity: 100, messages: [] }]]);
+    let connectCount = 0;
+    const runtime = createTestRuntime({
+      now: () => NOW_MS,
+      imapFactory: {
+        connect: (config: ImapConnectConfig) => {
+          connectCount += 1;
+          return Promise.resolve(new FakeConnection(folders, config));
+        },
+      },
+    });
+    runtimes.push(runtime);
+    const accountId = insertAccount(runtime.db, runtime.secrets.encryptKey, {
+      id: 'broken-proxy',
+      proxyMode: 'custom',
+      proxyUrl: null,
+    });
+
+    const failure = await makePoller(runtime)
+      .pollAccount(accountId)
+      .catch((err: unknown) => err);
+    expect(failure).toBeInstanceOf(ImapConnectionError);
+    expect((failure as ImapConnectionError).code).toBe('proxy_error');
+    expect(connectCount).toBe(0);
+
+    const row = runtime.db.db
+      .select()
+      .from(mailAccounts)
+      .where(eq(mailAccounts.id, accountId))
+      .get();
+    expect(row?.lastErrorCode).toBe('proxy_error');
+  });
+
+  it('records a timeout failure code for localized diagnostics', async () => {
+    const runtime = createTestRuntime({
+      now: () => NOW_MS,
+      imapFactory: {
+        connect: () =>
+          Promise.reject(
+            new ImapConnectionError('Failed to establish connection in required time', 'timeout'),
+          ),
+      },
+    });
+    runtimes.push(runtime);
+    const accountId = insertAccount(runtime.db, runtime.secrets.encryptKey, {
+      id: 'timeout-proxy',
+    });
+
+    const failure = await makePoller(runtime)
+      .pollAccount(accountId)
+      .catch((err: unknown) => err);
+    expect(failure).toBeInstanceOf(ImapConnectionError);
+    expect((failure as ImapConnectionError).code).toBe('timeout');
+
+    const row = runtime.db.db
+      .select()
+      .from(mailAccounts)
+      .where(eq(mailAccounts.id, accountId))
+      .get();
+    expect(row?.lastErrorCode).toBe('timeout');
+  });
+
+  it('fingerprints the full body before truncation so shared prefixes do not collide', async () => {
+    const prefix = 'p'.repeat(8000);
+    const bodies = [`${prefix}tail-one`, `${prefix}tail-two`];
+    const folders = new Map<string, FakeFolder>([
+      [
+        'INBOX',
+        {
+          uidValidity: 50,
+          messages: bodies.map((body, index) => mailSource(index + 1, `Long ${index + 1}`, body)),
+        },
+      ],
+    ]);
+    const runtime = createTestRuntime({
+      imapFactory: createFakeFactory(folders),
+      now: () => NOW_MS,
+    });
+    runtimes.push(runtime);
+    const accountId = insertAccount(runtime.db, runtime.secrets.encryptKey, {
+      firstSyncPolicy: 'latest_n',
+      latestN: 2,
+      bodyMaxChars: 8000,
+    });
+
+    await makePoller(runtime).pollAccount(accountId);
+    const rows = runtime.db.db.select().from(pushOutbox).all();
+    const events = rows
+      .map((row) => canonicalEventSchema.parse(JSON.parse(row.payloadJson)))
+      .sort((a, b) => Number(a.metadata.uid) - Number(b.metadata.uid));
+
+    expect(events.map((event) => event.content)).toEqual([prefix, prefix]);
+    events.forEach((event, index) => {
+      const body = bodies[index] ?? '';
+      const hashes = event.metadata.bodyHashes as MailBodyHashes;
+      expect(event.metadata.truncated).toBe(true);
+      expect(hashes.exact).toBe(createHash('sha256').update(body).digest('hex'));
+      expect(hashes.normalized).toBe(hashes.exact);
+      expect(hashes.exactUnquoted).toBe(hashes.exact);
+      expect(hashes.normalizedUnquoted).toBe(hashes.normalized);
+    });
+    expect((events[0]?.metadata.bodyHashes as MailBodyHashes).exact).not.toBe(
+      (events[1]?.metadata.bodyHashes as MailBodyHashes).exact,
+    );
+  });
+
+  it('emits unquoted variants that let a forwarded copy match the plain body', async () => {
+    const body = 'Your verification code is 123456.';
+    const forwarded = [
+      '---------- Forwarded message ---------',
+      'From: Google <no-reply@google.com>',
+      'Date: Mon, 1 Jan 2026 10:00:00 +0800',
+      'Subject: Fwd: Your verification code',
+      'To: me@163.com',
+      '',
+      body,
+    ].join('\r\n');
+    const folders = new Map<string, FakeFolder>([
+      [
+        'INBOX',
+        {
+          uidValidity: 60,
+          messages: [mailSource(1, 'Plain', body), mailSource(2, 'Fwd: Plain', forwarded)],
+        },
+      ],
+    ]);
+    const runtime = createTestRuntime({
+      imapFactory: createFakeFactory(folders),
+      now: () => NOW_MS,
+    });
+    runtimes.push(runtime);
+    const accountId = insertAccount(runtime.db, runtime.secrets.encryptKey, {
+      firstSyncPolicy: 'latest_n',
+      latestN: 2,
+    });
+
+    await makePoller(runtime).pollAccount(accountId);
+    const events = runtime.db.db
+      .select()
+      .from(pushOutbox)
+      .all()
+      .map((row) => canonicalEventSchema.parse(JSON.parse(row.payloadJson)))
+      .sort((a, b) => Number(a.metadata.uid) - Number(b.metadata.uid));
+    const plain = events[0]?.metadata.bodyHashes as MailBodyHashes;
+    const quoted = events[1]?.metadata.bodyHashes as MailBodyHashes;
+
+    expect(quoted.exact).not.toBe(plain.exact);
+    expect(quoted.exactUnquoted).toBe(plain.exact);
+    expect(quoted.normalizedUnquoted).toBe(plain.normalized);
+  });
+
+  it('hashes the HTML fallback and omits fingerprints for empty bodies', async () => {
+    function rawSource(uid: number, contentType: string, body: string): RawMailMessage {
+      const source = [
+        'From: Alert Bot <alerts@example.com>',
+        'To: me@example.com',
+        `Subject: Source ${uid}`,
+        'Date: Fri, 12 Dec 2026 10:00:00 +0800',
+        `Message-ID: <raw-${uid}@example.com>`,
+        `Content-Type: ${contentType}`,
+        '',
+        body,
+      ].join('\r\n');
+      return {
+        uid,
+        source: Buffer.from(source, 'utf8'),
+        internalDate: new Date('2026-12-12T02:00:00.000Z'),
+        size: source.length,
+      };
+    }
+
+    const folders = new Map<string, FakeFolder>([
+      [
+        'INBOX',
+        {
+          uidValidity: 70,
+          messages: [
+            rawSource(1, 'text/html; charset=utf-8', '<p>Your code is <strong>123456</strong></p>'),
+            rawSource(2, 'text/plain; charset=utf-8', ''),
+          ],
+        },
+      ],
+    ]);
+    const runtime = createTestRuntime({
+      imapFactory: createFakeFactory(folders),
+      now: () => NOW_MS,
+    });
+    runtimes.push(runtime);
+    const accountId = insertAccount(runtime.db, runtime.secrets.encryptKey, {
+      firstSyncPolicy: 'latest_n',
+      latestN: 2,
+    });
+
+    await makePoller(runtime).pollAccount(accountId);
+    const events = runtime.db.db
+      .select()
+      .from(pushOutbox)
+      .all()
+      .map((row) => canonicalEventSchema.parse(JSON.parse(row.payloadJson)))
+      .sort((a, b) => Number(a.metadata.uid) - Number(b.metadata.uid));
+
+    const htmlHashes = events[0]?.metadata.bodyHashes as MailBodyHashes;
+    expect(htmlHashes.normalized).toBe(
+      createHash('sha256').update('Your code is 123456').digest('hex'),
+    );
+    expect(events[1]?.metadata).not.toHaveProperty('bodyHashes');
   });
 });

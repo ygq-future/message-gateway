@@ -13,7 +13,6 @@ export function AdapterSection({ draft, patch, patchMapping, hookUrl }: AdapterS
   const { t } = useI18n();
   const adapterOptions: SelectOption<SourceAdapterType>[] = [
     { value: 'android_income_sms_gateway_webhook', label: t('hub.sources.adapter.android') },
-    { value: 'mail_collector', label: t('hub.sources.adapter.mailCollector') },
     { value: 'generic_json', label: t('hub.sources.adapter.genericJson') },
     { value: 'generic_form', label: t('hub.sources.adapter.genericForm') },
     { value: 'generic_text', label: t('hub.sources.adapter.genericText') },
@@ -48,7 +47,11 @@ export function AdapterSection({ draft, patch, patchMapping, hookUrl }: AdapterS
             <p className="mt-0.5 text-xs text-fg-muted">{t('hub.sources.mapping.hint')}</p>
           </div>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <FormField label={t('hub.sources.mapping.content')} required>
+            <FormField
+              label={t('hub.sources.mapping.content')}
+              htmlFor="source-mapping-content"
+              required
+            >
               {({ id }) => (
                 <Input
                   id={id}

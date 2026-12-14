@@ -35,6 +35,8 @@ export function OverviewPage({ onNavigate }: OverviewPageProps) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [switching, setSwitching] = useState(false);
+  const [publicPort, setPublicPort] = useState(3000);
+  const [adminPort, setAdminPort] = useState(3001);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -50,6 +52,16 @@ export function OverviewPage({ onNavigate }: OverviewPageProps) {
 
   useEffect(() => {
     let active = true;
+    void hubApi
+      .getNetwork()
+      .then((response) => {
+        if (!active) return;
+        setPublicPort(response.network.port);
+        setAdminPort(response.network.adminPort);
+      })
+      .catch(() => {
+        // The overview still renders with the default ingress port when settings are unavailable.
+      });
     hubApi
       .getOverview()
       .then((response) => {
@@ -94,7 +106,7 @@ export function OverviewPage({ onNavigate }: OverviewPageProps) {
             {t('common.status.ready')}
           </Badge>
           <Badge tone="neutral" mono>
-            {t('hub.service.port')}
+            {t('hub.network.ports', { publicPort, adminPort })}
           </Badge>
         </>
       }
@@ -248,7 +260,7 @@ export function OverviewPage({ onNavigate }: OverviewPageProps) {
                 <span className="text-xs font-medium text-fg">{t('hub.overview.publicPort')}</span>
               </div>
               <Badge tone="info" mono>
-                :3000
+                :{publicPort}
               </Badge>
             </div>
             <div className="flex items-center justify-between gap-2 rounded-md border border-border bg-canvas/40 px-3 py-2">
@@ -257,7 +269,7 @@ export function OverviewPage({ onNavigate }: OverviewPageProps) {
                 <span className="text-xs font-medium text-fg">{t('hub.overview.adminPort')}</span>
               </div>
               <Badge tone="neutral" mono>
-                :3001
+                :{adminPort}
               </Badge>
             </div>
             <div className="flex items-center justify-between gap-2 rounded-md border border-border bg-canvas/40 px-3 py-2">

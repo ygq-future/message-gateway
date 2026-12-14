@@ -42,24 +42,6 @@ const SAMPLES: Partial<Record<SourceAdapterType, string>> = {
   ),
   generic_form: 'title=Deploy+failed&content=Step+build+failed&sender.name=CI',
   generic_text: '纯文本事件正文：构建失败，请检查流水线 #42。',
-  mail_collector: JSON.stringify(
-    {
-      schemaVersion: 1,
-      eventId: 'mail-demo-1',
-      idempotencyKey: 'mail-demo-1',
-      sourceType: 'email',
-      sourceKey: 'mail-demo',
-      occurredAt: '2026-12-11T01:00:00.000Z',
-      receivedAt: '2026-12-11T01:00:01.000Z',
-      sender: { address: 'alerts@example.com', name: 'Alerts' },
-      title: 'Security alert',
-      content: 'New sign-in from 138 0000 0000 with code 482913',
-      tags: ['email'],
-      metadata: {},
-    },
-    null,
-    2,
-  ),
 };
 
 export interface DryRunSeed {
@@ -76,6 +58,8 @@ export function DryRunPage({ seed }: DryRunPageProps) {
   const { t } = useI18n();
   const [sources, setSources] = useState<AdminSource[]>([]);
   const [sourcesLoading, setSourcesLoading] = useState(true);
+  const [sourceError, setSourceError] = useState<string>();
+  const [loadAttempt, retrySources] = useState(0);
   const [sourceKey, setSourceKey] = useState(seed?.sourceKey ?? '');
   const [payload, setPayload] = useState('');
   const [aiMode, setAiMode] = useState<AiMode>('mock');
@@ -99,7 +83,7 @@ export function DryRunPage({ seed }: DryRunPageProps) {
         setSourceKey((prev) => prev || (response.sources[0]?.key ?? ''));
       })
       .catch((err: unknown) => {
-        if (active) setError(err instanceof Error ? err.message : String(err));
+        if (active) setSourceError(err instanceof Error ? err.message : String(err));
       })
       .finally(() => {
         if (active) setSourcesLoading(false);
@@ -107,7 +91,7 @@ export function DryRunPage({ seed }: DryRunPageProps) {
     return () => {
       active = false;
     };
-  }, []);
+  }, [loadAttempt]);
 
   useEffect(() => {
     if (!seed) return;
@@ -171,6 +155,13 @@ export function DryRunPage({ seed }: DryRunPageProps) {
     label: source.name,
     description: source.key,
   }));
+  if (importedAuditId && sourceKey && !selectedSource) {
+    sourceOptions.unshift({
+      value: sourceKey,
+      label: sourceKey,
+      description: t('hub.dryRun.imported', { id: importedAuditId }),
+    });
+  }
 
   return (
     <div className="flex flex-col gap-4">
@@ -222,8 +213,20 @@ export function DryRunPage({ seed }: DryRunPageProps) {
                     id={id}
                     value={sourceKey || null}
                     options={sourceOptions}
+                    loadError={importedAuditId ? undefined : sourceError}
+                    onRetry={() => {
+                      setSourcesLoading(true);
+                      setSourceError(undefined);
+                      retrySources((n) => n + 1);
+                    }}
+                    emptyText={t('hub.sources.emptyTitle')}
+                    emptyAction={{
+                      label: t('hub.sources.title'),
+                      onClick: () => window.location.assign('/sources'),
+                    }}
                     placeholder={t('hub.dryRun.sourcePlaceholder')}
                     onValueChange={(value) => {
+                      if (value === sourceKey) return;
                       setSourceKey(value);
                       setImportedAuditId(null);
                     }}

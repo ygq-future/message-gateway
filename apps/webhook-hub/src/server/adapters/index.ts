@@ -1,4 +1,4 @@
-import { canonicalEventSchema, getByPath, type EventSender, type SourceType } from '@mg/shared';
+import { getByPath, type EventSender, type SourceType } from '@mg/shared';
 import { z } from 'zod';
 import type { GenericMapping, SourceAdapter, SourceConfig } from '../sources/config';
 
@@ -224,27 +224,6 @@ function adaptGenericText(input: AdapterInput): NormalizedEvent {
   };
 }
 
-function adaptMailCollector(input: AdapterInput): NormalizedEvent {
-  const parsed = canonicalEventSchema.safeParse(parseJson(input.rawBody));
-  if (!parsed.success) {
-    throw new AdapterError(
-      `Invalid CanonicalEvent v1 payload: ${parsed.error.issues.map((issue) => issue.message).join('; ')}`,
-    );
-  }
-  const event = parsed.data;
-  return {
-    eventId: event.eventId,
-    idempotencyKey: event.idempotencyKey,
-    sourceType: event.sourceType,
-    sender: event.sender,
-    title: event.title,
-    content: event.content,
-    occurredAt: event.occurredAt,
-    tags: event.tags,
-    metadata: event.metadata,
-  };
-}
-
 export function adaptInboundEvent(input: AdapterInput): NormalizedEvent {
   const adapter = input.source.adapter;
 
@@ -260,8 +239,6 @@ export function adaptInboundEvent(input: AdapterInput): NormalizedEvent {
       }
       return adaptAndroid(parsed.data, input.source, input.nowMs);
     }
-    case 'mail_collector':
-      return adaptMailCollector(input);
     case 'generic_json':
       return adaptGenericJson(input, parseJson(input.rawBody));
     case 'generic_form':

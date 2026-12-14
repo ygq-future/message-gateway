@@ -33,6 +33,7 @@ import {
 import { listEnabledRoutingRules } from '../routing/store';
 import type { RoutingAiPolicy, RoutingRule } from '../routing/types';
 import { findSourceByKey } from '../sources/repository';
+import { getInternalMailRetention } from '../settings';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -130,7 +131,14 @@ export async function processEvent(
 ): Promise<EventProcessingResult> {
   const nowMs = deps.now();
   const auditId = randomUUID();
-  const source = findSourceByKey(deps.db, context.sourceKey);
+  const source =
+    context.origin === 'internal' ? undefined : findSourceByKey(deps.db, context.sourceKey);
+  const retention =
+    context.origin === 'internal'
+      ? getInternalMailRetention(deps.db, context.sourceKey)
+      : source
+        ? { retainRawPayload: source.retainRawPayload, rawRetentionDays: source.rawRetentionDays }
+        : undefined;
   const detector = new RegexDetector(listEnabledRedactionRules(deps.db));
 
   const snapshot = redactEventForAudit(event, detector);
@@ -141,21 +149,24 @@ export async function processEvent(
   let rawPayloadEnc: string | null = null;
   let rawPayloadExpiresAt: number | null = null;
   let rawPayloadState: 'retained' | 'disabled' | 'omitted' = 'disabled';
-  if (source?.retainRawPayload && context.rawBody) {
+  if (retention?.retainRawPayload && context.rawBody) {
     const capped = context.rawBody.subarray(0, RAW_PAYLOAD_BODY_CAP_BYTES);
     rawPayloadEnc = encryptSecret(
       capped.toString('base64'),
       deps.secrets.encryptKey,
       auditRawPayloadAad(auditId),
     );
-    rawPayloadExpiresAt = nowMs + source.rawRetentionDays * DAY_MS;
+    rawPayloadExpiresAt = nowMs + retention.rawRetentionDays * DAY_MS;
     rawPayloadState = 'retained';
   } else if (context.rawBody) {
     rawPayloadState = 'omitted';
   }
 
   const rules = listEnabledRoutingRules(deps.db);
-  const candidates = rules.filter((rule) => matchesStaticConditions(event, rule.conditions));
+  const matchOptions = { internal: context.origin === 'internal' };
+  const candidates = rules.filter((rule) =>
+    matchesStaticConditions(event, rule.conditions, matchOptions),
+  );
   const aiPolicy = resolveRoutingAiPolicy(candidates);
   const aiResult =
     candidates.length === 0
@@ -175,9 +186,9 @@ export async function processEvent(
   let matchedRules: RoutingRule[] = [];
   if (!suppressed) {
     if (aiResult.status === 'ok' && patch) {
-      matchedRules = matchRoutingRules(candidates, event, patch);
+      matchedRules = matchRoutingRules(candidates, event, patch, matchOptions);
     } else if (aiResult.status === 'skipped') {
-      matchedRules = matchRoutingRules(candidates, event, undefined);
+      matchedRules = matchRoutingRules(candidates, event, undefined, matchOptions);
     } else {
       matchedRules = matchRoutingRulesOnAiFailure(candidates);
     }

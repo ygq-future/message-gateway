@@ -169,6 +169,7 @@ export function createBearerAuthMiddleware(
 }
 
 export interface SessionAuthMiddlewareOptions {
+  acceptsSubject?: (subject: string) => boolean;
   /** HMAC-SHA256 signing secret (`SESSION_SECRET`) or dynamic getter. */
   secret: string | (() => string);
   /** Cookie name. Defaults to `'mg_session'`. */
@@ -192,7 +193,7 @@ export function createSessionAuthMiddleware(
     }
     const secret = typeof options.secret === 'function' ? options.secret() : options.secret;
     const result = verifySessionToken(cookieValue, secret, options.now?.() ?? Date.now());
-    if (!result.ok) {
+    if (!result.ok || options.acceptsSubject?.(result.session.sub) === false) {
       return c.json({ ok: false, error: 'Unauthorized' }, 401);
     }
     requestSessionStore.set(c.req.raw, result.session);
@@ -212,6 +213,8 @@ export interface AdminAuthProvider {
 
 export interface AdminAuthRoutesOptions {
   provider: AdminAuthProvider;
+  sessionSecret?: () => string;
+  acceptsSubject?: (subject: string) => boolean;
   /** Route prefix. Defaults to `'/api/auth'`. */
   basePath?: string;
   /** Session cookie name. Defaults to `'mg_session'`. */
@@ -258,9 +261,10 @@ export function registerAdminAuthRoutes(app: Hono, options: AdminAuthRoutesOptio
   const cookieName = options.cookieName ?? DEFAULT_SESSION_COOKIE_NAME;
   const ttlSeconds = options.ttlSeconds ?? DEFAULT_SESSION_TTL_SECONDS;
   const cookieSecure = options.cookieSecure ?? false;
+  const secret = options.sessionSecret ?? (() => options.provider.sessionSecret);
 
   const issueCookie = (c: Context): void => {
-    const { token } = issueSessionToken(options.provider.sessionSecret, {
+    const { token } = issueSessionToken(secret(), {
       ttlSeconds,
       nowMs: options.now?.() ?? Date.now(),
     });
@@ -276,16 +280,13 @@ export function registerAdminAuthRoutes(app: Hono, options: AdminAuthRoutesOptio
   app.get(`${basePath}/status`, (c) => {
     const cookieValue = getCookie(c, cookieName);
     const verified = cookieValue
-      ? verifySessionToken(
-          cookieValue,
-          options.provider.sessionSecret,
-          options.now?.() ?? Date.now(),
-        )
+      ? verifySessionToken(cookieValue, secret(), options.now?.() ?? Date.now())
       : null;
 
     return c.json({
       ok: true,
-      authenticated: verified?.ok === true,
+      authenticated:
+        verified?.ok === true && options.acceptsSubject?.(verified.session.sub) !== false,
       needsPasswordSetup: options.provider.needsPasswordSetup,
       mode: options.provider.mode,
     });
@@ -353,7 +354,8 @@ export function registerAdminAuthRoutes(app: Hono, options: AdminAuthRoutesOptio
   });
 
   const requireSession = createSessionAuthMiddleware({
-    secret: () => options.provider.sessionSecret,
+    secret,
+    acceptsSubject: options.acceptsSubject,
     cookieName,
     now: options.now,
   });

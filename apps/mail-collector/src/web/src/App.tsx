@@ -5,9 +5,12 @@ import {
   FirstRunSetupView,
   LoginView,
   MgUiProvider,
-  Skeleton,
+  ModuleConnectionsDialog,
+  SessionLoader,
+  clearDrawerDrafts,
   sectionPath,
   useI18n,
+  useModuleConnections,
   useSectionRoute,
   type NavItem,
 } from '@mg/ui';
@@ -26,40 +29,32 @@ function CollectorConsole() {
   const { t } = useI18n();
   const { section, navigate } = useSectionRoute(COLLECTOR_SECTIONS, 'overview');
   const [authStatus, setAuthStatus] = useState<AuthStatus | null>(null);
-  const [authLoading, setAuthLoading] = useState(true);
   const [authSubmitting, setAuthSubmitting] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
+  const [connectionsOpen, setConnectionsOpen] = useState(false);
+
+  const connections = useModuleConnections({
+    currentId: 'mail-collector',
+    enabled: authStatus?.authenticated === true,
+    onSignedOut: (result) => {
+      setAuthStatus((prev) => (prev ? { ...prev, authenticated: false } : prev));
+      setAuthError(
+        result.unreachable.length > 0
+          ? t('common.shell.signedOutPartial', { count: result.unreachable.length })
+          : null,
+      );
+    },
+    onUnauthorized: () => {
+      setAuthStatus((prev) => (prev ? { ...prev, authenticated: false } : prev));
+    },
+  });
 
   useEffect(() => {
     setUnauthorizedListener(() => {
+      clearDrawerDrafts();
       setAuthStatus((prev) => (prev ? { ...prev, authenticated: false } : prev));
     });
     return () => setUnauthorizedListener(null);
-  }, []);
-
-  useEffect(() => {
-    let active = true;
-    collectorApi
-      .getAuthStatus()
-      .then((response) => {
-        if (active) setAuthStatus(response);
-      })
-      .catch(() => {
-        if (active) {
-          setAuthStatus({
-            ok: true,
-            authenticated: false,
-            needsPasswordSetup: false,
-            mode: 'production',
-          });
-        }
-      })
-      .finally(() => {
-        if (active) setAuthLoading(false);
-      });
-    return () => {
-      active = false;
-    };
   }, []);
 
   const navItems: NavItem[] = [
@@ -136,19 +131,14 @@ function CollectorConsole() {
 
   const handleLogout = useCallback(() => {
     void collectorApi.logout().finally(() => {
+      clearDrawerDrafts();
+      setAuthError(null);
       setAuthStatus((prev) => (prev ? { ...prev, authenticated: false } : prev));
     });
   }, []);
 
-  if (authLoading) {
-    return (
-      <div className="flex min-h-dvh items-center justify-center bg-canvas p-6">
-        <div className="flex w-full max-w-sm flex-col gap-3">
-          <Skeleton className="h-8 w-40" />
-          <Skeleton className="h-40 w-full" />
-        </div>
-      </div>
-    );
+  if (!authStatus) {
+    return <SessionLoader load={collectorApi.getAuthStatus} onLoaded={setAuthStatus} />;
   }
 
   if (authStatus?.needsPasswordSetup) {
@@ -178,29 +168,39 @@ function CollectorConsole() {
   }
 
   return (
-    <AppShell
-      serviceId="collector"
-      serviceName={t('collector.service.name')}
-      serviceIcon={<Mail className="size-4" />}
-      version={APP_VERSION}
-      navItems={navItems}
-      activeNavId={section}
-      onSelectNav={(id) => {
-        navigate(id as CollectorSection);
-      }}
-      onLogout={handleLogout}
-    >
-      {section === 'overview' ? (
-        <OverviewPage
-          onNavigate={(next) => {
-            navigate(next);
-          }}
-        />
-      ) : null}
-      {section === 'accounts' ? <AccountsPage /> : null}
-      {section === 'logs' ? <LogsPage /> : null}
-      {section === 'settings' ? <SettingsPage /> : null}
-    </AppShell>
+    <>
+      <AppShell
+        serviceId="mail-collector"
+        serviceName={t('collector.service.name')}
+        serviceIcon={<Mail className="size-4" />}
+        version={APP_VERSION}
+        navItems={navItems}
+        activeNavId={section}
+        onSelectNav={(id) => {
+          navigate(id as CollectorSection);
+        }}
+        modules={connections.modules}
+        onManageModules={() => setConnectionsOpen(true)}
+        onLogout={handleLogout}
+      >
+        {section === 'overview' ? (
+          <OverviewPage
+            onNavigate={(next) => {
+              navigate(next);
+            }}
+          />
+        ) : null}
+        {section === 'accounts' ? <AccountsPage /> : null}
+        {section === 'logs' ? <LogsPage /> : null}
+        {section === 'settings' ? <SettingsPage /> : null}
+      </AppShell>
+      <ModuleConnectionsDialog
+        open={connectionsOpen}
+        onOpenChange={setConnectionsOpen}
+        currentId="mail-collector"
+        controller={connections}
+      />
+    </>
   );
 }
 

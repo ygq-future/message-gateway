@@ -12,7 +12,13 @@ import {
 } from '@mg/ui';
 import type { ChannelAliasSummary } from '@mg/shared/contracts';
 import { ChevronDown, ChevronUp, Pencil, Plus, RefreshCw, Trash2 } from 'lucide-react';
-import { hubApi, type AiFailureFallback, type AiPipelinePolicy, type RoutingRule } from '../api';
+import {
+  hubApi,
+  type AiFailureFallback,
+  type AiPipelinePolicy,
+  type InternalMailbox,
+  type RoutingRule,
+} from '../api';
 import { RoutingRuleDrawer } from '../components/RoutingRuleDrawer';
 
 export function RoutingPage() {
@@ -20,6 +26,8 @@ export function RoutingPage() {
   const toast = useToast();
   const [rules, setRules] = useState<RoutingRule[]>([]);
   const [channels, setChannels] = useState<ChannelAliasSummary[]>([]);
+  const [mailboxes, setMailboxes] = useState<InternalMailbox[]>([]);
+  const [gatewayPaired, setGatewayPaired] = useState(false);
   const [stale, setStale] = useState(false);
   const [loading, setLoading] = useState(true);
   const [syncing, setSyncing] = useState(false);
@@ -32,12 +40,19 @@ export function RoutingPage() {
 
   useEffect(() => {
     let active = true;
-    Promise.all([hubApi.listRoutingRules(), hubApi.listGatewayChannels()])
-      .then(([list, sync]) => {
+    Promise.all([
+      hubApi.listRoutingRules(),
+      hubApi.listGatewayChannels(),
+      hubApi.listMailboxes(),
+      hubApi.getSettings().catch(() => null),
+    ])
+      .then(([list, sync, mailboxDiscovery, settings]) => {
         if (!active) return;
         setRules(list.rules);
         setChannels(sync.channels);
         setStale(sync.stale);
+        setMailboxes(mailboxDiscovery.mailboxes);
+        setGatewayPaired(settings?.gatewayPaired ?? false);
       })
       .catch((err: unknown) => {
         if (active) {
@@ -352,6 +367,8 @@ export function RoutingPage() {
           open={drawerOpen}
           rule={editing}
           channels={channels}
+          mailboxes={mailboxes}
+          gatewayPaired={gatewayPaired}
           onOpenChange={setDrawerOpen}
           onSaved={(saved) => {
             setRules((prev) => {

@@ -6,6 +6,7 @@ import {
   adminCookieHeader,
   createTestAdminApp,
   createTestRuntime,
+  readProxyFromInit,
   TEST_ENCRYPT_KEY,
 } from '../testing';
 import type { FetchLike } from '../ai/types';
@@ -249,6 +250,85 @@ describe('AI admin API', () => {
         body: JSON.stringify({ providerId: 'missing' }),
       });
       expect(missingProvider.status).toBe(404);
+    } finally {
+      runtime.close();
+    }
+  });
+
+  it('routes external AI probes through the global proxy and keeps loopback providers direct', async () => {
+    const proxy = 'http://127.0.0.1:7890';
+    const requests: { url: string; proxy?: string }[] = [];
+    const fetchImpl: FetchLike = (input, init) => {
+      const url = input instanceof Request ? input.url : String(input);
+      requests.push({ url, proxy: readProxyFromInit(init) });
+      if (url.endsWith('/models')) {
+        return Promise.resolve(
+          new Response(JSON.stringify({ data: [{ id: 'm1' }] }), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          }),
+        );
+      }
+      return Promise.resolve(chatResponse('{"probe":"ok"}'));
+    };
+
+    const runtime = createTestRuntime({ now: () => NOW_MS, fetchImpl });
+    try {
+      const app = createTestAdminApp(runtime);
+      const saved = await app.request('/api/settings', {
+        method: 'PUT',
+        headers: adminHeaders(),
+        body: JSON.stringify({ defaultProxyUrl: proxy }),
+      });
+      expect(saved.status).toBe(200);
+
+      const external = (await (
+        await app.request('/api/ai/providers', {
+          method: 'POST',
+          headers: adminHeaders(),
+          body: JSON.stringify({
+            name: 'External',
+            baseUrl: 'https://ai.test/v1',
+            model: 'mock-1',
+            apiKey: 'key',
+          }),
+        })
+      ).json()) as ProviderEnvelope;
+
+      await app.request(`/api/ai/providers/${external.provider.id}/test`, {
+        method: 'POST',
+        headers: adminHeaders(),
+      });
+      expect(requests[0]?.proxy).toBe(proxy);
+
+      const models = await app.request('/api/ai/models', {
+        method: 'POST',
+        headers: adminHeaders(),
+        body: JSON.stringify({ baseUrl: 'https://ai.test/v1' }),
+      });
+      expect(models.status).toBe(200);
+      expect(requests[1]?.url).toBe('https://ai.test/v1/models');
+      expect(requests[1]?.proxy).toBe(proxy);
+
+      const local = (await (
+        await app.request('/api/ai/providers', {
+          method: 'POST',
+          headers: adminHeaders(),
+          body: JSON.stringify({
+            name: 'Local',
+            baseUrl: 'http://127.0.0.1:11434/v1',
+            model: 'mock-1',
+            apiKey: 'key',
+          }),
+        })
+      ).json()) as ProviderEnvelope;
+
+      await app.request(`/api/ai/providers/${local.provider.id}/test`, {
+        method: 'POST',
+        headers: adminHeaders(),
+      });
+      expect(requests[2]?.url).toBe('http://127.0.0.1:11434/v1/chat/completions');
+      expect(requests[2]?.proxy).toBeUndefined();
     } finally {
       runtime.close();
     }

@@ -1,4 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
+import {
+  hasActiveDirtyDrawerDrafts,
+  resolveDrawerDraftsForNavigation,
+} from './components/drawer-drafts';
 
 /**
  * Resolves the active section from a pathname.
@@ -54,10 +58,27 @@ export function useSectionRoute<Section extends string>(
   );
 
   useEffect(() => {
-    const onPopState = () => setSection(resolve(window.location.pathname));
+    const onPopState = () => {
+      const next = resolve(window.location.pathname);
+      if (!hasActiveDirtyDrawerDrafts()) {
+        setSection(next);
+        return;
+      }
+      void resolveDrawerDraftsForNavigation().then((proceed) => {
+        if (proceed) {
+          setSection(next);
+          return;
+        }
+        // The browser already moved the address bar; put the active section back.
+        const canonical = sectionPath(section);
+        if (window.location.pathname !== canonical) {
+          window.history.pushState({ section }, '', canonical);
+        }
+      });
+    };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
-  }, [resolve]);
+  }, [resolve, section]);
 
   useEffect(() => {
     // Keep the address bar canonical for `/`, unknown deep links and restored sessions.
@@ -68,11 +89,20 @@ export function useSectionRoute<Section extends string>(
   }, [section]);
 
   const navigate = useCallback((next: Section) => {
-    const nextPath = sectionPath(next);
-    if (window.location.pathname !== nextPath) {
-      window.history.pushState({ section: next }, '', nextPath);
+    const apply = () => {
+      const nextPath = sectionPath(next);
+      if (window.location.pathname !== nextPath) {
+        window.history.pushState({ section: next }, '', nextPath);
+      }
+      setSection(next);
+    };
+    if (!hasActiveDirtyDrawerDrafts()) {
+      apply();
+      return;
     }
-    setSection(next);
+    void resolveDrawerDraftsForNavigation().then((proceed) => {
+      if (proceed) apply();
+    });
   }, []);
 
   return { section, navigate };

@@ -22,6 +22,20 @@
       "when": 1797152400000,
       "tag": "0002_routing_audit",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "6",
+      "when": 1797242400000,
+      "tag": "0003_internal_mail_sources",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "6",
+      "when": 1797328800000,
+      "tag": "0004_mail_body_claims",
+      "breakpoints": true
     }
   ]
 }

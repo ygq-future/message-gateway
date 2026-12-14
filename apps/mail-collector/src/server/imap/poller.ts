@@ -1,8 +1,9 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import {
   canonicalEventSchema,
   createSilentLogger,
   type CanonicalEvent,
+  type MailBodyHashes,
   type ServiceLogger,
 } from '@mg/shared';
 import { and, eq } from 'drizzle-orm';
@@ -15,8 +16,10 @@ import {
   type MailAccountRow,
   type MailCollectorDbHandle,
 } from '../db';
+import { computeMailBodyHashes } from './body-hashes';
 import { parseMailSource } from './parser';
 import { readAccountSecret } from './probe';
+import { getStoredGlobalMailProxyUrl, resolveMailProxyUrl } from '../proxy';
 import {
   ImapConnectionError,
   type MailConnection,
@@ -31,13 +34,17 @@ export type PollLogStatus = (typeof POLL_LOG_STATUSES)[number];
 
 export const DEFAULT_POLL_TICK_INTERVAL_MS = 30_000;
 
-export function buildMailIdempotencyKey(
+function buildMailIdempotencyKey(
   accountId: string,
-  folder: string,
-  uidValidity: number,
-  uid: number,
+  message: RawMailMessage,
+  messageId: string | null,
 ): string {
-  return `mail:${accountId}:${folder}:${uidValidity}:${uid}`;
+  const emailId = message.emailId?.trim();
+  const kind = emailId ? 'server' : messageId ? 'message' : 'source';
+  const digest = createHash('sha256')
+    .update(emailId || messageId || message.source)
+    .digest('hex');
+  return `mail:${accountId}:${kind}:${digest}`;
 }
 
 export interface TruncatedBody {
@@ -79,6 +86,7 @@ export interface FolderPollResult {
   emittedCount: number;
   durationMs: number;
   error?: string;
+  errorCode?: string | null;
 }
 
 export interface PollAccountResult {
@@ -111,6 +119,10 @@ function toIsoDate(value: Date | null, fallbackMs: number): string {
 function errorMessage(err: unknown): string {
   if (err instanceof Error) return err.message.replace(/\s+/g, ' ').trim().slice(0, 500);
   return String(err).slice(0, 500);
+}
+
+function failureCode(err: unknown): string | null {
+  return err instanceof ImapConnectionError ? err.code : null;
 }
 
 /**
@@ -153,17 +165,28 @@ export class MailPoller {
     const selectedFolders = options?.folders?.length
       ? [...new Set(options.folders)]
       : parseFoldersJson(account.foldersJson);
-    const password = readAccountSecret(account.secretEnc, account.id, this.encryptKey);
+    const password = readAccountSecret(
+      account.secretEnc,
+      account.id,
+      this.encryptKey,
+      account.providerPreset,
+    );
     const startedAtMs = this.now();
 
     let connection: MailConnection;
     try {
+      const proxyUrl = resolveMailProxyUrl(
+        account.proxyMode,
+        account.proxyUrl,
+        getStoredGlobalMailProxyUrl(this.db),
+      );
       connection = await this.imapFactory.connect({
         host: account.imapHost,
         port: account.imapPort,
         secure: account.imapSecure,
         username: account.username,
         password: password,
+        proxyUrl,
       });
     } catch (err) {
       this.recordAccountFailure(account, err);
@@ -186,6 +209,7 @@ export class MailPoller {
         lastPolledAt: new Date(startedAtMs).toISOString(),
         lastPollStatus: failed.length === 0 ? 'success' : 'error',
         lastError: failed.length === 0 ? null : (failed[0]?.error ?? 'Poll failed'),
+        lastErrorCode: failed.length === 0 ? null : (failed[0]?.errorCode ?? null),
         updatedAt: new Date(this.now()).toISOString(),
       })
       .where(eq(mailAccounts.id, account.id))
@@ -207,6 +231,7 @@ export class MailPoller {
         lastPolledAt: nowIso,
         lastPollStatus: 'error',
         lastError: errorMessage(err),
+        lastErrorCode: failureCode(err),
         updatedAt: nowIso,
       })
       .where(eq(mailAccounts.id, account.id))
@@ -310,12 +335,14 @@ export class MailPoller {
     } catch (err) {
       const durationMs = Math.max(0, this.now() - startedMs);
       const message = errorMessage(err);
+      const code = failureCode(err);
       this.writePollLog(account.id, folder, {
         status: 'error',
         fetchedCount: 0,
         emittedCount: 0,
         durationMs,
         error: message,
+        errorCode: code,
         startedMs,
       });
       this.logger.error('poller', 'Folder poll failed', {
@@ -330,6 +357,7 @@ export class MailPoller {
         emittedCount: 0,
         durationMs,
         error: message,
+        errorCode: code,
       };
     }
   }
@@ -407,6 +435,7 @@ export class MailPoller {
     let messageId: string | null = null;
     let attachmentCount = 0;
     let parseError: string | null = null;
+    let bodyHashes: MailBodyHashes | null = null;
 
     try {
       const parsed = await parseMailSource(message.source);
@@ -417,6 +446,7 @@ export class MailPoller {
       parsedDate = parsed.date;
       messageId = parsed.messageId;
       attachmentCount = parsed.attachmentCount;
+      bodyHashes = computeMailBodyHashes(parsed.text);
     } catch (err) {
       parseError = errorMessage(err);
       this.logger.warn('poller', 'Mail body parse failed; enqueueing metadata-only event', {
@@ -432,15 +462,25 @@ export class MailPoller {
     if (fromName) sender.name = fromName;
     if (fromAddress) sender.address = fromAddress;
 
+    const metadata: Record<string, unknown> = {
+      accountId: context.account.id,
+      accountName: context.account.name,
+      folder: context.folder,
+      uid: message.uid,
+      uidValidity: context.uidValidity,
+      messageId,
+      attachmentCount,
+      size: message.size,
+      truncated: body.truncated,
+      originalLength: body.originalLength,
+      parseError,
+    };
+    if (bodyHashes && Object.keys(bodyHashes).length > 0) metadata.bodyHashes = bodyHashes;
+
     return canonicalEventSchema.parse({
       schemaVersion: 1,
       eventId: randomUUID(),
-      idempotencyKey: buildMailIdempotencyKey(
-        context.account.id,
-        context.folder,
-        context.uidValidity,
-        message.uid,
-      ),
+      idempotencyKey: buildMailIdempotencyKey(context.account.id, message, messageId),
       sourceType: 'email',
       sourceKey: context.account.hubSourceKey,
       occurredAt: toIsoDate(message.internalDate ?? parsedDate, context.nowMs),
@@ -449,19 +489,7 @@ export class MailPoller {
       title: subject.length > 0 ? subject : '(no subject)',
       content: body.content,
       tags: ['email', context.account.providerPreset],
-      metadata: {
-        accountId: context.account.id,
-        accountName: context.account.name,
-        folder: context.folder,
-        uid: message.uid,
-        uidValidity: context.uidValidity,
-        messageId,
-        attachmentCount,
-        size: message.size,
-        truncated: body.truncated,
-        originalLength: body.originalLength,
-        parseError,
-      },
+      metadata,
     });
   }
 
@@ -536,6 +564,7 @@ export class MailPoller {
       emittedCount: number;
       durationMs: number;
       error: string | null;
+      errorCode?: string | null;
       startedMs: number;
     },
   ): void {
@@ -550,6 +579,7 @@ export class MailPoller {
         emittedCount: entry.emittedCount,
         durationMs: entry.durationMs,
         error: entry.error,
+        errorCode: entry.errorCode ?? null,
         startedAt: new Date(entry.startedMs).toISOString(),
         finishedAt: new Date(this.now()).toISOString(),
       })

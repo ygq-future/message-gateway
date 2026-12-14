@@ -1,4 +1,5 @@
-import { AuthenticationFailure, ImapFlow } from 'imapflow';
+import { AuthenticationFailure, ImapFlow, type StatusQuery } from 'imapflow';
+import { redactProxyCredentials } from '../proxy';
 import {
   ImapConnectionError,
   type ImapConnectConfig,
@@ -33,45 +34,111 @@ const AUTH_ERROR_CODES: Record<string, true> = {
   LOGIN_DISABLED: true,
 };
 
-function readErrorCode(err: unknown): string | undefined {
-  if (typeof err !== 'object' || err === null || !('code' in err)) return undefined;
-  const code = err.code;
-  return typeof code === 'string' ? code : undefined;
+const TIMEOUT_ERROR_CODES: Record<string, true> = {
+  ETIMEDOUT: true,
+  ESOCKETTIMEDOUT: true,
+  ETIMEOUT: true,
+  CONNECT_TIMEOUT: true,
+  GREETING_TIMEOUT: true,
+};
+
+const PROXY_ERROR_CODES: Record<string, true> = {
+  EPROXY: true,
+  ProxyError: true,
+};
+
+const AUTH_RESPONSE_PATTERNS: readonly RegExp[] = [
+  /AUTHENTICATIONFAILED/i,
+  /AUTHORIZATIONFAILED/i,
+  /invalid credentials/i,
+  /application-specific password required/i,
+  /please log in via your web browser/i,
+  /login is disabled/i,
+  /authentication failed/i,
+];
+
+function readErrorField(err: unknown, key: string): unknown {
+  if (typeof err !== 'object' || err === null) return undefined;
+  try {
+    return (err as Record<string, unknown>)[key];
+  } catch {
+    // Hostile error shapes (throwing getters/proxies) must not break diagnostics.
+    return undefined;
+  }
+}
+
+function readErrorText(err: unknown, key: string): string | undefined {
+  const value = readErrorField(err, key);
+  return typeof value === 'string' && value.trim().length > 0 ? value : undefined;
+}
+
+function sanitizeDiagnostic(value: string): string {
+  return redactProxyCredentials(value.replace(/\s+/g, ' ').trim()).slice(0, 300);
 }
 
 function readErrorMessage(err: unknown): string {
-  if (err instanceof Error && err.message.trim().length > 0) {
-    return err.message.replace(/\s+/g, ' ').trim().slice(0, 300);
+  const rawMessage = readErrorText(err, 'message');
+  const baseMessage = rawMessage ? sanitizeDiagnostic(rawMessage) : '';
+  const rawResponse = readErrorText(err, 'responseText');
+  if (rawResponse) {
+    const detail = sanitizeDiagnostic(rawResponse);
+    // ImapFlow reports a rejected LOGIN as the generic `Command failed`; the server's
+    // response text is the only actionable part, so prefer it over the generic message.
+    if (!baseMessage || /^command failed$/i.test(baseMessage)) return detail;
+    return detail.toLowerCase() === baseMessage.toLowerCase()
+      ? baseMessage
+      : `${baseMessage}: ${detail}`;
   }
-  return 'Unknown IMAP failure';
+  return baseMessage || 'Unknown IMAP failure';
+}
+
+function isAuthFailure(err: unknown, code: string | undefined): boolean {
+  if (err instanceof AuthenticationFailure) return true;
+  if (readErrorField(err, 'authenticationFailed') === true) return true;
+  if (code !== undefined && AUTH_ERROR_CODES[code] === true) return true;
+  const diagnostic = [readErrorText(err, 'message'), readErrorText(err, 'responseText')]
+    .filter((value): value is string => value !== undefined)
+    .join(' ');
+  return AUTH_RESPONSE_PATTERNS.some((pattern) => pattern.test(diagnostic));
 }
 
 /**
  * Classifies IMAP/TLS/network failures into a small stable code set the admin UI can translate,
  * while keeping the original message for diagnostics.
+ *
+ * ImapFlow reports a rejected `LOGIN` as `Error('Command failed')` with the server response in
+ * `responseText` (for Gmail, `[AUTHENTICATIONFAILED] Invalid credentials` or the app-password
+ * alert). Relying on `error.code` alone classified those as generic connection failures.
+ * Only server/message text is copied into the diagnostic; command echoes that may contain
+ * encoded credentials are deliberately ignored.
  */
-function toImapConnectionError(
+export function toImapConnectionError(
   err: unknown,
   fallbackCode: MailFailureCode = 'connection_failed',
 ): ImapConnectionError {
   if (err instanceof ImapConnectionError) return err;
 
-  const code = readErrorCode(err);
-  if (
-    err instanceof AuthenticationFailure ||
-    (code !== undefined && AUTH_ERROR_CODES[code] === true)
-  ) {
-    return new ImapConnectionError(readErrorMessage(err), 'auth_failed', { cause: err });
+  const rawCode = readErrorField(err, 'code');
+  const code = typeof rawCode === 'string' ? rawCode : undefined;
+  const message = readErrorMessage(err);
+  if (isAuthFailure(err, code)) {
+    return new ImapConnectionError(message, 'auth_failed', { cause: err });
   }
-  if (code !== undefined && TLS_ERROR_CODES[code] === true) {
-    return new ImapConnectionError(readErrorMessage(err), 'tls_error', { cause: err });
+  if (readErrorField(err, 'tlsFailed') === true || (code !== undefined && TLS_ERROR_CODES[code])) {
+    return new ImapConnectionError(message, 'tls_error', { cause: err });
   }
   if (
-    code === 'ETIMEDOUT' ||
-    code === 'ESOCKETTIMEDOUT' ||
-    /timed? ?out/i.test(readErrorMessage(err))
+    (code !== undefined && TIMEOUT_ERROR_CODES[code]) ||
+    /timed? ?out/i.test(message) ||
+    /in required time/i.test(message)
   ) {
-    return new ImapConnectionError(readErrorMessage(err), 'timeout', { cause: err });
+    return new ImapConnectionError(message, 'timeout', { cause: err });
+  }
+  if (
+    (code !== undefined && PROXY_ERROR_CODES[code]) ||
+    /failed to (setup|establish) proxy/i.test(message)
+  ) {
+    return new ImapConnectionError(message, 'proxy_error', { cause: err });
   }
   if (
     code === 'ECONNREFUSED' ||
@@ -79,15 +146,36 @@ function toImapConnectionError(
     code === 'EAI_AGAIN' ||
     code === 'ECONNRESET'
   ) {
-    return new ImapConnectionError(readErrorMessage(err), 'connection_failed', { cause: err });
+    return new ImapConnectionError(message, 'connection_failed', { cause: err });
   }
-  return new ImapConnectionError(readErrorMessage(err), fallbackCode, { cause: err });
+  return new ImapConnectionError(message, fallbackCode, { cause: err });
 }
 
 function normalizeUidValidity(value: bigint | number | undefined): number {
   if (typeof value === 'bigint') return Number(value);
   if (typeof value === 'number' && Number.isFinite(value)) return Math.trunc(value);
   return 0;
+}
+
+const STATUS_QUERY: StatusQuery = { messages: true, uidNext: true, uidValidity: true };
+
+/**
+ * Virtual hierarchy nodes such as Gmail's `[Gmail]` are listed with `\Noselect` (or
+ * `\NonExistent`, which implies it). They hold no messages, so any STATUS/SELECT against
+ * them is rejected by the server even though their selectable children are fine.
+ */
+function isSelectableMailbox(flags: ReadonlySet<string>): boolean {
+  for (const flag of flags) {
+    const normalized = flag.toLowerCase();
+    if (normalized === '\\noselect' || normalized === '\\nonexistent') return false;
+  }
+  return true;
+}
+
+/** ImapFlow attaches `{ error }` instead of throwing when a per-mailbox STATUS fails. */
+function readStatusError(status: unknown): unknown {
+  if (typeof status !== 'object' || status === null || !('error' in status)) return undefined;
+  return status.error;
 }
 
 class ImapFlowConnection implements MailConnection {
@@ -100,13 +188,22 @@ class ImapFlowConnection implements MailConnection {
 
   async listFolders(): Promise<MailFolderSummary[]> {
     try {
-      const listed = await this.client.list({
-        statusQuery: { messages: true, uidNext: true, uidValidity: true },
-      });
+      const listed = await this.client.list({ statusQuery: STATUS_QUERY });
       const folders: MailFolderSummary[] = [];
       for (const entry of listed) {
+        // Gmail lists `[Gmail]` as a `\Noselect` virtual parent: querying it would fail
+        // with `Unknown Mailbox: [Gmail]` and abort the whole connection. Skip it, but
+        // keep its selectable children (`[Gmail]/All Mail`, `[Gmail]/Sent Mail`, ...).
+        if (!isSelectableMailbox(entry.flags)) continue;
+        const statusError = readStatusError(entry.status);
+        if (statusError !== undefined) {
+          throw toImapConnectionError(statusError, 'protocol_error');
+        }
         let status = entry.status;
         if (!status) {
+          // ImapFlow's per-mailbox STATUS fallback inside `list()` reports a rejected
+          // command as `false`, so the server's error is not available here. A read-only
+          // SELECT retries the query and surfaces the real failure when it is rejected.
           const opened = await this.openFolder(entry.path);
           status = {
             path: opened.path,
@@ -135,10 +232,22 @@ class ImapFlowConnection implements MailConnection {
     try {
       const mailbox = await this.client.mailboxOpen(path, { readOnly: true });
       this.currentFolder = path;
+      let uidNext = mailbox.uidNext;
+      if (!Number.isSafeInteger(uidNext) || uidNext < 1) {
+        if (mailbox.exists === 0) {
+          uidNext = 1;
+        } else {
+          const last = await this.client.fetchOne('*', { uid: true });
+          if (!last || !Number.isSafeInteger(last.uid) || last.uid < 1) {
+            throw new Error('IMAP server did not return UIDNEXT or a valid last UID');
+          }
+          uidNext = last.uid + 1;
+        }
+      }
       return {
         path,
         exists: mailbox.exists,
-        uidNext: mailbox.uidNext,
+        uidNext,
         uidValidity: normalizeUidValidity(mailbox.uidValidity),
       };
     } catch (err) {
@@ -164,9 +273,13 @@ class ImapFlowConnection implements MailConnection {
       const result: RawMailMessage[] = [];
       for (const message of messages) {
         if (!message.source) continue;
+        if (!Number.isSafeInteger(message.uid) || message.uid < 1) {
+          throw new Error('IMAP server returned a message without a valid UID');
+        }
         if (message.uid < fromUidInclusive || message.uid > toUidInclusive) continue;
         result.push({
           uid: message.uid,
+          emailId: message.emailId,
           source: message.source,
           internalDate:
             message.internalDate instanceof Date
@@ -214,6 +327,9 @@ export function createImapConnectionFactory(
         port: config.port,
         secure: config.secure,
         auth: { user: config.username, pass: config.password },
+        // A configured proxy is passed through as-is; ImapFlow rejects the connection when it
+        // fails instead of ever opening a direct socket.
+        ...(config.proxyUrl ? { proxy: config.proxyUrl } : {}),
         disableAutoIdle: true,
         logger: false,
         connectionTimeout: connectionTimeoutMs,

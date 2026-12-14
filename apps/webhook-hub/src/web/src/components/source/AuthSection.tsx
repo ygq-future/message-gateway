@@ -132,7 +132,7 @@ export function AuthSection({ draft, isEdit, patch, patchHmac }: AuthSectionProp
               />
             )}
           </FormField>
-          <FormField label={t('hub.sources.auth.tolerance')}>
+          <FormField label={t('hub.sources.auth.tolerance')} htmlFor="source-hmac-tolerance">
             {({ id }) => (
               <Input
                 id={id}
@@ -233,6 +233,7 @@ export function AuthSection({ draft, isEdit, patch, patchHmac }: AuthSectionProp
       {draft.authType !== 'none' ? (
         <FormField
           label={t('hub.sources.auth.secret')}
+          htmlFor="source-secret"
           hint={isEdit ? t('hub.sources.auth.secretEditHint') : t('hub.sources.auth.secretHint')}
           required={!isEdit}
         >

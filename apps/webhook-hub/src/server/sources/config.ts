@@ -87,7 +87,6 @@ export type GenericMapping = z.infer<typeof genericMappingSchema>;
 
 export const sourceAdapterSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('android_income_sms_gateway_webhook') }),
-  z.object({ type: z.literal('mail_collector') }),
   z.object({ type: z.literal('generic_json'), mapping: genericMappingSchema }),
   z.object({ type: z.literal('generic_form'), mapping: genericMappingSchema }),
   z.object({
@@ -103,7 +102,6 @@ export type SourceAdapter = z.infer<typeof sourceAdapterSchema>;
 
 const sourceAdapterTypeSchema = z.enum([
   'android_income_sms_gateway_webhook',
-  'mail_collector',
   'generic_json',
   'generic_form',
   'generic_text',

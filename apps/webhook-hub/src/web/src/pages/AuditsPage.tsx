@@ -25,6 +25,7 @@ const AUDIT_STATUSES: ReadonlyArray<AuditStatus> = [
   'dropped',
   'dispatch_failed',
   'unrouted',
+  'deduplicated',
 ];
 const AI_STATUSES: ReadonlyArray<AiPipelineStatus> = [
   'ok',
@@ -46,6 +47,7 @@ const AUDIT_STATUS_TONE: Record<AuditStatus, 'success' | 'warning' | 'neutral' |
   dropped: 'warning',
   dispatch_failed: 'danger',
   unrouted: 'neutral',
+  deduplicated: 'neutral',
 };
 
 const AI_STATUS_TONE: Record<AiPipelineStatus, 'success' | 'warning' | 'neutral' | 'danger'> = {

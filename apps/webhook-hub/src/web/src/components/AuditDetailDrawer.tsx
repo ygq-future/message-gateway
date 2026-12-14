@@ -6,6 +6,7 @@ import {
   type AiPipelineStatus,
   type AuditRecord,
   type AuditStatus,
+  type MailDedupMatch,
 } from '../api';
 
 const AUDIT_STATUS_TONE: Record<AuditStatus, 'success' | 'warning' | 'neutral' | 'danger'> = {
@@ -14,6 +15,7 @@ const AUDIT_STATUS_TONE: Record<AuditStatus, 'success' | 'warning' | 'neutral' |
   dropped: 'warning',
   dispatch_failed: 'danger',
   unrouted: 'neutral',
+  deduplicated: 'neutral',
 };
 
 const AI_STATUS_TONE: Record<AiPipelineStatus, 'success' | 'warning' | 'neutral' | 'danger'> = {
@@ -28,6 +30,50 @@ const AI_STATUS_TONE: Record<AiPipelineStatus, 'success' | 'warning' | 'neutral'
   provider_error: 'danger',
   corrupted_placeholder: 'danger',
 };
+
+/** Explains why a mail event was skipped and which earlier event/account it matched. */
+export function AuditDedupSummary({ match }: { match: MailDedupMatch }) {
+  const { t } = useI18n();
+  return (
+    <section className="flex flex-col gap-1.5 rounded-lg border border-border bg-surface p-3">
+      <div className="flex items-center justify-between gap-2">
+        <h3 className="text-sm font-semibold text-fg">{t('hub.audits.dedup.title')}</h3>
+        <Badge tone="neutral" dot>
+          {t('hub.audits.status.deduplicated')}
+        </Badge>
+      </div>
+      <p className="text-xs text-fg-muted">{t('hub.audits.dedup.description')}</p>
+      <dl className="grid grid-cols-2 gap-x-3 gap-y-1 text-xs">
+        <dt className="text-fg-muted">{t('hub.audits.dedup.originalEventId')}</dt>
+        <dd className="truncate text-right font-mono text-fg">{match.firstEventId}</dd>
+        <dt className="text-fg-muted">{t('hub.audits.dedup.firstAccount')}</dt>
+        <dd className="truncate text-right font-mono text-fg">{match.firstAccountId}</dd>
+        <dt className="text-fg-muted">{t('hub.audits.dedup.account')}</dt>
+        <dd className="truncate text-right font-mono text-fg">{match.accountId}</dd>
+        {match.groupName ? (
+          <>
+            <dt className="text-fg-muted">{t('hub.audits.dedup.group')}</dt>
+            <dd className="truncate text-right text-fg">{match.groupName}</dd>
+          </>
+        ) : null}
+        <dt className="text-fg-muted">{t('hub.audits.dedup.rule')}</dt>
+        <dd className="text-right text-fg">
+          {t('hub.audits.dedup.ruleValue', {
+            mode: t(`hub.audits.dedup.mode.${match.mode}`),
+            scope: t(`hub.audits.dedup.scope.${match.scope}`),
+            minutes: match.windowMinutes,
+          })}
+        </dd>
+        <dt className="text-fg-muted">{t('hub.audits.dedup.stripForwardHeaders')}</dt>
+        <dd className="text-right text-fg">
+          {match.stripForwardHeaders
+            ? t('hub.audits.dedup.stripForwardHeadersOn')
+            : t('hub.audits.dedup.stripForwardHeadersOff')}
+        </dd>
+      </dl>
+    </section>
+  );
+}
 
 export interface AuditDetailDrawerProps {
   open: boolean;
@@ -78,7 +124,7 @@ export function AuditDetailDrawer({
       title={t('hub.audits.detailTitle')}
       description={audit ? audit.eventId : undefined}
       footer={
-        audit ? (
+        audit && audit.status !== 'deduplicated' ? (
           <Button variant="primary" onClick={() => onImport(audit)}>
             {t('hub.audits.importToDryRun')}
           </Button>
@@ -118,6 +164,8 @@ export function AuditDetailDrawer({
               <Badge tone="neutral">{t('hub.audits.rawExpired')}</Badge>
             )}
           </div>
+
+          {audit.routing.dedup ? <AuditDedupSummary match={audit.routing.dedup} /> : null}
 
           <section className="flex flex-col gap-1.5 rounded-lg border border-border bg-surface p-3">
             <h3 className="text-sm font-semibold text-fg">{t('hub.dryRun.stage.ingress')}</h3>

@@ -1,4 +1,13 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { createHmac } from 'node:crypto';
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmdirSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
 import {
@@ -135,6 +144,51 @@ export interface RuntimeSecrets extends AdminAuthProvider {
   rotateInternalApiToken?(): string;
 }
 
+function consolePeerHost(raw: string | undefined): string {
+  const host = raw?.trim();
+  if (!host || host === '0.0.0.0' || host === '::') return '127.0.0.1';
+  return host.includes(':') && !host.startsWith('[') ? `[${host}]` : host;
+}
+
+/**
+ * Builds same-machine peer seeds from the console host/port env vars. Development isolates a
+ * second stack by pointing those vars at another loopback address; peers are always reached on the
+ * console's own port because the dev entry shares the Vite listener with the API.
+ */
+export function localConsolePeers(
+  secrets: RuntimeSecrets,
+  env: Record<string, string | undefined>,
+) {
+  const ssoKey = createHmac('sha256', secrets.sessionSecret)
+    .update('mg/local-console/sso')
+    .digest('hex');
+  const consoles = {
+    'mail-collector': {
+      host: consolePeerHost(env.MAIL_COLLECTOR_HOST),
+      port: Number(env.MAIL_COLLECTOR_PORT ?? 3100),
+    },
+    'webhook-hub': {
+      host: consolePeerHost(env.WEBHOOK_HUB_ADMIN_HOST),
+      port: Number(env.WEBHOOK_HUB_ADMIN_PORT ?? 3001),
+    },
+    'chat-gateway': {
+      host: consolePeerHost(env.CHAT_GATEWAY_HOST),
+      port: Number(env.CHAT_GATEWAY_PORT ?? 3200),
+    },
+  };
+  return Object.fromEntries(
+    Object.entries(consoles).map(([name, { host, port }]) => [
+      name,
+      {
+        url: `http://${host}:${port}`,
+        adminUrl: `http://${host}:${port}`,
+        sharedLocalToken: true,
+        ssoKey,
+      },
+    ]),
+  );
+}
+
 export interface LoadRuntimeSecretsOptions extends RuntimePathOptions {
   /** Explicitly toggle local vs production mode instead of inferring from argv/env. */
   localMode?: boolean;
@@ -245,6 +299,37 @@ export function loadRuntimeSecrets(options?: LoadRuntimeSecretsOptions): Runtime
   const secretsFilePath = path.join(dataDir, LOCAL_SECRETS_FILENAME);
   let state = loadOrCreateLocalSecretsFile(secretsFilePath, env);
   let passwordMutationInProgress = false;
+  // Local consoles can run in separate processes sharing the same credential file.
+  const refresh = () => {
+    state = localSecretsFileSchema.parse(JSON.parse(readFileSync(secretsFilePath, 'utf8')));
+    return state;
+  };
+  const mutate = (change: (current: LocalSecretsFile) => LocalSecretsFile) => {
+    const lock = `${secretsFilePath}.lock`;
+    try {
+      mkdirSync(lock);
+    } catch (error) {
+      if (!(error instanceof Error) || !('code' in error) || error.code !== 'EEXIST') throw error;
+      // Only synchronous file I/O runs under this lock. Recover after an interrupted write.
+      if (Date.now() - statSync(lock).mtimeMs < 60_000) throw new AdminSetupConflictError();
+      rmdirSync(lock);
+      mkdirSync(lock);
+    }
+    try {
+      const next = change(refresh());
+      next.updatedAt = new Date().toISOString();
+      writeSecretsFileAtomically(secretsFilePath, next);
+      state = next;
+    } finally {
+      rmdirSync(lock);
+    }
+  };
+  const updatePassword = (expected: string | null, adminPasswordHash: string) => {
+    mutate((current) => {
+      if (current.adminPasswordHash !== expected) throw new AdminSetupConflictError();
+      return { ...current, adminPasswordHash };
+    });
+  };
   return {
     mode: 'local',
     dataDir,
@@ -252,17 +337,17 @@ export function loadRuntimeSecrets(options?: LoadRuntimeSecretsOptions): Runtime
     sessionSecret: state.sessionSecret,
     encryptKey: state.encryptKey,
     get internalApiToken(): string {
-      return state.internalApiToken;
+      return refresh().internalApiToken;
     },
     get needsPasswordSetup(): boolean {
-      return state.adminPasswordHash === null;
+      return refresh().adminPasswordHash === null;
     },
     async verifyAdminPassword(candidate: string): Promise<boolean> {
-      if (state.adminPasswordHash === null) return false;
-      return verifyPassword(candidate, state.adminPasswordHash);
+      const hash = refresh().adminPasswordHash;
+      return hash !== null && verifyPassword(candidate, hash);
     },
     async setupAdminPassword(newPassword: string): Promise<void> {
-      if (state.adminPasswordHash !== null || passwordMutationInProgress) {
+      if (refresh().adminPasswordHash !== null || passwordMutationInProgress) {
         throw new AdminSetupConflictError();
       }
       if (newPassword.length < MIN_ADMIN_PASSWORD_LENGTH) {
@@ -271,18 +356,14 @@ export function loadRuntimeSecrets(options?: LoadRuntimeSecretsOptions): Runtime
       passwordMutationInProgress = true;
       try {
         const adminPasswordHash = await hashPassword(newPassword);
-        state = {
-          ...state,
-          updatedAt: new Date().toISOString(),
-          adminPasswordHash,
-        };
-        writeSecretsFileAtomically(secretsFilePath, state);
+        updatePassword(null, adminPasswordHash);
       } finally {
         passwordMutationInProgress = false;
       }
     },
     async changeAdminPassword(currentPassword: string, newPassword: string): Promise<void> {
-      if (state.adminPasswordHash === null) {
+      const previousHash = refresh().adminPasswordHash;
+      if (previousHash === null) {
         throw new Error('Initial admin password setup required');
       }
       if (passwordMutationInProgress) {
@@ -290,7 +371,7 @@ export function loadRuntimeSecrets(options?: LoadRuntimeSecretsOptions): Runtime
       }
       passwordMutationInProgress = true;
       try {
-        const valid = await verifyPassword(currentPassword, state.adminPasswordHash);
+        const valid = await verifyPassword(currentPassword, previousHash);
         if (!valid) {
           throw new InvalidCredentialsError('Current password is incorrect');
         }
@@ -298,24 +379,14 @@ export function loadRuntimeSecrets(options?: LoadRuntimeSecretsOptions): Runtime
           throw new Error(`Password must be at least ${MIN_ADMIN_PASSWORD_LENGTH} characters`);
         }
         const adminPasswordHash = await hashPassword(newPassword);
-        state = {
-          ...state,
-          updatedAt: new Date().toISOString(),
-          adminPasswordHash,
-        };
-        writeSecretsFileAtomically(secretsFilePath, state);
+        updatePassword(previousHash, adminPasswordHash);
       } finally {
         passwordMutationInProgress = false;
       }
     },
     rotateInternalApiToken(): string {
       const nextToken = generateRandomHex(32);
-      state = {
-        ...state,
-        updatedAt: new Date().toISOString(),
-        internalApiToken: nextToken,
-      };
-      writeSecretsFileAtomically(secretsFilePath, state);
+      mutate((current) => ({ ...current, internalApiToken: nextToken }));
       return nextToken;
     },
   };

@@ -2,6 +2,7 @@ export type MailFailureCode =
   | 'auth_failed'
   | 'tls_error'
   | 'connection_failed'
+  | 'proxy_error'
   | 'timeout'
   | 'protocol_error'
   | 'unsupported_auth';
@@ -12,6 +13,8 @@ export interface ImapConnectConfig {
   secure: boolean;
   username: string;
   password: string;
+  /** Resolved HTTP/HTTPS proxy; `null` means an explicit direct connection. */
+  proxyUrl: string | null;
 }
 
 export interface MailFolderSummary {
@@ -33,6 +36,7 @@ export interface MailboxState {
 
 export interface RawMailMessage {
   uid: number;
+  emailId?: string | undefined;
   source: Buffer;
   internalDate: Date | null;
   size: number | null;
