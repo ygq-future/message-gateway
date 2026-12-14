@@ -12,7 +12,7 @@ import {
   useI18n,
   useToast,
 } from '@mg/ui';
-import { Plus, RefreshCw, ShieldCheck, Sparkles } from 'lucide-react';
+import { Plus, RefreshCw } from 'lucide-react';
 import {
   hubApi,
   type RedactionCategory,
@@ -21,6 +21,7 @@ import {
 } from '../api';
 import { placeholderSegments } from '../presentation';
 import { RedactionRuleDrawer } from '../components/RedactionRuleDrawer';
+import { GuardCard } from '../components/GuardCard';
 
 const CATEGORIES: ReadonlyArray<RedactionCategory> = ['gitleaks', 'cn_privacy', 'custom'];
 
@@ -340,24 +341,7 @@ export function RedactionPage() {
         ) : null}
       </section>
 
-      <section className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-surface p-3.5">
-        <div className="flex min-w-0 items-start gap-3">
-          <span className="inline-flex size-9 shrink-0 items-center justify-center rounded-md border border-border bg-subtle text-fg-muted">
-            <ShieldCheck className="size-4" aria-hidden="true" />
-          </span>
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-2">
-              <h2 className="text-sm font-semibold text-fg">{t('hub.redaction.guard.title')}</h2>
-              <Badge tone="accent">{t('hub.redaction.guard.reserved')}</Badge>
-              <Badge tone="neutral" mono>
-                {t('hub.redaction.guard.size')}
-              </Badge>
-            </div>
-            <p className="mt-1 text-xs text-fg-muted">{t('hub.redaction.guard.desc')}</p>
-          </div>
-        </div>
-        <Sparkles className="size-4 text-fg-subtle" aria-hidden="true" />
-      </section>
+      <GuardCard />
 
       {drawerOpen ? (
         <RedactionRuleDrawer

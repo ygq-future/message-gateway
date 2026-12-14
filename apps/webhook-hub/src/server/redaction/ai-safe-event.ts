@@ -29,15 +29,15 @@ export interface AiSafeEventBuildResult {
   reports: FieldRedactionReport[];
 }
 
-export function buildAiSafeEvent(
+export async function buildAiSafeEvent(
   event: CanonicalEvent,
   detector: RedactionDetector,
   vault: PlaceholderVault,
-): AiSafeEventBuildResult {
+): Promise<AiSafeEventBuildResult> {
   const reports: FieldRedactionReport[] = [];
 
-  const redact = (field: SafeEventField, value: string): string => {
-    const spans = detector.detect(value);
+  const redact = async (field: SafeEventField, value: string): Promise<string> => {
+    const spans = await detector.detect(value);
     const protectedValue = vault.protect(value, spans);
     if (protectedValue.spans.length > 0) {
       reports.push({ field, spans: protectedValue.spans });
@@ -47,13 +47,13 @@ export function buildAiSafeEvent(
 
   const sender: { name?: string; address?: string; platformId?: string } = {};
   if (event.sender.name !== undefined) {
-    sender.name = redact('sender.name', event.sender.name);
+    sender.name = await redact('sender.name', event.sender.name);
   }
   if (event.sender.address !== undefined) {
-    sender.address = redact('sender.address', event.sender.address);
+    sender.address = await redact('sender.address', event.sender.address);
   }
   if (event.sender.platformId !== undefined) {
-    sender.platformId = redact('sender.platformId', event.sender.platformId);
+    sender.platformId = await redact('sender.platformId', event.sender.platformId);
   }
 
   const aiSafeEvent = {
@@ -62,8 +62,8 @@ export function buildAiSafeEvent(
     sourceKey: event.sourceKey,
     occurredAt: event.occurredAt,
     receivedAt: event.receivedAt,
-    title: redact('title', event.title),
-    content: redact('content', event.content),
+    title: await redact('title', event.title),
+    content: await redact('content', event.content),
     sender,
   } as unknown as AiSafeEvent;
 

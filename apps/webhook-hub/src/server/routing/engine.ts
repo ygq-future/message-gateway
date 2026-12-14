@@ -4,7 +4,7 @@ import { renderTemplate } from '@mg/shared';
 import type { AiPatch, AiUrgency } from '../ai/types';
 import { PlaceholderVault } from '../redaction/placeholder-vault';
 import { compileSafePattern, RedactionRuleError } from '../redaction/regex-safety';
-import type { RedactionDetector } from '../redaction/types';
+import type { SyncRedactionDetector } from '../redaction/types';
 import {
   hasAiConditions,
   type RoutingAiPolicy,
@@ -130,7 +130,8 @@ function clipContent(content: string): string {
 }
 
 export interface RenderRulePushOptions {
-  detector: RedactionDetector;
+  /** Push masking happens inline before dispatch, so only synchronous detectors are accepted. */
+  detector: SyncRedactionDetector;
 }
 
 /**

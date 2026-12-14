@@ -85,7 +85,7 @@
 - `ai_providers`：OpenAI 兼容多节点配置（`baseUrl`、`apiKey_enc`、`model`、`timeoutMs`、`maxInputChars`、系统提示词、默认节点标记）。
 - `routing_rules`：优先级顺序、匹配条件、AI 策略（`inherit` / `force_on` / `skip_fast_path`）、降级策略、目标频道别名、推送模板、可选共享群聊二次脱敏开关。
 - `event_audits`：5 段全链路审计日志（默认仅保存占位符脱敏态文本，不含内存还原映射表；按接入源可选 `raw_payload_enc` 密文留存 7 天；总体默认 30 天自动滚动清理，单条正文截断 64KB）。
-- `system_settings`：全局 AI 总开关、审计保留天数、AstrLink Guard 模型增强开关及镜像配置等。
+- `system_settings`：全局 AI 总开关、审计保留天数、AstrLink Guard 检测开关、置信度阈值及空闲卸载策略等。
 
 ### 4.3 `chat-gateway.db`
 
@@ -118,7 +118,7 @@ flowchart LR
 - **可逆占位符保护**：非流式 JSON 响应天然免疫流式占位符截断；还原阶段若发现模型意外改坏占位符，自动附带安全原文兜底；占位符由 `HMAC-SHA256(每次请求随机密钥, 类型 + 原文)` 派生并截断为固定长度十六进制（同值必同符，低熵验证码亦无法离线枚举），内存 `PlaceholderVault` 连同密钥请求结束立即释放、永不落盘。
 - **分层检测器（`Detector[]`）**：
   - **MVP**：确定性正则 + 算法校验检测器（Gitleaks MIT 精选 ~25–30 条高信噪比密钥规则 + 中文验证码上下文 + GB 11643 身份证校验 + Luhn 银行卡校验 + 大陆手机号 + URL 敏感查询参数 + 用户自定义正则）。
-  - **M2.5 可选增强**：**AstrLink Guard**（`QuantumNous/astrlink-guard`，Apache-2.0，~39MB int8 ONNX 中英双语 10 类上下文 PII 识别），通过 `onnxruntime-web`（WASM 内存传参，兼容单文件二进制与 Docker）+ 轻量 `tokenizer.json` 分词器实现；不打包进基础镜像/二进制，后台按需下载（支持自定义镜像与 SHA-256 校验）、首次请求懒加载、空闲自动卸载释放内存。
+  - **M2.5 可选增强**：**AstrLink Guard**（`QuantumNous/astrlink-guard`，Apache-2.0，约 39 MB int8 ONNX 中英双语 10 类上下文 PII 识别），通过 `onnxruntime-web`（WASM 内存传参，兼容单文件二进制与 Docker）和 `tokenizer.json` 分词器实现。权重独立于基础镜像和二进制，支持官方源下载和手动安装，统一校验 SHA-256。启用时加载，支持空闲卸载后自动唤醒或常驻内存，可在管理端本地测试识别结果。
 - **模块化 AI 扩展位**：统一 `AiModule` 接口与 `aiEnrichment` 扩展结构；MVP 仅内置 `triage` 模块（垃圾过滤 + 紧急度评级 + 摘要）；Phase 2 支持按窗口多封聚合整理、GitHub/链接核实、以及后台可配置的自定义 `SearchProvider`（SearXNG / Tavily / Brave / Exa / 自定义 HTTP 搜索源）。
 - **边界防护**：5 分钟幂等去重窗口（支持自定义 Header 或内容指纹）、AI 输入 4000 字头尾保留截断（3200 头 + 800 尾）、单 IP 限流与推送退避死信保护。
 

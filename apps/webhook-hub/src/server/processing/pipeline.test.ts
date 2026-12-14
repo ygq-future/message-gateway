@@ -7,11 +7,42 @@ import { findEventAudit, listEventAudits, readAuditRawPayload } from '../audit/s
 import { createRoutingRule } from '../routing/store';
 import { routingRuleInputSchema, type RoutingRuleInput } from '../routing/types';
 import { setAuditRetentionDays } from '../settings';
-import { createTestRuntime, seedSource, TEST_ENCRYPT_KEY } from '../testing';
+import type { DetectedSpan, RedactionDetector } from '../redaction/types';
+import { createTestRuntime, FakeGuardController, seedSource, TEST_ENCRYPT_KEY } from '../testing';
 
 const NOW_MS = 1_700_000_000_000;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const SYNTHETIC_KEY = `sk-${'a'.repeat(40)}`;
+const PERSON = '张伟';
+const HOME_ADDRESS = '北京市朝阳区建国路88号';
+
+function contextualSpans(text: string): DetectedSpan[] {
+  const spans: DetectedSpan[] = [];
+  for (const [needle, type] of [
+    [PERSON, 'NAME'],
+    [HOME_ADDRESS, 'ADDRESS'],
+  ] as const) {
+    const start = text.indexOf(needle);
+    if (start === -1) continue;
+    spans.push({
+      start,
+      end: start + needle.length,
+      type,
+      value: needle,
+      ruleId: `guard-${type}`,
+      ruleKey: `astrlink:${type}`,
+      sortOrder: 1000,
+    });
+  }
+  return spans;
+}
+
+class ContextualGuardDetector implements RedactionDetector {
+  readonly id = 'astrlink-guard';
+  detect(text: string): Promise<DetectedSpan[]> {
+    return Promise.resolve(contextualSpans(text));
+  }
+}
 
 function jsonResponse(payload: unknown, status = 200): Response {
   return new Response(JSON.stringify(payload), {
@@ -314,6 +345,58 @@ describe('hub event processor', () => {
       const afterRetention = runAuditRetentionPass(runtime.db, NOW_MS + 8 * DAY_MS);
       expect(afterRetention.deleted).toBe(1);
       expect(findEventAudit(runtime.db, result.auditId)).toBeUndefined();
+    } finally {
+      runtime.close();
+    }
+  });
+
+  it('restores model-detected names and addresses for push while AI only sees placeholders', async () => {
+    const harness = createHarness({
+      aiContent: (text) =>
+        JSON.stringify({
+          shouldNotify: true,
+          urgency: 'normal',
+          category: 'notice',
+          summary: text,
+          reason: 'context',
+          tags: [],
+        }),
+    });
+    const runtime = createTestRuntime({
+      now: () => NOW_MS,
+      fetchImpl: harness.fetchImpl,
+      guard: new FakeGuardController({
+        detector: new ContextualGuardDetector(),
+        state: 'ready',
+        installed: true,
+      }),
+    });
+    try {
+      seedSourceWith(runtime);
+      seedRule(runtime, { messageTemplate: '{{ai.summary}}' });
+      seedAi(runtime);
+
+      const result = await process(
+        runtime,
+        makeEvent({
+          content: `${PERSON} 住在${HOME_ADDRESS}，电话 13800138000`,
+        }),
+      );
+
+      expect(result.status).toBe('dispatched');
+      const aiPayload = JSON.stringify(harness.aiCalls[0]);
+      expect(aiPayload).not.toContain(PERSON);
+      expect(aiPayload).not.toContain(HOME_ADDRESS);
+      expect(aiPayload).toContain('{{NAME_');
+      expect(aiPayload).toContain('{{ADDRESS_');
+
+      const pushed = String(harness.dispatchCalls[0]?.content);
+      expect(pushed).toContain(PERSON);
+      expect(pushed).toContain(HOME_ADDRESS);
+
+      const audit = findEventAudit(runtime.db, result.auditId);
+      expect(audit?.ai.output?.summary).toContain('{{NAME_');
+      expect(audit?.ai.output?.summary).not.toContain(PERSON);
     } finally {
       runtime.close();
     }

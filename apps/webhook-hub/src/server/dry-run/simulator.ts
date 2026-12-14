@@ -4,7 +4,13 @@ import { z } from 'zod';
 import type { AiPipelinePolicy, AiPipelineStatus } from '../ai/pipeline';
 import { getAiMasterSwitch, resolveActiveAiProvider } from '../ai/providers';
 import { triageModule } from '../ai/triage';
-import { aiPatchSchema, classifyAiError, type AiPatch, type AiTokenUsage } from '../ai/types';
+import {
+  aiPatchSchema,
+  classifyAiError,
+  type AiPatch,
+  type AiProviderConfig,
+  type AiTokenUsage,
+} from '../ai/types';
 import { sanitizeAuditHeaders } from '../audit/privacy';
 import { findEventAudit, readAuditRawPayload } from '../audit/store';
 import type { EventAuditRecord } from '../audit/types';
@@ -15,6 +21,7 @@ import type { FetchLike } from '../ai/types';
 import { buildAiSafeEvent, type AiSafeEvent } from '../redaction/ai-safe-event';
 import { PlaceholderVault, type RestoreDetailedResult } from '../redaction/placeholder-vault';
 import { RegexDetector } from '../redaction/regex-detector';
+import type { RedactionDetector } from '../redaction/types';
 import { listEnabledRedactionRules } from '../redaction/rules';
 import {
   describeMatchedRule,
@@ -61,6 +68,8 @@ export interface DryRunDeps {
   secrets: RuntimeSecrets;
   now: () => number;
   fetchImpl: FetchLike;
+  /** Effective local detector (regex plus optional AstrLink Guard); defaults to regex-only. */
+  detector?: RedactionDetector;
 }
 
 interface AiSimulation {
@@ -207,13 +216,20 @@ export async function runDryRun(deps: DryRunDeps, input: DryRunRequest) {
     headers: sanitizeAuditHeaders(headers),
   };
 
-  const detector = new RegexDetector(listEnabledRedactionRules(deps.db));
+  const regexDetector = new RegexDetector(listEnabledRedactionRules(deps.db));
+  // Eligibility is resolved exactly once: the plan both gates model inference and drives the AI
+  // stage, so a provider error surfaces instead of being re-resolved (or swallowed) later.
+  const aiPlan = planAiSimulation(deps, input.aiMode);
+  const aiDetector =
+    aiPlan.kind === 'mock' || aiPlan.kind === 'live'
+      ? (deps.detector ?? regexDetector)
+      : regexDetector;
   const vault = new PlaceholderVault();
   try {
-    const built = buildAiSafeEvent(event, detector, vault);
+    const built = await buildAiSafeEvent(event, aiDetector, vault);
     const aiSafeEvent: AiSafeEvent = built.aiSafeEvent;
     const ai = await simulateAi(deps, {
-      mode: input.aiMode,
+      plan: aiPlan,
       aiSafeEvent,
       vault,
       mockPatch: input.mockPatch,
@@ -246,7 +262,7 @@ export async function runDryRun(deps: DryRunDeps, input: DryRunRequest) {
         });
         continue;
       }
-      const rendered = renderRulePush(rule, event, ai.output, { detector });
+      const rendered = renderRulePush(rule, event, ai.output, { detector: regexDetector });
       previews.push({
         ...base,
         wouldDispatch: true,
@@ -302,15 +318,46 @@ export async function runDryRun(deps: DryRunDeps, input: DryRunRequest) {
   }
 }
 
+/**
+ * Resolved Dry-Run AI plan. Master-switch and provider resolution happen once, before redaction,
+ * and the typed outcome is carried into the simulation: provider errors stay visible and are
+ * never silently downgraded to "regex only" by a second lookup.
+ */
+type AiSimulationPlan =
+  | { kind: 'skip' }
+  | { kind: 'mock' }
+  | { kind: 'master_off' }
+  | { kind: 'provider_unreadable'; error: string }
+  | { kind: 'no_provider' }
+  | { kind: 'live'; provider: AiProviderConfig };
+
+function planAiSimulation(deps: DryRunDeps, mode: DryRunRequest['aiMode']): AiSimulationPlan {
+  if (mode === 'skip') return { kind: 'skip' };
+  if (mode === 'mock') return { kind: 'mock' };
+  if (!getAiMasterSwitch(deps.db)) return { kind: 'master_off' };
+  try {
+    const provider = resolveActiveAiProvider(deps.db, deps.secrets.encryptKey);
+    return provider ? { kind: 'live', provider } : { kind: 'no_provider' };
+  } catch (err) {
+    return {
+      kind: 'provider_unreadable',
+      error: `AI provider configuration is unreadable: ${describeError(err)}`,
+    };
+  }
+}
+
+/** The model only runs when the AI stage will actually consume an AI-bound payload. */
 interface SimulateAiInput {
-  mode: 'live' | 'mock' | 'skip';
+  plan: AiSimulationPlan;
   aiSafeEvent: AiSafeEvent;
   vault: PlaceholderVault;
   mockPatch: DryRunRequest['mockPatch'];
 }
 
 async function simulateAi(deps: DryRunDeps, input: SimulateAiInput): Promise<AiSimulationOutcome> {
-  if (input.mode === 'skip') {
+  const { plan } = input;
+
+  if (plan.kind === 'skip') {
     return {
       status: 'skipped',
       policy: 'skip_fast_path',
@@ -319,7 +366,36 @@ async function simulateAi(deps: DryRunDeps, input: SimulateAiInput): Promise<AiS
     };
   }
 
-  if (input.mode === 'mock') {
+  if (plan.kind === 'master_off') {
+    return {
+      status: 'skipped',
+      policy: 'inherit',
+      latencyMs: 0,
+      externalRequestMade: false,
+      error: 'AI master switch is off',
+    };
+  }
+
+  if (plan.kind === 'provider_unreadable') {
+    return {
+      status: 'provider_error',
+      policy: 'inherit',
+      latencyMs: 0,
+      externalRequestMade: false,
+      error: plan.error,
+    };
+  }
+
+  if (plan.kind === 'no_provider') {
+    return {
+      status: 'no_provider',
+      policy: 'inherit',
+      latencyMs: 0,
+      externalRequestMade: false,
+    };
+  }
+
+  if (plan.kind === 'mock') {
     const rawPatch = aiPatchSchema.parse({
       shouldNotify: true,
       urgency: 'normal',
@@ -339,37 +415,8 @@ async function simulateAi(deps: DryRunDeps, input: SimulateAiInput): Promise<AiS
     });
   }
 
-  if (!getAiMasterSwitch(deps.db)) {
-    return {
-      status: 'skipped',
-      policy: 'inherit',
-      latencyMs: 0,
-      externalRequestMade: false,
-      error: 'AI master switch is off',
-    };
-  }
-
-  let provider;
-  try {
-    provider = resolveActiveAiProvider(deps.db, deps.secrets.encryptKey);
-  } catch (err) {
-    return {
-      status: 'provider_error',
-      policy: 'inherit',
-      latencyMs: 0,
-      externalRequestMade: false,
-      error: `AI provider configuration is unreadable: ${describeError(err)}`,
-    };
-  }
-  if (!provider) {
-    return {
-      status: 'no_provider',
-      policy: 'inherit',
-      latencyMs: 0,
-      externalRequestMade: false,
-    };
-  }
-
+  // `live` is the only remaining plan kind: its provider was already resolved exactly once.
+  const provider = plan.provider;
   const startedAt = deps.now();
   let tokenUsage: AiTokenUsage | undefined;
   try {

@@ -235,7 +235,7 @@ describe('PlaceholderVault', () => {
 });
 
 describe('AiSafeEvent redaction boundary', () => {
-  it('masks every outbound text field and reports precise span offsets', () => {
+  it('masks every outbound text field and reports precise span offsets', async () => {
     const runtime = createTestRuntime({ now: () => NOW_MS });
     try {
       const detector = new RegexDetector(listRedactionRules(runtime.db));
@@ -255,7 +255,7 @@ describe('AiSafeEvent redaction boundary', () => {
         metadata: { sim: 1 },
       });
 
-      const { aiSafeEvent, reports } = buildAiSafeEvent(event, detector, vault);
+      const { aiSafeEvent, reports } = await buildAiSafeEvent(event, detector, vault);
       const serialized = JSON.stringify(aiSafeEvent);
       expect(serialized).not.toContain('482913');
       expect(serialized).not.toContain(VALID_BANK_CARD);

@@ -7,6 +7,7 @@ import {
   type RuntimeSecrets,
   type ServiceLogger,
 } from '@mg/shared';
+import type { GuardInstallation, GuardSettings, GuardStatus, GuardTestResult } from '../guard';
 import { openWebhookHubDatabase, type WebhookHubDbHandle } from './db';
 import { runAiPipeline, type AiPipelinePolicy, type AiPipelineResult } from './ai/pipeline';
 import type { AiModule, AiTokenUsage, FetchLike } from './ai/types';
@@ -18,8 +19,48 @@ import {
   type EventProcessingResult,
   type EventProcessorDeps,
 } from './processing/pipeline';
-import { ensureBuiltInRedactionRules } from './redaction/rules';
-import { DEFAULT_GATEWAY_BASE_URL } from './settings';
+import { GuardManager } from './redaction/astrlink-guard/manager';
+import { GuardModelError } from './redaction/astrlink-guard/model-store';
+import { GuardedRedactionDetector } from './redaction/guarded-detector';
+import { RegexDetector } from './redaction/regex-detector';
+import { listEnabledRedactionRules, ensureBuiltInRedactionRules } from './redaction/rules';
+import type { RedactionDetector } from './redaction/types';
+import { DEFAULT_GATEWAY_BASE_URL, getGuardSettings, setGuardSettings } from './settings';
+
+/**
+ * Runtime seam for the optional AstrLink Guard lifecycle. `GuardManager` satisfies this
+ * structurally; tests inject fakes to avoid touching model files or ONNX sessions.
+ */
+export interface GuardController {
+  /** Applies settings synchronously; enabling an installed model starts a background load. */
+  configure(settings: GuardSettings): void;
+  status(): GuardStatus;
+  /** Server directory and pinned file links for manual installation. */
+  installation(): GuardInstallation;
+  /** Downloads the pinned weights from the official source in the background with byte progress. */
+  download(): Promise<void>;
+  /** Verifies operator-placed weights and publishes the install; never fetches from the network. */
+  install(): Promise<void>;
+  /** Clears a load/inference cooldown and starts another background load attempt. */
+  retry(): Promise<void>;
+  /** Local recognition on the real detector: placeholder-masked text plus offset reports. */
+  test(text: string): Promise<GuardTestResult>;
+  delete(): Promise<void>;
+  close(): Promise<void>;
+  readonly detector: RedactionDetector | undefined;
+}
+
+const GUARD_MODEL_CODES = {
+  download: 'guard_model_download',
+  verification: 'guard_model_verification',
+  storage: 'guard_model_storage',
+} as const;
+
+/** Lifecycle failures become closed operation codes; raw messages may embed URLs or payloads. */
+function guardOperationCode(error: unknown): string {
+  if (error instanceof GuardModelError) return GUARD_MODEL_CODES[error.kind];
+  return 'guard_lifecycle';
+}
 
 export type WebhookHubEventContext = EventProcessingContext;
 
@@ -54,12 +95,16 @@ export interface CreateWebhookHubRuntimeOptions {
   auditRetentionIntervalMs?: number;
   /** Disables the background audit retention worker (tests may run passes manually). */
   disableAuditRetention?: boolean;
+  /** Overrides the AstrLink Guard manager (tests inject a fake lifecycle controller). */
+  guard?: GuardController;
 }
 
 export interface AnalyzeEventOptions {
   policy?: AiPipelinePolicy;
   module?: AiModule;
   fetchImpl?: FetchLike;
+  /** Overrides the runtime detector for this analysis (tests inject deterministic detectors). */
+  detector?: RedactionDetector;
   onUsage?: (usage: AiTokenUsage) => void;
 }
 
@@ -70,6 +115,7 @@ export interface WebhookHubRuntime {
   readonly now: () => number;
   readonly fetchImpl: FetchLike;
   readonly gateway: GatewayClient;
+  readonly guard: GuardController;
   readonly defaultGatewayBaseUrl: string;
   emitEvent(event: CanonicalEvent, context: WebhookHubEventContext): Promise<void>;
   processEvent(
@@ -77,6 +123,8 @@ export interface WebhookHubRuntime {
     context: WebhookHubEventContext,
   ): Promise<EventProcessingResult>;
   analyzeEvent(event: CanonicalEvent, options?: AnalyzeEventOptions): Promise<AiPipelineResult>;
+  /** Effective local detector: regex rules plus AstrLink Guard when enabled and installed. */
+  resolveAiDetector(): RedactionDetector;
   close(): void;
 }
 
@@ -101,6 +149,41 @@ export function createWebhookHubRuntime(
     ...(options?.gatewayTimeoutMs !== undefined ? { timeoutMs: options.gatewayTimeoutMs } : {}),
   });
 
+  let guardSettings = getGuardSettings(db);
+  const guard: GuardController =
+    options?.guard ??
+    new GuardManager(secrets.dataDir, guardSettings, {
+      fetchImpl: runtimeFetch,
+      // Release/cleanup/install anomalies never carry URLs or payloads into the log: only the
+      // closed operation code reaches the operator, while status() keeps the user-facing reason.
+      onError: (error) => {
+        logger.warn('redaction', 'AstrLink Guard lifecycle operation failed', {
+          code: guardOperationCode(error),
+        });
+      },
+    });
+  // Reconcile an opt-in whose weights vanished between runs: never stay "enabled" without a
+  // model, and persist the correction so the next boot and the admin card agree.
+  if (guardSettings.enabled && !guard.status().installed) {
+    guardSettings = setGuardSettings(db, { ...guardSettings, enabled: false }, now());
+  }
+  guard.configure(guardSettings);
+
+  /**
+   * Rules are re-read per call so operator toggles apply immediately; the guard is resolved lazily
+   * so a disabled or uninstalled model adds no work at all.
+   */
+  const resolveAiDetector = (): RedactionDetector =>
+    new GuardedRedactionDetector({
+      regex: new RegexDetector(listEnabledRedactionRules(db)),
+      guard: () => guard.detector,
+      onGuardError: () => {
+        logger.warn('redaction', 'AstrLink Guard inference failed; using regex-only redaction', {
+          code: 'guard_inference',
+        });
+      },
+    });
+
   const analyzeEvent = async (
     event: CanonicalEvent,
     analyzeOptions?: AnalyzeEventOptions,
@@ -111,6 +194,7 @@ export function createWebhookHubRuntime(
       policy: analyzeOptions?.policy,
       module: analyzeOptions?.module,
       fetchImpl: analyzeOptions?.fetchImpl ?? runtimeFetch,
+      detector: analyzeOptions?.detector ?? resolveAiDetector(),
       now,
       onUsage: analyzeOptions?.onUsage,
     });
@@ -144,6 +228,7 @@ export function createWebhookHubRuntime(
     now,
     fetchImpl: runtimeFetch,
     gateway,
+    guard,
     defaultGatewayBaseUrl,
     async emitEvent(event, context): Promise<void> {
       if (options?.onEvent) {
@@ -156,10 +241,14 @@ export function createWebhookHubRuntime(
       return runEventProcessor(deps, event, context);
     },
     analyzeEvent,
+    resolveAiDetector,
     close(): void {
       if (closed) return;
       closed = true;
       stopRetention();
+      void Promise.resolve(guard.close()).catch(() => {
+        logger.warn('redaction', 'AstrLink Guard shutdown failed', { code: 'guard_shutdown' });
+      });
       db.close();
     },
   };

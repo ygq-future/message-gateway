@@ -25,6 +25,7 @@ export function registerAdminDryRunRoutes(app: Hono, runtime: WebhookHubRuntime)
           secrets: runtime.secrets,
           now: runtime.now,
           fetchImpl: runtime.fetchImpl,
+          detector: runtime.resolveAiDetector(),
         },
         parsed.data,
       );

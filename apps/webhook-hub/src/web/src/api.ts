@@ -1,8 +1,10 @@
 import type { CanonicalEvent, ChannelAliasSummary, PushUrgency } from '@mg/shared/contracts';
+import type { GuardInstallation, GuardSettings, GuardStatus, GuardTestResult } from '../../guard';
+import type { PlaceholderType } from '../../server/redaction/types';
 
+export type { PlaceholderType };
 export type SourceType = 'email' | 'sms' | 'webhook' | 'custom';
 export type SourceMode = 'pipeline' | 'reply';
-export type PlaceholderType = 'OTP' | 'SECRET' | 'ID_CARD' | 'BANK_CARD' | 'PHONE' | 'CUSTOM';
 export type RedactionCategory = 'gitleaks' | 'cn_privacy' | 'custom';
 export type RuleValidator = 'none' | 'cn_id' | 'luhn';
 export type AiPipelineStatus =
@@ -757,6 +759,24 @@ export const hubApi = {
     }),
   testGateway: () =>
     requestJson<GatewayTestResult>('/api/settings/gateway-test', { method: 'POST' }),
+
+  // AstrLink Guard
+  getGuard: () => requestJson<GuardStatus>('/api/guard'),
+  updateGuard: (settings: GuardSettings) =>
+    requestJson<GuardStatus>('/api/guard', {
+      method: 'PUT',
+      body: JSON.stringify(settings),
+    }),
+  installGuard: () => requestJson<GuardStatus>('/api/guard/install', { method: 'POST' }),
+  downloadGuard: () => requestJson<GuardStatus>('/api/guard/download', { method: 'POST' }),
+  retryGuard: () => requestJson<GuardStatus>('/api/guard/retry', { method: 'POST' }),
+  getGuardInstallation: () => requestJson<GuardInstallation>('/api/guard/installation'),
+  testGuard: (text: string) =>
+    requestJson<GuardTestResult>('/api/guard/test', {
+      method: 'POST',
+      body: JSON.stringify({ text }),
+    }),
+  deleteGuard: () => requestJson<GuardStatus>('/api/guard', { method: 'DELETE' }),
 };
 
 export function formatTimestamp(iso: string | null | undefined, locale: string): string {

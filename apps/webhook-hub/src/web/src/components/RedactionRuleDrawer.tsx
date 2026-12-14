@@ -25,6 +25,13 @@ const PLACEHOLDER_VALUES: ReadonlyArray<PlaceholderType> = [
   'ID_CARD',
   'BANK_CARD',
   'PHONE',
+  'EMAIL',
+  'NAME',
+  'ADDRESS',
+  'ACCOUNT',
+  'DATE',
+  'IP',
+  'URL',
   'CUSTOM',
 ];
 

@@ -11,6 +11,7 @@ import { createWebhookHookHandler } from './ingress/hooks';
 import { registerAdminAiRoutes } from './routes/admin-ai';
 import { registerAdminAuditRoutes } from './routes/admin-audits';
 import { registerAdminDryRunRoutes } from './routes/admin-dry-run';
+import { registerAdminGuardRoutes } from './routes/admin-guard';
 import { registerAdminOverviewRoutes } from './routes/admin-overview';
 import { registerAdminRedactionRoutes } from './routes/admin-redaction';
 import { registerAdminRoutingRoutes } from './routes/admin-routing';
@@ -75,6 +76,7 @@ export function createWebhookHubAdminApp(
   registerAdminRoutingRoutes(app, runtime);
   registerAdminAuditRoutes(app, runtime);
   registerAdminDryRunRoutes(app, runtime);
+  registerAdminGuardRoutes(app, runtime);
   registerAdminSettingsRoutes(app, runtime);
   registerInternalRoutes(app, runtime);
 

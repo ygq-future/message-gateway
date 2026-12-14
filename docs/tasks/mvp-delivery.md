@@ -356,7 +356,7 @@ flowchart LR
 
 ## Slice 11: AstrLink Guard (39M WASM) Optional Local Privacy Detector
 
-- **Status**: `pending`
+- **Status**: `completed`
 - **Blocked by**: `06, 08`
 - **Milestone**: M5
 
@@ -368,18 +368,28 @@ flowchart LR
   - Maps the 10 Chinese/English PII entity classes (names, addresses, account IDs, keys, phones, emails, dates, bank cards, IPs, URLs) into `PlaceholderVault` typed placeholders with configurable confidence threshold
 - Implement model lifecycle manager:
   - Weights are **never** bundled into Docker images or executables
-  - On-demand download from Hugging Face (`QuantumNous/astrlink-guard` pinned revision) or configurable mirror URL into `data/models/astrlink-guard/<rev>/` with byte progress tracking and strict SHA-256 verification
-  - Lazy load on first AI-bound request + automatic unload after idle timeout (default 5 min) to reclaim RAM
+  - Download pinned Hugging Face files with byte progress or verify manually placed files in the displayed server directory `data/models/astrlink-guard/<rev>/`. Validate sizes and SHA-256 before activation.
+  - Require installation before enabling. Load immediately on enable, then wake on demand after idle unload (default 5 minutes). Support keeping the model resident.
   - Graceful fallback to `RegexDetector` if model is not downloaded, verification fails, or inference errors
-- Wire live status, enable toggle, mirror URL, download/progress/delete controls into the Webhook Hub Redaction UI card (both desktop & mobile).
+- Provide live status, automatic and manual installation, retry, local recognition testing and confirmed deletion on desktop and mobile. Group threshold, idle minutes and residency under advanced settings.
+
+### Implementation steps
+
+1. Define the Hub settings and status contract in `src/guard.ts`. Persist the opt-in flag, confidence threshold (80%) and idle policy (5 minutes by default) in `system_settings`. Restrict model management and local testing to the authenticated admin port.
+2. Pin [the int8 manifest](https://huggingface.co/QuantumNous/astrlink-guard/blob/7216b6a3b897ef903d4b1ba367ae6fb95b0fa5e4/int8/CHECKSUMS.json). Stream the tokenizer, graph and external data into staging, report cumulative bytes, check each length and SHA-256 digest, then publish the complete revision. Exercise corruption, concurrent operations and deletion.
+3. Parse the tokenizer vocabulary, preserve original UTF-16 ranges through normalization and split sequences into 512-token windows with 128-token overlap. Test Chinese, supplementary characters and entities spanning window boundaries.
+4. Load graph and external data from memory with the WASM CPU backend. Decode the pinned labels, apply confidence filtering and merge overlapping predictions. Validate all ten entity types and check runtime asset resolution in compiled Bun.
+5. Share initialization between enable, local testing and eligible AI requests. Protect active inference from idle release. Release on disable, deletion or configured idle timeout. Preserve regex protection on errors and offer an explicit retry.
+6. Merge detections into the existing reversible vault. Exercise the AI input, restored push payload and dry-run reports with contextual names and addresses, including model failure cases.
+7. Connect the responsive Redaction card to live status and settings. Cover download progress, retry, confirmed deletion and fallback in both locales. Verify the integrated Hub, run the repository quality gate and synchronize the source index.
 
 ### Acceptance Criteria
 
-- [ ] When disabled or not installed, AstrLink Guard consumes zero disk weights, zero model RAM, and adds zero latency to requests.
-- [ ] Model manager verifies SHA-256 hashes on download (rejecting corrupted/mismatched files) and automatically releases the ONNX session after the configured idle window.
-- [ ] With mock/real model spans enabled, contextual Chinese names & home addresses missed by regex are replaced with reversible placeholders before AI and accurately restored before push.
-- [ ] Inference/load failures degrade seamlessly to regex-only redaction and surface status in the Redaction UI without blocking message delivery.
-- [ ] `bun run quality` passes (`exit 0`).
+- [x] Disabled or missing models use no model RAM and add no model work to requests. Weights occupy no disk before download or after deletion. Disabling releases the session and retains installed files until explicit deletion.
+- [x] Model manager verifies SHA-256 hashes on download (rejecting corrupted/mismatched files) and automatically releases the ONNX session after the configured idle window.
+- [x] With mock/real model spans enabled, contextual Chinese names & home addresses missed by regex are replaced with reversible placeholders before AI and accurately restored before push.
+- [x] Inference/load failures degrade seamlessly to regex-only redaction and surface status in the Redaction UI without blocking message delivery.
+- [x] `bun run quality` passes (`exit 0`).
 
 ---
 

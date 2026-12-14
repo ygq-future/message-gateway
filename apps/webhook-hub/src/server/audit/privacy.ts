@@ -1,6 +1,6 @@
 import type { CanonicalEvent } from '@mg/shared';
 import { PlaceholderVault } from '../redaction/placeholder-vault';
-import type { RedactionDetector } from '../redaction/types';
+import type { SyncRedactionDetector } from '../redaction/types';
 import {
   AUDIT_HEADER_MAX_ENTRIES,
   AUDIT_HEADER_VALUE_MAX_CHARS,
@@ -41,7 +41,7 @@ function clipText(value: string): string {
 function redactText(
   value: string,
   field: string,
-  detector: RedactionDetector,
+  detector: SyncRedactionDetector,
   vault: PlaceholderVault,
   hits: AuditRedactionHit[],
 ): string {
@@ -58,7 +58,7 @@ function redactText(
 function redactMetadataValue(
   value: unknown,
   field: string,
-  detector: RedactionDetector,
+  detector: SyncRedactionDetector,
   vault: PlaceholderVault,
   hits: AuditRedactionHit[],
   depth: number,
@@ -96,7 +96,7 @@ function redactMetadataValue(
  */
 export function redactEventForAudit(
   event: CanonicalEvent,
-  detector: RedactionDetector,
+  detector: SyncRedactionDetector,
 ): { event: AuditEventSnapshot; hits: AuditRedactionHit[] } {
   const vault = new PlaceholderVault();
   const hits: AuditRedactionHit[] = [];

@@ -1,6 +1,6 @@
 import { compileSafePattern } from './regex-safety';
 import type { RedactionRule } from './rules';
-import type { DetectedSpan, RedactionDetector, RuleValidator } from './types';
+import type { DetectedSpan, RuleValidator, SyncRedactionDetector } from './types';
 import { isValidCnIdCard, isValidLuhn } from './validators';
 
 export const MAX_SCAN_TEXT_LENGTH = 250_000;
@@ -43,7 +43,7 @@ export function resolveDetectedSpans(spans: readonly DetectedSpan[]): DetectedSp
  * Deterministic regex detector backed by persisted redaction rules.
  * Input length and per-rule match counts are bounded to keep operator patterns safe.
  */
-export class RegexDetector implements RedactionDetector {
+export class RegexDetector implements SyncRedactionDetector {
   readonly id = 'regex';
   private readonly compiled: CompiledRule[];
   private readonly maxTextLength: number;

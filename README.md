@@ -57,6 +57,23 @@ bun run test
 bun run format
 ```
 
+### 启用本地隐私识别
+
+在 Webhook Hub 管理端的隐私脱敏页找到 **AstrLink Guard**，选择一种安装方式。安装完成后才能打开检测开关。
+
+- **自动下载**。服务端从 [Hugging Face](https://huggingface.co/QuantumNous/astrlink-guard) 获取约 39 MB 的固定版本文件。
+- **手动安装**。按卡片中的链接下载 `tokenizer.json`、`model_int8.onnx`、`model_int8.onnx_data`，保留文件名，将三者放到卡片显示的服务器目录中，点击「检测并安装」。远程管理时，目录位于运行 Webhook Hub 的主机上。
+
+两种方式都会校验文件长度和 SHA-256。启用后立即加载模型，显示「运行中」即可使用「测试识别」检查脱敏结果。测试文本由 Webhook Hub 本地处理，无需配置 AI 服务。
+
+高级设置中的置信度阈值默认为 80%，调低可能增加误报。默认空闲 5 分钟后释放会话并显示「待命」，下次需要检测时自动加载。选择常驻内存可避免空闲卸载。关闭检测会保留文件，删除模型会同时关闭检测。
+
+在高级设置的「忽略的 Guard 实体标签」中点击快捷标签，或输入 `url`、`ip_address`、`private_date` 等标签后按回车，再保存设置。忽略列表默认为空。被忽略的内容可能以原文发送给 AI，独立的正则脱敏规则仍然生效。
+
+模型缺失、校验失败或推理异常时，消息仍按现有正则规则脱敏并继续处理。此时姓名、住址等依赖上下文的信息可能传给 AI 服务。如需暂停外发，请关闭全局 AI 开关。
+
+自行编译单文件程序时，用两个 `--asset` 参数分别嵌入 `onnxruntime-web/dist/` 下的 `ort-wasm-simd-threaded.wasm` 和 `ort-wasm-simd-threaded.mjs`，或将 `MG_ORT_WASM_DIR` 指向包含这两个文件的目录。模型权重单独保存在数据目录的 `models/astrlink-guard/<revision>/` 下。
+
 ## 文档导航
 
 - [`docs/plan.md`](docs/plan.md) — 产品蓝图、接口契约、SQLite 表设计与分阶段里程碑

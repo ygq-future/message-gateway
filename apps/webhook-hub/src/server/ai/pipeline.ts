@@ -4,7 +4,7 @@ import { buildAiSafeEvent, type AiSafeEvent } from '../redaction/ai-safe-event';
 import { PlaceholderVault } from '../redaction/placeholder-vault';
 import { RegexDetector, RedactionInputTooLargeError } from '../redaction/regex-detector';
 import { listEnabledRedactionRules } from '../redaction/rules';
-import type { FieldRedactionReport } from '../redaction/types';
+import type { FieldRedactionReport, RedactionDetector } from '../redaction/types';
 import { describeError } from '../errors';
 import { getAiMasterSwitch, resolveActiveAiProvider } from './providers';
 import { triageModule } from './triage';
@@ -56,6 +56,8 @@ export interface RunAiPipelineOptions {
   fetchImpl?: FetchLike;
   now?: () => number;
   module?: AiModule;
+  /** Effective local detector (regex plus optional AstrLink Guard); defaults to regex-only. */
+  detector?: RedactionDetector;
   onUsage?: (usage: AiTokenUsage) => void;
 }
 
@@ -129,10 +131,10 @@ export async function runAiPipeline(
   });
 
   try {
-    const detector = new RegexDetector(listEnabledRedactionRules(handle));
+    const detector = options.detector ?? new RegexDetector(listEnabledRedactionRules(handle));
     const activeVault = new PlaceholderVault();
     vault = activeVault;
-    const built = buildAiSafeEvent(options.event, detector, activeVault);
+    const built = await buildAiSafeEvent(options.event, detector, activeVault);
     aiSafeEvent = built.aiSafeEvent;
     reports = built.reports;
 
