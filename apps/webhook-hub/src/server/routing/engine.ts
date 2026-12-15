@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { CanonicalEvent } from '@mg/shared';
+import { knownAiCategory } from '../../ai-policy';
 import { FILTER_URGENCIES } from '../../defaults';
 import type { AiPatch } from '../ai/types';
 import { compileSafePattern, RedactionRuleError } from '../redaction/regex-safety';
@@ -68,10 +69,23 @@ export function matchesStaticConditions(
   return true;
 }
 
+/**
+ * Category conditions accept canonical ids and historical aliases (`otp`, `promo`, `验证码`), so
+ * rules saved before the taxonomy was normalized keep matching. An unknown legacy value never
+ * collapses to `other`: it only matches a patch reporting the exact same text, otherwise every
+ * unknown category would satisfy an `other` rule or be excluded by an `other` filter.
+ */
+function categoryMatches(entry: string, patchCategory: string): boolean {
+  const expected = knownAiCategory(entry);
+  if (expected !== undefined) return expected === knownAiCategory(patchCategory);
+  return entry.trim().toLowerCase() === patchCategory.trim().toLowerCase();
+}
+
 export function matchesAiConditions(conditions: RoutingConditions, patch: AiPatch): boolean {
   if (conditions.aiCategories) {
-    const category = patch.category.toLowerCase();
-    if (!conditions.aiCategories.some((entry) => entry.toLowerCase() === category)) return false;
+    if (!conditions.aiCategories.some((entry) => categoryMatches(entry, patch.category))) {
+      return false;
+    }
   }
   if (conditions.aiUrgencies && !conditions.aiUrgencies.includes(patch.urgency)) return false;
   if (conditions.aiShouldNotify !== undefined && conditions.aiShouldNotify !== patch.shouldNotify) {
@@ -113,8 +127,7 @@ function filterReason(rule: RoutingRule, patch: AiPatch): string | undefined {
     return 'ai_urgency_filtered';
   }
   if (aiExcludedCategories?.length) {
-    const category = patch.category.toLowerCase();
-    if (aiExcludedCategories.some((entry) => entry.toLowerCase() === category)) {
+    if (aiExcludedCategories.some((entry) => categoryMatches(entry, patch.category))) {
       return 'ai_category_filtered';
     }
   }

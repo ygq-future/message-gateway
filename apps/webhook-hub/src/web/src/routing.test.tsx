@@ -4,15 +4,19 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import type { ChannelAliasSummary } from '@mg/shared/contracts';
 import type { RoutingRule } from './api';
 import { RoutingRuleForm } from './components/RoutingRuleForm';
+import { AI_CATEGORIES } from '../../ai-policy';
 import { DEFAULT_MESSAGE_TEMPLATE } from '../../defaults';
 import {
+  addCategoryValue,
   buildConditions,
   buildRoutingPayload,
+  categoryLabel,
   channelSyncNotice,
   countUpgradableRules,
   describeChannelTarget,
   isLegacyDefaultTemplate,
   previewAiMode,
+  removeCategoryValue,
   summarizeRoutingRule,
   syncAiPolicy,
   toRoutingDraft,
@@ -182,6 +186,97 @@ describe('Routing drawer draft handling', () => {
       notify: 'no' as const,
     };
     expect(buildConditions(draft)).toEqual({ aiShouldNotify: false });
+  });
+});
+
+describe('Routing AI category selection', () => {
+  it('summarizes canonical and legacy category values with friendly labels', () => {
+    const summary = summarizeRoutingRule(
+      {
+        ...BASE_RULE,
+        mode: 'ai_filter',
+        conditions: { aiCategories: ['OTP', 'marketing'], aiExcludedCategories: ['spam', 'weird'] },
+      },
+      { t: createTranslator('zh-CN') },
+    );
+    expect(summary.messages).toContain('AI 分类 验证码, 营销推广');
+    expect(summary.messages).toContain('忽略分类 垃圾消息, weird');
+
+    const english = summarizeRoutingRule(
+      { ...BASE_RULE, conditions: { aiCategories: ['verification', 'social'] } },
+      { t: createTranslator('en-US') },
+    );
+    expect(english.messages).toContain('AI category Verification code, Social activity');
+  });
+
+  it('keeps an unknown legacy value readable instead of calling it "other"', () => {
+    const t = createTranslator('zh-CN');
+    expect(categoryLabel('otp', t)).toBe('验证码');
+    expect(categoryLabel('promo', t)).toBe('营销推广');
+    expect(categoryLabel('custom-bucket', t)).toBe('custom-bucket');
+    expect(categoryLabel('custom-bucket', createTranslator('en-US'))).toBe('custom-bucket');
+  });
+
+  it('round-trips a stored legacy value and preserves it next to selected categories', () => {
+    const draft = toRoutingDraft({
+      ...BASE_RULE,
+      mode: 'ai_filter',
+      conditions: { aiCategories: ['otp', 'finance'], aiExcludedCategories: ['promo'] },
+    });
+    expect(draft.aiCategories).toEqual(['otp', 'finance']);
+    expect(draft.aiExcludedCategories).toEqual(['promo']);
+    expect(buildConditions(draft)).toEqual({
+      aiCategories: ['otp', 'finance'],
+      aiExcludedCategories: ['promo'],
+    });
+    expect(
+      buildConditions({ ...draft, aiCategories: ['otp', ' ', 'newsletter'] }).aiCategories,
+    ).toEqual(['otp', 'newsletter']);
+  });
+
+  it('selects every standard category without duplicating an existing alias', () => {
+    expect(AI_CATEGORIES).toHaveLength(14);
+    expect(addCategoryValue([], 'finance')).toEqual(['finance']);
+    expect(addCategoryValue(['payment'], 'finance')).toEqual(['payment']);
+    expect(removeCategoryValue(['otp', 'finance'], 'verification')).toEqual(['finance']);
+  });
+
+  it('renders the category multi-select and the legacy chip in the drawer', () => {
+    const html = renderToStaticMarkup(
+      <MgUiProvider defaultLocale="zh-CN" defaultTheme="light">
+        <RoutingRuleForm
+          draft={{
+            ...toRoutingDraft({
+              ...BASE_RULE,
+              mode: 'ai_filter',
+              conditions: { aiCategories: ['otp'] },
+            }),
+            aiExcludedCategories: ['promo', 'custom-bucket'],
+          }}
+          patch={() => {}}
+          channels={[]}
+          filtersOpen
+          onFiltersOpenChange={() => {}}
+          previewOptions={[]}
+          previewAuditId=""
+          onPreviewAuditChange={() => {}}
+          onRunPreview={() => {}}
+          previewing={false}
+          preview={null}
+          saving={false}
+          error={null}
+          onSubmit={() => {}}
+          onClose={() => {}}
+        />
+      </MgUiProvider>,
+    );
+    for (const label of ['验证码', '营销推广', '垃圾消息', '资讯简报']) {
+      expect(html).toContain(label);
+    }
+    // A known alias shows as its canonical label, so only the unknown value keeps a raw chip.
+    expect(html).toContain('请改选标准分类');
+    expect(html).toContain('custom-bucket');
+    expect(html).not.toContain('>otp<');
   });
 });
 

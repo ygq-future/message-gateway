@@ -78,7 +78,7 @@ describe('routing preset renderer', () => {
 
     expect(rendered.fallbackApplied).toBe(false);
     expect(rendered.urgency).toBe('high');
-    expect(rendered.content).toContain('🟠 **重要 · security**');
+    expect(rendered.content).toContain('🟠 **重要 · 账号安全**');
     expect(rendered.content).toContain('### 新的设备登录');
     expect(rendered.content).toContain('你的账户在一台新设备上完成了登录。');
     expect(rendered.content).toContain('- 设备：Windows 电脑');
@@ -110,12 +110,23 @@ describe('routing preset renderer', () => {
       renderOptions,
     );
 
-    expect(rendered.content).toContain('🔵 **普通 · security**');
+    expect(rendered.content).toContain('🔵 **普通 · 账号安全**');
     expect(rendered.content).toContain('**`654321`**');
     expect(rendered.content).toContain('📧 Example Bank');
     expect(rendered.content.indexOf('**`654321`**')).toBeLessThan(
       rendered.content.indexOf('你的账户在一台新设备上完成了登录。'),
     );
+  });
+
+  it('shows the restored code once alongside its expiry', () => {
+    const rendered = renderRulePush(
+      makeRule(),
+      makeEvent(),
+      { ...patch, category: 'verification', summary: '验证码 654321，5 分钟内有效。' },
+      renderOptions,
+    );
+    expect(rendered.content.match(/654321/g)).toHaveLength(1);
+    expect(rendered.content).toContain('5 分钟内有效');
   });
 
   it('skips the compact OTP layout for long mail bodies', () => {

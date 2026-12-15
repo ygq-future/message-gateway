@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import { canonicalEventSchema, type CanonicalEvent } from '@mg/shared';
-import { createAiProvider, setAiMasterSwitch } from '../ai/providers';
+import { createAiProvider, setAiMasterSwitch, setAiPolicy } from '../ai/providers';
 import type { FetchLike } from '../ai/types';
 import { countRedactionMappings } from '../audit/redaction-mappings';
 import { listEventAudits } from '../audit/store';
@@ -195,16 +195,16 @@ describe('Dry-Run simulator', () => {
   });
 
   it('runs live AI and reports the placeholder-safe payload plus restoration spans', async () => {
-    const aiCalls: number[] = [];
+    const aiCalls: string[] = [];
     const fetchImpl: FetchLike = (input, init) => {
       const url = input instanceof Request ? input.url : input.toString();
       if (!url.endsWith('/chat/completions')) {
         return Promise.resolve(new Response('gateway must not be called', { status: 500 }));
       }
-      aiCalls.push(1);
       const body = JSON.parse(typeof init?.body === 'string' ? init.body : '{}') as {
         messages: Array<{ content: string }>;
       };
+      aiCalls.push(body.messages[0]?.content ?? '');
       const parsedPayload = JSON.parse(body.messages[1]?.content ?? '{}') as {
         text?: string;
       };
@@ -250,6 +250,7 @@ describe('Dry-Run simulator', () => {
         NOW_MS,
       );
       setAiMasterSwitch(runtime.db, true, NOW_MS);
+      setAiPolicy(runtime.db, { summary: '保留金额、交易币种及付款期限' }, NOW_MS);
       const before = listEventAudits(runtime.db, { limit: 10, offset: 0 }).total;
       const app = createTestAdminApp(runtime);
 
@@ -260,6 +261,8 @@ describe('Dry-Run simulator', () => {
       });
 
       expect(aiCalls).toHaveLength(1);
+      expect(aiCalls[0]).toContain('保留金额、交易币种及付款期限');
+      expect(aiCalls[0]).not.toContain('654321');
       expect(result.stages.ai.status).toBe('ok');
       expect(result.stages.ai.rawOutput?.summary).toContain('{{OTP_');
       expect(result.stages.ai.output?.summary).toContain('654321');

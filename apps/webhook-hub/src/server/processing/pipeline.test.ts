@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import { canonicalEventSchema, type CanonicalEvent } from '@mg/shared';
-import { createAiProvider, listAiProviders, setAiMasterSwitch } from '../ai/providers';
+import { createAiProvider, listAiProviders, setAiMasterSwitch, setAiPolicy } from '../ai/providers';
 import type { FetchLike } from '../ai/types';
 import { runAuditRetentionPass } from '../audit/retention';
 import { findEventAudit, listEventAudits, readAuditRawPayload } from '../audit/store';
@@ -333,6 +333,34 @@ describe('hub event processor', () => {
       expect(harness.aiCalls).toHaveLength(0);
       expect(harness.dispatchCalls).toHaveLength(1);
       expect(String(harness.dispatchCalls[0]?.content)).toContain('654321');
+    } finally {
+      runtime.close();
+    }
+  });
+
+  it('retains a missing OTP for summary-only delivery while preserving the raw analysis', async () => {
+    const harness = createHarness({
+      aiContent: () => JSON.stringify({ category: '验证码', summary: '登录验证，5 分钟内有效' }),
+    });
+    const runtime = createTestRuntime({ now: () => NOW_MS, fetchImpl: harness.fetchImpl });
+    try {
+      seedSourceWith(runtime);
+      seedRule(runtime, { messageTemplate: '{{ai.summary}}' });
+      seedAi(runtime);
+      setAiPolicy(runtime.db, { extra: '优先提醒确认登录请求' }, NOW_MS);
+      const result = await process(
+        runtime,
+        makeEvent({ content: 'Your verification code is 654321. Valid for 5 minutes.' }),
+      );
+      expect(harness.dispatchCalls[0]?.content).toContain('654321');
+      expect(harness.dispatchCalls[0]?.content).toContain('5 分钟内有效');
+      expect(JSON.stringify(harness.aiCalls)).not.toContain('654321');
+      const audit = findEventAudit(runtime.db, result.auditId);
+      expect(JSON.stringify(harness.aiCalls)).toContain('优先提醒确认登录请求');
+      expect(JSON.stringify(audit)).not.toContain('优先提醒确认登录请求');
+      expect(audit?.ai.output?.summary).toBe('登录验证，5 分钟内有效');
+      expect(audit?.ai.output?.category).toBe('verification');
+      expect(JSON.stringify(audit)).not.toContain('654321');
     } finally {
       runtime.close();
     }

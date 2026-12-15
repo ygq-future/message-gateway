@@ -15,7 +15,8 @@ import {
   type SelectOption,
 } from '@mg/ui';
 import type { ChannelAliasSummary } from '@mg/shared/contracts';
-import { ChevronDown, Sparkles } from 'lucide-react';
+import { ChevronDown, Sparkles, X } from 'lucide-react';
+import { AI_CATEGORIES, knownAiCategory } from '../../../ai-policy';
 import { FILTER_URGENCIES } from '../../../defaults';
 import type {
   AiFailureFallback,
@@ -27,6 +28,7 @@ import type {
   TextCondition,
 } from '../api';
 import {
+  CATEGORY_KEYS,
   ROUTING_CONTENT_PRESETS,
   ROUTING_MODES,
   ROUTING_MODE_HINT_KEYS,
@@ -35,7 +37,10 @@ import {
   ROUTING_PRESET_KEYS,
   SOURCE_TYPE_KEYS,
   URGENCY_KEYS,
+  addCategoryValue,
   describeChannelTarget,
+  legacyCategoryValues,
+  removeCategoryValue,
   syncAiPolicy,
   type RoutingDraft,
   type TextConditionDraft,
@@ -93,6 +98,63 @@ function TextConditionEditor({ label, draft, patch, modeOptions }: TextCondition
           />
         </div>
       ) : null}
+    </div>
+  );
+}
+
+interface CategoryPickerProps {
+  label: string;
+  hint: string;
+  values: readonly string[];
+  onChange: (next: string[]) => void;
+}
+
+/**
+ * Multi-select over the fixed AI taxonomy. Values saved before the taxonomy was normalized (for
+ * example `otp` or `promo`) stay visible as removable chips, so an old rule can be edited without
+ * silently losing what it matched.
+ */
+function CategoryPicker({ label, hint, values, onChange }: CategoryPickerProps) {
+  const { t } = useI18n();
+  const legacy = legacyCategoryValues(values);
+  return (
+    <div className="flex flex-col gap-1.5" role="group" aria-label={label}>
+      <span className="text-xs font-medium text-fg">{label}</span>
+      <div className="grid grid-cols-2 gap-1 sm:grid-cols-3">
+        {AI_CATEGORIES.map((category) => (
+          <Checkbox
+            key={category}
+            checked={values.some((entry) => knownAiCategory(entry) === category)}
+            onCheckedChange={(checked) =>
+              onChange(
+                checked
+                  ? addCategoryValue(values, category)
+                  : removeCategoryValue(values, category),
+              )
+            }
+            label={t(CATEGORY_KEYS[category])}
+          />
+        ))}
+      </div>
+      {legacy.length > 0 ? (
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="text-[11px] text-fg-muted">
+            {t('hub.routing.conditions.legacyCategories')}
+          </span>
+          {legacy.map((entry) => (
+            <button
+              key={entry}
+              type="button"
+              className="inline-flex items-center gap-1 rounded border border-border bg-subtle px-1.5 py-0.5 font-mono text-[11px] text-fg-muted transition-colors hover:text-fg"
+              onClick={() => onChange(values.filter((value) => value !== entry))}
+            >
+              {entry}
+              <X className="size-3" aria-hidden="true" />
+            </button>
+          ))}
+        </div>
+      ) : null}
+      <p className="text-[11px] leading-snug text-fg-muted">{hint}</p>
     </div>
   );
 }
@@ -354,18 +416,12 @@ export function RoutingRuleForm({
               patch={(next) => patch({ content: { ...draft.content, ...next } })}
               modeOptions={modeOptions}
             />
-            <FormField
+            <CategoryPicker
               label={t('hub.routing.conditions.aiCategories')}
               hint={t('hub.routing.conditions.aiCategoriesHint')}
-            >
-              {({ id }) => (
-                <Input
-                  id={id}
-                  value={draft.aiCategories}
-                  onChange={(event) => patch({ aiCategories: event.target.value })}
-                />
-              )}
-            </FormField>
+              values={draft.aiCategories}
+              onChange={(next) => patch({ aiCategories: next })}
+            />
             <div className="flex flex-col gap-1.5">
               <span className="text-xs font-medium text-fg">
                 {t('hub.routing.conditions.aiUrgencies')}
@@ -435,18 +491,12 @@ export function RoutingRuleForm({
                 />
               )}
             </FormField>
-            <FormField
+            <CategoryPicker
               label={t('hub.routing.conditions.exclude')}
               hint={t('hub.routing.conditions.excludeHint')}
-            >
-              {({ id }) => (
-                <Input
-                  id={id}
-                  value={draft.aiExcludedCategories}
-                  onChange={(event) => patch({ aiExcludedCategories: event.target.value })}
-                />
-              )}
-            </FormField>
+              values={draft.aiExcludedCategories}
+              onChange={(next) => patch({ aiExcludedCategories: next })}
+            />
           </div>
         )}
         {draft.mode === 'direct' ? (

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Badge, Button, CodeBlock, Drawer, Skeleton, useI18n } from '@mg/ui';
-import { suppressionLabel } from './routing/model';
+import { categoryLabel, suppressionLabel } from './routing/model';
 import {
   formatTimestamp,
   hubApi,
@@ -247,6 +247,12 @@ export function AuditDetailDrawer({
                   : t('hub.dryRun.ai.externalNo')}
               </dd>
             </dl>
+            {audit.ai.output ? (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-xs text-fg-muted">{t('hub.dryRun.ai.category')}</span>
+                <Badge tone="neutral">{categoryLabel(audit.ai.output.category, t)}</Badge>
+              </div>
+            ) : null}
             {audit.ai.error ? (
               <p className="rounded border border-danger/30 bg-danger-soft px-2 py-1 text-xs text-danger">
                 {audit.ai.error}

@@ -4,8 +4,9 @@ import { canonicalEventSchema, type CanonicalEvent, type RuntimeSecrets } from '
 import { z } from 'zod';
 import type { AiPipelinePolicy, AiPipelineStatus } from '../ai/pipeline';
 import { DEFAULT_DRY_RUN_AI_MODE, DRY_RUN_RAW_BODY_MAX_CHARS } from '../../defaults';
-import { getAiMasterSwitch, resolveActiveAiProvider } from '../ai/providers';
+import { getAiMasterSwitch, getAiPolicy, resolveActiveAiProvider } from '../ai/providers';
 import { triageModule } from '../ai/triage';
+import { includeVerificationCode } from '../ai/restore';
 import {
   aiPatchSchema,
   classifyAiError,
@@ -277,6 +278,7 @@ export async function runDryRun(deps: DryRunDeps, input: DryRunRequest) {
     const ai = await simulateAi(deps, {
       plan: aiPlan,
       aiSafeEvent,
+      reports: built.reports,
       vault,
       mockPatch: input.mockPatch,
     });
@@ -401,6 +403,7 @@ function planAiSimulation(deps: DryRunDeps, mode: DryRunRequest['aiMode']): AiSi
 interface SimulateAiInput {
   plan: AiSimulationPlan;
   aiSafeEvent: AiSafeEvent;
+  reports: Awaited<ReturnType<typeof buildAiSafeEvent>>['reports'];
   vault: PlaceholderVault;
   mockPatch: DryRunRequest['mockPatch'];
 }
@@ -450,14 +453,13 @@ async function simulateAi(deps: DryRunDeps, input: SimulateAiInput): Promise<AiS
     const rawPatch = aiPatchSchema.parse({
       shouldNotify: true,
       urgency: DEFAULT_PUSH.urgency,
-      category: 'mock',
       summary:
         input.aiSafeEvent.title || input.aiSafeEvent.content.slice(0, 200) || 'Dry-run mock event',
       reason: 'Dry-run mock',
       tags: [],
       ...input.mockPatch,
     });
-    const restored = restorePatch(input.vault, rawPatch);
+    const restored = restorePatch(input.vault, includeVerificationCode(rawPatch, input.reports));
     return finalizeSimulation(rawPatch, restored, {
       status: 'ok',
       policy: 'inherit',
@@ -473,13 +475,14 @@ async function simulateAi(deps: DryRunDeps, input: SimulateAiInput): Promise<AiS
   try {
     const rawPatch = await triageModule.run(input.aiSafeEvent, {
       provider,
+      policy: getAiPolicy(deps.db),
       fetchImpl: deps.fetchImpl,
       now: deps.now,
       onUsage: (usage) => {
         tokenUsage = usage;
       },
     });
-    const restoration = restorePatch(input.vault, rawPatch);
+    const restoration = restorePatch(input.vault, includeVerificationCode(rawPatch, input.reports));
     return finalizeSimulation(rawPatch, restoration, {
       status: 'ok',
       policy: 'inherit',

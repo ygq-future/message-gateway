@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 import { Badge, CodeBlock, DiffHighlight, useI18n } from '@mg/ui';
 import type { AiSafeEventPayload, DryRunResult, FieldRedactionReport } from '../../api';
 import { placeholderSegments, restorationSegments } from '../../presentation';
-import { suppressionLabel } from '../routing/model';
+import { categoryLabel, suppressionLabel } from '../routing/model';
 
 const AI_STATUS_TONE: Record<
   DryRunResult['stages']['ai']['status'],
@@ -212,6 +212,12 @@ export function StageTimeline({ result }: StageTimelineProps) {
             </>
           ) : null}
         </dl>
+        {stages.ai.output ? (
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-xs text-fg-muted">{t('hub.dryRun.ai.category')}</span>
+            <Badge tone="neutral">{categoryLabel(stages.ai.output.category, t)}</Badge>
+          </div>
+        ) : null}
         {stages.ai.error ? (
           <p className="rounded border border-danger/30 bg-danger-soft px-2 py-1 text-xs text-danger">
             {stages.ai.error}

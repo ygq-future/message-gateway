@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import { PlaceholderVault } from '../redaction/placeholder-vault';
-import { restoreAiPatch } from './restore';
+import { includeVerificationCode, restoreAiPatch } from './restore';
 import { aiPatchSchema, type AiPatch } from './types';
 
 function basePatch(overrides: Partial<AiPatch> = {}): AiPatch {
@@ -8,6 +8,34 @@ function basePatch(overrides: Partial<AiPatch> = {}): AiPatch {
 }
 
 describe('restoreAiPatch', () => {
+  it('keeps repeated OTPs once and never chooses between distinct codes or sender metadata', () => {
+    const code = {
+      type: 'OTP' as const,
+      placeholder: '{{OTP_abcdef123456}}',
+      start: 0,
+      end: 6,
+      ruleId: 'otp',
+      ruleKey: 'otp',
+    };
+    const second = { ...code, placeholder: '{{OTP_123456abcdef}}' };
+    const patch = basePatch({ summary: '有效期 10 分钟' });
+    const repeated = includeVerificationCode(patch, [
+      { field: 'title', spans: [code] },
+      { field: 'content', spans: [code] },
+      { field: 'sender.name', spans: [second] },
+    ]);
+    expect(repeated.summary).toBe(`有效期 10 分钟\n${code.placeholder}`);
+    expect(includeVerificationCode(repeated, [{ field: 'content', spans: [code] }]).summary).toBe(
+      repeated.summary,
+    );
+    expect(
+      includeVerificationCode(patch, [{ field: 'content', spans: [code, second] }]).summary,
+    ).toBe(patch.summary);
+    expect(includeVerificationCode(patch, [{ field: 'sender.name', spans: [code] }]).summary).toBe(
+      patch.summary,
+    );
+  });
+
   it('restores placeholders in title, summary, reason, keyPoints, actions and tags', () => {
     const vault = new PlaceholderVault();
     try {

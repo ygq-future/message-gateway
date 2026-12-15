@@ -39,7 +39,7 @@ function hasExtraConditions(draft: RoutingDraft): boolean {
     draft.sender.enabled ||
     draft.title.enabled ||
     draft.content.enabled ||
-    draft.aiCategories.trim() ||
+    draft.aiCategories.length > 0 ||
     draft.aiUrgencies.length > 0 ||
     draft.notify !== 'any',
   );

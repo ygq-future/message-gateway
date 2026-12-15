@@ -1,4 +1,5 @@
 import { AI_DEFAULTS, AI_LIMITS } from '../../ai-config';
+import { AI_POLICY_DEFAULTS, AI_POLICY_MAX_CHARS, type AiPolicy } from '../../ai-policy';
 import { randomUUID } from 'node:crypto';
 import { decryptSecret, encryptSecret, resolveOptionalUpdatedSecret } from '@mg/shared';
 import { asc, eq, sql } from 'drizzle-orm';
@@ -11,8 +12,11 @@ import {
   type AiProviderRow,
 } from '../db/schema';
 import { type AiProviderConfig, type AiTokenUsage } from './types';
+import { readSetting, writeSetting } from '../settings';
 
 export const AI_MASTER_SWITCH_SETTING_KEY = 'ai.master.enabled';
+/** One JSON row holding the operator-editable prompt policy; absent means built-in defaults. */
+export const AI_POLICY_SETTING_KEY = 'ai.policy';
 
 export const BASE_URL_RE = /^https?:\/\/[^\s]+$/i;
 
@@ -159,6 +163,67 @@ export function setAiMasterSwitch(
       set: { valueJson: JSON.stringify(enabled), updatedAt },
     })
     .run();
+}
+
+/** Operator-editable prompt sections; `extra` is optional additional guidance. */
+const policySectionSchema = z.string().trim().min(1).max(AI_POLICY_MAX_CHARS);
+const policyExtraSchema = z.string().trim().max(AI_POLICY_MAX_CHARS);
+
+const POLICY_KEYS = Object.keys(AI_POLICY_DEFAULTS) as (keyof AiPolicy)[];
+
+export const updateAiPolicySchema = z
+  .object({
+    urgency: policySectionSchema.optional(),
+    notification: policySectionSchema.optional(),
+    classification: policySectionSchema.optional(),
+    summary: policySectionSchema.optional(),
+    extra: policyExtraSchema.optional(),
+  })
+  .refine((value) => POLICY_KEYS.some((key) => value[key] !== undefined), {
+    error: 'Provide at least one AI policy section',
+  });
+export type UpdateAiPolicyInput = z.infer<typeof updateAiPolicySchema>;
+
+/**
+ * Reads stored overrides field by field through the same schema the API validates, so a blank or
+ * malformed value falls back to the built-in default instead of reaching the prompt.
+ */
+function readAiPolicy(value: unknown): AiPolicy {
+  const policy: AiPolicy = { ...AI_POLICY_DEFAULTS };
+  if (!value || typeof value !== 'object') return policy;
+  const record = value as Record<string, unknown>;
+  for (const key of POLICY_KEYS) {
+    const parsed = (key === 'extra' ? policyExtraSchema : policySectionSchema).safeParse(
+      record[key],
+    );
+    if (parsed.success) policy[key] = parsed.data;
+  }
+  return policy;
+}
+
+/** Effective prompt policy; never throws, so one bad row cannot break message processing. */
+export function getAiPolicy(handle: WebhookHubDbHandle): AiPolicy {
+  return readAiPolicy(readSetting(handle, AI_POLICY_SETTING_KEY));
+}
+
+/**
+ * Merges the provided sections over the effective policy and persists only the values that differ
+ * from the built-in defaults, so untouched sections follow future default improvements and a
+ * restored default leaves no stale copy behind.
+ */
+export function setAiPolicy(
+  handle: WebhookHubDbHandle,
+  patch: UpdateAiPolicyInput,
+  nowMs = Date.now(),
+): AiPolicy {
+  const current = getAiPolicy(handle);
+  const next: AiPolicy = { ...current, ...patch };
+  const overrides: Partial<AiPolicy> = {};
+  for (const key of POLICY_KEYS) {
+    if (next[key] !== AI_POLICY_DEFAULTS[key]) overrides[key] = next[key];
+  }
+  writeSetting(handle, AI_POLICY_SETTING_KEY, overrides, nowMs);
+  return next;
 }
 
 export function listAiProviders(handle: WebhookHubDbHandle): AiProviderAdminView[] {

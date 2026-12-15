@@ -1,3 +1,4 @@
+import { normalizeAiCategory, type AiPolicy } from '../../ai-policy';
 import { DEFAULT_PUSH } from '@mg/shared/defaults';
 import {
   AI_DEFAULTS,
@@ -85,7 +86,14 @@ const actionsSchema = listSchema(8, 200);
 export const aiPatchSchema = z.object({
   shouldNotify: booleanishSchema.catch(true).default(true),
   urgency: urgencySchema.catch(DEFAULT_PUSH.urgency).default(DEFAULT_PUSH.urgency),
-  category: z.string().trim().min(1).max(64).catch('other').default('other'),
+  category: z
+    .string()
+    .trim()
+    .min(1)
+    .max(64)
+    .catch('other')
+    .default('other')
+    .transform((value): string => normalizeAiCategory(value)),
   /** Short structured headline; optional so older prompts keep working. */
   title: z
     .preprocess(
@@ -188,6 +196,7 @@ export interface ChatMessage {
 }
 
 export interface AiModuleContext {
+  policy?: AiPolicy;
   provider: AiProviderConfig;
   fetchImpl: FetchLike;
   now: () => number;

@@ -1,10 +1,29 @@
 import type { PlaceholderVault } from '../redaction/placeholder-vault';
+import type { FieldRedactionReport } from '../redaction/types';
 import type { AiPatch } from './types';
 
 export interface RestoredAiPatch {
   patch: AiPatch;
   /** Placeholder-like tokens the model corrupted or invented; the caller must degrade. */
   corrupted: string[];
+}
+
+/** Keep a single unambiguous code available to summary-only routes, even when the model omits it. */
+export function includeVerificationCode(
+  patch: AiPatch,
+  reports: readonly FieldRedactionReport[],
+): AiPatch {
+  let code: string | undefined;
+  for (const report of reports) {
+    if (report.field !== 'title' && report.field !== 'content') continue;
+    for (const span of report.spans) {
+      if (span.type !== 'OTP') continue;
+      if (code && code !== span.placeholder) return patch;
+      code = span.placeholder;
+    }
+  }
+  if (!code || patch.summary.includes(code)) return patch;
+  return { ...patch, summary: patch.summary ? `${patch.summary}\n${code}` : code };
 }
 
 /**

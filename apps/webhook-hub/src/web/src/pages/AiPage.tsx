@@ -12,10 +12,12 @@ import {
   useToast,
   type TableColumn,
 } from '@mg/ui';
-import { Bot, Pencil, Plus, RefreshCw, Trash2 } from 'lucide-react';
-import { hubApi, type AiProviderAdmin, type AiProviderTestResult } from '../api';
+import { Bot, Pencil, Plus, RefreshCw, Settings2, Trash2 } from 'lucide-react';
+import { hubApi, type AiPolicy, type AiProviderAdmin, type AiProviderTestResult } from '../api';
 import { providerStatsView } from '../presentation';
 import { AiProviderDrawer } from '../components/AiProviderDrawer';
+import { AiPolicyDrawer } from '../components/AiPolicyDrawer';
+import { customizedPolicySections } from '../ai-policy-model';
 
 const EXPECTED_JSON = `{
   "shouldNotify": true,
@@ -63,6 +65,9 @@ export function AiPage() {
     provider: AiProviderAdmin;
     result: AiProviderTestResult;
   } | null>(null);
+  const [policy, setPolicy] = useState<AiPolicy | null>(null);
+  const [policyDefaults, setPolicyDefaults] = useState<AiPolicy | null>(null);
+  const [policyOpen, setPolicyOpen] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [editing, setEditing] = useState<AiProviderAdmin | null>(null);
   const [deleting, setDeleting] = useState<AiProviderAdmin | null>(null);
@@ -71,10 +76,12 @@ export function AiPage() {
   const loadProviders = () => {
     setLoading(true);
     setError(null);
-    void Promise.all([hubApi.listAiProviders(), hubApi.getAiSettings()])
-      .then(([list, settings]) => {
+    void Promise.all([hubApi.listAiProviders(), hubApi.getAiSettings(), hubApi.getAiPolicy()])
+      .then(([list, settings, policyResponse]) => {
         setProviders(list.providers);
         setMasterEnabled(settings.enabled);
+        setPolicy(policyResponse.policy);
+        setPolicyDefaults(policyResponse.defaults);
       })
       .catch((err: unknown) =>
         setError(
@@ -88,11 +95,13 @@ export function AiPage() {
 
   useEffect(() => {
     let active = true;
-    Promise.all([hubApi.listAiProviders(), hubApi.getAiSettings()])
-      .then(([list, settings]) => {
+    Promise.all([hubApi.listAiProviders(), hubApi.getAiSettings(), hubApi.getAiPolicy()])
+      .then(([list, settings, policyResponse]) => {
         if (!active) return;
         setProviders(list.providers);
         setMasterEnabled(settings.enabled);
+        setPolicy(policyResponse.policy);
+        setPolicyDefaults(policyResponse.defaults);
       })
       .catch((err: unknown) => {
         if (active) {
@@ -169,6 +178,9 @@ export function AiPage() {
       setDeleteBusy(false);
     }
   };
+
+  const policyCustomizedCount =
+    policy && policyDefaults ? customizedPolicySections(policy, policyDefaults).length : 0;
 
   const columns: TableColumn<AiProviderAdmin>[] = [
     {
@@ -354,6 +366,33 @@ export function AiPage() {
         />
       </section>
 
+      <section className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-surface p-4">
+        <div className="flex min-w-0 items-start gap-3">
+          <span className="inline-flex size-9 shrink-0 items-center justify-center rounded-md border border-border bg-subtle text-fg-muted">
+            <Settings2 className="size-4" aria-hidden="true" />
+          </span>
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-sm font-semibold text-fg">{t('hub.ai.policy.title')}</h2>
+              <Badge tone={policyCustomizedCount > 0 ? 'accent' : 'neutral'}>
+                {policyCustomizedCount > 0
+                  ? t('hub.ai.policy.customized', { count: policyCustomizedCount })
+                  : t('hub.ai.policy.allDefault')}
+              </Badge>
+            </div>
+            <p className="mt-1 text-xs text-fg-muted">{t('hub.ai.policy.description')}</p>
+          </div>
+        </div>
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={!policy || !policyDefaults}
+          onClick={() => setPolicyOpen(true)}
+        >
+          {t('hub.ai.policy.open')}
+        </Button>
+      </section>
+
       {loading ? (
         <Skeleton className="h-40 w-full" />
       ) : (
@@ -421,6 +460,19 @@ export function AiPage() {
               return prev.map((row) => (row.id === saved.id ? saved : row));
             });
             setDrawerOpen(false);
+          }}
+        />
+      ) : null}
+
+      {policy && policyDefaults ? (
+        <AiPolicyDrawer
+          open={policyOpen}
+          policy={policy}
+          defaults={policyDefaults}
+          onOpenChange={setPolicyOpen}
+          onSaved={(saved) => {
+            setPolicy(saved);
+            setPolicyOpen(false);
           }}
         />
       ) : null}

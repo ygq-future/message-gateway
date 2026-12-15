@@ -10,8 +10,13 @@ import {
   recordRedactionMappings,
 } from '../audit/redaction-mappings';
 import { describeError } from '../errors';
-import { getAiMasterSwitch, recordAiNodeUsage, resolveActiveAiProvider } from './providers';
-import { restoreAiPatch } from './restore';
+import {
+  getAiMasterSwitch,
+  getAiPolicy,
+  recordAiNodeUsage,
+  resolveActiveAiProvider,
+} from './providers';
+import { includeVerificationCode, restoreAiPatch } from './restore';
 import { triageModule } from './triage';
 import {
   classifyAiError,
@@ -199,11 +204,13 @@ export async function runAiPipeline(
       );
     }
 
+    const policy = getAiPolicy(handle);
     externalRequestMade = true;
     let patch: AiPatch;
     try {
       patch = await (options.module ?? triageModule).run(aiSafeEvent, {
         provider,
+        policy,
         fetchImpl: options.fetchImpl ?? fetch,
         now,
         onUsage: captureUsage,
@@ -212,7 +219,8 @@ export async function runAiPipeline(
       return failure(classifyAiError(err), now() - startedAt, describeError(err));
     }
 
-    const restored = restoreAiPatch(activeVault, patch);
+    const forDelivery = includeVerificationCode(patch, built.reports);
+    const restored = restoreAiPatch(activeVault, forDelivery);
     const latencyMs = now() - startedAt;
     try {
       if (recorded > 0)
@@ -220,7 +228,7 @@ export async function runAiPipeline(
           handle,
           options.event.eventId,
           restored.corrupted.length > 0 ? 'corrupted' : 'restored',
-          patch,
+          forDelivery,
         );
     } catch (error) {
       console.warn(

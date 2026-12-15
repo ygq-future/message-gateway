@@ -56,6 +56,7 @@ flowchart LR
 | Shared Defaults               | `packages/shared/src/defaults.ts`                             | 服务监听地址与端口、模块通信、会话与数据库默认值，启动脚本和浏览器通过纯配置入口读取                           |
 | Service Defaults              | `apps/*/src/defaults.ts`                                      | 各服务的业务配置默认值，表单、API 和数据库定义共用                                                             |
 | AI Configuration              | `apps/webhook-hub/src/ai-config.ts`                           | AI 节点回复超时、探测时限、语言、优先级和校验范围                                                              |
+| AI Analysis Policy            | `apps/webhook-hub/src/ai-policy.ts`                           | 分析提示词默认值、标准分类标识和历史分类别名                                                                   |
 | Shared UI Primitives          | `packages/ui/src/components/`                                 | 基于 `@base-ui/react` 与 `LazyMotion` 的表单、浮层、反馈、数据展示、响应式 `AppShell` 及登录/首次初始化视图    |
 | Module Navigation             | `packages/ui/src/federation/`                                 | 模块目录、连接管理、直接跳转及经共同配对模块的跨站跳转                                                         |
 | Form Drafts                   | `packages/ui/src/components/drawer-drafts.ts`                 | 表单关闭确认、草稿与离开保护                                                                                   |

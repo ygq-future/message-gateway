@@ -1,4 +1,5 @@
 import { AI_DEFAULTS } from '../../ai-config';
+import { AI_POLICY_DEFAULTS } from '../../ai-policy';
 import type { Hono } from 'hono';
 import { z } from 'zod';
 import { probeAiModels, probeAiProvider } from '../ai/probe';
@@ -9,9 +10,12 @@ import {
   deleteAiProvider,
   findAiProviderById,
   getAiMasterSwitch,
+  getAiPolicy,
   listAiProviders,
   loadAiProviderConfig,
   setAiMasterSwitch,
+  setAiPolicy,
+  updateAiPolicySchema,
   updateAiProvider,
   updateAiProviderSchema,
 } from '../ai/providers';
@@ -62,6 +66,28 @@ export function registerAdminAiRoutes(app: Hono, runtime: WebhookHubRuntime): vo
     }
     setAiMasterSwitch(runtime.db, parsed.data.enabled, runtime.now());
     return c.json({ ok: true, enabled: parsed.data.enabled });
+  });
+
+  app.get('/api/ai/policy', (c) => {
+    return c.json({ ok: true, policy: getAiPolicy(runtime.db), defaults: AI_POLICY_DEFAULTS });
+  });
+
+  app.put('/api/ai/policy', async (c) => {
+    let rawBody: unknown;
+    try {
+      rawBody = await c.req.json();
+    } catch {
+      return c.json({ ok: false, error: 'Invalid JSON request body' }, 400);
+    }
+    const parsed = updateAiPolicySchema.safeParse(rawBody);
+    if (!parsed.success) {
+      return c.json(
+        { ok: false, error: 'Invalid AI policy payload', issues: formatIssues(parsed.error) },
+        400,
+      );
+    }
+    const policy = setAiPolicy(runtime.db, parsed.data, runtime.now());
+    return c.json({ ok: true, policy, defaults: AI_POLICY_DEFAULTS });
   });
 
   app.get('/api/ai/providers', (c) => {

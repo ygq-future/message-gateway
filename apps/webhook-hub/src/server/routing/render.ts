@@ -1,4 +1,5 @@
 import { DEFAULT_PUSH, renderTemplate, type CanonicalEvent } from '@mg/shared';
+import { aiCategoryZh, knownAiCategory } from '../../ai-policy';
 import { DEFAULT_MESSAGE_TEMPLATE } from '../../defaults';
 import type { AiPatch, AiUrgency } from '../ai/types';
 import type { RoutingRule } from './types';
@@ -169,10 +170,9 @@ const OTP_CONTEXT_RE =
  */
 function detectOtpCode(event: CanonicalEvent, patch: AiPatch | undefined): string | undefined {
   if (event.content.length > 600) return undefined;
-  const haystack = [patch?.summary ?? '', patch?.title ?? '', event.title, event.content].join(
-    '\n',
-  );
-  return OTP_CONTEXT_RE.exec(haystack)?.[1];
+  const code = OTP_CONTEXT_RE.exec(event.title)?.[1] ?? OTP_CONTEXT_RE.exec(event.content)?.[1];
+  if (!code || patch?.summary.includes(code) || patch?.title.includes(code)) return undefined;
+  return code;
 }
 
 function smartBlock(
@@ -185,7 +185,13 @@ function smartBlock(
   const keyPoints = patch.keyPoints.map(inlineText).filter((entry) => entry.length > 0);
   const actions = patch.actions.map(inlineText).filter((entry) => entry.length > 0);
   const title = inlineText(patch.title ?? '') || inlineText(event.title);
-  const category = patch.category === 'other' ? '' : patch.category;
+  const identifier = knownAiCategory(patch.category);
+  const category =
+    identifier === 'other'
+      ? ''
+      : identifier && context.locale !== 'en-US'
+        ? aiCategoryZh(identifier)
+        : patch.category;
 
   if (summary.length === 0 && keyPoints.length === 0 && title.length === 0) return undefined;
 

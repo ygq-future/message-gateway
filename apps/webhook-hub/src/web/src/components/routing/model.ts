@@ -6,6 +6,7 @@ import type {
   PushTargetType,
 } from '@mg/shared/contracts';
 import { DEFAULT_MESSAGE_TEMPLATE, ROUTING_RULE_DEFAULTS } from '../../../../defaults';
+import { knownAiCategory, type AiCategory } from '../../../../ai-policy';
 import type {
   AiFailureFallback,
   AiPipelinePolicy,
@@ -70,6 +71,49 @@ export const URGENCY_KEYS = {
   high: 'hub.routing.urgency.high',
   critical: 'hub.routing.urgency.critical',
 } as const satisfies Record<AiUrgency, TranslationKey>;
+
+export const CATEGORY_KEYS = {
+  verification: 'hub.routing.category.verification',
+  security: 'hub.routing.category.security',
+  finance: 'hub.routing.category.finance',
+  order: 'hub.routing.category.order',
+  logistics: 'hub.routing.category.logistics',
+  subscription: 'hub.routing.category.subscription',
+  social: 'hub.routing.category.social',
+  marketing: 'hub.routing.category.marketing',
+  newsletter: 'hub.routing.category.newsletter',
+  development: 'hub.routing.category.development',
+  system: 'hub.routing.category.system',
+  personal: 'hub.routing.category.personal',
+  spam: 'hub.routing.category.spam',
+  other: 'hub.routing.category.other',
+} as const satisfies Record<AiCategory, TranslationKey>;
+
+/**
+ * Friendly label for one stored category value. Historical aliases (`otp`, `promo`, `验证码`) show
+ * the canonical name, while a value outside the taxonomy keeps its raw text instead of being
+ * misreported as "other".
+ */
+export function categoryLabel(value: string, t: TranslateFn): string {
+  const known = knownAiCategory(value);
+  return known ? t(CATEGORY_KEYS[known]) : value.trim();
+}
+
+/** Stored values outside the taxonomy, so the drawer can still show and clear them. */
+export function legacyCategoryValues(values: readonly string[]): string[] {
+  return values.filter((entry) => knownAiCategory(entry) === undefined);
+}
+
+/** Adds the canonical id once; an existing alias for the same category is kept untouched. */
+export function addCategoryValue(values: readonly string[], category: AiCategory): string[] {
+  const present = values.some((entry) => knownAiCategory(entry) === category);
+  return present ? [...values] : [...values, category];
+}
+
+/** Drops every stored spelling of one category, including legacy aliases. */
+export function removeCategoryValue(values: readonly string[], category: AiCategory): string[] {
+  return values.filter((entry) => knownAiCategory(entry) !== category);
+}
 
 export const TEXT_MODE_KEYS = {
   contains: 'hub.routing.mode.contains',
@@ -211,12 +255,16 @@ function describeConditions(
   }
   if (conditions.aiCategories && conditions.aiCategories.length > 0) {
     parts.push(
-      t('hub.routing.summary.aiCategories', { categories: conditions.aiCategories.join(', ') }),
+      t('hub.routing.summary.aiCategories', {
+        categories: conditions.aiCategories.map((entry) => categoryLabel(entry, t)).join(', '),
+      }),
     );
   }
   if (conditions.aiExcludedCategories?.length) {
     parts.push(
-      t('hub.routing.conditions.exclude') + ' ' + conditions.aiExcludedCategories.join(', '),
+      t('hub.routing.conditions.exclude') +
+        ' ' +
+        conditions.aiExcludedCategories.map((entry) => categoryLabel(entry, t)).join(', '),
     );
   }
   if (conditions.aiUrgencies && conditions.aiUrgencies.length > 0) {
@@ -276,8 +324,8 @@ export interface RoutingDraft {
   sender: TextConditionDraft;
   title: TextConditionDraft;
   content: TextConditionDraft;
-  aiCategories: string;
-  aiExcludedCategories: string;
+  aiCategories: string[];
+  aiExcludedCategories: string[];
   aiUrgencies: AiUrgency[];
   notify: 'any' | 'yes' | 'no';
   template: string;
@@ -326,8 +374,8 @@ export function toRoutingDraft(rule: RoutingRule | null): RoutingDraft {
     sender: textDraft(conditions.sender),
     title: textDraft(conditions.title),
     content: textDraft(conditions.content),
-    aiCategories: conditions.aiCategories?.join(', ') ?? '',
-    aiExcludedCategories: conditions.aiExcludedCategories?.join(', ') ?? '',
+    aiCategories: [...(conditions.aiCategories ?? [])],
+    aiExcludedCategories: [...(conditions.aiExcludedCategories ?? [])],
     aiUrgencies: conditions.aiUrgencies ?? [],
     notify:
       conditions.aiShouldNotify === undefined ? 'any' : conditions.aiShouldNotify ? 'yes' : 'no',
@@ -349,8 +397,10 @@ function textCondition(draft: TextConditionDraft): TextCondition | undefined {
 
 export function buildConditions(draft: RoutingDraft): RoutingConditions {
   const sourceKeys = splitList(draft.sourceKeys);
-  const aiCategories = splitList(draft.aiCategories);
-  const aiExcludedCategories = splitList(draft.aiExcludedCategories);
+  const aiCategories = draft.aiCategories.filter((entry) => entry.trim().length > 0);
+  const aiExcludedCategories = draft.aiExcludedCategories.filter(
+    (entry) => entry.trim().length > 0,
+  );
   const sender = textCondition(draft.sender);
   const title = textCondition(draft.title);
   const content = textCondition(draft.content);

@@ -120,6 +120,61 @@ describe('routing condition matcher', () => {
     expect(matchRoutingRules([rule], event, undefined)).toHaveLength(0);
   });
 
+  it('matches legacy category aliases against canonical AI categories', () => {
+    const event = makeEvent();
+    const legacy = makeRule({ conditions: { aiCategories: ['OTP'] } });
+    expect(matchRoutingRules([legacy], event, aiPatch)).toHaveLength(1);
+    expect(
+      matchRoutingRules([legacy], event, { ...aiPatch, category: 'verification' }),
+    ).toHaveLength(1);
+    expect(matchRoutingRules([legacy], event, { ...aiPatch, category: 'finance' })).toHaveLength(0);
+
+    // A canonical rule also matches an old model that still answers with the alias.
+    const canonical = makeRule({ conditions: { aiCategories: ['marketing'] } });
+    expect(matchRoutingRules([canonical], event, { ...aiPatch, category: 'promo' })).toHaveLength(
+      1,
+    );
+    expect(
+      matchRoutingRules([canonical], event, { ...aiPatch, category: '营销推广' }),
+    ).toHaveLength(1);
+
+    const excluded = makeRule({
+      mode: 'ai_filter',
+      conditions: { aiExcludedCategories: ['营销'] },
+    });
+    expect(
+      selectRoutes([excluded], event, 'ok', { ...aiPatch, category: 'marketing' })
+        .suppressionReason,
+    ).toBe('ai_category_filtered');
+  });
+
+  it('never treats an unknown legacy category as "other"', () => {
+    const event = makeEvent();
+    const otherRule = makeRule({ conditions: { aiCategories: ['other'] } });
+    expect(
+      matchRoutingRules([otherRule], event, { ...aiPatch, category: 'unclassified-thing' }),
+    ).toHaveLength(0);
+    expect(matchRoutingRules([otherRule], event, { ...aiPatch, category: 'other' })).toHaveLength(
+      1,
+    );
+
+    // The same text still matches itself, so an untouched legacy rule keeps its behaviour.
+    const exact = makeRule({ conditions: { aiCategories: ['unclassified-thing'] } });
+    expect(
+      matchRoutingRules([exact], event, { ...aiPatch, category: 'unclassified-thing' }),
+    ).toHaveLength(1);
+    expect(matchRoutingRules([exact], event, { ...aiPatch, category: 'other' })).toHaveLength(0);
+
+    const excludeOther = makeRule({
+      mode: 'ai_filter',
+      conditions: { aiExcludedCategories: ['other'] },
+    });
+    expect(
+      selectRoutes([excludeOther], event, 'ok', { ...aiPatch, category: 'unclassified-thing' })
+        .suppressed,
+    ).toBe(false);
+  });
+
   it('honors priority order and stop-on-match', () => {
     const event = makeEvent();
     const first = makeRule({ id: 'first', priority: 10, stopOnMatch: true });

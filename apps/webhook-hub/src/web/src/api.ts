@@ -350,6 +350,23 @@ export interface AiModelListResult {
   error?: string;
 }
 
+/** Operator-editable prompt sections; `extra` may be empty. */
+export interface AiPolicyInput {
+  urgency: string;
+  notification: string;
+  classification: string;
+  summary: string;
+  extra: string;
+}
+
+export type AiPolicy = AiPolicyInput;
+
+export interface AiPolicyResponse {
+  ok: true;
+  policy: AiPolicy;
+  defaults: AiPolicy;
+}
+
 export interface TextCondition {
   mode: 'contains' | 'equals' | 'regex';
   value: string;
@@ -905,6 +922,12 @@ export const hubApi = {
     requestJson<{ ok: true; enabled: boolean }>('/api/ai/settings', {
       method: 'PUT',
       body: JSON.stringify({ enabled }),
+    }),
+  getAiPolicy: () => requestJson<AiPolicyResponse>('/api/ai/policy'),
+  updateAiPolicy: (policy: Partial<AiPolicyInput>) =>
+    requestJson<AiPolicyResponse>('/api/ai/policy', {
+      method: 'PUT',
+      body: JSON.stringify(policy),
     }),
   listAiProviders: () =>
     requestJson<{ ok: true; providers: AiProviderAdmin[] }>('/api/ai/providers'),
