@@ -1,10 +1,11 @@
 import type { ServiceLogger } from '@mg/shared';
 import { lte } from 'drizzle-orm';
 import { mailBodyClaims, type WebhookHubDbHandle } from '../db';
+import { DEFAULT_RETENTION_INTERVAL_MS } from '../../defaults';
 import { getAuditRetentionDays } from '../settings';
+import { deleteFinishedMailJobs } from '../mail-queue/store';
+import { pruneRedactionMappings } from './redaction-mappings';
 import { pruneAudits, type AuditPruneResult } from './store';
-
-export const DEFAULT_RETENTION_INTERVAL_MS = 60 * 60 * 1000;
 
 export interface AuditRetentionWorkerOptions {
   db: WebhookHubDbHandle;
@@ -13,14 +14,25 @@ export interface AuditRetentionWorkerOptions {
   intervalMs?: number;
 }
 
-/** Runs one retention pass using the configured audit retention window. */
+export interface AuditRetentionPassResult extends AuditPruneResult {
+  retentionDays: number;
+  /** Encrypted redaction-history rows removed because their own, shorter window closed. */
+  mappingsDeleted: number;
+}
+
+/**
+ * Runs one retention pass: expired audits, expired raw payloads, expired mail-body claims and the
+ * independently configured redaction-mapping history.
+ */
 export function runAuditRetentionPass(
   handle: WebhookHubDbHandle,
   nowMs: number,
-): AuditPruneResult & { retentionDays: number } {
+): AuditRetentionPassResult {
   const retentionDays = getAuditRetentionDays(handle);
   handle.db.delete(mailBodyClaims).where(lte(mailBodyClaims.expiresAt, nowMs)).run();
-  return { retentionDays, ...pruneAudits(handle, { nowMs, retentionDays }) };
+  const mappingsDeleted = pruneRedactionMappings(handle, nowMs);
+  deleteFinishedMailJobs(handle, { beforeMs: nowMs - retentionDays * 86_400_000 });
+  return { retentionDays, mappingsDeleted, ...pruneAudits(handle, { nowMs, retentionDays }) };
 }
 
 /**
@@ -32,11 +44,12 @@ export function startAuditRetentionWorker(options: AuditRetentionWorkerOptions):
   const timer = setInterval(() => {
     try {
       const result = runAuditRetentionPass(options.db, options.now());
-      if (result.deleted > 0 || result.rawPayloadsCleared > 0) {
+      if (result.deleted > 0 || result.rawPayloadsCleared > 0 || result.mappingsDeleted > 0) {
         options.logger.info('audit', 'Pruned event audits', {
           retentionDays: result.retentionDays,
           deleted: result.deleted,
           rawPayloadsCleared: result.rawPayloadsCleared,
+          mappingsDeleted: result.mappingsDeleted,
         });
       }
     } catch (err) {

@@ -1,6 +1,6 @@
+import { BINDING_DEFAULTS, PAGINATION_DEFAULTS, PROVIDER_DEFAULTS } from '../../defaults';
 import { translateProviderError } from '../diagnostics';
 import {
-  DEFAULT_TELEGRAM_API_BASE_URL,
   PushDeliveryError,
   buildFetchInit,
   isAbortOrTimeoutError,
@@ -93,7 +93,7 @@ export async function runTelegramBindingPoller(
     return;
   }
 
-  const baseUrl = (config.apiBaseUrl ?? DEFAULT_TELEGRAM_API_BASE_URL).replace(/\/+$/, '');
+  const baseUrl = (config.apiBaseUrl ?? PROVIDER_DEFAULTS.telegramApiBaseUrl).replace(/\/+$/, '');
   const endpoint = `${baseUrl}/bot${encodeURIComponent(secret.botToken)}/getUpdates`;
 
   ctx.trackPoller();
@@ -132,7 +132,7 @@ export async function runTelegramBindingPoller(
               },
               body: JSON.stringify({
                 ...(nextOffset !== undefined ? { offset: nextOffset } : {}),
-                limit: 20,
+                limit: PAGINATION_DEFAULTS.telegramUpdatesLimit,
                 timeout: pollTimeoutSec,
                 allowed_updates: ['message', 'channel_post', 'edited_message'],
               }),
@@ -197,7 +197,9 @@ export async function runTelegramBindingPoller(
           typeof body?.description === 'string' && body.description.trim().length > 0
             ? redactTelegramSecrets(body.description.trim())
             : rawText.trim().length > 0
-              ? redactTelegramSecrets(rawText.trim().slice(0, 300))
+              ? redactTelegramSecrets(
+                  rawText.trim().slice(0, PROVIDER_DEFAULTS.errorMessageMaxChars),
+                )
               : `Telegram getUpdates returned HTTP ${response.status}`;
         const retryable = response.status === 429 || response.status >= 500;
         const err = new PushDeliveryError(description, {
@@ -244,7 +246,7 @@ export async function runTelegramBindingPoller(
           sessionId: ctx.sessionId,
           matched,
           chatType: readNonEmptyString(msg.chat?.type) ?? undefined,
-          contentPreview: text.slice(0, 48),
+          contentPreview: text.slice(0, BINDING_DEFAULTS.contentPreviewChars),
         });
         if (!matched) continue;
 

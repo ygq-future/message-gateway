@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { asc, eq } from 'drizzle-orm';
 import { z } from 'zod';
+import { REDACTION_RULE_DEFAULTS } from '../../defaults';
 import type { WebhookHubDbHandle } from '../db';
 import { redactionRules, type RedactionRuleInsert, type RedactionRuleRow } from '../db/schema';
 import { assertCaptureGroupIndex, compileSafePattern, RedactionRuleError } from './regex-safety';
@@ -54,12 +55,12 @@ function secretRule(
   return {
     key,
     name,
-    description: options?.description ?? '',
+    description: options?.description ?? REDACTION_RULE_DEFAULTS.description,
     category: 'gitleaks',
     placeholderType: options?.placeholderType ?? 'SECRET',
     pattern,
-    flags: options?.flags ?? 'g',
-    captureGroup: options?.captureGroup ?? 0,
+    flags: options?.flags ?? REDACTION_RULE_DEFAULTS.flags,
+    captureGroup: options?.captureGroup ?? REDACTION_RULE_DEFAULTS.captureGroup,
   };
 }
 
@@ -248,6 +249,15 @@ export const BUILT_IN_REDACTION_RULES: readonly BuiltInRuleDefinition[] = [
     pattern: String.raw`(?<!\d)(?:\+?86[-\s]?)?1[3-9]\d{9}(?!\d)`,
   },
   {
+    key: 'email-address',
+    name: 'Email address',
+    description: 'Mailbox addresses, so mail senders and recipients never reach an external model.',
+    category: 'cn_privacy',
+    placeholderType: 'EMAIL',
+    pattern: String.raw`[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}`,
+    flags: 'gi',
+  },
+  {
     key: 'cn-url-sensitive-query',
     name: 'Sensitive URL query parameter',
     description: 'Token, secret, key and code values embedded in URLs.',
@@ -261,14 +271,14 @@ export const BUILT_IN_REDACTION_RULES: readonly BuiltInRuleDefinition[] = [
 
 export const customRedactionRuleSchema = z.object({
   name: z.string().trim().min(1).max(120),
-  description: z.string().max(500).default(''),
+  description: z.string().max(500).default(REDACTION_RULE_DEFAULTS.description),
   placeholderType: z.enum(PLACEHOLDER_TYPES),
   pattern: z.string().trim().min(1).max(512),
-  flags: z.string().max(8).default('g'),
-  validator: z.enum(RULE_VALIDATORS).default('none'),
-  captureGroup: z.number().int().min(0).max(9).default(0),
-  enabled: z.boolean().default(true),
-  sortOrder: z.number().int().min(0).max(10_000).default(1000),
+  flags: z.string().max(8).default(REDACTION_RULE_DEFAULTS.flags),
+  validator: z.enum(RULE_VALIDATORS).default(REDACTION_RULE_DEFAULTS.validator),
+  captureGroup: z.number().int().min(0).max(9).default(REDACTION_RULE_DEFAULTS.captureGroup),
+  enabled: z.boolean().default(REDACTION_RULE_DEFAULTS.enabled),
+  sortOrder: z.number().int().min(0).max(10_000).default(REDACTION_RULE_DEFAULTS.sortOrder),
 });
 export type CreateCustomRedactionRuleInput = z.infer<typeof customRedactionRuleSchema>;
 
@@ -346,13 +356,13 @@ export function ensureBuiltInRedactionRules(handle: WebhookHubDbHandle, nowMs = 
       id: `builtin:${rule.key}`,
       key: rule.key,
       name: rule.name,
-      description: rule.description ?? '',
+      description: rule.description ?? REDACTION_RULE_DEFAULTS.description,
       category: rule.category,
       placeholderType: rule.placeholderType,
       pattern: rule.pattern,
-      flags: rule.flags ?? 'g',
-      validator: rule.validator ?? 'none',
-      captureGroup: rule.captureGroup ?? 0,
+      flags: rule.flags ?? REDACTION_RULE_DEFAULTS.flags,
+      validator: rule.validator ?? REDACTION_RULE_DEFAULTS.validator,
+      captureGroup: rule.captureGroup ?? REDACTION_RULE_DEFAULTS.captureGroup,
       enabled: true,
       builtIn: true,
       sortOrder: (index + 1) * 10,

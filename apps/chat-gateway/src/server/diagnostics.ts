@@ -1,4 +1,5 @@
 import type { PushProviderType } from '@mg/shared';
+import { PROVIDER_DEFAULTS, QUOTA_DEFAULTS } from '../defaults';
 import { PushDeliveryError } from './providers/types';
 
 export type DiagnosticCategory =
@@ -163,10 +164,8 @@ function diagnoseQqError(input: ErrorDiagnosticInput): DiagnosticCopy {
       category: 'quota',
       titleZh: '触发 QQ 主动消息配额上限或发送限频',
       titleEn: 'QQ Bot proactive message quota or rate limit exceeded',
-      hintZh:
-        'QQ 官方 Bot 对单个用户/群有主动消息频率限制与每日 1000 条上限；请查看总览页配额进度条，稍后再试或分流到其他目标。',
-      hintEn:
-        'QQ Official Bot enforces proactive rate limits and a 1,000/day per-target quota. Check daily quota usage and retry later.',
+      hintZh: `QQ 官方 Bot 对单个用户/群有主动消息频率限制与每日 ${QUOTA_DEFAULTS.qqDailyLimit} 条上限；请查看总览页配额进度条，稍后再试或分流到其他目标。`,
+      hintEn: `QQ Official Bot enforces proactive rate limits and a ${QUOTA_DEFAULTS.qqDailyLimit.toLocaleString('en-US')}/day per-target quota. Check daily quota usage and retry later.`,
     };
   }
 
@@ -403,9 +402,8 @@ function diagnoseTelegramError(input: ErrorDiagnosticInput): DiagnosticCopy {
       category: 'format',
       titleZh: '单条消息超出 Telegram 4096 字符限制',
       titleEn: 'Message exceeds Telegram 4096-character limit',
-      hintZh: '网关默认按 3800 字符智能分片，请检查是否包含超长转义字符或缩短测试正文。',
-      hintEn:
-        'The gateway splits at 3,800 chars; shorten the message or reduce heavy Markdown escaping.',
+      hintZh: `网关默认按 ${PROVIDER_DEFAULTS.telegramMaxChunkLength} 字符智能分片，请检查是否包含超长转义字符或缩短测试正文。`,
+      hintEn: `The gateway splits at ${PROVIDER_DEFAULTS.telegramMaxChunkLength.toLocaleString('en-US')} chars; shorten the message or reduce heavy Markdown escaping.`,
     };
   }
 

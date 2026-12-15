@@ -1,5 +1,13 @@
 import { eq } from 'drizzle-orm';
-import { defaultGuardSettings, guardSettingsSchema, type GuardSettings } from '../guard';
+import {
+  AUDIT_RETENTION_OPTIONS,
+  DEFAULT_AUDIT_RETENTION_DAYS,
+  DEFAULT_GATEWAY_BASE_URL,
+  DEFAULT_INTERNAL_MAIL_RETENTION_DAYS,
+  INTERNAL_MAIL_RETENTION_DAYS_MAX,
+  defaultGuardSettings,
+} from '../defaults';
+import { guardSettingsSchema, type GuardSettings } from '../guard';
 import type { WebhookHubDbHandle } from './db';
 import { systemSettings } from './db/schema';
 
@@ -9,12 +17,6 @@ export const AUDIT_RETENTION_SETTING_KEY = 'audit.retentionDays';
 export const GUARD_SETTINGS_SETTING_KEY = 'guard.settings';
 export const INTERNAL_MAIL_RETAIN_RAW_SETTING_KEY = 'internalMail.retainRawPayload';
 export const INTERNAL_MAIL_RETENTION_DAYS_SETTING_KEY = 'internalMail.rawRetentionDays';
-export const AUDIT_RETENTION_OPTIONS = [7, 30, 90] as const;
-export const DEFAULT_AUDIT_RETENTION_DAYS = 30;
-export const DEFAULT_GATEWAY_BASE_URL = 'http://127.0.0.1:3200';
-export const DEFAULT_INTERNAL_MAIL_RETENTION_DAYS = 7;
-export const INTERNAL_MAIL_RETENTION_DAYS_MAX = 30;
-
 export interface InternalMailRetention {
   retainRawPayload: boolean;
   rawRetentionDays: number;

@@ -1,3 +1,4 @@
+import { AI_DEFAULTS, AI_LIMITS } from '../../ai-config';
 import { randomUUID } from 'node:crypto';
 import { decryptSecret, encryptSecret, resolveOptionalUpdatedSecret } from '@mg/shared';
 import { asc, eq } from 'drizzle-orm';
@@ -9,21 +10,30 @@ import {
   type AiProviderInsert,
   type AiProviderRow,
 } from '../db/schema';
-import type { AiProviderConfig } from './types';
+import { type AiProviderConfig } from './types';
 
 export const AI_MASTER_SWITCH_SETTING_KEY = 'ai.master.enabled';
-export const DEFAULT_AI_TIMEOUT_MS = 8000;
 
 export const BASE_URL_RE = /^https?:\/\/[^\s]+$/i;
+
+const responseLanguageSchema = z.string().trim().min(1).max(AI_LIMITS.languageChars);
+const timeoutMsSchema = z.number().int().min(AI_LIMITS.minTimeoutMs).max(AI_LIMITS.maxTimeoutMs);
 
 export const createAiProviderSchema = z.object({
   name: z.string().trim().min(1).max(120),
   baseUrl: z.string().trim().max(2048).regex(BASE_URL_RE, 'Base URL must be an http(s) URL'),
   model: z.string().trim().min(1).max(200),
   apiKey: z.string().trim().min(1).max(4096),
-  timeoutMs: z.number().int().min(1000).max(60_000).default(DEFAULT_AI_TIMEOUT_MS),
-  priority: z.number().int().min(0).max(1000).default(100),
-  enabled: z.boolean().default(true),
+  /** Omitted defaults to Simplified Chinese. */
+  responseLanguage: responseLanguageSchema.optional(),
+  timeoutMs: timeoutMsSchema.optional(),
+  priority: z
+    .number()
+    .int()
+    .min(AI_LIMITS.minPriority)
+    .max(AI_LIMITS.maxPriority)
+    .default(AI_DEFAULTS.priority),
+  enabled: z.boolean().default(AI_DEFAULTS.enabled),
 });
 export type CreateAiProviderInput = z.infer<typeof createAiProviderSchema>;
 
@@ -38,8 +48,9 @@ export const updateAiProviderSchema = z.object({
   model: z.string().trim().min(1).max(200).optional(),
   /** Blank or omitted keeps the stored key. */
   apiKey: z.string().trim().max(4096).optional(),
-  timeoutMs: z.number().int().min(1000).max(60_000).optional(),
-  priority: z.number().int().min(0).max(1000).optional(),
+  responseLanguage: z.string().trim().min(1).max(AI_LIMITS.languageChars).optional(),
+  timeoutMs: timeoutMsSchema.optional(),
+  priority: z.number().int().min(AI_LIMITS.minPriority).max(AI_LIMITS.maxPriority).optional(),
   enabled: z.boolean().optional(),
 });
 export type UpdateAiProviderInput = z.infer<typeof updateAiProviderSchema>;
@@ -49,6 +60,7 @@ export interface AiProviderAdminView {
   name: string;
   baseUrl: string;
   model: string;
+  responseLanguage: string;
   timeoutMs: number;
   priority: number;
   enabled: boolean;
@@ -67,6 +79,7 @@ function rowToAdminView(row: AiProviderRow): AiProviderAdminView {
     name: row.name,
     baseUrl: row.baseUrl,
     model: row.model,
+    responseLanguage: row.responseLanguage,
     timeoutMs: row.timeoutMs,
     priority: row.priority,
     enabled: row.enabled,
@@ -83,6 +96,7 @@ function rowToProviderConfig(row: AiProviderRow, encryptKey: string): AiProvider
     baseUrl: row.baseUrl,
     apiKey: decryptSecret(row.apiKeyEnc, encryptKey, providerAad(row.id)),
     model: row.model,
+    responseLanguage: row.responseLanguage,
     timeoutMs: row.timeoutMs,
     priority: row.priority,
     enabled: row.enabled,
@@ -97,7 +111,7 @@ export function getAiMasterSwitch(handle: WebhookHubDbHandle): boolean {
     .from(systemSettings)
     .where(eq(systemSettings.key, AI_MASTER_SWITCH_SETTING_KEY))
     .get();
-  if (!row) return false;
+  if (!row) return AI_DEFAULTS.masterEnabled;
   try {
     return JSON.parse(row.valueJson) === true;
   } catch {
@@ -179,7 +193,8 @@ export function createAiProvider(
     baseUrl: input.baseUrl,
     apiKeyEnc: encryptSecret(input.apiKey, encryptKey, providerAad(id)),
     model: input.model,
-    timeoutMs: input.timeoutMs,
+    responseLanguage: input.responseLanguage ?? AI_DEFAULTS.responseLanguage,
+    timeoutMs: input.timeoutMs ?? AI_DEFAULTS.timeoutMs,
     priority: input.priority,
     enabled: input.enabled,
     createdAt: nowIso,
@@ -204,6 +219,7 @@ export function updateAiProvider(
   const apiKeyEnc =
     resolveOptionalUpdatedSecret(patch.apiKey, existing.apiKeyEnc, encryptKey, providerAad(id)) ??
     existing.apiKeyEnc;
+
   handle.db
     .update(aiProviders)
     .set({
@@ -211,6 +227,7 @@ export function updateAiProvider(
       baseUrl: patch.baseUrl ?? existing.baseUrl,
       apiKeyEnc,
       model: patch.model ?? existing.model,
+      responseLanguage: patch.responseLanguage ?? existing.responseLanguage,
       timeoutMs: patch.timeoutMs ?? existing.timeoutMs,
       priority: patch.priority ?? existing.priority,
       enabled: patch.enabled ?? existing.enabled,

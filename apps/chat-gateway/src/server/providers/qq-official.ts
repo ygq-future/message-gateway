@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
-import { DEFAULT_QQ_DAILY_QUOTA_LIMIT, type QuotaRecordInput, type QuotaRecordResult } from '../db';
+import { PROVIDER_DEFAULTS, QUOTA_DEFAULTS } from '../../defaults';
+import { quotaDailyLimitSchema, type QuotaRecordInput, type QuotaRecordResult } from '../db';
 import {
   PushDeliveryError,
   buildFetchInit,
@@ -15,19 +16,14 @@ import {
   type PushProviderTypeMetadata,
 } from './types';
 
-export const DEFAULT_QQ_API_BASE_URL = 'https://api.bot.qq.com';
-export const SANDBOX_QQ_API_BASE_URL = 'https://sandbox.api.sgroup.qq.com';
-export const DEFAULT_QQ_TOKEN_URL = 'https://api.bot.qq.com/app/getAppAccessToken';
-export const QQ_TOKEN_EARLY_REFRESH_MS = 60_000;
-
 export const qqOfficialConfigSchema = z
   .object({
     appId: z.string().trim().min(1, 'QQ Bot appId is required'),
     sandbox: z.boolean().optional(),
     apiBaseUrl: httpUrlSchema.optional(),
     tokenUrl: httpUrlSchema.optional(),
-    dailyQuotaLimit: z.number().int().min(1).max(1_000_000).optional(),
-    dailyQuotaWarningThreshold: z.number().int().min(1).max(1_000_000).optional(),
+    dailyQuotaLimit: quotaDailyLimitSchema.optional(),
+    dailyQuotaWarningThreshold: quotaDailyLimitSchema.optional(),
   })
   .refine(
     (cfg) =>
@@ -91,14 +87,14 @@ export function resolveQqApiBaseUrl(config: QqOfficialAccountConfig): string {
   if (config.apiBaseUrl) {
     return config.apiBaseUrl.replace(/\/+$/, '');
   }
-  return config.sandbox ? SANDBOX_QQ_API_BASE_URL : DEFAULT_QQ_API_BASE_URL;
+  return config.sandbox ? PROVIDER_DEFAULTS.qqSandboxApiBaseUrl : PROVIDER_DEFAULTS.qqApiBaseUrl;
 }
 
 function computeCredentialFingerprint(
   config: QqOfficialAccountConfig,
   secret: QqOfficialAccountSecret,
 ): string {
-  const tokenUrl = config.tokenUrl ?? DEFAULT_QQ_TOKEN_URL;
+  const tokenUrl = config.tokenUrl ?? PROVIDER_DEFAULTS.qqTokenUrl;
   return createHash('sha256')
     .update(`${config.appId}\0${secret.appSecret}\0${tokenUrl}`)
     .digest('hex');
@@ -150,7 +146,7 @@ function extractErrorMessage(
     return body.message.trim();
   }
   if (fallbackText.trim().length > 0) {
-    return fallbackText.trim().slice(0, 300);
+    return fallbackText.trim().slice(0, PROVIDER_DEFAULTS.errorMessageMaxChars);
   }
   return `QQ Bot API returned HTTP ${status}`;
 }
@@ -190,7 +186,7 @@ export class QqOfficialPushProvider implements PushProvider {
     multiAccount: true,
     supportedTargetTypes: ['c2c', 'group'],
     hasDailyQuota: true,
-    defaultDailyQuotaLimit: DEFAULT_QQ_DAILY_QUOTA_LIMIT,
+    defaultDailyQuotaLimit: QUOTA_DEFAULTS.qqDailyLimit,
     supportsProxy: true,
     secretField: 'appSecret',
   };
@@ -205,7 +201,7 @@ export class QqOfficialPushProvider implements PushProvider {
   constructor(options?: QqOfficialProviderOptions) {
     this.fetchFn = options?.fetch ?? ((input, init) => fetch(input, init));
     this.now = options?.now ?? (() => Date.now());
-    this.earlyRefreshMs = options?.earlyRefreshMs ?? QQ_TOKEN_EARLY_REFRESH_MS;
+    this.earlyRefreshMs = options?.earlyRefreshMs ?? PROVIDER_DEFAULTS.qqTokenEarlyRefreshMs;
     this.recordQuota = options?.recordQuota;
   }
 
@@ -317,7 +313,7 @@ export class QqOfficialPushProvider implements PushProvider {
     proxyUrl: string | null,
     signal?: AbortSignal,
   ): Promise<{ accessToken: string; expiresInSec: number }> {
-    const tokenUrl = config.tokenUrl ?? DEFAULT_QQ_TOKEN_URL;
+    const tokenUrl = config.tokenUrl ?? PROVIDER_DEFAULTS.qqTokenUrl;
     let response: Response;
     try {
       response = await this.fetchFn(

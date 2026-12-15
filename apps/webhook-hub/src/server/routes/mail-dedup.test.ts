@@ -48,13 +48,19 @@ function setup(onEvent?: (event: CanonicalEvent) => Promise<void>) {
       headers: { cookie: adminCookieHeader(now), 'content-type': 'application/json' },
       body: settings ? JSON.stringify({ ...defaults, enabled: true, ...settings }) : undefined,
     });
-  const send = async (id: string, accountId: string, bodyHashes: unknown = hashes) => {
+  const send = async (
+    id: string,
+    accountId: string,
+    bodyHashes: unknown = hashes,
+    generation = 0,
+  ) => {
     const stamp = new Date(now).toISOString();
     const response = await app.request('/internal/v1/events', {
       method: 'POST',
       headers: {
         authorization: `Bearer ${TEST_INTERNAL_TOKEN}`,
         'content-type': 'application/json',
+        'x-mg-dispatch-generation': String(generation),
       },
       body: JSON.stringify({
         schemaVersion: 1,
@@ -91,6 +97,17 @@ it('skips the pipeline for forwarded mail, counts it and clears fingerprints ind
   expect(await (await admin('DELETE')).json()).toMatchObject({ todayCount: 1 });
   expect(await send('after', 'b')).toBe(202);
   expect(runtime.db.db.select().from(eventAudits).all()).toHaveLength(1);
+});
+
+it('allows a deliberate replay while suppressing other copies inside the original window', async () => {
+  const { admin, send, delivered } = setup();
+  expect((await admin('PUT', {})).status).toBe(200);
+  expect(await send('first', 'a')).toBe(202);
+  expect(await send('first', 'a', hashes, 1)).toBe(202);
+  expect(await send('first', 'a', hashes, 1)).toBe(200);
+  expect(await send('second', 'b')).toBe(200);
+  expect(delivered.map((event) => event.eventId)).toEqual(['first', 'first']);
+  expect(await (await admin()).json()).toMatchObject({ todayCount: 1 });
 });
 
 it('honours groups, bypasses ungrouped accounts and rejects ambiguous membership', async () => {

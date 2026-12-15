@@ -15,6 +15,7 @@ import {
   useDrawerDraft,
   useI18n,
 } from '@mg/ui';
+import { RECORD_DEFAULTS } from '../../../defaults';
 import { gatewayApi, type ProviderAccount } from '../api';
 
 export interface ProviderAccountDrawerProps {
@@ -76,7 +77,7 @@ export function ProviderAccountDrawer({
       botToken: '',
       apiBaseUrl: '',
       proxyUrl: '',
-      enabled: true,
+      enabled: RECORD_DEFAULTS.enabled,
     };
   }, [editingAccount, defaultType]);
   const value = useMemo(
@@ -214,7 +215,6 @@ export function ProviderAccountDrawer({
         if (next) onOpenChange(true);
         else close();
       }}
-      dismissible={false}
       saving={saving}
       title={
         editingAccount ? t('gateway.providers.editAccount') : t('gateway.providers.addAccount')

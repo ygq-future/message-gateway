@@ -1,25 +1,28 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'bun:test';
+import { afterAll, describe, expect, it } from 'bun:test';
 import { asc, eq } from 'drizzle-orm';
 import { openSqliteDatabase, type SqliteDatabaseHandle } from '@mg/shared';
 import { openWebhookHubDatabase, WEBHOOK_HUB_MIGRATIONS } from '../index';
 import { sources, systemSettings } from '../schema';
 import { getInternalMailRetention, setInternalMailRetention } from '../../settings';
+import { listAiProviders } from '../../ai/providers';
+import { listRoutingRules } from '../../routing/store';
 
-const tempDirs: string[] = [];
+const tempDatabases: string[] = [];
 
 function createTempDbPath(): string {
-  const dir = mkdtempSync(path.join(os.tmpdir(), 'mg-hub-migrate-'));
-  tempDirs.push(dir);
-  return path.join(dir, 'webhook-hub.db');
+  const file = path.join(os.tmpdir(), `mg-hub-migrate-${crypto.randomUUID()}.db`);
+  tempDatabases.push(file);
+  return file;
 }
 
-afterEach(() => {
-  while (tempDirs.length > 0) {
-    const dir = tempDirs.pop();
-    if (dir) rmSync(dir, { recursive: true, force: true });
+afterAll(() => {
+  // Drizzle statements can stay reachable until the test stack has unwound on Windows.
+  if (process.platform === 'win32') Bun.gc(true);
+  for (const file of tempDatabases.splice(0)) {
+    for (const suffix of ['', '-shm', '-wal']) rmSync(file + suffix, { force: true });
   }
 });
 
@@ -95,4 +98,56 @@ describe('internal mail source migration', () => {
       runtime.close();
     }
   });
+});
+
+it('upgrades the 8s default while preserving custom analysis deadlines across restarts', () => {
+  const dbPath = createTempDbPath();
+  const legacy = openSqliteDatabase({
+    path: dbPath,
+    migrations: { migrations: WEBHOOK_HUB_MIGRATIONS.slice(0, 5) },
+  });
+  try {
+    legacy.client.run(`INSERT INTO ai_providers
+      (id, name, base_url, api_key_enc, model, timeout_ms, priority, created_at, updated_at)
+      VALUES ('one', 'auto', 'https://example.com', 'sealed', 'a', 8000, 1, '2026-12-13', '2026-12-13'),
+             ('two', 'manual', 'https://example.com', 'sealed', 'b', 42000, 2, '2026-12-13', '2026-12-13')`);
+  } finally {
+    legacy.close();
+  }
+  for (let open = 0; open < 2; open++) {
+    const hub = openWebhookHubDatabase(dbPath);
+    try {
+      expect(listAiProviders(hub)).toMatchObject([
+        { id: 'one', timeoutMs: 60000, responseLanguage: 'zh-CN' },
+        { id: 'two', timeoutMs: 42000, responseLanguage: 'zh-CN' },
+      ]);
+    } finally {
+      hub.close();
+    }
+  }
+});
+
+it('keeps the notification policy and template of pre-existing routes', () => {
+  const dbPath = createTempDbPath();
+  const legacy = openSqliteDatabase({
+    path: dbPath,
+    migrations: { migrations: WEBHOOK_HUB_MIGRATIONS.slice(0, 5) },
+  });
+  try {
+    legacy.client.run(`INSERT INTO routing_rules
+      (id, name, ai_policy, priority, target_channel_alias, message_template, created_at, updated_at)
+      VALUES ('a', 'OTP', 'skip_fast_path', 1, 'alerts', '{{event.content}}', '2026-12-13', '2026-12-13'),
+             ('b', 'News', 'force_on', 2, 'news', '{{ai.summary}}', '2026-12-13', '2026-12-13')`);
+  } finally {
+    legacy.close();
+  }
+  const hub = openWebhookHubDatabase(dbPath);
+  try {
+    expect(listRoutingRules(hub)).toMatchObject([
+      { id: 'a', mode: 'direct', contentPreset: 'custom', messageTemplate: '{{event.content}}' },
+      { id: 'b', mode: 'ai_filter', contentPreset: 'custom', messageTemplate: '{{ai.summary}}' },
+    ]);
+  } finally {
+    hub.close();
+  }
 });

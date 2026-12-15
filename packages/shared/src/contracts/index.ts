@@ -1,6 +1,9 @@
+import { DEFAULT_PUSH } from '../defaults';
 import { z } from 'zod';
+import { CANONICAL_EVENT_SCHEMA_VERSION } from './mail-jobs';
 
 export * from './internal';
+export * from './mail-jobs';
 
 const bodyDigest = z.string().regex(/^[a-f0-9]{64}$/);
 export const mailBodyHashesSchema = z.object({
@@ -61,7 +64,6 @@ export interface MailDedupMatch extends Pick<
   groupName?: string;
 }
 
-export const CANONICAL_EVENT_SCHEMA_VERSION = 1 as const;
 export const INTERNAL_REQUEST_ID_HEADER = 'x-request-id';
 
 export const isoDateTimeSchema = z.iso.datetime({ offset: true });
@@ -101,6 +103,26 @@ export const eventIngestResponseSchema = z.object({
 });
 export type EventIngestResponse = z.infer<typeof eventIngestResponseSchema>;
 
+/**
+ * Optional extras on the ingest response. Older Hub builds omit them, so Mail treats a missing
+ * `callbackPending` as "legacy Hub, no callback is coming" instead of waiting forever.
+ */
+export const eventIngestExtrasSchema = z.object({
+  /** Hub accepted the event into its durable queue; the final status arrives by callback. */
+  callbackPending: z.boolean().default(false),
+  /** Hub persisted job id, used to correlate logs across services. */
+  jobId: z.string().min(1).optional(),
+  /** Queued position hint (0-based) for operator feedback. */
+  queuePosition: z.number().int().nonnegative().optional(),
+});
+export type EventIngestExtras = z.infer<typeof eventIngestExtrasSchema>;
+
+/** Ingest response as returned by current Hub builds: legacy fields plus optional async extras. */
+export const eventIngestAcceptedResponseSchema = eventIngestResponseSchema.extend(
+  eventIngestExtrasSchema.shape,
+);
+export type EventIngestAcceptedResponse = z.infer<typeof eventIngestAcceptedResponseSchema>;
+
 export const pushProviderTypeSchema = z.enum(['qq_official', 'telegram', 'onebot_v11']);
 export type PushProviderType = z.infer<typeof pushProviderTypeSchema>;
 
@@ -117,8 +139,8 @@ export const pushDispatchRequestSchema = z.object({
   channelAlias: z.string().min(1),
   title: z.string().optional(),
   content: z.string().min(1),
-  format: pushFormatSchema.default('markdown'),
-  urgency: pushUrgencySchema.default('normal'),
+  format: pushFormatSchema.default(DEFAULT_PUSH.format),
+  urgency: pushUrgencySchema.default(DEFAULT_PUSH.urgency),
   metadata: z.record(z.string(), z.unknown()).default({}),
 });
 export type PushDispatchRequest = z.infer<typeof pushDispatchRequestSchema>;

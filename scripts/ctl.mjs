@@ -1,4 +1,5 @@
 #!/usr/bin/env bun
+import { DEFAULT_LISTEN_HOST, DEFAULT_PORTS } from '../packages/shared/src/defaults.ts';
 import { spawn, spawnSync } from 'node:child_process';
 import {
   closeSync,
@@ -31,31 +32,31 @@ const SERVICES = [
     name: 'mail-collector',
     entry: 'apps/mail-collector/src/server/index.ts',
     portEnv: 'MAIL_COLLECTOR_PORT',
-    defaultPort: 3100,
+    defaultPort: DEFAULT_PORTS.mailCollector,
     hostEnv: 'MAIL_COLLECTOR_HOST',
-    defaultHost: '127.0.0.1',
+    defaultHost: DEFAULT_LISTEN_HOST,
     healthPath: '/api/health',
   },
   {
     name: 'webhook-hub',
     entry: 'apps/webhook-hub/src/server/index.ts',
     portEnv: 'WEBHOOK_HUB_ADMIN_PORT',
-    defaultPort: 3001,
+    defaultPort: DEFAULT_PORTS.webhookHubAdmin,
     hostEnv: 'WEBHOOK_HUB_ADMIN_HOST',
-    defaultHost: '127.0.0.1',
+    defaultHost: DEFAULT_LISTEN_HOST,
     healthPath: '/api/health',
     publicPortEnv: 'WEBHOOK_HUB_PUBLIC_PORT',
-    publicDefaultPort: 3000,
+    publicDefaultPort: DEFAULT_PORTS.webhookHubPublic,
     publicHostEnv: 'WEBHOOK_HUB_PUBLIC_HOST',
-    publicDefaultHost: '127.0.0.1',
+    publicDefaultHost: DEFAULT_LISTEN_HOST,
   },
   {
     name: 'chat-gateway',
     entry: 'apps/chat-gateway/src/server/index.ts',
     portEnv: 'CHAT_GATEWAY_PORT',
-    defaultPort: 3200,
+    defaultPort: DEFAULT_PORTS.chatGateway,
     hostEnv: 'CHAT_GATEWAY_HOST',
-    defaultHost: '127.0.0.1',
+    defaultHost: DEFAULT_LISTEN_HOST,
     healthPath: '/api/health',
   },
 ].map((service) => ({

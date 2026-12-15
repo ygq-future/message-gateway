@@ -20,10 +20,33 @@ const EXPECTED_JSON = `{
   "shouldNotify": true,
   "urgency": "normal",
   "category": "work",
+  "title": "Short headline",
   "summary": "placeholder-safe summary",
+  "keyPoints": ["deploy finished"],
+  "actions": ["verify the release"],
   "reason": "classification reason",
   "tags": ["deploy"]
 }`;
+
+/** Preset labels come from the typed dictionary; anything else is the operator's own guidance. */
+function languageLabel(responseLanguage: string, t: ReturnType<typeof useI18n>['t']): string {
+  switch (responseLanguage) {
+    case 'zh-CN':
+      return t('hub.ai.language.zh-CN');
+    case 'zh-TW':
+      return t('hub.ai.language.zh-TW');
+    case 'en':
+      return t('hub.ai.language.en');
+    case 'ja':
+      return t('hub.ai.language.ja');
+    case 'ko':
+      return t('hub.ai.language.ko');
+    case 'original':
+      return t('hub.ai.language.original');
+    default:
+      return responseLanguage;
+  }
+}
 
 export function AiPage() {
   const { t } = useI18n();
@@ -164,6 +187,23 @@ export function AiPage() {
       mono: true,
       hideOnMobile: true,
       cell: (provider) => <span className="truncate">{provider.baseUrl}</span>,
+    },
+    {
+      key: 'language',
+      header: t('hub.ai.col.language'),
+      hideOnMobile: true,
+      cell: (provider) => (
+        <span className="truncate text-xs text-fg-muted">
+          {languageLabel(provider.responseLanguage, t)}
+        </span>
+      ),
+    },
+    {
+      key: 'timeout',
+      header: t('hub.ai.col.timeout'),
+      mono: true,
+      hideOnMobile: true,
+      cell: (provider) => <span className="truncate text-xs">{provider.timeoutMs / 1000}s</span>,
     },
     {
       key: 'priority',

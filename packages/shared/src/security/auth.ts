@@ -1,12 +1,13 @@
+import {
+  MIN_ADMIN_PASSWORD_LENGTH,
+  DEFAULT_SESSION_COOKIE_NAME,
+  DEFAULT_SESSION_TTL_SECONDS,
+} from '../defaults';
 import { createHmac } from 'node:crypto';
 import type { Context, Hono, MiddlewareHandler } from 'hono';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import { z } from 'zod';
 import { constantTimeEqual } from './crypto';
-
-export const DEFAULT_SESSION_COOKIE_NAME = 'mg_session';
-export const DEFAULT_SESSION_TTL_SECONDS = 60 * 60 * 24 * 7;
-export const MIN_ADMIN_PASSWORD_LENGTH = 8;
 
 export class AdminSetupConflictError extends Error {
   constructor(message = 'Admin password is already configured') {

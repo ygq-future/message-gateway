@@ -6,6 +6,7 @@
   "sideEffects": false,
   "exports": {
     ".": "./src/index.ts",
+    "./defaults": "./src/defaults.ts",
     "./version": "./src/version.ts",
     "./contracts": "./src/contracts/index.ts",
     "./security": "./src/security/index.ts",

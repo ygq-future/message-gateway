@@ -1,3 +1,4 @@
+import { DEFAULT_DRY_RUN_AI_MODE } from '../../../defaults';
 import { useEffect, useRef, useState } from 'react';
 import {
   Badge,
@@ -62,7 +63,7 @@ export function DryRunPage({ seed }: DryRunPageProps) {
   const [loadAttempt, retrySources] = useState(0);
   const [sourceKey, setSourceKey] = useState(seed?.sourceKey ?? '');
   const [payload, setPayload] = useState('');
-  const [aiMode, setAiMode] = useState<AiMode>('mock');
+  const [aiMode, setAiMode] = useState<AiMode>(DEFAULT_DRY_RUN_AI_MODE);
   const [importedAuditId, setImportedAuditId] = useState<string | null>(seed?.auditId ?? null);
   const [running, setRunning] = useState(Boolean(seed));
   const [result, setResult] = useState<DryRunResult | null>(null);

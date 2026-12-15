@@ -1,7 +1,9 @@
+import { DEFAULT_PUSH } from '@mg/shared/defaults';
 import { createHash } from 'node:crypto';
 import { canonicalEventSchema, type CanonicalEvent, type RuntimeSecrets } from '@mg/shared';
 import { z } from 'zod';
 import type { AiPipelinePolicy, AiPipelineStatus } from '../ai/pipeline';
+import { DEFAULT_DRY_RUN_AI_MODE, DRY_RUN_RAW_BODY_MAX_CHARS } from '../../defaults';
 import { getAiMasterSwitch, resolveActiveAiProvider } from '../ai/providers';
 import { triageModule } from '../ai/triage';
 import {
@@ -26,26 +28,27 @@ import { listEnabledRedactionRules } from '../redaction/rules';
 import {
   describeMatchedRule,
   deterministicDispatchId,
-  matchRoutingRules,
-  matchRoutingRulesOnAiFailure,
   matchesStaticConditions,
   renderRulePush,
+  selectRoutes,
   type MatchedRuleSummary,
 } from '../routing/engine';
+import { getPushLocale } from '../routing/locale';
 import { listEnabledRoutingRules } from '../routing/store';
+import { routingRuleDraftSchema, type RoutingRule } from '../routing/types';
 import { findSourceByKey } from '../sources/repository';
-
-const RAW_BODY_MAX_CHARS = 256 * 1024;
 
 export const dryRunRequestSchema = z
   .object({
     sourceKey: z.string().trim().min(1).max(128).optional(),
     auditId: z.string().trim().min(1).max(128).optional(),
-    rawBody: z.string().max(RAW_BODY_MAX_CHARS).optional(),
+    rawBody: z.string().max(DRY_RUN_RAW_BODY_MAX_CHARS).optional(),
     body: z.unknown().optional(),
     headers: z.record(z.string().max(128), z.string().max(4096)).default({}),
-    aiMode: z.enum(['live', 'mock', 'skip']).default('mock'),
+    aiMode: z.enum(['live', 'mock', 'skip']).default(DEFAULT_DRY_RUN_AI_MODE),
     mockPatch: aiPatchSchema.partial().optional(),
+    /** Unsaved drawer draft; when present it is the only rule evaluated by the preview. */
+    draftRule: routingRuleDraftSchema.optional(),
   })
   .refine((value) => value.sourceKey !== undefined || value.auditId !== undefined, {
     error: 'Either sourceKey or auditId is required',
@@ -85,8 +88,11 @@ interface AiSimulation {
 }
 
 interface RestorationPreview {
+  title: RestoreDetailedResult;
   summary: RestoreDetailedResult;
   reason: RestoreDetailedResult;
+  keyPoints: RestoreDetailedResult[];
+  actions: RestoreDetailedResult[];
   tags: RestoreDetailedResult[];
   corrupted: string[];
 }
@@ -99,6 +105,8 @@ interface PushPreview extends MatchedRuleSummary {
   content?: string;
   urgency?: AiPatch['urgency'];
   reason?: string;
+  /** True when a smart preset fell back to the original message because AI output was unusable. */
+  fallbackApplied?: boolean;
 }
 
 function buildEventFromPayload(
@@ -130,15 +138,21 @@ function buildEventFromPayload(
 }
 
 function restorePatch(vault: PlaceholderVault, rawPatch: AiPatch): RestorationPreview {
+  const title = vault.restoreDetailed(rawPatch.title);
   const summary = vault.restoreDetailed(rawPatch.summary);
   const reason = vault.restoreDetailed(rawPatch.reason);
+  const keyPoints = rawPatch.keyPoints.map((point) => vault.restoreDetailed(point));
+  const actions = rawPatch.actions.map((action) => vault.restoreDetailed(action));
   const tags = rawPatch.tags.map((tag) => vault.restoreDetailed(tag));
   const corrupted = [
+    ...title.corrupted,
     ...summary.corrupted,
     ...reason.corrupted,
+    ...keyPoints.flatMap((point) => point.corrupted),
+    ...actions.flatMap((action) => action.corrupted),
     ...tags.flatMap((tag) => tag.corrupted),
   ];
-  return { summary, reason, tags, corrupted };
+  return { title, summary, reason, keyPoints, actions, tags, corrupted };
 }
 
 /**
@@ -238,7 +252,20 @@ export async function runDryRun(deps: DryRunDeps, input: DryRunRequest) {
   const regexDetector = new RegexDetector(listEnabledRedactionRules(deps.db));
   // Eligibility is resolved exactly once: the plan both gates model inference and drives the AI
   // stage, so a provider error surfaces instead of being re-resolved (or swallowed) later.
-  const aiPlan = planAiSimulation(deps, input.aiMode);
+  const matchOptions = { internal: internalAudit };
+  const draftRule: RoutingRule | undefined = input.draftRule
+    ? {
+        ...input.draftRule,
+        id: input.draftRule.id ?? 'draft-rule',
+        createdAt: new Date(nowMs).toISOString(),
+        updatedAt: new Date(nowMs).toISOString(),
+      }
+    : undefined;
+  const candidates = (draftRule ? [draftRule] : listEnabledRoutingRules(deps.db)).filter(
+    (rule) => rule.enabled && matchesStaticConditions(event, rule.conditions, matchOptions),
+  );
+  const skipDraft = draftRule && (draftRule.mode === 'direct' || candidates.length === 0);
+  const aiPlan = planAiSimulation(deps, skipDraft ? 'skip' : input.aiMode);
   const aiDetector =
     aiPlan.kind === 'mock' || aiPlan.kind === 'live'
       ? (deps.detector ?? regexDetector)
@@ -254,21 +281,22 @@ export async function runDryRun(deps: DryRunDeps, input: DryRunRequest) {
       mockPatch: input.mockPatch,
     });
 
-    const catalog = listEnabledRoutingRules(deps.db);
-    const matchOptions = { internal: (auditRecord?.origin ?? 'hook') === 'internal' };
-    const candidates = catalog.filter((rule) =>
-      matchesStaticConditions(event, rule.conditions, matchOptions),
-    );
     const aiFailed = ai.status !== 'ok' && ai.status !== 'skipped';
-    const suppressed = ai.output?.shouldNotify === false;
-    const matchedRules = suppressed
-      ? []
-      : ai.status === 'ok' && ai.output
-        ? matchRoutingRules(candidates, event, ai.output, matchOptions)
-        : ai.status === 'skipped'
-          ? matchRoutingRules(candidates, event, undefined, matchOptions)
-          : matchRoutingRulesOnAiFailure(candidates);
+    const { suppressed, matchedRules } = selectRoutes(
+      candidates,
+      event,
+      ai.status === 'ok' ? 'ok' : ai.status === 'skipped' ? 'skipped' : 'failed',
+      ai.output,
+      matchOptions,
+    );
 
+    const renderContext = {
+      locale: getPushLocale(deps.db),
+      ...(source ? { sourceName: source.name } : {}),
+    };
+    // A lone `direct` rule never triggers a model call, so its preview must not use simulated AI
+    // output either: the operator sees the same fallback body production would send.
+    const renderPatch = draftRule?.mode === 'direct' ? undefined : ai.output;
     const previews: PushPreview[] = [];
     const dispatchedAliases = new Set<string>();
     for (const rule of matchedRules) {
@@ -284,13 +312,17 @@ export async function runDryRun(deps: DryRunDeps, input: DryRunRequest) {
         });
         continue;
       }
-      const rendered = renderRulePush(rule, event, ai.output, { detector: regexDetector });
+      const rendered = renderRulePush(rule, event, renderPatch, {
+        detector: regexDetector,
+        ...renderContext,
+      });
       previews.push({
         ...base,
         wouldDispatch: true,
         dispatchId: deterministicDispatchId(event.idempotencyKey, rule.targetChannelAlias),
         content: rendered.content,
         urgency: rendered.urgency,
+        fallbackApplied: rendered.fallbackApplied,
       });
     }
 
@@ -420,7 +452,7 @@ async function simulateAi(deps: DryRunDeps, input: SimulateAiInput): Promise<AiS
   if (plan.kind === 'mock') {
     const rawPatch = aiPatchSchema.parse({
       shouldNotify: true,
-      urgency: 'normal',
+      urgency: DEFAULT_PUSH.urgency,
       category: 'mock',
       summary:
         input.aiSafeEvent.title || input.aiSafeEvent.content.slice(0, 200) || 'Dry-run mock event',
@@ -490,8 +522,11 @@ function finalizeSimulation(
     rawOutput: rawPatch,
     output: {
       ...rawPatch,
+      title: restoration.title.text,
       summary: restoration.summary.text,
       reason: restoration.reason.text,
+      keyPoints: restoration.keyPoints.map((point) => point.text),
+      actions: restoration.actions.map((action) => action.text),
       tags: restoration.tags.map((tag) => tag.text),
     },
     restoration,

@@ -1,3 +1,4 @@
+import { DEFAULT_LISTEN_HOST, DEFAULT_PORTS } from '@mg/shared/defaults';
 import {
   bindPeerScope,
   createHealthPayload,
@@ -117,8 +118,8 @@ export interface MailCollectorServerHandle {
 export function startMailCollectorServer(
   options?: StartMailCollectorServerOptions,
 ): MailCollectorServerHandle {
-  const host = options?.host ?? Bun.env.MAIL_COLLECTOR_HOST ?? '127.0.0.1';
-  const port = options?.port ?? Number(Bun.env.MAIL_COLLECTOR_PORT ?? 3100);
+  const host = options?.host ?? Bun.env.MAIL_COLLECTOR_HOST ?? DEFAULT_LISTEN_HOST;
+  const port = options?.port ?? Number(Bun.env.MAIL_COLLECTOR_PORT ?? DEFAULT_PORTS.mailCollector);
   const backend = createMailCollectorBackend(options);
 
   let server: Bun.Server<undefined>;

@@ -7,9 +7,6 @@ import type {
   PushProviderRegistry,
 } from '../providers';
 
-export const DEFAULT_BINDING_TTL_MS = 120_000;
-export const MIN_BINDING_TTL_MS = 15_000;
-export const MAX_BINDING_TTL_MS = 300_000;
 export const QQ_INTENT_GROUP_AND_C2C_EVENT = 1 << 25;
 
 export type BindingSessionStatus =

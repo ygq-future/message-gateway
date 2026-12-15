@@ -12,7 +12,8 @@ import { createImapConnectionFactory } from './imap/client';
 import { MailPoller, MailPollScheduler } from './imap/poller';
 import type { MailConnectionFactory } from './imap/types';
 import { PushOutboxWorker, type FetchLike, type HubDeliveryConfig } from './outbox/worker';
-import { DEFAULT_HUB_BASE_URL, resolveHubBaseUrl, resolveHubInternalToken } from './settings';
+import { MAIL_SETTINGS_DEFAULTS } from '../defaults';
+import { resolveHubBaseUrl, resolveHubInternalToken } from './settings';
 
 export interface PeerConnection {
   url: string;
@@ -83,7 +84,7 @@ export function createMailCollectorRuntime(
   const db = openMailCollectorDatabase(dbPath);
   const fetchImpl = options?.fetchImpl ?? fetch;
   const defaultHubBaseUrl =
-    options?.hubBaseUrl ?? Bun.env.WEBHOOK_HUB_INTERNAL_URL ?? DEFAULT_HUB_BASE_URL;
+    options?.hubBaseUrl ?? Bun.env.WEBHOOK_HUB_INTERNAL_URL ?? MAIL_SETTINGS_DEFAULTS.hubBaseUrl;
   const resolvePeer: ResolvePeer =
     options?.resolvePeer ?? ((serviceId) => getSharedPeer(serviceId));
   const imapFactory =

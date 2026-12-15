@@ -4,9 +4,14 @@ import { buildAiSafeEvent, type AiSafeEvent } from '../redaction/ai-safe-event';
 import { PlaceholderVault } from '../redaction/placeholder-vault';
 import { RegexDetector, RedactionInputTooLargeError } from '../redaction/regex-detector';
 import { listEnabledRedactionRules } from '../redaction/rules';
-import type { FieldRedactionReport, RedactionDetector } from '../redaction/types';
+import type { FieldRedactionReport, RedactionDetector, SafeEventField } from '../redaction/types';
+import {
+  markRedactionMappingsRestored,
+  recordRedactionMappings,
+} from '../audit/redaction-mappings';
 import { describeError } from '../errors';
 import { getAiMasterSwitch, resolveActiveAiProvider } from './providers';
+import { restoreAiPatch } from './restore';
 import { triageModule } from './triage';
 import {
   classifyAiError,
@@ -59,6 +64,18 @@ export interface RunAiPipelineOptions {
   /** Effective local detector (regex plus optional AstrLink Guard); defaults to regex-only. */
   detector?: RedactionDetector;
   onUsage?: (usage: AiTokenUsage) => void;
+}
+
+/** Placeholder-safe field text exactly as the external model receives it, keyed by report field. */
+function safeTextByField(event: AiSafeEvent): Map<string, string> {
+  const fields: Record<SafeEventField, string> = {
+    title: event.title,
+    content: event.content,
+    'sender.name': event.sender.name ?? '',
+    'sender.address': event.sender.address ?? '',
+    'sender.platformId': event.sender.platformId ?? '',
+  };
+  return new Map(Object.entries(fields));
 }
 
 /**
@@ -138,6 +155,27 @@ export async function runAiPipeline(
     aiSafeEvent = built.aiSafeEvent;
     reports = built.reports;
 
+    // Operator-facing history is written before the request leaves the box, so the record exists
+    // even if the provider fails. Retention 0 keeps the feature off and writes nothing.
+    let recorded = 0;
+    try {
+      recorded = recordRedactionMappings(handle, {
+        eventId: options.event.eventId,
+        sourceKey: options.event.sourceKey,
+        safeTextByField: safeTextByField(aiSafeEvent),
+        reports: built.reports,
+        vault: activeVault,
+        encryptKey: options.encryptKey,
+        nowMs: now(),
+      });
+    } catch (error) {
+      console.warn(
+        'Unable to store redaction history',
+        options.event.eventId,
+        error instanceof Error ? error.name : 'storage error',
+      );
+    }
+
     externalRequestMade = true;
     let patch: AiPatch;
     try {
@@ -151,21 +189,28 @@ export async function runAiPipeline(
       return failure(classifyAiError(err), now() - startedAt, describeError(err));
     }
 
-    const summary = activeVault.restore(patch.summary);
-    const reason = activeVault.restore(patch.reason);
-    const restoredTags = patch.tags.map((tag) => activeVault.restore(tag));
-    const corrupted = [
-      ...summary.corrupted,
-      ...reason.corrupted,
-      ...restoredTags.flatMap((tag) => tag.corrupted),
-    ];
-
+    const restored = restoreAiPatch(activeVault, patch);
     const latencyMs = now() - startedAt;
-    if (corrupted.length > 0) {
+    try {
+      if (recorded > 0)
+        markRedactionMappingsRestored(
+          handle,
+          options.event.eventId,
+          restored.corrupted.length > 0 ? 'corrupted' : 'restored',
+          patch,
+        );
+    } catch (error) {
+      console.warn(
+        'Unable to update redaction history',
+        options.event.eventId,
+        error instanceof Error ? error.name : 'storage error',
+      );
+    }
+    if (restored.corrupted.length > 0) {
       return failure(
         'corrupted_placeholder',
         latencyMs,
-        `AI corrupted ${corrupted.length} placeholder token(s)`,
+        `AI corrupted ${restored.corrupted.length} placeholder token(s)`,
       );
     }
 
@@ -180,12 +225,7 @@ export async function runAiPipeline(
       providerId: provider.id,
       tokenUsage,
       rawPatch: patch,
-      patch: {
-        ...patch,
-        summary: summary.text,
-        reason: reason.text,
-        tags: restoredTags.map((tag) => tag.text),
-      },
+      patch: restored.patch,
     };
   } catch (err) {
     return failure(

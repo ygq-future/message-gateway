@@ -7,6 +7,7 @@ import {
   type ServiceLogger,
 } from '@mg/shared';
 import { and, eq } from 'drizzle-orm';
+import { MAIL_DIAGNOSTICS_LIMITS, MAIL_POLLER_DEFAULTS } from '../../defaults';
 import { type FIRST_SYNC_POLICY_VALUES, parseFoldersJson } from '../accounts';
 import {
   mailAccounts,
@@ -31,8 +32,6 @@ export type FirstSyncPolicy = (typeof FIRST_SYNC_POLICY_VALUES)[number];
 
 export const POLL_LOG_STATUSES = ['success', 'baseline', 'uidvalidity_reset', 'error'] as const;
 export type PollLogStatus = (typeof POLL_LOG_STATUSES)[number];
-
-export const DEFAULT_POLL_TICK_INTERVAL_MS = 30_000;
 
 function buildMailIdempotencyKey(
   accountId: string,
@@ -117,8 +116,9 @@ function toIsoDate(value: Date | null, fallbackMs: number): string {
 }
 
 function errorMessage(err: unknown): string {
-  if (err instanceof Error) return err.message.replace(/\s+/g, ' ').trim().slice(0, 500);
-  return String(err).slice(0, 500);
+  const max = MAIL_DIAGNOSTICS_LIMITS.errorMessageMaxChars;
+  if (err instanceof Error) return err.message.replace(/\s+/g, ' ').trim().slice(0, max);
+  return String(err).slice(0, max);
 }
 
 function failureCode(err: unknown): string | null {
@@ -613,7 +613,7 @@ export class MailPollScheduler {
     this.db = options.db;
     this.poller = options.poller;
     this.now = options.now ?? (() => Date.now());
-    this.tickIntervalMs = options.tickIntervalMs ?? DEFAULT_POLL_TICK_INTERVAL_MS;
+    this.tickIntervalMs = options.tickIntervalMs ?? MAIL_POLLER_DEFAULTS.tickIntervalMs;
     this.logger = options.logger ?? createSilentLogger('mail-collector');
   }
 

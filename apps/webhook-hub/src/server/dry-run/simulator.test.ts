@@ -2,6 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import { canonicalEventSchema, type CanonicalEvent } from '@mg/shared';
 import { createAiProvider, setAiMasterSwitch } from '../ai/providers';
 import type { FetchLike } from '../ai/types';
+import { countRedactionMappings } from '../audit/redaction-mappings';
 import { listEventAudits } from '../audit/store';
 import { createRoutingRule } from '../routing/store';
 import { routingRuleInputSchema } from '../routing/types';
@@ -88,7 +89,14 @@ interface DryRunResponse {
     };
     routing: {
       suppressed: boolean;
-      previews: Array<{ wouldDispatch: boolean; content?: string }>;
+      previews: Array<{
+        wouldDispatch: boolean;
+        content?: string;
+        channelAlias: string;
+        mode: string;
+        contentPreset: string;
+        fallbackApplied?: boolean;
+      }>;
     };
   };
   restoration: {
@@ -117,6 +125,31 @@ async function requestDryRun(
 }
 
 describe('Dry-Run simulator', () => {
+  it('extends the listener idle window only for validated live analysis', async () => {
+    const runtime = createTestRuntime({ now: () => NOW_MS });
+    try {
+      seedSourceWith(runtime);
+      const app = createTestAdminApp(runtime);
+      const deadlines: number[] = [];
+      const env = { timeout: (_request: Request, seconds: number) => deadlines.push(seconds) };
+      for (const aiMode of ['invalid', 'mock', 'live']) {
+        const response = await app.request(
+          '/api/dry-run',
+          {
+            method: 'POST',
+            headers: adminHeaders(),
+            body: JSON.stringify({ sourceKey: 'android-sms', body: { text: 'Notice' }, aiMode }),
+          },
+          env,
+        );
+        expect(response.status).toBe(aiMode === 'invalid' ? 400 : 200);
+        expect(deadlines).toEqual(aiMode === 'live' ? [0] : []);
+      }
+    } finally {
+      runtime.close();
+    }
+  });
+
   it('returns all five stages with char-level redaction spans and zero side effects', async () => {
     let fetchCalls = 0;
     const runtime = createTestRuntime({
@@ -153,6 +186,8 @@ describe('Dry-Run simulator', () => {
 
       const after = listEventAudits(runtime.db, { limit: 10, offset: 0 }).total;
       expect(after).toBe(before);
+      // Dry-Run is a simulation: it never persists redaction history either.
+      expect(countRedactionMappings(runtime.db)).toBe(0);
     } finally {
       runtime.close();
     }
@@ -233,6 +268,8 @@ describe('Dry-Run simulator', () => {
       expect(result.stages.routing.previews[0]?.content).toContain('654321');
       const after = listEventAudits(runtime.db, { limit: 10, offset: 0 }).total;
       expect(after).toBe(before);
+      // Dry-Run is a simulation: it never persists redaction history either.
+      expect(countRedactionMappings(runtime.db)).toBe(0);
     } finally {
       runtime.close();
     }
@@ -310,6 +347,8 @@ describe('Dry-Run simulator', () => {
 
       const after = listEventAudits(runtime.db, { limit: 10, offset: 0 }).total;
       expect(after).toBe(before);
+      // Dry-Run is a simulation: it never persists redaction history either.
+      expect(countRedactionMappings(runtime.db)).toBe(0);
     } finally {
       runtime.close();
     }
@@ -403,6 +442,121 @@ describe('Dry-Run simulator', () => {
       expect(imported.warnings[0]).toContain('Raw payload was not retained');
       expect(imported.stages.normalized.event.metadata).toEqual({ accountId: 'mailbox-work' });
       expect(imported.stages.routing.previews).toHaveLength(1);
+    } finally {
+      runtime.close();
+    }
+  });
+
+  it('previews an unsaved draft rule as the only rule, using the smart preset', async () => {
+    const runtime = createTestRuntime({
+      now: () => NOW_MS,
+      fetchImpl: () => Promise.resolve(new Response('not found', { status: 404 })),
+    });
+    try {
+      seedSourceWith(runtime);
+      // A persisted rule that would also match must not leak into a draft preview.
+      seedRule(runtime, { name: 'Persisted', targetChannelAlias: 'digest' });
+      const app = createTestAdminApp(runtime);
+
+      const result = await requestDryRun(app, {
+        sourceKey: 'android-sms',
+        body: { text: 'Your verification code is 654321' },
+        aiMode: 'mock',
+        draftRule: {
+          name: 'Draft',
+          targetChannelAlias: 'draft-channel',
+          mode: 'ai_organize',
+        },
+      });
+
+      expect(result.stages.routing.suppressed).toBe(false);
+      expect(result.stages.routing.previews).toHaveLength(1);
+      const preview = result.stages.routing.previews[0];
+      expect(preview?.channelAlias).toBe('draft-channel');
+      expect(preview?.mode).toBe('ai_organize');
+      expect(preview?.contentPreset).toBe('smart');
+      expect(preview?.wouldDispatch).toBe(true);
+      expect(preview?.content).toContain('654321');
+      expect(preview?.content).toContain('📥 来源邮箱 · Android SMS');
+    } finally {
+      runtime.close();
+    }
+  });
+
+  it('reports fallbackApplied when a smart draft has no AI output', async () => {
+    const runtime = createTestRuntime({
+      now: () => NOW_MS,
+      fetchImpl: () => Promise.resolve(new Response('not found', { status: 404 })),
+    });
+    try {
+      seedSourceWith(runtime);
+      const app = createTestAdminApp(runtime);
+
+      const result = await requestDryRun(app, {
+        sourceKey: 'android-sms',
+        body: { text: 'Your verification code is 654321' },
+        aiMode: 'skip',
+        draftRule: {
+          name: 'Draft',
+          targetChannelAlias: 'draft-channel',
+          contentPreset: 'smart',
+          mode: 'direct',
+        },
+      });
+
+      const preview = result.stages.routing.previews[0];
+      expect(preview?.fallbackApplied).toBe(true);
+      expect(preview?.content).toContain('Your verification code is 654321');
+      expect(preview?.content).toContain('Android SMS');
+    } finally {
+      runtime.close();
+    }
+  });
+
+  it('only suppresses a draft preview in ai_filter mode', async () => {
+    const runtime = createTestRuntime({
+      now: () => NOW_MS,
+      fetchImpl: () => Promise.resolve(new Response('not found', { status: 404 })),
+    });
+    try {
+      seedSourceWith(runtime);
+      const app = createTestAdminApp(runtime);
+      const draft = {
+        name: 'Draft',
+        targetChannelAlias: 'draft-channel',
+        mode: 'ai_filter' as const,
+      };
+
+      const filtered = await requestDryRun(app, {
+        sourceKey: 'android-sms',
+        body: { text: 'Your verification code is 654321' },
+        aiMode: 'mock',
+        mockPatch: { shouldNotify: false },
+        draftRule: draft,
+      });
+      expect(filtered.stages.routing.suppressed).toBe(true);
+      expect(filtered.stages.routing.previews).toHaveLength(0);
+
+      const unrelated = await requestDryRun(app, {
+        sourceKey: 'android-sms',
+        body: { text: 'Unrelated message' },
+        aiMode: 'mock',
+        mockPatch: { shouldNotify: false },
+        draftRule: { ...draft, conditions: { sourceKeys: ['other-source'] } },
+      });
+      expect(unrelated.stages.ai.status).toBe('skipped');
+      expect(unrelated.stages.routing.suppressed).toBe(false);
+      expect(unrelated.stages.routing.previews).toHaveLength(0);
+
+      const organized = await requestDryRun(app, {
+        sourceKey: 'android-sms',
+        body: { text: 'Your verification code is 654321' },
+        aiMode: 'mock',
+        mockPatch: { shouldNotify: false },
+        draftRule: { ...draft, mode: 'ai_organize' },
+      });
+      expect(organized.stages.routing.suppressed).toBe(false);
+      expect(organized.stages.routing.previews).toHaveLength(1);
     } finally {
       runtime.close();
     }

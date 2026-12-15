@@ -3,30 +3,26 @@ import { pushProviderTypeSchema } from '@mg/shared';
 import { and, asc, eq } from 'drizzle-orm';
 import type { Context, Hono } from 'hono';
 import { z } from 'zod';
+import { PAYLOAD_LIMITS, RECORD_DEFAULTS } from '../../defaults';
 import { channelAliases, channelBindings, providerAccounts } from '../db';
 import { providerTargetTypeSchema } from '../providers';
 import type { ChatGatewayRuntime } from '../runtime';
 
-const ALIAS_SLUG_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/;
+const ALIAS_SLUG_PATTERN = `^[a-zA-Z0-9][a-zA-Z0-9._-]{0,${PAYLOAD_LIMITS.aliasSlugChars - 1}}$`;
+const ALIAS_SLUG_RE = new RegExp(ALIAS_SLUG_PATTERN);
+const ALIAS_SLUG_MESSAGE = `Alias must match ${ALIAS_SLUG_PATTERN}`;
 
 const createChannelAliasSchema = z.object({
-  alias: z
-    .string()
-    .trim()
-    .regex(ALIAS_SLUG_RE, 'Alias must match ^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$'),
-  displayName: z.string().trim().min(1).max(120),
-  description: z.string().trim().max(500).nullable().optional(),
-  enabled: z.boolean().default(true),
+  alias: z.string().trim().regex(ALIAS_SLUG_RE, ALIAS_SLUG_MESSAGE),
+  displayName: z.string().trim().min(1).max(PAYLOAD_LIMITS.displayNameChars),
+  description: z.string().trim().max(PAYLOAD_LIMITS.descriptionChars).nullable().optional(),
+  enabled: z.boolean().default(RECORD_DEFAULTS.enabled),
 });
 
 const updateChannelAliasSchema = z.object({
-  alias: z
-    .string()
-    .trim()
-    .regex(ALIAS_SLUG_RE, 'Alias must match ^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$')
-    .optional(),
-  displayName: z.string().trim().min(1).max(120).optional(),
-  description: z.string().trim().max(500).nullable().optional(),
+  alias: z.string().trim().regex(ALIAS_SLUG_RE, ALIAS_SLUG_MESSAGE).optional(),
+  displayName: z.string().trim().min(1).max(PAYLOAD_LIMITS.displayNameChars).optional(),
+  description: z.string().trim().max(PAYLOAD_LIMITS.descriptionChars).nullable().optional(),
   enabled: z.boolean().optional(),
 });
 
@@ -34,9 +30,9 @@ const createChannelBindingSchema = z.object({
   channelAliasId: z.string().trim().min(1),
   providerAccountId: z.string().trim().min(1),
   targetType: providerTargetTypeSchema,
-  targetId: z.string().trim().min(1).max(256),
-  targetLabel: z.string().trim().max(120).nullable().optional(),
-  enabled: z.boolean().default(true),
+  targetId: z.string().trim().min(1).max(PAYLOAD_LIMITS.targetIdChars),
+  targetLabel: z.string().trim().max(PAYLOAD_LIMITS.targetLabelChars).nullable().optional(),
+  enabled: z.boolean().default(RECORD_DEFAULTS.enabled),
 });
 
 const createBindingUnderChannelSchema = createChannelBindingSchema.omit({
@@ -46,8 +42,8 @@ const createBindingUnderChannelSchema = createChannelBindingSchema.omit({
 const updateChannelBindingSchema = z.object({
   providerAccountId: z.string().trim().min(1).optional(),
   targetType: providerTargetTypeSchema.optional(),
-  targetId: z.string().trim().min(1).max(256).optional(),
-  targetLabel: z.string().trim().max(120).nullable().optional(),
+  targetId: z.string().trim().min(1).max(PAYLOAD_LIMITS.targetIdChars).optional(),
+  targetLabel: z.string().trim().max(PAYLOAD_LIMITS.targetLabelChars).nullable().optional(),
   enabled: z.boolean().optional(),
 });
 

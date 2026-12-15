@@ -14,6 +14,7 @@ import {
   type TabItem,
 } from '@mg/ui';
 import { PlayCircle, RefreshCw, Trash2 } from 'lucide-react';
+import { MAIL_CONSOLE_DEFAULTS } from '../../../defaults';
 import {
   collectorApi,
   formatEpochMs,
@@ -24,7 +25,13 @@ import {
   type PollLogEntry,
   type PollLogStatus,
 } from '../api';
-import { localizedImapError, outboxStatusTone, pollStatusTone } from '../presentation';
+import {
+  hubStatusTone,
+  localizedImapError,
+  outboxStatusTone,
+  pollStatusTone,
+  summarizeOutboxSelection,
+} from '../presentation';
 
 const ALL = '__all__';
 
@@ -91,7 +98,7 @@ export function LogsPage() {
       .listPollLogs({
         accountId: accountFilter === ALL ? undefined : accountFilter,
         status: pollStatusFilter === ALL ? undefined : pollStatusFilter,
-        limit: 100,
+        limit: MAIL_CONSOLE_DEFAULTS.listPageSize,
       })
       .then((response) => {
         if (!active) return;
@@ -119,7 +126,7 @@ export function LogsPage() {
     collectorApi
       .listOutbox({
         ...(isOutboxStatus(outboxStatusFilter) ? { status: outboxStatusFilter } : {}),
-        limit: 100,
+        limit: MAIL_CONSOLE_DEFAULTS.listPageSize,
       })
       .then((response) => {
         if (!active) return;
@@ -144,6 +151,7 @@ export function LogsPage() {
   }, [outboxStatusFilter, outboxRefreshToken, t]);
 
   const refreshOutbox = () => {
+    setSelectedIds(new Set());
     setOutboxLoading(true);
     setOutboxRefreshToken((value) => value + 1);
   };
@@ -157,24 +165,22 @@ export function LogsPage() {
     });
   };
 
-  const failedIds = outbox.filter((entry) => entry.status === 'failed').map((entry) => entry.id);
-  const allFailedSelected = failedIds.length > 0 && failedIds.every((id) => selectedIds.has(id));
+  const selection = summarizeOutboxSelection(outbox, selectedIds);
+  const selectedCount = selection.selectedIds.length;
+  const replayableCount = selection.replayableIds.length;
+  const purgeableCount = selection.purgeableIds.length;
 
-  const toggleSelectAllFailed = (checked: boolean) => {
-    setSelectedIds((prev) => {
-      const next = new Set(prev);
-      for (const id of failedIds) {
-        if (checked) next.add(id);
-        else next.delete(id);
-      }
-      return next;
-    });
+  const toggleSelectAll = (checked: boolean) => {
+    // Select-all covers the current filtered page, regardless of row status.
+    setSelectedIds(checked ? new Set(outbox.map((entry) => entry.id)) : new Set());
+  };
+
+  const clearSelection = () => {
+    setSelectedIds(new Set());
   };
 
   const handleRetrySelected = async () => {
-    const ids = outbox
-      .filter((entry) => selectedIds.has(entry.id) && entry.status === 'failed')
-      .map((entry) => entry.id);
+    const ids = selection.replayableIds;
     if (ids.length === 0) {
       toast.notify({ tone: 'warning', title: t('collector.logs.outbox.retryNotAllowed') });
       return;
@@ -186,6 +192,7 @@ export function LogsPage() {
         tone: 'success',
         title: t('collector.logs.outbox.retried', { count: result.redrivenCount }),
       });
+      clearSelection();
       refreshOutbox();
     } catch (err) {
       toast.notify({
@@ -200,9 +207,10 @@ export function LogsPage() {
   };
 
   const handleRetryOne = async (entry: OutboxEntry) => {
+    if (!entry.replayable) return;
     setBusyId(entry.id);
     try {
-      await collectorApi.retryOutbox(entry.id);
+      await collectorApi.replayOutbox(entry.id);
       toast.notify({ tone: 'success', title: t('collector.logs.outbox.retried', { count: 1 }) });
       refreshOutbox();
     } catch (err) {
@@ -359,6 +367,17 @@ export function LogsPage() {
       ),
     },
     {
+      key: 'hubStatus',
+      header: t('collector.logs.outbox.column.hubStatus'),
+      cell: (entry) => (
+        <span title={entry.hubStatusReason ?? undefined}>
+          <Badge tone={hubStatusTone(entry.hubStatus)} dot>
+            {t(`collector.logs.outbox.hub.${entry.hubStatus ?? 'awaiting'}`)}
+          </Badge>
+        </span>
+      ),
+    },
+    {
       key: 'attempts',
       header: t('collector.logs.outbox.column.attempts'),
       align: 'right',
@@ -400,7 +419,7 @@ export function LogsPage() {
             variant="ghost"
             aria-label={t('collector.logs.outbox.retry')}
             title={t('collector.logs.outbox.retry')}
-            disabled={entry.status !== 'failed'}
+            disabled={!entry.replayable}
             loading={busyId === entry.id}
             onClick={() => {
               void handleRetryOne(entry);
@@ -413,7 +432,7 @@ export function LogsPage() {
             variant="ghost"
             aria-label={t('collector.logs.outbox.purge')}
             title={t('collector.logs.outbox.purge')}
-            disabled={entry.status !== 'failed' && entry.status !== 'delivered'}
+            disabled={!entry.purgeable}
             onClick={() => setPurgeIds([entry.id])}
           >
             <Trash2 className="size-3.5" aria-hidden="true" />
@@ -501,6 +520,7 @@ export function LogsPage() {
                 })),
               ]}
               onValueChange={(value) => {
+                setSelectedIds(new Set());
                 setOutboxLoading(true);
                 setOutboxStatusFilter(value);
               }}
@@ -508,38 +528,43 @@ export function LogsPage() {
               className="w-auto min-w-36"
             />
             <Checkbox
-              checked={allFailedSelected}
-              indeterminate={!allFailedSelected && failedIds.some((id) => selectedIds.has(id))}
+              checked={selection.allSelected}
+              indeterminate={selection.someSelected}
               label={t('collector.logs.outbox.selectAll')}
-              onCheckedChange={toggleSelectAllFailed}
+              onCheckedChange={toggleSelectAll}
             />
             <Badge tone="neutral" mono>
-              {t('collector.logs.outbox.selected', { count: selectedIds.size })}
+              {t('collector.logs.outbox.selected', { count: selectedCount })}
             </Badge>
             <Button
               size="sm"
               variant="outline"
               leadingIcon={<PlayCircle className="size-3.5" />}
               loading={batchRetrying}
-              disabled={selectedIds.size === 0}
+              disabled={replayableCount === 0}
               onClick={() => {
                 void handleRetrySelected();
               }}
             >
-              {t('collector.logs.outbox.retrySelected')}
+              {t('collector.logs.outbox.retrySelectedCount', { count: replayableCount })}
             </Button>
             <Button
               size="sm"
               variant="outline"
               leadingIcon={<Trash2 className="size-3.5" />}
               loading={purging}
-              disabled={selectedIds.size === 0}
+              disabled={purgeableCount === 0}
               onClick={() => {
-                setPurgeIds([...selectedIds]);
+                setPurgeIds(selection.purgeableIds);
               }}
             >
-              {t('collector.logs.outbox.purgeSelected')}
+              {t('collector.logs.outbox.purgeSelectedCount', { count: purgeableCount })}
             </Button>
+            {selectedCount > 0 ? (
+              <Button size="sm" variant="ghost" onClick={clearSelection}>
+                {t('collector.logs.outbox.clearSelection')}
+              </Button>
+            ) : null}
             <Button
               size="sm"
               variant="outline"
@@ -551,6 +576,9 @@ export function LogsPage() {
               {t('common.action.refresh')}
             </Button>
           </div>
+          <p className="text-[11px] leading-snug text-fg-muted">
+            {t('collector.logs.outbox.hub.note')}
+          </p>
           <ResponsiveTable
             columns={outboxColumns}
             rows={outbox}

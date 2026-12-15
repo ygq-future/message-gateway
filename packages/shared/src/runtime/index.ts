@@ -12,8 +12,6 @@ export {
   type RuntimeSecrets,
 } from './bootstrap';
 export {
-  DEFAULT_MIGRATIONS_TABLE,
-  DEFAULT_SQLITE_BUSY_TIMEOUT_MS,
   buildEmbeddedMigrations,
   openSqliteDatabase,
   readSqlitePragmas,

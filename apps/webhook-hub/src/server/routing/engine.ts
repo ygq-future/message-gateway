@@ -1,24 +1,19 @@
 import { createHash } from 'node:crypto';
 import type { CanonicalEvent } from '@mg/shared';
-import { renderTemplate } from '@mg/shared';
-import type { AiPatch, AiUrgency } from '../ai/types';
-import { PlaceholderVault } from '../redaction/placeholder-vault';
+import type { AiPatch } from '../ai/types';
 import { compileSafePattern, RedactionRuleError } from '../redaction/regex-safety';
-import type { SyncRedactionDetector } from '../redaction/types';
 import {
   hasAiConditions,
   type RoutingAiPolicy,
   type RoutingConditions,
+  type RoutingContentPreset,
+  type RoutingMode,
   type RoutingRule,
   type RoutingTextCondition,
 } from './types';
 
-export const MESSAGE_CONTENT_MAX_CHARS = 64 * 1024;
-
-export interface RenderedRulePush {
-  content: string;
-  urgency: AiUrgency;
-}
+export { MESSAGE_CONTENT_MAX_CHARS, renderRulePush } from './render';
+export type { RenderedRulePush, RenderRulePushOptions } from './render';
 
 function matchesText(text: string | undefined, condition: RoutingTextCondition): boolean {
   if (text === undefined) return false;
@@ -85,19 +80,62 @@ export function matchesAiConditions(conditions: RoutingConditions, patch: AiPatc
 }
 
 /**
+ * Per-rule AI need. `direct` rules never call the model, except when their own conditions are
+ * AI-derived (they cannot be evaluated without a patch). Legacy `aiPolicy` overrides remain.
+ */
+export function resolveRuleAiPolicy(rule: RoutingRule): RoutingAiPolicy {
+  if (rule.mode === 'direct') {
+    return hasAiConditions(rule.conditions) ? 'inherit' : 'skip_fast_path';
+  }
+  return rule.aiPolicy === 'force_on' ? 'force_on' : 'inherit';
+}
+
+/**
  * Picks one AI policy for the whole event: any force_on wins, otherwise all-fast-path and
  * no-candidate cases skip the external call, and inherit respects the global master switch.
  */
 export function resolveRoutingAiPolicy(candidates: readonly RoutingRule[]): RoutingAiPolicy {
-  if (candidates.some((rule) => rule.aiPolicy === 'force_on')) return 'force_on';
+  if (candidates.some((rule) => resolveRuleAiPolicy(rule) === 'force_on')) return 'force_on';
   if (candidates.length === 0) return 'skip_fast_path';
-  if (candidates.every((rule) => rule.aiPolicy === 'skip_fast_path')) return 'skip_fast_path';
+  if (candidates.every((rule) => resolveRuleAiPolicy(rule) === 'skip_fast_path')) {
+    return 'skip_fast_path';
+  }
   return 'inherit';
 }
 
 /**
+ * True when the model's negative verdict removes this rule. A rule that explicitly conditions on
+ * `aiShouldNotify: false` asked for exactly that verdict, so it stays.
+ */
+function declinesNotification(rule: RoutingRule, patch: AiPatch | undefined): boolean {
+  return (
+    rule.mode === 'ai_filter' &&
+    patch?.shouldNotify === false &&
+    rule.conditions.aiShouldNotify !== false
+  );
+}
+
+/**
+ * AI may only silence a message when every matching rule delegated that decision to it
+ * (`ai_filter`). A single `ai_organize`/`direct` rule keeps the message flowing: organizing must
+ * never lose mail.
+ */
+export function isAiSuppression(
+  candidates: readonly RoutingRule[],
+  patch: AiPatch | undefined,
+): boolean {
+  return (
+    patch?.shouldNotify === false &&
+    candidates.length > 0 &&
+    candidates.every((rule) => declinesNotification(rule, patch))
+  );
+}
+
+/**
  * Priority-ordered rule matching with stop-on-match. Rules that need AI output are evaluated only
- * against a successful patch; when AI is unavailable the caller uses the fallback matcher.
+ * against a successful patch; when AI is unavailable the caller uses the fallback matcher. An
+ * `ai_filter` rule that the model judged not worth notifying is skipped without stopping the scan,
+ * so a lower-priority organizing rule can still deliver the message.
  */
 export function matchRoutingRules(
   rules: readonly RoutingRule[],
@@ -108,6 +146,7 @@ export function matchRoutingRules(
   const matched: RoutingRule[] = [];
   for (const rule of rules) {
     if (!rule.enabled) continue;
+    if (declinesNotification(rule, patch)) continue;
     if (!matchesStaticConditions(event, rule.conditions, options)) continue;
     if (hasAiConditions(rule.conditions)) {
       if (!patch) continue;
@@ -139,59 +178,35 @@ export function deterministicDispatchId(idempotencyKey: string, channelAlias: st
     .slice(0, 32);
 }
 
-function clipContent(content: string): string {
-  if (content.length <= MESSAGE_CONTENT_MAX_CHARS) return content;
-  return content.slice(0, MESSAGE_CONTENT_MAX_CHARS);
-}
-
-export interface RenderRulePushOptions {
-  /** Push masking happens inline before dispatch, so only synchronous detectors are accepted. */
-  detector: SyncRedactionDetector;
+export interface RouteSelection {
+  /** True only when the model's `shouldNotify: false` is allowed to silence the event. */
+  suppressed: boolean;
+  matchedRules: RoutingRule[];
 }
 
 /**
- * Renders the rule template with locally restored AI values, then optionally masks the outbound
- * push text for shared group chats. Masking uses a throwaway vault: placeholders are intentionally
- * not restorable by the gateway.
+ * Shared routing decision for the production pipeline and the Dry-Run preview: static candidates
+ * plus the AI outcome (ok / skipped / failed) become one suppression verdict and a rule list.
  */
-export function renderRulePush(
-  rule: RoutingRule,
+export function selectRoutes(
+  candidates: readonly RoutingRule[],
   event: CanonicalEvent,
+  aiStatus: 'ok' | 'skipped' | 'failed',
   patch: AiPatch | undefined,
-  options: RenderRulePushOptions,
-): RenderedRulePush {
-  const context = {
-    event: {
-      eventId: event.eventId,
-      sourceType: event.sourceType,
-      sourceKey: event.sourceKey,
-      occurredAt: event.occurredAt,
-      receivedAt: event.receivedAt,
-      sender: event.sender,
-      title: event.title,
-      content: event.content,
-      tags: event.tags,
-      metadata: event.metadata,
-    },
-    ai: patch ?? {},
-  };
-
-  let content = renderTemplate(rule.messageTemplate, context, { missing: 'empty' }).trim();
-  if (content.length === 0) content = event.content || event.title || '(empty event)';
-
-  if (rule.maskPushContent) {
-    const { detector } = options;
-    const vault = new PlaceholderVault();
-    try {
-      content = vault.protect(content, detector.detect(content)).text;
-    } finally {
-      vault.destroy();
-    }
+  options?: StaticMatchOptions,
+): RouteSelection {
+  if (isAiSuppression(candidates, patch)) return { suppressed: true, matchedRules: [] };
+  if (aiStatus === 'failed') {
+    return { suppressed: false, matchedRules: matchRoutingRulesOnAiFailure(candidates) };
   }
-
   return {
-    content: clipContent(content),
-    urgency: patch?.urgency ?? 'normal',
+    suppressed: false,
+    matchedRules: matchRoutingRules(
+      candidates,
+      event,
+      aiStatus === 'ok' ? patch : undefined,
+      options,
+    ),
   };
 }
 
@@ -200,9 +215,11 @@ export interface MatchedRuleSummary {
   name: string;
   priority: number;
   stopOnMatch: boolean;
+  mode: RoutingMode;
   aiPolicy: RoutingAiPolicy;
   aiFailureFallback: 'forward_original' | 'drop';
   channelAlias: string;
+  contentPreset: RoutingContentPreset;
   maskPushContent: boolean;
 }
 
@@ -212,9 +229,11 @@ export function describeMatchedRule(rule: RoutingRule): MatchedRuleSummary {
     name: rule.name,
     priority: rule.priority,
     stopOnMatch: rule.stopOnMatch,
+    mode: rule.mode,
     aiPolicy: rule.aiPolicy,
     aiFailureFallback: rule.aiFailureFallback,
     channelAlias: rule.targetChannelAlias,
+    contentPreset: rule.contentPreset,
     maskPushContent: rule.maskPushContent,
   };
 }

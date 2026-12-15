@@ -1,3 +1,4 @@
+import { AI_RESPONSE_LANGUAGE_PRESETS, AI_LIMITS } from '../../../ai-config';
 import { useEffect, useMemo, useRef, useState, type SubmitEvent } from 'react';
 import {
   Button,
@@ -8,6 +9,7 @@ import {
   Select,
   StickyFormActions,
   Switch,
+  Textarea,
   focusDrawerField,
   focusFirstInvalid,
   useDrawerCloseGuard,
@@ -15,29 +17,26 @@ import {
   useI18n,
   useToast,
 } from '@mg/ui';
+import {
+  LANGUAGE_LABEL_KEYS,
+  toProviderDraft,
+  toProviderPayload,
+  validateProviderDraft,
+  type LanguageChoice,
+  type ProviderDraft,
+} from '../ai-provider-model';
 import { hubApi, type AiProviderAdmin } from '../api';
 
-interface ProviderDraft {
-  name: string;
-  baseUrl: string;
-  model: string;
-  apiKey: string;
-  timeoutMs: string;
-  priority: string;
-  enabled: boolean;
-}
-
-function toDraft(provider: AiProviderAdmin | null): ProviderDraft {
-  return {
-    name: provider?.name ?? '',
-    baseUrl: provider?.baseUrl ?? 'https://api.openai.com/v1',
-    model: provider?.model ?? '',
-    apiKey: '',
-    timeoutMs: String(provider?.timeoutMs ?? 8000),
-    priority: String(provider?.priority ?? 100),
-    enabled: provider?.enabled ?? true,
-  };
-}
+/** Field ids the drawer focuses when validation fails. */
+const FIELD_IDS = {
+  name: 'ai-provider-name',
+  baseUrl: 'ai-provider-base-url',
+  apiKey: 'ai-provider-api-key',
+  model: 'ai-provider-model',
+  language: 'ai-provider-language-custom',
+  timeout: 'ai-provider-timeout',
+  priority: 'ai-provider-priority',
+} as const;
 
 export interface AiProviderDrawerProps {
   open: boolean;
@@ -49,7 +48,7 @@ export interface AiProviderDrawerProps {
 export function AiProviderDrawer({ open, provider, onOpenChange, onSaved }: AiProviderDrawerProps) {
   const { t } = useI18n();
   const toast = useToast();
-  const [draft, setDraft] = useState<ProviderDraft>(() => toDraft(provider));
+  const [draft, setDraft] = useState<ProviderDraft>(() => toProviderDraft(provider));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [models, setModels] = useState<string[]>([]);
@@ -59,7 +58,7 @@ export function AiProviderDrawer({ open, provider, onOpenChange, onSaved }: AiPr
   const initializedKeyRef = useRef<string | null>(null);
 
   const draftKey = provider ? `hub:ai-provider:${provider.id}` : 'hub:ai-provider:new';
-  const baseline = useMemo(() => toDraft(provider), [provider]);
+  const baseline = useMemo(() => toProviderDraft(provider), [provider]);
   const formDraft = useDrawerDraft({ key: draftKey, baseline, value: draft, enabled: open });
   const close = useDrawerCloseGuard({
     isDirty: formDraft.isDirty,
@@ -125,44 +124,22 @@ export function AiProviderDrawer({ open, provider, onOpenChange, onSaved }: AiPr
     event.preventDefault();
     if (saving) return;
     setError(null);
-    if (!draft.name.trim()) {
-      fail(t('hub.ai.error.nameRequired'), 'ai-provider-name');
-      return;
-    }
-    if (!/^https?:\/\/\S+$/i.test(draft.baseUrl.trim())) {
-      fail(t('hub.ai.error.baseUrlInvalid'), 'ai-provider-base-url');
-      return;
-    }
-    if (!draft.model.trim()) {
-      fail(t('hub.ai.error.modelRequired'), 'ai-provider-model');
-      return;
-    }
-    if (!provider && !draft.apiKey.trim()) {
-      fail(t('hub.ai.error.apiKeyRequired'), 'ai-provider-api-key');
-      return;
-    }
-    const timeoutMs = Number(draft.timeoutMs);
-    const priority = Number(draft.priority);
-    if (!Number.isInteger(timeoutMs)) {
-      fail(t('hub.ai.error.number'), 'ai-provider-timeout');
-      return;
-    }
-    if (!Number.isInteger(priority)) {
-      fail(t('hub.ai.error.number'), 'ai-provider-priority');
+    const invalid = validateProviderDraft(draft, { isNew: provider === null });
+    if (invalid) {
+      const message =
+        invalid.errorKey === 'hub.ai.error.timeoutRange'
+          ? t(invalid.errorKey, {
+              min: AI_LIMITS.minTimeoutMs / 1000,
+              max: AI_LIMITS.maxTimeoutMs / 1000,
+            })
+          : t(invalid.errorKey);
+      fail(message, FIELD_IDS[invalid.field]);
       return;
     }
 
     setSaving(true);
     try {
-      const payload = {
-        name: draft.name.trim(),
-        baseUrl: draft.baseUrl.trim(),
-        model: draft.model.trim(),
-        timeoutMs,
-        priority,
-        enabled: draft.enabled,
-        ...(draft.apiKey.trim() ? { apiKey: draft.apiKey.trim() } : {}),
-      };
+      const payload = toProviderPayload(draft);
       const saved = provider
         ? await hubApi.updateAiProvider(provider.id, payload)
         : await hubApi.createAiProvider({ ...payload, apiKey: draft.apiKey.trim() });
@@ -179,6 +156,13 @@ export function AiProviderDrawer({ open, provider, onOpenChange, onSaved }: AiPr
   const modelValues =
     draft.model && !models.includes(draft.model) ? [draft.model, ...models] : models;
   const modelOptions = modelValues.map((value) => ({ value, label: value }));
+  const languageOptions: { value: LanguageChoice; label: string }[] = [
+    ...AI_RESPONSE_LANGUAGE_PRESETS.map((value) => ({
+      value,
+      label: t(LANGUAGE_LABEL_KEYS[value]),
+    })),
+    { value: 'custom', label: t('hub.ai.language.custom') },
+  ];
 
   return (
     <Drawer
@@ -187,7 +171,6 @@ export function AiProviderDrawer({ open, provider, onOpenChange, onSaved }: AiPr
         if (next) onOpenChange(true);
         else close();
       }}
-      dismissible={false}
       saving={saving}
       title={provider ? t('hub.ai.editProvider') : t('hub.ai.add')}
     >
@@ -273,6 +256,33 @@ export function AiProviderDrawer({ open, provider, onOpenChange, onSaved }: AiPr
             {modelsError}
           </p>
         ) : null}
+        <FormField label={t('hub.ai.field.responseLanguage')} htmlFor="ai-provider-language">
+          {({ id }) => (
+            <Select<LanguageChoice>
+              id={id}
+              value={draft.responseLanguageChoice}
+              options={languageOptions}
+              onValueChange={(value) => patch({ responseLanguageChoice: value })}
+            />
+          )}
+        </FormField>
+        {draft.responseLanguageChoice === 'custom' ? (
+          <FormField
+            label={t('hub.ai.field.responseLanguageCustom')}
+            htmlFor="ai-provider-language-custom"
+            hint={t('hub.ai.field.responseLanguageCustomHint')}
+          >
+            {({ id }) => (
+              <Textarea
+                id={id}
+                rows={2}
+                value={draft.responseLanguageCustom}
+                onChange={(event) => patch({ responseLanguageCustom: event.target.value })}
+                placeholder={t('hub.ai.field.responseLanguageCustomPlaceholder')}
+              />
+            )}
+          </FormField>
+        ) : null}
         <div className="grid grid-cols-2 gap-3">
           <FormField label={t('hub.ai.field.priority')} htmlFor="ai-provider-priority">
             {({ id }) => (
@@ -285,13 +295,14 @@ export function AiProviderDrawer({ open, provider, onOpenChange, onSaved }: AiPr
               />
             )}
           </FormField>
+
           <FormField label={t('hub.ai.field.timeout')} htmlFor="ai-provider-timeout">
             {({ id }) => (
               <Input
                 id={id}
-                value={draft.timeoutMs}
-                inputMode="numeric"
-                onChange={(event) => patch({ timeoutMs: event.target.value })}
+                value={draft.timeoutSeconds}
+                inputMode="decimal"
+                onChange={(event) => patch({ timeoutSeconds: event.target.value })}
                 className="font-mono"
               />
             )}

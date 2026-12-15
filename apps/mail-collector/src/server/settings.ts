@@ -1,11 +1,11 @@
 import { decryptSecret, encryptSecret } from '@mg/shared';
 import { eq } from 'drizzle-orm';
+import { MAIL_SETTINGS_DEFAULTS } from '../defaults';
 import type { MailCollectorDbHandle } from './db';
 import { systemSettings } from './db/schema';
 
 export const HUB_BASE_URL_SETTING_KEY = 'hub.baseUrl';
 export const HUB_INTERNAL_TOKEN_SETTING_KEY = 'hub.internalTokenEnc';
-export const DEFAULT_HUB_BASE_URL = 'http://127.0.0.1:3001';
 
 const TOKEN_AAD = 'mail-collector:hub-internal-token';
 
@@ -77,7 +77,7 @@ export function setHubBaseUrl(
 
 export function resolveHubBaseUrl(
   handle: MailCollectorDbHandle,
-  fallback = DEFAULT_HUB_BASE_URL,
+  fallback: string = MAIL_SETTINGS_DEFAULTS.hubBaseUrl,
 ): string {
   return getStoredHubBaseUrl(handle) ?? fallback;
 }

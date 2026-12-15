@@ -3,6 +3,13 @@ import type { PushFormat, PushProviderType } from '@mg/shared/contracts';
 import { Badge, Button, StepWizard, useI18n, useToast, type WizardStep } from '@mg/ui';
 import { ArrowLeft } from 'lucide-react';
 import {
+  BINDING_DEFAULTS,
+  PROVIDER_SELECTION,
+  RECORD_DEFAULTS,
+  TEST_PUSH_DEFAULTS,
+  UI_DEFAULTS,
+} from '../../../defaults';
+import {
   GatewayApiError,
   gatewayApi,
   type BindingSession,
@@ -28,7 +35,7 @@ export interface BindingWizardProps {
 export function BindingWizard({
   accounts,
   channels,
-  initialProviderType = 'qq_official',
+  initialProviderType = PROVIDER_SELECTION.providerType,
   initialAccount,
   onAccountsChanged,
   onChannelsChanged,
@@ -66,10 +73,12 @@ export function BindingWizard({
   const [captureMode, setCaptureMode] = useState<'auto' | 'manual'>('auto');
   const [session, setSession] = useState<BindingSession | null>(null);
   const [startingSession, setStartingSession] = useState(false);
-  const [countdownSec, setCountdownSec] = useState(120);
+  const [countdownSec, setCountdownSec] = useState(BINDING_DEFAULTS.ttlMs / 1000);
   const activeSessionIdRef = useRef<string | null>(null);
   const [targetType, setTargetType] = useState<ProviderTargetType>(
-    (initialAccount?.providerType ?? initialProviderType) === 'telegram' ? 'chat' : 'c2c',
+    (initialAccount?.providerType ?? initialProviderType) === 'telegram'
+      ? PROVIDER_SELECTION.telegramTargetType
+      : PROVIDER_SELECTION.qqTargetType,
   );
   const [targetId, setTargetId] = useState('');
   const [targetLabel, setTargetLabel] = useState('');
@@ -88,8 +97,8 @@ export function BindingWizard({
   const [step3Error, setStep3Error] = useState<string | null>(null);
 
   // Step 4 state
-  const [testTitle, setTestTitle] = useState('Message Gateway 测试推送');
-  const [testContent, setTestContent] = useState('推送通道绑定完成，这是一条**连通性测试**消息。');
+  const [testTitle, setTestTitle] = useState<string>(TEST_PUSH_DEFAULTS.title);
+  const [testContent, setTestContent] = useState<string>(TEST_PUSH_DEFAULTS.content);
   const [testFormat, setTestFormat] = useState<PushFormat>('markdown');
   const [sendingTest, setSendingTest] = useState(false);
   const [testResult, setTestResult] = useState<TestPushResponse | null>(null);
@@ -146,7 +155,7 @@ export function BindingWizard({
       setCountdownSec(Math.max(0, Math.ceil((expiresAtMs - Date.now()) / 1000)));
     };
     tickCountdown();
-    const countdownTimer = window.setInterval(tickCountdown, 500);
+    const countdownTimer = window.setInterval(tickCountdown, UI_DEFAULTS.bindingCountdownTickMs);
     return () => {
       window.clearInterval(countdownTimer);
     };
@@ -197,8 +206,8 @@ export function BindingWizard({
         });
     };
 
-    const initialTimer = window.setTimeout(pollOnce, 300);
-    const pollTimer = window.setInterval(pollOnce, 1000);
+    const initialTimer = window.setTimeout(pollOnce, UI_DEFAULTS.bindingInitialPollDelayMs);
+    const pollTimer = window.setInterval(pollOnce, UI_DEFAULTS.bindingPollIntervalMs);
 
     return () => {
       cancelled = true;
@@ -254,7 +263,7 @@ export function BindingWizard({
       const created = await gatewayApi.createProvider({
         providerType: draftType,
         name: trimmedName,
-        enabled: true,
+        enabled: RECORD_DEFAULTS.enabled,
         config,
         secret,
         proxyUrl,
@@ -262,7 +271,11 @@ export function BindingWizard({
       setActiveAccount(created.account);
       setSelectedAccountId(created.account.id);
       setAccountMode('existing');
-      setTargetType(created.account.providerType === 'telegram' ? 'chat' : 'c2c');
+      setTargetType(
+        created.account.providerType === 'telegram'
+          ? PROVIDER_SELECTION.telegramTargetType
+          : PROVIDER_SELECTION.qqTargetType,
+      );
       await onAccountsChanged();
       toast.notify({ tone: 'success', title: t('gateway.providers.savedToast') });
     } catch (err) {
@@ -277,7 +290,7 @@ export function BindingWizard({
     setStartingSession(true);
     try {
       await cancelRunningSession();
-      const res = await gatewayApi.createBindingSession(resolvedAccount.id, 120);
+      const res = await gatewayApi.createBindingSession(resolvedAccount.id);
       activeSessionIdRef.current = res.session.id;
       setSession(res.session);
       setCountdownSec(res.session.ttlSeconds);
@@ -306,7 +319,7 @@ export function BindingWizard({
           alias: newAliasSlug.trim(),
           displayName: newAliasDisplayName.trim() || newAliasSlug.trim(),
           description: newAliasDesc.trim() || null,
-          enabled: true,
+          enabled: RECORD_DEFAULTS.enabled,
         });
         channelId = created.channel.id;
         setSelectedAliasId(channelId);
@@ -324,7 +337,7 @@ export function BindingWizard({
           targetType,
           targetId: targetId.trim(),
           targetLabel: targetLabel.trim() || null,
-          enabled: true,
+          enabled: RECORD_DEFAULTS.enabled,
         });
         setBindingSaved(true);
         setStep3Notice(t('gateway.wizard.bindingSaved'));
@@ -409,11 +422,21 @@ export function BindingWizard({
             setActiveAccount(found);
             setVerifyResp(null);
             setStep1Error(null);
-            if (found) setTargetType(found.providerType === 'telegram' ? 'chat' : 'c2c');
+            if (found) {
+              setTargetType(
+                found.providerType === 'telegram'
+                  ? PROVIDER_SELECTION.telegramTargetType
+                  : PROVIDER_SELECTION.qqTargetType,
+              );
+            }
           }}
           onDraftTypeChange={(type) => {
             setDraftType(type);
-            setTargetType(type === 'telegram' ? 'chat' : 'c2c');
+            setTargetType(
+              type === 'telegram'
+                ? PROVIDER_SELECTION.telegramTargetType
+                : PROVIDER_SELECTION.qqTargetType,
+            );
             setVerifyResp(null);
           }}
           onDraftNameChange={setDraftName}

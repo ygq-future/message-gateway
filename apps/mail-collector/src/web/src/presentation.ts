@@ -1,4 +1,5 @@
 import type { TranslateFn } from '@mg/ui';
+import { MAIL_ACCOUNT_DEFAULTS, MAIL_ACCOUNT_LIMITS } from '../../defaults';
 import {
   CollectorApiError,
   type FirstSyncPolicy,
@@ -8,6 +9,8 @@ import {
   type MailProviderPreset,
   type MailProviderPresetId,
   type MailProxyMode,
+  type OutboxEntry,
+  type OutboxHubStatus,
   type OutboxStatus,
   type PollLogStatus,
 } from './api';
@@ -43,21 +46,21 @@ export type AccountFormIssue =
 export function emptyAccountForm(): AccountFormState {
   return {
     name: '',
-    providerPreset: 'custom',
+    providerPreset: MAIL_ACCOUNT_DEFAULTS.providerPreset,
     emailAddress: '',
     imapHost: '',
-    imapPort: '993',
-    imapSecure: true,
+    imapPort: String(MAIL_ACCOUNT_DEFAULTS.imapPort),
+    imapSecure: MAIL_ACCOUNT_DEFAULTS.imapSecure,
     username: '',
     password: '',
-    proxyMode: 'inherit',
+    proxyMode: MAIL_ACCOUNT_DEFAULTS.proxyMode,
     proxyUrl: '',
-    folders: ['INBOX'],
-    pollIntervalSeconds: '300',
-    firstSyncPolicy: 'future_only',
-    latestN: '10',
-    bodyMaxChars: '8000',
-    enabled: true,
+    folders: [...MAIL_ACCOUNT_DEFAULTS.folders],
+    pollIntervalSeconds: String(MAIL_ACCOUNT_DEFAULTS.pollIntervalSeconds),
+    firstSyncPolicy: MAIL_ACCOUNT_DEFAULTS.firstSyncPolicy,
+    latestN: String(MAIL_ACCOUNT_DEFAULTS.latestN),
+    bodyMaxChars: String(MAIL_ACCOUNT_DEFAULTS.bodyMaxChars),
+    enabled: MAIL_ACCOUNT_DEFAULTS.enabled,
   };
 }
 
@@ -207,15 +210,37 @@ export function validateAccountForm(
     return 'required';
   }
   const port = parseInteger(form.imapPort);
-  if (port === null || port < 1 || port > 65_535) return 'invalidPort';
+  if (
+    port === null ||
+    port < MAIL_ACCOUNT_LIMITS.imapPortMin ||
+    port > MAIL_ACCOUNT_LIMITS.imapPortMax
+  ) {
+    return 'invalidPort';
+  }
   const interval = parseInteger(form.pollIntervalSeconds);
-  if (interval === null || interval < 60 || interval > 86_400) return 'invalidPollInterval';
+  if (
+    interval === null ||
+    interval < MAIL_ACCOUNT_LIMITS.pollIntervalSecondsMin ||
+    interval > MAIL_ACCOUNT_LIMITS.pollIntervalSecondsMax
+  ) {
+    return 'invalidPollInterval';
+  }
   if (form.firstSyncPolicy === 'latest_n') {
     const latestN = parseInteger(form.latestN);
-    if (latestN === null || latestN < 1 || latestN > 100) return 'invalidLatestN';
+    if (
+      latestN === null ||
+      latestN < MAIL_ACCOUNT_LIMITS.latestNMin ||
+      latestN > MAIL_ACCOUNT_LIMITS.latestNMax
+    ) {
+      return 'invalidLatestN';
+    }
   }
   const bodyMaxChars = parseInteger(form.bodyMaxChars);
-  if (bodyMaxChars === null || bodyMaxChars < 500 || bodyMaxChars > 200_000) {
+  if (
+    bodyMaxChars === null ||
+    bodyMaxChars < MAIL_ACCOUNT_LIMITS.bodyMaxCharsMin ||
+    bodyMaxChars > MAIL_ACCOUNT_LIMITS.bodyMaxCharsMax
+  ) {
     return 'invalidBodyMaxChars';
   }
   if (form.proxyMode === 'custom' && !isValidProxyUrl(form.proxyUrl)) return 'invalidProxyUrl';
@@ -225,10 +250,11 @@ export function validateAccountForm(
 
 function numericFields(form: AccountFormState) {
   return {
-    imapPort: parseInteger(form.imapPort) ?? 993,
-    pollIntervalSeconds: parseInteger(form.pollIntervalSeconds) ?? 300,
-    latestN: parseInteger(form.latestN) ?? 10,
-    bodyMaxChars: parseInteger(form.bodyMaxChars) ?? 8000,
+    imapPort: parseInteger(form.imapPort) ?? MAIL_ACCOUNT_DEFAULTS.imapPort,
+    pollIntervalSeconds:
+      parseInteger(form.pollIntervalSeconds) ?? MAIL_ACCOUNT_DEFAULTS.pollIntervalSeconds,
+    latestN: parseInteger(form.latestN) ?? MAIL_ACCOUNT_DEFAULTS.latestN,
+    bodyMaxChars: parseInteger(form.bodyMaxChars) ?? MAIL_ACCOUNT_DEFAULTS.bodyMaxChars,
   };
 }
 
@@ -348,5 +374,58 @@ export function outboxStatusTone(status: OutboxStatus): 'success' | 'warning' | 
       return 'info';
     default:
       return 'warning';
+  }
+}
+
+export interface OutboxSelectionSummary {
+  /** Selected rows that are visible on the current filtered page. */
+  selectedIds: string[];
+  /** Selected rows the server currently allows replaying. */
+  replayableIds: string[];
+  /** Selected rows the server currently allows purging. */
+  purgeableIds: string[];
+  allSelected: boolean;
+  someSelected: boolean;
+}
+
+/**
+ * Summarizes row selection for the current filtered page. Eligibility comes only from the
+ * server-provided `replayable` / `purgeable` flags so batch counts and requests never act on
+ * pending, processing or otherwise ineligible rows.
+ */
+export function summarizeOutboxSelection(
+  entries: ReadonlyArray<OutboxEntry>,
+  selectedIds: ReadonlySet<string>,
+): OutboxSelectionSummary {
+  const selected: OutboxEntry[] = [];
+  const replayableIds: string[] = [];
+  const purgeableIds: string[] = [];
+  for (const entry of entries) {
+    if (!selectedIds.has(entry.id)) continue;
+    selected.push(entry);
+    if (entry.replayable) replayableIds.push(entry.id);
+    if (entry.purgeable) purgeableIds.push(entry.id);
+  }
+  return {
+    selectedIds: selected.map((entry) => entry.id),
+    replayableIds,
+    purgeableIds,
+    allSelected: entries.length > 0 && selected.length === entries.length,
+    someSelected: selected.length > 0 && selected.length < entries.length,
+  };
+}
+
+export function hubStatusTone(
+  status: OutboxHubStatus | null | undefined,
+): 'success' | 'warning' | 'neutral' | 'danger' {
+  switch (status) {
+    case 'dispatched':
+      return 'success';
+    case 'partial':
+      return 'warning';
+    case 'failed':
+      return 'danger';
+    default:
+      return 'neutral';
   }
 }

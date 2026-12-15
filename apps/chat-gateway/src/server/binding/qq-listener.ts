@@ -1,3 +1,4 @@
+import { BINDING_DEFAULTS } from '../../defaults';
 import { translateProviderError } from '../diagnostics';
 import {
   PushDeliveryError,
@@ -19,8 +20,6 @@ import {
   type BindingListenerContext,
   type BindingWebSocketLike,
 } from './types';
-
-const DEFAULT_QQ_HEARTBEAT_FALLBACK_MS = 45_000;
 
 function readMessageEventData(event: unknown): string | null {
   if (typeof event === 'string') return event;
@@ -232,7 +231,7 @@ export async function runQqGatewayBindingListener(
       const intervalMs =
         typeof rawInterval === 'number' && Number.isFinite(rawInterval) && rawInterval > 0
           ? rawInterval
-          : DEFAULT_QQ_HEARTBEAT_FALLBACK_MS;
+          : BINDING_DEFAULTS.qqHeartbeatFallbackMs;
 
       ctx.logger.info('binding:qq', 'Received op=10 Hello, sending op=2 Identify', {
         sessionId: ctx.sessionId,
@@ -329,7 +328,7 @@ export async function runQqGatewayBindingListener(
         sessionId: ctx.sessionId,
         matched,
         hasOpenId: Boolean(targetId),
-        contentPreview: content.slice(0, 48),
+        contentPreview: content.slice(0, BINDING_DEFAULTS.contentPreviewChars),
       });
       if (!matched || !targetId) return;
 
@@ -357,7 +356,7 @@ export async function runQqGatewayBindingListener(
         sessionId: ctx.sessionId,
         matched,
         hasGroupOpenId: Boolean(targetId),
-        contentPreview: content.slice(0, 48),
+        contentPreview: content.slice(0, BINDING_DEFAULTS.contentPreviewChars),
       });
       if (!matched || !targetId) return;
 

@@ -1,3 +1,4 @@
+import { DEFAULT_HMAC_TOLERANCE_SECONDS } from '../defaults';
 import { createHmac } from 'node:crypto';
 import { constantTimeEqual } from './crypto';
 
@@ -71,7 +72,6 @@ export type HmacVerifyResult =
   | { ok: true; algorithm: HmacAlgorithm; timestampMs?: number }
   | { ok: false; reason: HmacFailureReason; message: string };
 
-const DEFAULT_TOLERANCE_SECONDS = 300;
 const EPOCH_MS_THRESHOLD = 1e12;
 
 function getHeaderValue(
@@ -308,7 +308,7 @@ export function verifyInboundHmac(options: VerifyInboundHmacOptions): HmacVerify
     if (parsed === null) {
       return { ok: false, reason: 'timestamp_invalid', message: 'Inbound timestamp is invalid' };
     }
-    const toleranceSec = options.toleranceSeconds ?? DEFAULT_TOLERANCE_SECONDS;
+    const toleranceSec = options.toleranceSeconds ?? DEFAULT_HMAC_TOLERANCE_SECONDS;
     if (!Number.isFinite(toleranceSec) || toleranceSec < 0) {
       return { ok: false, reason: 'timestamp_invalid', message: 'Invalid anti-replay tolerance' };
     }

@@ -1,4 +1,6 @@
 import { beforeEach, describe, expect, it } from 'bun:test';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import {
   clearDrawerDrafts,
   confirmDiscardDrawerDrafts,
@@ -15,7 +17,9 @@ import {
   resolveDrawerDraftDialog,
   resolveDrawerDraftsForNavigation,
   retainDrawerDraft,
+  runDrawerCloseGuard,
   subscribeDrawerDraftDialogs,
+  useDrawerDraft,
 } from './components/drawer-drafts';
 
 describe('drawer draft store', () => {
@@ -197,5 +201,86 @@ describe('drawer draft store', () => {
     expect(discarded).toBe(true);
     unsubscribe();
     expect(hasActiveDirtyDrawerDrafts()).toBe(false);
+  });
+
+  it('closes clean drafts directly and blocks every close while saving', async () => {
+    const calls: string[] = [];
+    const options = {
+      isDirty: () => false,
+      onClose: () => calls.push('close'),
+      onDiscard: () => calls.push('discard'),
+      onRetain: () => calls.push('retain'),
+    };
+
+    await runDrawerCloseGuard(options);
+    expect(calls).toEqual(['discard', 'close']);
+
+    calls.length = 0;
+    await runDrawerCloseGuard({ ...options, saving: true });
+    expect(calls).toEqual([]);
+
+    calls.length = 0;
+    await runDrawerCloseGuard({ ...options, isDirty: () => true });
+    // With no dialog host mounted a dirty close never silently closes.
+    expect(calls).toEqual([]);
+  });
+
+  it('prompts on dirty close and honours continue, discard and retain', async () => {
+    const unsubscribe = subscribeDrawerDraftDialogs(() => {});
+    try {
+      const startClose = () => {
+        const calls: string[] = [];
+        const pending = runDrawerCloseGuard({
+          isDirty: () => true,
+          onClose: () => calls.push('close'),
+          onDiscard: () => calls.push('discard'),
+          onRetain: () => calls.push('retain'),
+        });
+        expect(getActiveDrawerDraftDialog()?.allowRetain).toBe(true);
+        return { calls, pending };
+      };
+
+      const continued = startClose();
+      resolveDrawerDraftDialog('continue');
+      await continued.pending;
+      expect(continued.calls).toEqual([]);
+
+      const discarded = startClose();
+      resolveDrawerDraftDialog('discard');
+      await discarded.pending;
+      expect(discarded.calls).toEqual(['discard', 'close']);
+
+      const retained = startClose();
+      resolveDrawerDraftDialog('retain');
+      await retained.pending;
+      expect(retained.calls).toEqual(['retain', 'close']);
+    } finally {
+      unsubscribe();
+    }
+  });
+
+  it('keeps dirty state clean when edited values return to the baseline', () => {
+    const baseline = { name: 'Work', folders: ['INBOX'], enabled: true };
+    const renderState = (value: typeof baseline) => {
+      const state: {
+        current: { dirty: boolean; restored: typeof baseline | undefined } | null;
+      } = { current: null };
+      function Probe() {
+        const draft = useDrawerDraft({ key: 'collector:account:new', baseline, value });
+        state.current = { dirty: draft.dirty, restored: draft.restoredValue };
+        return null;
+      }
+      renderToStaticMarkup(createElement(Probe));
+      return state.current;
+    };
+
+    expect(renderState({ name: 'Work', folders: ['INBOX'], enabled: true })?.dirty).toBe(false);
+    expect(renderState({ name: 'Edited', folders: ['INBOX'], enabled: true })?.dirty).toBe(true);
+    expect(renderState({ name: 'Work', folders: ['INBOX'], enabled: true })?.dirty).toBe(false);
+
+    const draft = { name: 'Retained', folders: ['INBOX'], enabled: true };
+    retainDrawerDraft('collector:account:new', draft);
+    expect(renderState(baseline)).toEqual({ dirty: false, restored: draft });
+    expect(renderState(draft)?.dirty).toBe(true);
   });
 });

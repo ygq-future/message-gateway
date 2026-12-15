@@ -1,6 +1,7 @@
 import type { Hono } from 'hono';
 import { z } from 'zod';
-import { GUARD_TEST_LIMIT, guardSettingsSchema, type GuardStatus } from '../../guard';
+import { GUARD_TEST_LIMIT } from '../../defaults';
+import { guardSettingsSchema, type GuardStatus } from '../../guard';
 import type { WebhookHubRuntime } from '../runtime';
 import { getGuardSettings, setGuardSettings } from '../settings';
 import { formatZodIssues } from './validation';

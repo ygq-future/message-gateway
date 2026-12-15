@@ -1,12 +1,10 @@
+import { DEFAULT_MIGRATIONS_TABLE, DEFAULT_SQLITE_BUSY_TIMEOUT_MS } from '../defaults';
 import { Database } from 'bun:sqlite';
 import { createHash } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { drizzle, type BunSQLiteDatabase } from 'drizzle-orm/bun-sqlite';
 import { migrate as drizzleMigrate } from 'drizzle-orm/bun-sqlite/migrator';
-
-export const DEFAULT_SQLITE_BUSY_TIMEOUT_MS = 5000;
-export const DEFAULT_MIGRATIONS_TABLE = '__drizzle_migrations';
 
 const STATEMENT_BREAKPOINT = '--> statement-breakpoint';
 const SAFE_SQL_IDENTIFIER_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;

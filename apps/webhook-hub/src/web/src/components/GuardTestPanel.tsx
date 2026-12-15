@@ -1,6 +1,7 @@
 import { useReducer } from 'react';
 import { Badge, Button, FormField, Textarea, useI18n } from '@mg/ui';
-import { GUARD_TEST_LIMIT, type GuardTestResult } from '../../../guard';
+import { GUARD_TEST_LIMIT } from '../../../defaults';
+import type { GuardTestResult } from '../../../guard';
 import { hubApi } from '../api';
 import { INITIAL_GUARD_TEST_STATE, guardTestReducer } from '../guard-model';
 

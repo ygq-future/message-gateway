@@ -1,11 +1,11 @@
 import { randomInt, randomUUID } from 'node:crypto';
 import { createSilentLogger, type PushProviderType, type ServiceLogger } from '@mg/shared';
+import { BINDING_DEFAULTS } from '../../defaults';
 import { translateProviderError, type PushErrorDiagnostic } from '../diagnostics';
 import { PushDeliveryError, type FetchLike, type PushProviderRegistry } from '../providers';
 import { runQqGatewayBindingListener } from './qq-listener';
 import { runTelegramBindingPoller } from './telegram-listener';
 import {
-  DEFAULT_BINDING_TTL_MS,
   defaultBindingWebSocketFactory,
   isTerminalBindingStatus,
   type BindingListenerContext,
@@ -19,10 +19,6 @@ import {
   type StartBindingSessionInput,
 } from './types';
 
-const FINISHED_SESSION_RETENTION_MS = 5 * 60 * 1000;
-const DEFAULT_QQ_HANDSHAKE_TIMEOUT_MS = 15_000;
-const DEFAULT_TELEGRAM_POLL_TIMEOUT_SEC = 5;
-const DEFAULT_TELEGRAM_POLL_INTERVAL_MS = 250;
 type ActiveTimerHandle = ReturnType<typeof setTimeout>;
 
 interface InternalBindingSession {
@@ -46,7 +42,7 @@ interface InternalBindingSession {
 }
 
 function defaultGenerateBindCode(): string {
-  return String(randomInt(100_000, 1_000_000));
+  return String(randomInt(BINDING_DEFAULTS.codeMin, BINDING_DEFAULTS.codeMax));
 }
 
 /**
@@ -77,12 +73,13 @@ export class BindingSessionManager {
     this.createWebSocket = options.createWebSocket ?? defaultBindingWebSocketFactory;
     this.now = options.now ?? (() => Date.now());
     this.generateCode = options.generateCode ?? defaultGenerateBindCode;
-    this.defaultTtlMs = options.defaultTtlMs ?? DEFAULT_BINDING_TTL_MS;
-    this.qqHandshakeTimeoutMs = options.qqHandshakeTimeoutMs ?? DEFAULT_QQ_HANDSHAKE_TIMEOUT_MS;
+    this.defaultTtlMs = options.defaultTtlMs ?? BINDING_DEFAULTS.ttlMs;
+    this.qqHandshakeTimeoutMs =
+      options.qqHandshakeTimeoutMs ?? BINDING_DEFAULTS.qqHandshakeTimeoutMs;
     this.telegramPollTimeoutSec =
-      options.telegramPollTimeoutSec ?? DEFAULT_TELEGRAM_POLL_TIMEOUT_SEC;
+      options.telegramPollTimeoutSec ?? BINDING_DEFAULTS.telegramPollTimeoutSec;
     this.telegramPollIntervalMs =
-      options.telegramPollIntervalMs ?? DEFAULT_TELEGRAM_POLL_INTERVAL_MS;
+      options.telegramPollIntervalMs ?? BINDING_DEFAULTS.telegramPollIntervalMs;
     this.logger = options.logger ?? createSilentLogger('chat-gateway');
   }
   getResourceSnapshot(): BindingResourceSnapshot {
@@ -101,7 +98,7 @@ export class BindingSessionManager {
   }
 
   private pruneExpiredRecords(): void {
-    const cutoff = this.now() - FINISHED_SESSION_RETENTION_MS;
+    const cutoff = this.now() - BINDING_DEFAULTS.finishedSessionRetentionMs;
     for (const [id, session] of this.sessions) {
       if (session.finishedAtMs !== null && session.finishedAtMs < cutoff) {
         this.sessions.delete(id);

@@ -1,12 +1,8 @@
 import { describe, expect, it } from 'bun:test';
 import { MgUiProvider } from '@mg/ui';
 import { renderToStaticMarkup } from 'react-dom/server';
-import {
-  GUARD_TEST_LIMIT,
-  type GuardInstallation,
-  type GuardStatus,
-  type GuardTestResult,
-} from '../../guard';
+import { GUARD_FAST_POLL_MS, GUARD_IDLE_POLL_MS, GUARD_TEST_LIMIT } from '../../defaults';
+import type { GuardInstallation, GuardStatus, GuardTestResult } from '../../guard';
 import type { DryRunResult, MailDedupMatch } from './api';
 import { App } from './App';
 import { AuditDedupSummary } from './components/AuditDetailDrawer';
@@ -20,8 +16,6 @@ import { GuardTestPanelView, type GuardTestPanelViewProps } from './components/G
 import { StageTimeline } from './components/dry-run/StageTimeline';
 import {
   EMPTY_GUARD_DRAFT,
-  GUARD_FAST_POLL_MS,
-  GUARD_IDLE_POLL_MS,
   INITIAL_GUARD_TEST_STATE,
   downloadPercent,
   formatBytes,
@@ -42,7 +36,17 @@ import { RedactionPage } from './pages/RedactionPage';
 import { RoutingPage } from './pages/RoutingPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { SourcesPage } from './pages/SourcesPage';
-import { placeholderSegments, restorationSegments } from './presentation';
+import {
+  RedactionHistoryList,
+  type RedactionHistoryViewProps,
+} from './components/redaction-history-list';
+import type { RedactionMappingItem } from './api';
+import {
+  auditSenderLabel,
+  auditSourceDetail,
+  placeholderSegments,
+  restorationSegments,
+} from './presentation';
 
 const SAMPLE_RESULT: DryRunResult = {
   ok: true,
@@ -117,7 +121,10 @@ const SAMPLE_RESULT: DryRunResult = {
         shouldNotify: true,
         urgency: 'high',
         category: 'otp',
+        title: '',
         summary: 'Code {{OTP_abc123}}',
+        keyPoints: [],
+        actions: [],
         reason: 'time-sensitive',
         tags: [],
       },
@@ -125,7 +132,10 @@ const SAMPLE_RESULT: DryRunResult = {
         shouldNotify: true,
         urgency: 'high',
         category: 'otp',
+        title: '',
         summary: 'Code 654321',
+        keyPoints: [],
+        actions: [],
         reason: 'time-sensitive',
         tags: [],
       },
@@ -187,6 +197,117 @@ const SURFACES = [
   <AuditsPage key="audits" onImportAudit={() => {}} />,
   <SettingsPage key="settings" />,
 ];
+
+const HISTORY_ITEMS: RedactionMappingItem[] = [
+  {
+    id: 'map-1',
+    eventId: 'evt-1',
+    auditId: 'audit-1',
+    sourceKey: 'inbox',
+    field: 'content',
+    placeholder: '{{OTP_abc123}}',
+    placeholderType: 'OTP',
+    ruleId: 'builtin:cn-otp-context',
+    ruleKey: 'cn-otp-context',
+    spanStart: 4,
+    spanEnd: 16,
+    context: '验证码 {{OTP_abc123}}，5 分钟内有效。',
+    restorationStatus: 'restored',
+    createdAt: 1_700_000_000_000,
+    expiresAt: 1_700_604_800_000,
+  },
+  {
+    id: 'map-2',
+    eventId: 'evt-2',
+    auditId: null,
+    sourceKey: 'inbox',
+    field: 'sender.address',
+    placeholder: '{{EMAIL_def456}}',
+    placeholderType: 'EMAIL',
+    ruleId: 'builtin:email-address',
+    ruleKey: 'email-address',
+    spanStart: 7,
+    spanEnd: 21,
+    context: 'sender {{EMAIL_def456}}',
+    restorationStatus: 'corrupted',
+    createdAt: 1_700_000_100_000,
+    expiresAt: 1_700_604_800_000,
+  },
+];
+
+function historyProps(
+  overrides: Partial<RedactionHistoryViewProps> = {},
+): RedactionHistoryViewProps {
+  return {
+    items: HISTORY_ITEMS,
+    total: 2,
+    offset: 0,
+    loading: false,
+    error: null,
+    reveal: null,
+    revealingId: null,
+    compare: null,
+    selected: new Set<string>(),
+    clearing: false,
+    onToggleRow: () => {},
+    onToggleAll: () => {},
+    onPageChange: () => {},
+    onReveal: () => {},
+    onHide: () => {},
+    onCompareAudit: () => {},
+    onDeleteOne: () => {},
+    onDeleteSelected: () => {},
+    onDeleteFiltered: () => {},
+    ...overrides,
+  };
+}
+
+describe('redaction history view', () => {
+  it('hides originals until an explicit reveal and shows rule, context and restoration status', () => {
+    const html = renderToStaticMarkup(
+      <MgUiProvider defaultLocale="zh-CN" defaultTheme="light">
+        <RedactionHistoryList {...historyProps()} />
+      </MgUiProvider>,
+    );
+
+    expect(html).toContain('{{OTP_abc123}}');
+    expect(html).toContain('cn-otp-context');
+    expect(html).toContain('5 分钟内有效');
+    expect(html).toContain('已还原');
+    expect(html).toContain('占位符损坏');
+    expect(html).toContain('audit-1');
+    expect(html).toContain('尚未关联审计');
+    expect(html).toContain('显示原文');
+    expect(html).toContain('对比审计快照');
+    // The damaged marker only exists for the corrupted row, so the operator notice is visible.
+    expect(html).toContain('占位符损坏');
+    expect(html).not.toContain('482913');
+  });
+
+  it('renders the decrypted original only for the revealed row and hides it again on request', () => {
+    const html = renderToStaticMarkup(
+      <MgUiProvider defaultLocale="zh-CN" defaultTheme="light">
+        <RedactionHistoryList {...historyProps({ reveal: { id: 'map-1', value: '482913' } })} />
+      </MgUiProvider>,
+    );
+    expect(html).toContain('482913');
+    expect(html).toContain('隐藏原文');
+    expect(html).toContain('仅本机可见');
+  });
+
+  it('localizes history labels and keeps retention options readable in English', () => {
+    const html = renderToStaticMarkup(
+      <MgUiProvider defaultLocale="en-US" defaultTheme="dark">
+        <RedactionHistoryList
+          {...historyProps({ items: [], total: 0, reveal: { id: 'map-1', value: '482913' } })}
+        />
+      </MgUiProvider>,
+    );
+    expect(html).toContain('Select this page');
+    expect(html).toContain('No record matches the current filters.');
+    expect(html).toContain('Delete all matching (0)');
+  });
+});
 
 describe('Webhook Hub Slice 08 Web UI contracts', () => {
   it('renders every console page without raw native controls', () => {
@@ -999,5 +1120,21 @@ describe('AstrLink Guard redaction card', () => {
     expect(formatBytes(40_894_464)).toBe('39 MB');
     expect(downloadPercent(25, 100)).toBe(25);
     expect(downloadPercent(0, 0)).toBeNull();
+  });
+
+  it('formats safe audit sender and source metadata', () => {
+    expect(auditSenderLabel({ senderName: 'Bank Alert', senderAddress: '{{EMAIL_abc123}}' })).toBe(
+      'Bank Alert <{{EMAIL_abc123}}>',
+    );
+    expect(auditSenderLabel({ senderName: 'Bank Alert', senderAddress: null })).toBe('Bank Alert');
+    expect(auditSenderLabel({ senderName: null, senderAddress: '{{EMAIL_abc123}}' })).toBe(
+      '{{EMAIL_abc123}}',
+    );
+    expect(auditSenderLabel({ senderName: null, senderAddress: null })).toBe('');
+    expect(auditSourceDetail({ sourceMailbox: 'Work Mail', sourceFolder: 'INBOX' })).toBe(
+      'Work Mail · INBOX',
+    );
+    expect(auditSourceDetail({ sourceMailbox: 'Work Mail', sourceFolder: null })).toBe('Work Mail');
+    expect(auditSourceDetail({ sourceMailbox: null, sourceFolder: null })).toBe('');
   });
 });

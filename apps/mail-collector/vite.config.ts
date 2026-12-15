@@ -1,3 +1,4 @@
+import { DEFAULT_LISTEN_HOST, DEFAULT_PORTS } from '@mg/shared/defaults';
 import path from 'node:path';
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
@@ -7,8 +8,8 @@ export default defineConfig({
   root: path.resolve(import.meta.dirname, 'src/web'),
   plugins: [tailwindcss(), react()],
   server: {
-    port: 3100,
-    host: process.env.MAIL_COLLECTOR_HOST ?? '127.0.0.1',
+    port: DEFAULT_PORTS.mailCollector,
+    host: process.env.MAIL_COLLECTOR_HOST ?? DEFAULT_LISTEN_HOST,
     strictPort: true,
   },
   build: {

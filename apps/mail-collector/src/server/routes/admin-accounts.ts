@@ -3,6 +3,7 @@ import { INTERNAL_MAIL_SOURCE_KEY } from '@mg/shared';
 import { z } from 'zod';
 import { and, asc, eq } from 'drizzle-orm';
 import type { Hono } from 'hono';
+import { MAIL_ACCOUNT_DEFAULTS, MAIL_ACCOUNT_LIMITS } from '../../defaults';
 import {
   createMailAccountSchema,
   encryptMailAccountSecret,
@@ -28,13 +29,18 @@ import { formatIssues, readJsonBody } from './http';
 
 const probeSchema = z
   .object({
-    providerPreset: mailProviderPresetSchema.default('custom'),
-    imapHost: z.string().trim().min(1).max(255),
-    imapPort: z.number().int().min(1).max(65535).default(993),
-    imapSecure: z.boolean().default(true),
-    username: z.string().trim().min(1).max(320),
-    password: z.string().min(1).max(500),
-    proxyMode: z.enum(MAIL_PROXY_MODES).default('inherit'),
+    providerPreset: mailProviderPresetSchema.default(MAIL_ACCOUNT_DEFAULTS.providerPreset),
+    imapHost: z.string().trim().min(1).max(MAIL_ACCOUNT_LIMITS.imapHostMaxLength),
+    imapPort: z
+      .number()
+      .int()
+      .min(MAIL_ACCOUNT_LIMITS.imapPortMin)
+      .max(MAIL_ACCOUNT_LIMITS.imapPortMax)
+      .default(MAIL_ACCOUNT_DEFAULTS.imapPort),
+    imapSecure: z.boolean().default(MAIL_ACCOUNT_DEFAULTS.imapSecure),
+    username: z.string().trim().min(1).max(MAIL_ACCOUNT_LIMITS.usernameMaxLength),
+    password: z.string().min(1).max(MAIL_ACCOUNT_LIMITS.passwordMaxLength),
+    proxyMode: z.enum(MAIL_PROXY_MODES).default(MAIL_ACCOUNT_DEFAULTS.proxyMode),
     proxyUrl: z.union([mailProxyUrlSchema, z.literal(''), z.null()]).optional(),
   })
   .superRefine((value, ctx) => {
@@ -48,15 +54,15 @@ const probeSchema = z
   });
 
 const cursorResetSchema = z.object({
-  folder: z.string().trim().min(1).max(255).optional(),
+  folder: z.string().trim().min(1).max(MAIL_ACCOUNT_LIMITS.folderPathMaxLength).optional(),
 });
 
 const pollSchema = z.object({
-  folder: z.string().trim().min(1).max(255).optional(),
+  folder: z.string().trim().min(1).max(MAIL_ACCOUNT_LIMITS.folderPathMaxLength).optional(),
 });
 
 const storedProbeSchema = z.object({
-  password: z.string().max(500).optional(),
+  password: z.string().max(MAIL_ACCOUNT_LIMITS.passwordMaxLength).optional(),
   proxyMode: z.enum(MAIL_PROXY_MODES).optional(),
   proxyUrl: z.union([mailProxyUrlSchema, z.literal(''), z.null()]).optional(),
 });
@@ -76,7 +82,10 @@ function resolveProxyPatch(
   if (patch.proxyMode !== undefined) {
     mode = patch.proxyMode;
   } else if (patch.proxyUrl !== undefined) {
-    mode = patch.proxyUrl && patch.proxyUrl.trim().length > 0 ? 'custom' : 'inherit';
+    mode =
+      patch.proxyUrl && patch.proxyUrl.trim().length > 0
+        ? 'custom'
+        : MAIL_ACCOUNT_DEFAULTS.proxyMode;
   } else {
     mode = existing.proxyMode as MailProxyMode;
   }
@@ -350,7 +359,7 @@ export function registerAdminAccountRoutes(app: Hono, runtime: MailCollectorRunt
       (parsed.data.proxyUrl !== undefined
         ? parsed.data.proxyUrl
           ? 'custom'
-          : 'inherit'
+          : MAIL_ACCOUNT_DEFAULTS.proxyMode
         : (account.proxyMode as MailProxyMode));
     const proxyUrlInput =
       proxyMode === 'custom'

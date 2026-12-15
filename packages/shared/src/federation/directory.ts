@@ -1,3 +1,8 @@
+import {
+  DEFAULT_FEDERATION_INVITE_TTL_MS,
+  DEFAULT_FEDERATION_REQUEST_TIMEOUT_MS,
+  DEFAULT_FEDERATION_SYNC_INTERVAL_MS,
+} from '../defaults';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import path from 'node:path';
 import { z } from 'zod';
@@ -27,9 +32,6 @@ import {
   type ClaimInviteResult,
 } from './trust';
 import {
-  DEFAULT_FEDERATION_INVITE_TTL_MS,
-  DEFAULT_FEDERATION_REQUEST_TIMEOUT_MS,
-  DEFAULT_FEDERATION_SYNC_INTERVAL_MS,
   FEDERATION_ADMIN_URL_ENV,
   FEDERATION_ALLOW_LOOPBACK_REMOTE_ENV,
   FEDERATION_LOCAL_PEERS_ENV,

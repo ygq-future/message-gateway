@@ -15,6 +15,13 @@
       "when": 1765497600000,
       "tag": "0001_mail_proxy",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1765584000000,
+      "tag": "0002_mail_dispatch_status",
+      "breakpoints": true
     }
   ]
 }

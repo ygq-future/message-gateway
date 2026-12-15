@@ -14,7 +14,9 @@ import {
   useI18n,
   useToast,
 } from '@mg/ui';
+import { MIN_ADMIN_PASSWORD_LENGTH } from '@mg/shared/defaults';
 import { CheckCircle2, Eye, EyeOff, KeyRound, Lock, RefreshCw, ShieldAlert } from 'lucide-react';
+import { HTTP_DEFAULTS, QUOTA_DEFAULTS, TOKEN_DEFAULTS } from '../../../defaults';
 import { gatewayApi, type SettingsResponse } from '../api';
 
 export function SettingsPage() {
@@ -26,9 +28,11 @@ export function SettingsPage() {
 
   // Network & QQ Quota form
   const [defaultProxyUrl, setDefaultProxyUrl] = useState('');
-  const [qqDailyLimit, setQqDailyLimit] = useState('1000');
-  const [qqWarningThreshold, setQqWarningThreshold] = useState('800');
-  const [httpTimeoutMs, setHttpTimeoutMs] = useState('15000');
+  const [qqDailyLimit, setQqDailyLimit] = useState(String(QUOTA_DEFAULTS.qqDailyLimit));
+  const [qqWarningThreshold, setQqWarningThreshold] = useState(
+    String(QUOTA_DEFAULTS.qqWarningThreshold),
+  );
+  const [httpTimeoutMs, setHttpTimeoutMs] = useState(String(HTTP_DEFAULTS.timeoutMs));
   const [savingSettings, setSavingSettings] = useState(false);
   const [settingsError, setSettingsError] = useState<string | null>(null);
 
@@ -184,8 +188,8 @@ export function SettingsPage() {
   const handleChangePassword = async (e: SubmitEvent<HTMLFormElement>) => {
     e.preventDefault();
     setPasswordError(null);
-    if (newPassword.length < 8) {
-      setPasswordError(t('common.auth.passwordTooShort', { minLength: 8 }));
+    if (newPassword.length < MIN_ADMIN_PASSWORD_LENGTH) {
+      setPasswordError(t('common.auth.passwordTooShort', { minLength: MIN_ADMIN_PASSWORD_LENGTH }));
       return;
     }
     if (newPassword !== confirmPassword) {
@@ -218,11 +222,12 @@ export function SettingsPage() {
     );
   }
 
-  const tokenPreview = runtimeInfo?.internalApiTokenPreview ?? '••••••••';
-  const hasMaskedMiddle = tokenPreview.length > 12;
-  const tokenHead = hasMaskedMiddle ? tokenPreview.slice(0, 4) : tokenPreview;
-  const tokenTail = hasMaskedMiddle ? tokenPreview.slice(-4) : '';
-  const tokenMask = hasMaskedMiddle ? tokenPreview.slice(4, -4) : '';
+  const tokenPreview = runtimeInfo?.internalApiTokenPreview ?? TOKEN_DEFAULTS.mask;
+  const edge = TOKEN_DEFAULTS.previewEdgeChars;
+  const hasMaskedMiddle = tokenPreview.length > TOKEN_DEFAULTS.previewMaskThreshold;
+  const tokenHead = hasMaskedMiddle ? tokenPreview.slice(0, edge) : tokenPreview;
+  const tokenTail = hasMaskedMiddle ? tokenPreview.slice(-edge) : '';
+  const tokenMask = hasMaskedMiddle ? tokenPreview.slice(edge, -edge) : '';
 
   return (
     <div className="flex max-w-3xl flex-col gap-4">
@@ -454,7 +459,7 @@ export function SettingsPage() {
                   <SecretInput
                     id={id}
                     required
-                    minLength={8}
+                    minLength={MIN_ADMIN_PASSWORD_LENGTH}
                     autoComplete="new-password"
                     value={newPassword}
                     onChange={(e) => setNewPassword(e.target.value)}
@@ -467,7 +472,7 @@ export function SettingsPage() {
                   <SecretInput
                     id={id}
                     required
-                    minLength={8}
+                    minLength={MIN_ADMIN_PASSWORD_LENGTH}
                     autoComplete="new-password"
                     value={confirmPassword}
                     onChange={(e) => setConfirmPassword(e.target.value)}

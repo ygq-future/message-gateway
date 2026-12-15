@@ -1,3 +1,4 @@
+import { DEFAULT_PUSH } from '@mg/shared/defaults';
 import { randomUUID } from 'node:crypto';
 import {
   encryptSecret,
@@ -15,7 +16,8 @@ import {
   summarizeRedactionHits,
 } from '../audit/privacy';
 import { auditRawPayloadAad, insertEventAudit } from '../audit/store';
-import { RAW_PAYLOAD_BODY_CAP_BYTES } from '../audit/types';
+import { linkRedactionMappings } from '../audit/redaction-mappings';
+import { RAW_PAYLOAD_BODY_CAP_BYTES } from '../../defaults';
 import { describeError } from '../errors';
 import type { WebhookHubDbHandle } from '../db';
 import type { GatewayClient } from '../gateway/client';
@@ -24,14 +26,14 @@ import { listEnabledRedactionRules } from '../redaction/rules';
 import {
   describeMatchedRule,
   deterministicDispatchId,
-  matchRoutingRules,
-  matchRoutingRulesOnAiFailure,
   matchesStaticConditions,
   renderRulePush,
   resolveRoutingAiPolicy,
+  selectRoutes,
 } from '../routing/engine';
+import { getPushLocale } from '../routing/locale';
 import { listEnabledRoutingRules } from '../routing/store';
-import type { RoutingAiPolicy, RoutingRule } from '../routing/types';
+import type { RoutingAiPolicy } from '../routing/types';
 import { findSourceByKey } from '../sources/repository';
 import { getInternalMailRetention } from '../settings';
 
@@ -164,6 +166,8 @@ export async function processEvent(
 
   const rules = listEnabledRoutingRules(deps.db);
   const matchOptions = { internal: context.origin === 'internal' };
+  const pushLocale = getPushLocale(deps.db);
+  const renderContext = { locale: pushLocale, ...(source ? { sourceName: source.name } : {}) };
   const candidates = rules.filter((rule) =>
     matchesStaticConditions(event, rule.conditions, matchOptions),
   );
@@ -180,19 +184,15 @@ export async function processEvent(
       : await analyzeSafely(deps, event, aiPolicy);
 
   const patch = aiResult.status === 'ok' ? aiResult.patch : undefined;
-  const suppressed = patch?.shouldNotify === false;
   const aiFailed = aiResult.status !== 'ok' && aiResult.status !== 'skipped';
-
-  let matchedRules: RoutingRule[] = [];
-  if (!suppressed) {
-    if (aiResult.status === 'ok' && patch) {
-      matchedRules = matchRoutingRules(candidates, event, patch, matchOptions);
-    } else if (aiResult.status === 'skipped') {
-      matchedRules = matchRoutingRules(candidates, event, undefined, matchOptions);
-    } else {
-      matchedRules = matchRoutingRulesOnAiFailure(candidates);
-    }
-  }
+  // Only `ai_filter` rules delegate the notify decision; organizing never suppresses mail.
+  const { suppressed, matchedRules } = selectRoutes(
+    candidates,
+    event,
+    aiResult.status === 'ok' ? 'ok' : aiResult.status === 'skipped' ? 'skipped' : 'failed',
+    patch,
+    matchOptions,
+  );
 
   const outcomes: AuditRouteOutcome[] = [];
   const dispatchedAliases = new Set<string>();
@@ -211,14 +211,14 @@ export async function processEvent(
       continue;
     }
 
-    const rendered = renderRulePush(rule, event, patch, { detector });
+    const rendered = renderRulePush(rule, event, patch, { detector, ...renderContext });
     const dispatchId = deterministicDispatchId(event.idempotencyKey, rule.targetChannelAlias);
     const request = pushDispatchRequestSchema.parse({
       dispatchId,
       eventId: event.eventId,
       channelAlias: rule.targetChannelAlias,
       content: rendered.content,
-      format: 'markdown',
+      format: DEFAULT_PUSH.format,
       urgency: rendered.urgency,
       metadata: {
         sourceKey: event.sourceKey,
@@ -307,6 +307,14 @@ export async function processEvent(
     rawPayloadExpiresAt,
     createdAt: nowMs,
   });
+
+  try {
+    linkRedactionMappings(deps.db, event.eventId, auditId);
+  } catch (err) {
+    deps.logger.warn('audit', 'Failed to link redaction mappings to the audit record', {
+      error: err,
+    });
+  }
 
   deps.logger.info('routing', 'Processed event through hub pipeline', {
     auditId,

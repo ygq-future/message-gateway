@@ -33,6 +33,7 @@ const providerConfig: AiProviderConfig = {
   baseUrl: 'https://ai.test/v1',
   apiKey: 'provider-secret',
   model: 'mock-1',
+  responseLanguage: 'zh-CN',
   timeoutMs: 8000,
   priority: 10,
   enabled: true,
@@ -153,6 +154,28 @@ describe('OpenAI-compatible client', () => {
       expect(err).toBeInstanceOf(AiTimeoutError);
       expect(Date.now() - startedAt).toBeLessThan(1000);
     }
+  });
+
+  it('keeps the full budget when the provider withholds headers until the analysis is done', async () => {
+    let abortedEarly = false;
+    const fetchImpl: FetchLike = (_input, init) => {
+      const { promise, resolve } = Promise.withResolvers<Response>();
+      init?.signal?.addEventListener('abort', () => {
+        abortedEarly = true;
+      });
+      // Non-streaming upstreams may not send headers until the whole reply is generated.
+      setTimeout(() => resolve(chatResponse('{"late":true}')), 150);
+      return promise;
+    };
+
+    const content = await requestChatCompletion({
+      provider: { ...providerConfig, timeoutMs: 5000 },
+      fetchImpl,
+      messages: [{ role: 'user', content: 'slow analysis' }],
+    });
+
+    expect(content).toBe('{"late":true}');
+    expect(abortedEarly).toBe(false);
   });
 
   it('surfaces HTTP failures with the status code', async () => {

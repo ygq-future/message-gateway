@@ -18,6 +18,11 @@ export function registerAdminDryRunRoutes(app: Hono, runtime: WebhookHubRuntime)
         400,
       );
     }
+    if (parsed.data.aiMode === 'live') {
+      // Once the authenticated body is validated, the provider deadline governs the wait.
+      const server = c.env as Pick<Bun.Server<undefined>, 'timeout'> | undefined;
+      server?.timeout?.(c.req.raw, 0);
+    }
     try {
       const result = await runDryRun(
         {

@@ -88,7 +88,10 @@ function echoModule(): AiModule {
         shouldNotify: true,
         urgency: 'normal',
         category: 'test',
+        title: '',
         summary: aiSafeEvent.content,
+        keyPoints: [],
+        actions: [],
         reason: 'echo',
         tags: [],
       });

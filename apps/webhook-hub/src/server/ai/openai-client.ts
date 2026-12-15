@@ -1,5 +1,5 @@
+import { AI_DEFAULTS } from '../../ai-config';
 import { z } from 'zod';
-import { ERROR_DETAIL_MAX_CHARS } from '../errors';
 import {
   AiError,
   AiHttpError,
@@ -43,6 +43,10 @@ export interface ChatCompletionOptions {
   messages: ChatMessage[];
   fetchImpl?: FetchLike;
   temperature?: number;
+  /**
+   * Optional deadline override for interactive probes.
+   */
+  timeoutMs?: number;
 }
 
 export interface ChatCompletionResult {
@@ -60,20 +64,27 @@ function toTokenUsage(usage: z.infer<typeof usageSchema>): AiTokenUsage | undefi
 }
 
 /**
- * Minimal zero-dependency OpenAI-compatible Chat Completions client with a hard abort timeout.
- * Returns the assistant content plus provider-reported token usage for audit records.
+ * Minimal zero-dependency OpenAI-compatible Chat Completions client.
+ *
+ * One deadline covers the whole non-streaming exchange. `fetch` only resolves once response headers
+ * arrive, and an upstream that is busy analyzing may withhold those headers for most of the reply
+ * window, so a shorter header/connect deadline would abort exactly the calls this budget exists for.
+ * The request is never streamed and never sends reasoning/search parameters, so every provider
+ * stays compatible.
  */
 export async function requestChatCompletionDetailed(
   options: ChatCompletionOptions,
 ): Promise<ChatCompletionResult> {
   const { provider, messages } = options;
   const fetchImpl = options.fetchImpl ?? fetch;
+  const responseBudgetMs = options.timeoutMs ?? provider.timeoutMs;
+
   const controller = new AbortController();
   let timedOut = false;
   const timer = setTimeout(() => {
     timedOut = true;
     controller.abort();
-  }, provider.timeoutMs);
+  }, responseBudgetMs);
 
   try {
     const response = await fetchImpl(buildChatCompletionsUrl(provider.baseUrl), {
@@ -86,27 +97,22 @@ export async function requestChatCompletionDetailed(
       body: JSON.stringify({
         model: provider.model,
         messages,
-        temperature: options.temperature ?? 0.1,
+        temperature: options.temperature ?? AI_DEFAULTS.temperature,
+        stream: false,
         response_format: { type: 'json_object' },
       }),
       signal: controller.signal,
     });
 
-    if (!response.ok) {
-      let detail = '';
-      try {
-        detail = (await response.text()).slice(0, ERROR_DETAIL_MAX_CHARS);
-      } catch {
-        // Ignore unreadable error bodies; the status code still identifies the failure.
-      }
-      throw new AiHttpError(response.status, detail);
-    }
+    // Never read the error body: providers may echo the request, the key or personal data, and
+    // this text would end up in audit rows and the admin UI. The status code is enough.
+    if (!response.ok) throw new AiHttpError(response.status);
 
     let payload: unknown;
     try {
       payload = await response.json();
     } catch (err) {
-      if (timedOut) throw new AiTimeoutError(provider.timeoutMs);
+      if (timedOut) throw new AiTimeoutError(responseBudgetMs);
       throw new AiParseError('AI provider returned a non-JSON HTTP body', { cause: err });
     }
 
@@ -119,8 +125,8 @@ export async function requestChatCompletionDetailed(
       usage: toTokenUsage(parsed.data.usage),
     };
   } catch (err) {
-    if (timedOut && !(err instanceof AiError)) throw new AiTimeoutError(provider.timeoutMs);
     if (err instanceof AiError) throw err;
+    if (timedOut) throw new AiTimeoutError(responseBudgetMs);
     throw new AiError('AI request failed before a response was received', { cause: err });
   } finally {
     clearTimeout(timer);
@@ -146,19 +152,21 @@ export function buildModelsUrl(baseUrl: string): string {
 export interface ModelListOptions {
   baseUrl: string;
   apiKey?: string;
-  timeoutMs: number;
+  /** Probe deadline; defaults to the interactive `AI_DEFAULTS.probeTimeoutMs`. */
+  timeoutMs?: number;
   fetchImpl?: FetchLike;
 }
 
 /** Fetches the provider's `GET /models` catalogue for the model picker. */
 export async function requestModelList(options: ModelListOptions): Promise<string[]> {
   const fetchImpl = options.fetchImpl ?? fetch;
+  const timeoutMs = options.timeoutMs ?? AI_DEFAULTS.probeTimeoutMs;
   const controller = new AbortController();
   let timedOut = false;
   const timer = setTimeout(() => {
     timedOut = true;
     controller.abort();
-  }, options.timeoutMs);
+  }, timeoutMs);
 
   try {
     const response = await fetchImpl(buildModelsUrl(options.baseUrl), {
@@ -170,21 +178,13 @@ export async function requestModelList(options: ModelListOptions): Promise<strin
       signal: controller.signal,
     });
 
-    if (!response.ok) {
-      let detail = '';
-      try {
-        detail = (await response.text()).slice(0, ERROR_DETAIL_MAX_CHARS);
-      } catch {
-        // Ignore unreadable error bodies; the status code still identifies the failure.
-      }
-      throw new AiHttpError(response.status, detail);
-    }
+    if (!response.ok) throw new AiHttpError(response.status);
 
     let payload: unknown;
     try {
       payload = await response.json();
     } catch (err) {
-      if (timedOut) throw new AiTimeoutError(options.timeoutMs);
+      if (timedOut) throw new AiTimeoutError(timeoutMs);
       throw new AiParseError('AI provider returned a non-JSON model list', { cause: err });
     }
     const parsed = modelListResponseSchema.safeParse(payload);
@@ -200,7 +200,7 @@ export async function requestModelList(options: ModelListOptions): Promise<strin
     }
     return [...models].sort((a, b) => a.localeCompare(b));
   } catch (err) {
-    if (timedOut && !(err instanceof AiError)) throw new AiTimeoutError(options.timeoutMs);
+    if (timedOut && !(err instanceof AiError)) throw new AiTimeoutError(timeoutMs);
     if (err instanceof AiError) throw err;
     throw new AiError('Model list request failed before a response was received', { cause: err });
   } finally {

@@ -27,6 +27,11 @@ export type AiPipelineStatus =
 export type AiPipelinePolicy = 'inherit' | 'force_on' | 'skip_fast_path';
 export type AiUrgency = PushUrgency;
 export type AiFailureFallback = 'forward_original' | 'drop';
+/** How a rule treats the message: plain forward, AI organizing, or AI deciding to suppress. */
+export type RoutingMode = 'direct' | 'ai_organize' | 'ai_filter';
+/** Rendered push body: smart summary, summary plus original, plain original, or a template. */
+export type RoutingContentPreset = 'smart' | 'summary_original' | 'original' | 'custom';
+export type RoutingPushLocale = 'zh-CN' | 'en-US';
 export type AuditStatus =
   'dispatched' | 'suppressed' | 'dropped' | 'dispatch_failed' | 'unrouted' | 'deduplicated';
 export type AiMode = 'live' | 'mock' | 'skip';
@@ -53,6 +58,13 @@ export interface OverviewResponse {
     unrouted: number;
   };
   aiMasterEnabled: boolean;
+  /** Durable internal-mail queue depth and callbacks Mail has not confirmed yet. */
+  mailQueue: {
+    queued: number;
+    processing: number;
+    failed: number;
+    callbacksPending: number;
+  };
   counts: {
     sources: number;
     sourcesEnabled: number;
@@ -211,11 +223,85 @@ export interface RedactionTestResult {
   matchCount: number;
 }
 
+export type RedactionRestorationStatus = 'not_applied' | 'restored' | 'corrupted';
+
+/** One encrypted, event-scoped placeholder record; the raw value is never part of the list. */
+export interface RedactionMappingItem {
+  id: string;
+  eventId: string;
+  auditId: string | null;
+  sourceKey: string;
+  field: string;
+  placeholder: string;
+  placeholderType: PlaceholderType;
+  ruleId: string;
+  ruleKey: string;
+  spanStart: number;
+  spanEnd: number;
+  context: string;
+  restorationStatus: RedactionRestorationStatus;
+  createdAt: number;
+  expiresAt: number;
+}
+
+export interface RedactionMappingQuery {
+  query?: string;
+  eventId?: string;
+  auditId?: string;
+  sourceKey?: string;
+  placeholderType?: PlaceholderType;
+  ruleKey?: string;
+  restorationStatus?: RedactionRestorationStatus;
+  from?: number;
+  to?: number;
+  limit?: number;
+  offset?: number;
+}
+
+export interface RedactionMappingListResponse {
+  ok: true;
+  items: RedactionMappingItem[];
+  total: number;
+  limit: number;
+  offset: number;
+}
+
+export interface RedactionMappingRevealResponse {
+  ok: true;
+  mapping: RedactionMappingItem;
+  value: string;
+}
+
+export interface RedactionMappingComparison {
+  safeInput: string;
+  auditPlaceholder: string | null;
+  matchedBy: 'span' | 'rule' | 'placeholder' | 'field' | null;
+  rawOutput: string | null;
+  restoredOutput: string | null;
+  outboundStatus: string | null;
+}
+
+export interface RedactionMappingAuditResponse {
+  ok: true;
+  auditId: string | null;
+  auditStatus: AuditStatus | null;
+  aiStatus: AiPipelineStatus | null;
+  comparison: RedactionMappingComparison;
+}
+
+export interface RedactionMappingSettingsResponse {
+  ok: true;
+  retentionDays: number;
+  options: readonly number[];
+}
+
 export interface AiProviderAdmin {
   id: string;
   name: string;
   baseUrl: string;
   model: string;
+  /** Preset value or operator-authored custom language guidance. */
+  responseLanguage: string;
   timeoutMs: number;
   priority: number;
   enabled: boolean;
@@ -229,14 +315,17 @@ export interface AiProviderInput {
   baseUrl: string;
   model: string;
   apiKey?: string;
-  timeoutMs: number;
+  responseLanguage?: string;
+  timeoutMs?: number;
   priority: number;
   enabled: boolean;
 }
 
+export type AiProbeStatus = 'ok' | 'timeout' | 'http_error' | 'parse_error' | 'request_error';
+
 export interface AiProviderTestResult {
   ok: boolean;
-  status: string;
+  status: AiProbeStatus;
   latencyMs: number;
   error?: string;
 }
@@ -274,6 +363,8 @@ export interface RoutingRule {
   priority: number;
   stopOnMatch: boolean;
   conditions: RoutingConditions;
+  mode: RoutingMode;
+  contentPreset: RoutingContentPreset;
   aiPolicy: AiPipelinePolicy;
   aiFailureFallback: AiFailureFallback;
   targetChannelAlias: string;
@@ -289,10 +380,12 @@ export interface RoutingRuleInput {
   priority: number;
   stopOnMatch: boolean;
   conditions: RoutingConditions;
-  aiPolicy: AiPipelinePolicy;
-  aiFailureFallback: AiFailureFallback;
+  mode?: RoutingMode;
+  contentPreset?: RoutingContentPreset;
+  aiPolicy?: AiPipelinePolicy;
+  aiFailureFallback?: AiFailureFallback;
   targetChannelAlias: string;
-  messageTemplate: string;
+  messageTemplate?: string;
   maskPushContent: boolean;
 }
 
@@ -341,6 +434,12 @@ export interface AuditListItem {
   receivedAt: string;
   createdAt: number;
   hasRawPayload: boolean;
+  /** Placeholder-safe message subject from the redacted normalized snapshot. */
+  subject: string;
+  senderName: string | null;
+  senderAddress: string | null;
+  sourceMailbox: string | null;
+  sourceFolder: string | null;
 }
 
 export interface AuditSpanHit {
@@ -412,9 +511,11 @@ export interface MatchedRuleSummary {
   name: string;
   priority: number;
   stopOnMatch: boolean;
+  mode?: RoutingMode;
   aiPolicy: AiPipelinePolicy;
   aiFailureFallback: AiFailureFallback;
   channelAlias: string;
+  contentPreset?: RoutingContentPreset;
   maskPushContent: boolean;
 }
 
@@ -422,7 +523,12 @@ export interface AiPatch {
   shouldNotify: boolean;
   urgency: AiUrgency;
   category: string;
+  /** Short structured headline; empty when the model omitted it. */
+  title: string;
   summary: string;
+  /** Optional structured enrichment; empty arrays when absent. */
+  keyPoints: string[];
+  actions: string[];
   reason: string;
   tags: string[];
 }
@@ -473,6 +579,8 @@ export interface PushPreview extends MatchedRuleSummary {
   content?: string;
   urgency?: AiUrgency;
   reason?: string;
+  /** True when a smart/summary preset fell back to the plain original because AI was unavailable. */
+  fallbackApplied?: boolean;
 }
 
 export interface DryRunResult {
@@ -535,6 +643,8 @@ export interface DryRunInput {
   headers?: Record<string, string>;
   aiMode: AiMode;
   mockPatch?: Partial<AiPatch>;
+  /** Unsaved drawer draft; when present it is the only rule evaluated so its push can be previewed. */
+  draftRule?: RoutingRuleInput & { id?: string };
 }
 
 export interface HubSettings {
@@ -743,6 +853,42 @@ export const hubApi = {
       body: JSON.stringify({ text, ...(ruleIds ? { ruleIds } : {}) }),
     }),
 
+  // Redaction history (encrypted, event-scoped mappings)
+  listRedactionMappings: (params: RedactionMappingQuery) =>
+    requestJson<RedactionMappingListResponse>(
+      `/api/redaction/mappings${queryString({ ...params })}`,
+    ),
+  getRedactionMappingAudit: (id: string) =>
+    requestJson<RedactionMappingAuditResponse>(
+      `/api/redaction/mappings/${encodeURIComponent(id)}/audit`,
+    ),
+  deleteRedactionMapping: (id: string) =>
+    requestJson<{ ok: true; deleted: number }>(
+      `/api/redaction/mappings/${encodeURIComponent(id)}`,
+      { method: 'DELETE' },
+    ),
+  deleteRedactionMappings: (payload: {
+    ids?: string[];
+    filter?: Omit<RedactionMappingQuery, 'limit' | 'offset'>;
+  }) =>
+    requestJson<{ ok: true; deleted: number }>('/api/redaction/mappings/delete', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  revealRedactionMapping: (id: string) =>
+    requestJson<RedactionMappingRevealResponse>(
+      `/api/redaction/mappings/${encodeURIComponent(id)}/reveal`,
+    ),
+  getRedactionMappingSettings: () =>
+    requestJson<RedactionMappingSettingsResponse>('/api/redaction/mappings/settings'),
+  updateRedactionMappingSettings: (retentionDays: number) =>
+    requestJson<RedactionMappingSettingsResponse>('/api/redaction/mappings/settings', {
+      method: 'PUT',
+      body: JSON.stringify({ retentionDays }),
+    }),
+  clearRedactionMappings: () =>
+    requestJson<{ ok: true; deleted: number }>('/api/redaction/mappings', { method: 'DELETE' }),
+
   // AI
   getAiSettings: () => requestJson<{ ok: true; enabled: boolean }>('/api/ai/settings'),
   updateAiSettings: (enabled: boolean) =>
@@ -796,6 +942,18 @@ export const hubApi = {
     requestJson<{ ok: true; rules: RoutingRule[] }>('/api/routing/rules/order', {
       method: 'PUT',
       body: JSON.stringify({ ids }),
+    }),
+  upgradeDefaultRoutingTemplates: () =>
+    requestJson<{ ok: true; rules: RoutingRule[]; upgraded: number }>(
+      '/api/routing/rules/upgrade-defaults',
+      { method: 'POST' },
+    ),
+  getRoutingPushLocale: () =>
+    requestJson<{ ok: true; pushLocale: RoutingPushLocale }>('/api/routing/push-locale'),
+  updateRoutingPushLocale: (pushLocale: RoutingPushLocale) =>
+    requestJson<{ ok: true; pushLocale: RoutingPushLocale }>('/api/routing/push-locale', {
+      method: 'PUT',
+      body: JSON.stringify({ pushLocale }),
     }),
   listGatewayChannels: (refresh?: boolean) =>
     requestJson<ChannelSync>(

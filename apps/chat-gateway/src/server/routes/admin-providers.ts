@@ -8,14 +8,15 @@ import {
 import { and, asc, eq, sql } from 'drizzle-orm';
 import type { Hono } from 'hono';
 import { z } from 'zod';
+import { PAYLOAD_LIMITS, RECORD_DEFAULTS } from '../../defaults';
 import { channelBindings, httpProxyUrlSchema, providerAccounts } from '../db';
 import { normalizeOptionalProxyUrl, providerAccountSecretAad } from '../providers';
 import type { ChatGatewayRuntime } from '../runtime';
 
 const createProviderAccountSchema = z.object({
   providerType: pushProviderTypeSchema,
-  name: z.string().trim().min(1, 'Account name is required').max(100),
-  enabled: z.boolean().default(true),
+  name: z.string().trim().min(1, 'Account name is required').max(PAYLOAD_LIMITS.accountNameChars),
+  enabled: z.boolean().default(RECORD_DEFAULTS.enabled),
   config: z.record(z.string(), z.unknown()).default({}),
   secret: z.record(z.string(), z.unknown()),
   proxyUrl: z.union([httpProxyUrlSchema, z.literal(''), z.null()]).optional(),
@@ -23,7 +24,7 @@ const createProviderAccountSchema = z.object({
 
 const updateProviderAccountSchema = z.object({
   providerType: pushProviderTypeSchema.optional(),
-  name: z.string().trim().min(1).max(100).optional(),
+  name: z.string().trim().min(1).max(PAYLOAD_LIMITS.accountNameChars).optional(),
   enabled: z.boolean().optional(),
   config: z.record(z.string(), z.unknown()).optional(),
   secret: z.record(z.string(), z.unknown()).optional(),

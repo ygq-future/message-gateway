@@ -1,3 +1,4 @@
+import { DEFAULT_LISTEN_HOST, DEFAULT_PORTS } from '@mg/shared/defaults';
 import {
   bindPeerScope,
   createHealthPayload,
@@ -118,10 +119,13 @@ function launchWebhookHubServers(
   options: StartWebhookHubServersOptions | undefined,
   bindAdmin: boolean,
 ): WebhookHubLauncherHandle {
-  const publicHost = options?.publicHost ?? Bun.env.WEBHOOK_HUB_PUBLIC_HOST ?? '127.0.0.1';
-  const publicPort = options?.publicPort ?? Number(Bun.env.WEBHOOK_HUB_PUBLIC_PORT ?? 3000);
-  const adminHost = options?.adminHost ?? Bun.env.WEBHOOK_HUB_ADMIN_HOST ?? '127.0.0.1';
-  const adminPort = options?.adminPort ?? Number(Bun.env.WEBHOOK_HUB_ADMIN_PORT ?? 3001);
+  const publicHost = options?.publicHost ?? Bun.env.WEBHOOK_HUB_PUBLIC_HOST ?? DEFAULT_LISTEN_HOST;
+  const publicPort =
+    options?.publicPort ??
+    Number(Bun.env.WEBHOOK_HUB_PUBLIC_PORT ?? DEFAULT_PORTS.webhookHubPublic);
+  const adminHost = options?.adminHost ?? Bun.env.WEBHOOK_HUB_ADMIN_HOST ?? DEFAULT_LISTEN_HOST;
+  const adminPort =
+    options?.adminPort ?? Number(Bun.env.WEBHOOK_HUB_ADMIN_PORT ?? DEFAULT_PORTS.webhookHubAdmin);
 
   let publicServer: Bun.Server<undefined> | undefined;
   let adminServer: Bun.Server<undefined> | undefined;
@@ -188,6 +192,7 @@ function launchWebhookHubServers(
       adminServer = Bun.serve({
         hostname: adminHost,
         port: adminPort,
+        idleTimeout: 30,
         fetch: adminFetch,
       });
     }
@@ -213,6 +218,8 @@ function launchWebhookHubServers(
     publicServer = undefined;
     adminServer = undefined;
     await Promise.all(servers.map((server) => server.stop(true)));
+    // Drain in-flight mail-queue work before the runtime closes its database handle.
+    await runtime.mailQueue.stop();
     runtime.close();
   }
 

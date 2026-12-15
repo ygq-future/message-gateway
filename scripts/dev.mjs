@@ -1,4 +1,5 @@
 #!/usr/bin/env bun
+import { DEFAULT_LISTEN_HOST, DEFAULT_PORTS } from '../packages/shared/src/defaults.ts';
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { createServer } from 'vite';
@@ -30,9 +31,9 @@ const SERVICES = {
     entry: 'apps/mail-collector/src/server/index.ts',
     viteConfig: 'apps/mail-collector/vite.config.ts',
     hostEnv: 'MAIL_COLLECTOR_HOST',
-    defaultHost: '127.0.0.1',
+    defaultHost: DEFAULT_LISTEN_HOST,
     portEnv: 'MAIL_COLLECTOR_PORT',
-    defaultPort: 3100,
+    defaultPort: DEFAULT_PORTS.mailCollector,
     webDir: 'apps/mail-collector/src/web',
     watch: ['apps/mail-collector/src', 'packages/shared/src'],
   },
@@ -40,9 +41,9 @@ const SERVICES = {
     entry: 'apps/webhook-hub/src/server/index.ts',
     viteConfig: 'apps/webhook-hub/vite.config.ts',
     hostEnv: 'WEBHOOK_HUB_ADMIN_HOST',
-    defaultHost: '127.0.0.1',
+    defaultHost: DEFAULT_LISTEN_HOST,
     portEnv: 'WEBHOOK_HUB_ADMIN_PORT',
-    defaultPort: 3001,
+    defaultPort: DEFAULT_PORTS.webhookHubAdmin,
     webDir: 'apps/webhook-hub/src/web',
     watch: ['apps/webhook-hub/src', 'packages/shared/src'],
   },
@@ -50,9 +51,9 @@ const SERVICES = {
     entry: 'apps/chat-gateway/src/server/index.ts',
     viteConfig: 'apps/chat-gateway/vite.config.ts',
     hostEnv: 'CHAT_GATEWAY_HOST',
-    defaultHost: '127.0.0.1',
+    defaultHost: DEFAULT_LISTEN_HOST,
     portEnv: 'CHAT_GATEWAY_PORT',
-    defaultPort: 3200,
+    defaultPort: DEFAULT_PORTS.chatGateway,
     webDir: 'apps/chat-gateway/src/web',
     watch: ['apps/chat-gateway/src', 'packages/shared/src'],
   },

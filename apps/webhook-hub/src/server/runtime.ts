@@ -1,3 +1,4 @@
+import { DEFAULT_PORTS } from '@mg/shared/defaults';
 import path from 'node:path';
 import {
   createServiceLogger,
@@ -13,7 +14,10 @@ import { openWebhookHubDatabase, type WebhookHubDbHandle } from './db';
 import { runAiPipeline, type AiPipelinePolicy, type AiPipelineResult } from './ai/pipeline';
 import type { AiModule, AiTokenUsage, FetchLike } from './ai/types';
 import { startAuditRetentionWorker } from './audit/retention';
+import { DEFAULT_GATEWAY_BASE_URL, DEFAULT_MAIL_COLLECTOR_URL } from '../defaults';
 import { GatewayClient } from './gateway/client';
+import { MailCallbackClient } from './mail-queue/callback';
+import { createMailQueue, type MailQueueController } from './mail-queue';
 import { MailSourceClient, type ResolvePeer } from './sources/internal';
 import {
   processEvent as runEventProcessor,
@@ -33,12 +37,7 @@ import {
   type IngressNetworkController,
   type NetworkInterfaceAddress,
 } from './network';
-import {
-  DEFAULT_GATEWAY_BASE_URL,
-  getDefaultProxyUrl,
-  getGuardSettings,
-  setGuardSettings,
-} from './settings';
+import { getDefaultProxyUrl, getGuardSettings, setGuardSettings } from './settings';
 import { createOutboundFetch } from './outbound-proxy';
 
 /**
@@ -125,6 +124,14 @@ export interface CreateWebhookHubRuntimeOptions {
   adminPort?: number;
   /** Federation peer resolver; defaults to `@mg/shared` `getPeer` (tests inject a stub). */
   resolvePeer?: ResolvePeer;
+  /** Mail Collector callback base URL when no paired peer exists; defaults to `:3100`. */
+  mailCollectorBaseUrl?: string;
+  /** Mail status callback HTTP timeout in milliseconds. */
+  mailCallbackTimeoutMs?: number;
+  /** Internal mail queue poll interval; tests may shorten it. */
+  mailQueuePollIntervalMs?: number;
+  /** Disables the background mail queue worker (tests drive `flush` manually). */
+  disableMailQueueWorker?: boolean;
 }
 
 export interface AnalyzeEventOptions {
@@ -147,6 +154,15 @@ export interface WebhookHubRuntime {
   readonly outboundFetch: FetchLike;
   readonly gateway: GatewayClient;
   readonly mailSources: MailSourceClient;
+  /** Durable internal-mail queue: enqueue, stats, callback re-arm and manual kicks. */
+  readonly mailQueue: MailQueueController;
+  /**
+   * True when an injected `onEvent` sink replaces the built-in pipeline. There is then no audit and
+   * no routing outcome to report, so internal mail runs inline against the sink and no callback is
+   * promised. Production never sets this.
+   */
+  readonly inlineInternalMail: boolean;
+
   readonly guard: GuardController;
   readonly network: IngressNetworkController;
   readonly adminPort: number;
@@ -172,7 +188,8 @@ export function createWebhookHubRuntime(
   const dbPath = options?.dbPath ?? path.join(secrets.dataDir, 'webhook-hub.db');
   const db = openWebhookHubDatabase(dbPath);
   ensureBuiltInRedactionRules(db, now());
-  const adminPort = options?.adminPort ?? Number(Bun.env.WEBHOOK_HUB_ADMIN_PORT ?? 3001);
+  const adminPort =
+    options?.adminPort ?? Number(Bun.env.WEBHOOK_HUB_ADMIN_PORT ?? DEFAULT_PORTS.webhookHubAdmin);
   const network = createIngressNetwork({
     db,
     now,
@@ -202,6 +219,19 @@ export function createWebhookHubRuntime(
     resolvePeer,
     fetchImpl: runtimeFetch,
     now,
+  });
+  const defaultMailCollectorUrl =
+    options?.mailCollectorBaseUrl ?? Bun.env.MAIL_COLLECTOR_URL ?? DEFAULT_MAIL_COLLECTOR_URL;
+  const mailCallbacks = new MailCallbackClient({
+    fetchImpl: runtimeFetch,
+    resolveTarget: () => {
+      const peer = resolvePeer('mail-collector');
+      if (peer) return { url: peer.url, token: peer.token };
+      return { url: defaultMailCollectorUrl, token: secrets.internalApiToken };
+    },
+    ...(options?.mailCallbackTimeoutMs !== undefined
+      ? { timeoutMs: options.mailCallbackTimeoutMs }
+      : {}),
   });
 
   let guardSettings = getGuardSettings(db);
@@ -263,6 +293,19 @@ export function createWebhookHubRuntime(
     analyzeEvent,
   };
 
+  const mailQueue = createMailQueue({
+    db,
+    encryptKey: secrets.encryptKey,
+    now,
+    logger,
+    callbacks: mailCallbacks,
+    processEvent: (event, context) => runEventProcessor(deps, event, context),
+    autoStart: options?.disableMailQueueWorker !== true,
+    ...(options?.mailQueuePollIntervalMs !== undefined
+      ? { pollIntervalMs: options.mailQueuePollIntervalMs }
+      : {}),
+  });
+
   const stopRetention =
     options?.disableAuditRetention === true
       ? () => {}
@@ -285,6 +328,8 @@ export function createWebhookHubRuntime(
     outboundFetch,
     gateway,
     mailSources,
+    mailQueue,
+    inlineInternalMail: options?.onEvent !== undefined,
     guard,
     network,
     adminPort,
@@ -306,6 +351,12 @@ export function createWebhookHubRuntime(
       if (closed) return;
       closed = true;
       stopRetention();
+      // Stops the queue timer so no new work is claimed. Graceful draining belongs to the server
+      // entry, which awaits `mailQueue.stop()` before calling this; an abrupt close keeps the
+      // handle synchronous, and any interrupted job stays `processing` for restart recovery.
+      void mailQueue.stop().catch(() => {
+        logger.warn('internal', 'Mail queue shutdown failed', { code: 'mail_queue_shutdown' });
+      });
       void Promise.resolve(guard.close()).catch(() => {
         logger.warn('redaction', 'AstrLink Guard shutdown failed', { code: 'guard_shutdown' });
       });

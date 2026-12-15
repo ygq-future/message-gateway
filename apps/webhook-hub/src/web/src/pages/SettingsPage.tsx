@@ -1,4 +1,10 @@
 import { useEffect, useState, type SubmitEvent } from 'react';
+import { MIN_ADMIN_PASSWORD_LENGTH } from '@mg/shared/defaults';
+import {
+  AUDIT_RETENTION_OPTIONS,
+  DEFAULT_AUDIT_RETENTION_DAYS,
+  INTERNAL_MAIL_RETENTION_DAYS_MAX,
+} from '../../../defaults';
 import {
   Badge,
   Button,
@@ -141,8 +147,8 @@ export function SettingsPage() {
   const changePassword = async (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault();
     setPasswordError(null);
-    if (newPassword.length < 8) {
-      setPasswordError(t('common.auth.passwordTooShort', { minLength: 8 }));
+    if (newPassword.length < MIN_ADMIN_PASSWORD_LENGTH) {
+      setPasswordError(t('common.auth.passwordTooShort', { minLength: MIN_ADMIN_PASSWORD_LENGTH }));
       return;
     }
     if (newPassword !== confirmPassword) {
@@ -314,8 +320,8 @@ export function SettingsPage() {
         </div>
         <p className="text-xs text-fg-muted">{t('hub.settings.retentionDesc')}</p>
         <RadioGroup
-          value={String(settings?.auditRetentionDays ?? 30)}
-          options={[7, 30, 90].map((days) => ({
+          value={String(settings?.auditRetentionDays ?? DEFAULT_AUDIT_RETENTION_DAYS)}
+          options={AUDIT_RETENTION_OPTIONS.map((days) => ({
             value: String(days),
             label: t('hub.settings.retentionDays', { days }),
           }))}
@@ -353,7 +359,7 @@ export function SettingsPage() {
                       ]
                     : []),
                   { value: '0', label: t('hub.settings.mailRetentionOff') },
-                  ...Array.from({ length: 30 }, (_, i) => ({
+                  ...Array.from({ length: INTERNAL_MAIL_RETENTION_DAYS_MAX }, (_, i) => ({
                     value: String(i + 1),
                     label: t('hub.settings.retentionDays', { days: i + 1 }),
                   })),
@@ -402,6 +408,7 @@ export function SettingsPage() {
                 <SecretInput
                   id={id}
                   value={newPassword}
+                  minLength={MIN_ADMIN_PASSWORD_LENGTH}
                   onChange={(event) => setNewPassword(event.target.value)}
                 />
               )}

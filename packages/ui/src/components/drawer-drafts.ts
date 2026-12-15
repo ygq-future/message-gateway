@@ -349,23 +349,31 @@ export interface DrawerCloseGuardOptions {
   onRetain?: () => void;
 }
 
+/**
+ * Runs the shared close decision: saving blocks every dismissal, clean forms (including values
+ * reverted to their baseline) close immediately, and dirty forms wait for continue/discard/retain.
+ */
+export async function runDrawerCloseGuard(options: DrawerCloseGuardOptions): Promise<void> {
+  const { isDirty, saving, onClose, onDiscard, onRetain } = options;
+  if (saving) return;
+  if (!isDirty()) {
+    // A clean close should not leave a stale retained snapshot behind.
+    onDiscard?.();
+    onClose();
+    return;
+  }
+  const action = await requestDrawerDraftResolution({ allowRetain: true });
+  if (action === 'continue') return;
+  if (action === 'discard') onDiscard?.();
+  else onRetain?.();
+  onClose();
+}
+
 export function useDrawerCloseGuard(options: DrawerCloseGuardOptions): () => void {
   const { isDirty, saving, onClose, onDiscard, onRetain } = options;
 
   return useCallback(() => {
-    if (saving) return;
-    if (!isDirty()) {
-      // A clean close should not leave a stale retained snapshot behind.
-      onDiscard?.();
-      onClose();
-      return;
-    }
-    void requestDrawerDraftResolution({ allowRetain: true }).then((action) => {
-      if (action === 'continue') return;
-      if (action === 'discard') onDiscard?.();
-      else onRetain?.();
-      onClose();
-    });
+    void runDrawerCloseGuard({ isDirty, saving, onClose, onDiscard, onRetain });
   }, [isDirty, saving, onClose, onDiscard, onRetain]);
 }
 

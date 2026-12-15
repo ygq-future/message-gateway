@@ -7,25 +7,16 @@ import {
   type MailDedupSettings,
 } from '@mg/shared';
 import { and, eq, lte } from 'drizzle-orm';
+import { MAIL_DEDUP_DEFAULTS } from '../../defaults';
 import { recordMailDuplicate } from '../audit/store';
 import { mailBodyClaims, type WebhookHubDbHandle } from '../db';
 import { readSetting, writeSetting } from '../settings';
 
 const POLICY = 'internalMail.bodyDedup';
 const DAILY = 'internalMail.bodyDedupDaily';
-const defaults: MailDedupSettings = {
-  enabled: false,
-  mode: 'normalized',
-  windowMinutes: 30,
-  scope: 'all',
-  groups: [],
-  stripForwardHeaders: false,
-  logDuplicates: true,
-};
-
 function policy(db: WebhookHubDbHandle): MailDedupSettings {
   const stored = readSetting(db, POLICY);
-  return stored === undefined ? defaults : mailDedupSettingsSchema.parse(stored);
+  return stored === undefined ? { ...MAIL_DEDUP_DEFAULTS } : mailDedupSettingsSchema.parse(stored);
 }
 
 function dayStart(now: number): number {
@@ -85,6 +76,7 @@ function claim(
   settings: MailDedupSettings,
   identity: NonNullable<ReturnType<typeof identify>>,
   now: number,
+  generation: number,
 ): boolean {
   const { key, accountId, groupName } = identity;
   const { scope, mode, stripForwardHeaders, windowMinutes } = settings;
@@ -98,8 +90,10 @@ function claim(
         .run();
       return true;
     }
-    // An outbox retry after the transport window is not a second forwarded copy.
-    if (first.eventId === event.eventId) return false;
+    // An outbox retry after the transport window is not a second forwarded copy. A replay with a
+    // higher dispatch generation is a deliberate re-send of the same event, so it must not be
+    // suppressed by the claim that event itself created.
+    if (first.eventId === event.eventId) return generation > 0;
     writeSetting(db, DAILY, { day: dayStart(now), count: todayCount(db, now) + 1 }, now);
     if (settings.logDuplicates) {
       const match: MailDedupMatch = {
@@ -118,12 +112,18 @@ function claim(
   })();
 }
 
+export interface MailDedupOptions {
+  /** Dispatch generation from Mail; a higher generation may re-send an event it already claimed. */
+  generation?: number;
+}
+
 /** Wait for an identical in-flight message so a failed first attempt cannot discard its successor. */
 export function createMailDeduplicator(db: WebhookHubDbHandle, now: () => number) {
   const active = new Map<string, Promise<void>>();
   return async (
     event: CanonicalEvent,
     emit: () => Promise<void>,
+    options?: MailDedupOptions,
   ): Promise<'accepted' | 'deduplicated'> => {
     if (event.sourceType === 'email') {
       const settings = policy(db);
@@ -136,7 +136,8 @@ export function createMailDeduplicator(db: WebhookHubDbHandle, now: () => number
           await prior;
           prior = active.get(key);
         }
-        if (!claim(db, event, settings, identity, now())) return 'deduplicated';
+        if (!claim(db, event, settings, identity, now(), options?.generation ?? 0))
+          return 'deduplicated';
         const done = Promise.withResolvers<void>();
         active.set(key, done.promise);
         try {

@@ -8,6 +8,7 @@ import {
   matchesStaticConditions,
   renderRulePush,
   resolveRoutingAiPolicy,
+  selectRoutes,
 } from './engine';
 import type { AiPatch } from '../ai/types';
 import { routingRuleInputSchema, type RoutingConditions, type RoutingRule } from './types';
@@ -52,7 +53,10 @@ const aiPatch: AiPatch = {
   shouldNotify: true,
   urgency: 'high',
   category: 'otp',
+  title: 'Verification code',
   summary: 'Verification code',
+  keyPoints: [],
+  actions: [],
   reason: 'time-sensitive',
   tags: ['otp'],
 };
@@ -149,6 +153,69 @@ describe('routing condition matcher', () => {
     expect(resolveRoutingAiPolicy([fast])).toBe('skip_fast_path');
     expect(resolveRoutingAiPolicy([fast, inherit])).toBe('inherit');
     expect(resolveRoutingAiPolicy([inherit, forced])).toBe('force_on');
+  });
+
+  it('never skips AI for an organizing rule and skips it for a direct rule', () => {
+    expect(resolveRoutingAiPolicy([makeRule({ id: 'organize', mode: 'ai_organize' })])).toBe(
+      'inherit',
+    );
+    expect(resolveRoutingAiPolicy([makeRule({ id: 'filter', mode: 'ai_filter' })])).toBe('inherit');
+    expect(resolveRoutingAiPolicy([makeRule({ id: 'direct', mode: 'direct' })])).toBe(
+      'skip_fast_path',
+    );
+    expect(
+      resolveRoutingAiPolicy([
+        makeRule({ id: 'direct', mode: 'direct' }),
+        makeRule({ id: 'organize', mode: 'ai_organize' }),
+      ]),
+    ).toBe('inherit');
+    // A direct rule whose own conditions are AI-derived cannot be evaluated without a patch.
+    expect(
+      resolveRoutingAiPolicy([
+        makeRule({ id: 'direct-ai', mode: 'direct', conditions: { aiUrgencies: ['high'] } }),
+      ]),
+    ).toBe('inherit');
+  });
+});
+
+describe('route selection', () => {
+  const notNoteworthy: AiPatch = { ...aiPatch, shouldNotify: false };
+
+  it('lets only ai_filter rules silence the event', () => {
+    const filter = makeRule({ id: 'filter', mode: 'ai_filter' });
+    const organize = makeRule({ id: 'organize', mode: 'ai_organize' });
+    const direct = makeRule({ id: 'direct', mode: 'direct' });
+
+    expect(selectRoutes([filter], makeEvent(), 'ok', notNoteworthy)).toEqual({
+      suppressed: true,
+      matchedRules: [],
+    });
+    expect(selectRoutes([organize], makeEvent(), 'ok', notNoteworthy).suppressed).toBe(false);
+    expect(selectRoutes([direct], makeEvent(), 'ok', notNoteworthy).suppressed).toBe(false);
+    expect(selectRoutes([organize, filter], makeEvent(), 'ok', notNoteworthy).suppressed).toBe(
+      false,
+    );
+  });
+
+  it('still delivers through a lower-priority organizing rule when the filter declines', () => {
+    const filter = makeRule({
+      id: 'filter',
+      mode: 'ai_filter',
+      priority: 10,
+      stopOnMatch: false,
+    });
+    const organize = makeRule({ id: 'organize', mode: 'ai_organize', priority: 20 });
+
+    const selected = selectRoutes([filter, organize], makeEvent(), 'ok', notNoteworthy);
+    expect(selected.matchedRules.map((rule) => rule.id)).toEqual(['organize']);
+  });
+
+  it('falls back to every static candidate when AI failed, and honors shouldNotify: true', () => {
+    const rules = [makeRule({ id: 'a', stopOnMatch: false }), makeRule({ id: 'b' })];
+    expect(selectRoutes(rules, makeEvent(), 'failed', undefined).matchedRules).toHaveLength(2);
+    const organized = selectRoutes(rules, makeEvent(), 'ok', aiPatch);
+    expect(organized.matchedRules.map((rule) => rule.id)).toEqual(['a', 'b']);
+    expect(organized.suppressed).toBe(false);
   });
 });
 

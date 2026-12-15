@@ -1,4 +1,5 @@
 import type { PushFormat } from '@mg/shared/contracts';
+import { DEFAULT_PUSH } from '@mg/shared/defaults';
 import {
   Badge,
   Button,
@@ -184,7 +185,7 @@ export interface Step4TestPushProps {
 export function Step4TestPushPanel(props: Step4TestPushProps) {
   const { t } = useI18n();
   const formatOptions: SelectOption<PushFormat>[] = [
-    { value: 'markdown', label: t('gateway.wizard.format.markdown') },
+    { value: DEFAULT_PUSH.format, label: t('gateway.wizard.format.markdown') },
     { value: 'text', label: t('gateway.wizard.format.text') },
   ];
 

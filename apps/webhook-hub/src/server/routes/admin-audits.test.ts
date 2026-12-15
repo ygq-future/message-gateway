@@ -2,7 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import { canonicalEventSchema, type CanonicalEvent, type MailDedupMatch } from '@mg/shared';
 import { createAiProvider, setAiMasterSwitch } from '../ai/providers';
 import type { FetchLike } from '../ai/types';
-import { recordMailDuplicate } from '../audit/store';
+import { recordMailDuplicate, sanitizeAuditPreviewText } from '../audit/store';
 import { createRoutingRule } from '../routing/store';
 import { routingRuleInputSchema } from '../routing/types';
 import {
@@ -92,7 +92,17 @@ const fetchImpl: FetchLike = (input, init) => {
 };
 
 interface AuditListEnvelope {
-  items: Array<{ id: string; sourceKey: string; status: string; aiStatus: string }>;
+  items: Array<{
+    id: string;
+    sourceKey: string;
+    status: string;
+    aiStatus: string;
+    subject: string;
+    senderName: string | null;
+    senderAddress: string | null;
+    sourceMailbox: string | null;
+    sourceFolder: string | null;
+  }>;
   total: number;
   limit: number;
   offset: number;
@@ -148,6 +158,7 @@ describe('audit admin API', () => {
           targetChannelAlias: 'alerts',
           messageTemplate: '{{event.content}}',
           aiPolicy: 'skip_fast_path',
+          conditions: { sourceKeys: ['sms-fast'] },
         }),
         NOW_MS,
       );
@@ -156,6 +167,7 @@ describe('audit admin API', () => {
         routingRuleInputSchema.parse({
           name: 'AI route',
           targetChannelAlias: 'digest',
+          mode: 'ai_filter',
           messageTemplate: '{{ai.summary}}',
           conditions: { sourceKeys: ['sms-ai'] },
         }),
@@ -309,6 +321,57 @@ describe('audit admin API', () => {
       expect(serialized).not.toContain('Sensitive body');
       expect(serialized).not.toContain('a'.repeat(64));
       expect(serialized).not.toContain('b'.repeat(64));
+    } finally {
+      runtime.close();
+    }
+  });
+
+  it('returns safe subject, sender and source metadata in the audit list', async () => {
+    const runtime = createTestRuntime({ now: () => NOW_MS, fetchImpl });
+    try {
+      const event = canonicalEventSchema.parse({
+        schemaVersion: 1,
+        eventId: 'evt-mail-meta',
+        idempotencyKey: 'idem-mail-meta',
+        sourceType: 'email',
+        sourceKey: 'mail-meta',
+        occurredAt: '2026-12-11T01:00:00.000Z',
+        receivedAt: '2026-12-11T01:00:01.000Z',
+        sender: { name: 'Bank Alert', address: 'alice@example.com' },
+        title: 'Login code 654321\nsecond line',
+        content: 'Your code is 654321',
+        tags: [],
+        metadata: { accountName: 'Work Mail', folder: 'INBOX' },
+      });
+      await runtime.processEvent(event, {
+        origin: 'hook',
+        sourceKey: event.sourceKey,
+        receivedAt: event.receivedAt,
+        headers: {},
+      });
+
+      const app = createTestAdminApp(runtime);
+      const listRes = await app.request('/api/audits?sourceKey=mail-meta', { headers: headers() });
+      expect(listRes.status).toBe(200);
+      const list = (await listRes.json()) as AuditListEnvelope;
+      expect(list.total).toBe(1);
+      const item = list.items[0];
+      expect(item?.subject).toContain('{{OTP_');
+      expect(item?.subject).not.toContain('654321');
+      expect(item?.subject).not.toContain('\n');
+      expect(item?.senderName).toBe('Bank Alert');
+      expect(item?.senderAddress).toContain('{{EMAIL_');
+      expect(item?.senderAddress).not.toContain('alice@example.com');
+      expect(item?.sourceMailbox).toBe('Work Mail');
+      expect(item?.sourceFolder).toBe('INBOX');
+      const serialized = JSON.stringify(list);
+      expect(serialized).not.toContain('654321');
+      expect(serialized).not.toContain('alice@example.com');
+      expect(serialized).not.toContain('"content"');
+
+      expect(sanitizeAuditPreviewText('a\u0000b\n\tc   d', 20)).toBe('a b c d');
+      expect(sanitizeAuditPreviewText('x'.repeat(20), 10)).toBe('xxxxxxxxx…');
+      expect(sanitizeAuditPreviewText(undefined, 10)).toBe('');
     } finally {
       runtime.close();
     }

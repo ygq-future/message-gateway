@@ -1,4 +1,5 @@
 import { useEffect } from 'react';
+import { LOOPBACK_BIND_HOST } from '../../../../defaults';
 import { hubApi, type HubNetworkState, type NetworkMode } from '../../api';
 import { fallbackIngressBaseUrl, setIngressBaseUrl } from '../../presentation';
 
@@ -75,7 +76,7 @@ export function previewIngressUrls(
   }
   if (draft.mode === 'all') {
     if (state.interfaces.length === 0) {
-      return [{ label: '', baseUrl: `http://127.0.0.1:${port}` }];
+      return [{ label: '', baseUrl: `http://${LOOPBACK_BIND_HOST}:${port}` }];
     }
     return state.interfaces.map((item) => ({
       label: `${item.name} · ${item.address}`,
@@ -86,11 +87,11 @@ export function previewIngressUrls(
     const rawHost = draft.customBindHost.trim();
     const host =
       !rawHost || rawHost === '0.0.0.0' || rawHost === '::'
-        ? (state.interfaces[0]?.address ?? '127.0.0.1')
+        ? (state.interfaces[0]?.address ?? LOOPBACK_BIND_HOST)
         : rawHost;
     return [{ label: '', baseUrl: `http://${host}:${port}` }];
   }
-  return [{ label: '', baseUrl: `http://127.0.0.1:${port}` }];
+  return [{ label: '', baseUrl: `http://${LOOPBACK_BIND_HOST}:${port}` }];
 }
 
 /** Client-side primary preview only; the server response is authoritative after save/refresh. */

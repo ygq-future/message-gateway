@@ -379,3 +379,121 @@ describe('AI admin API', () => {
     }
   });
 });
+
+describe('AI provider language and timeout contract', () => {
+  interface ProviderDetailEnvelope {
+    provider: {
+      id: string;
+      responseLanguage: string;
+      timeoutMs: number;
+    };
+  }
+
+  it('defaults to Simplified Chinese and preserves custom response timeouts', async () => {
+    const runtime = createTestRuntime({ now: () => NOW_MS });
+    try {
+      const app = createTestAdminApp(runtime);
+      const autoRes = await app.request('/api/ai/providers', {
+        method: 'POST',
+        headers: adminHeaders(),
+        body: JSON.stringify({
+          name: 'Auto',
+          baseUrl: 'https://ai.test/v1',
+          model: 'mock-1',
+          apiKey: 'key',
+        }),
+      });
+      expect(autoRes.status).toBe(201);
+      const auto = (await autoRes.json()) as ProviderDetailEnvelope;
+      expect(auto.provider.responseLanguage).toBe('zh-CN');
+      expect(auto.provider.timeoutMs).toBe(60_000);
+
+      const manualRes = await app.request('/api/ai/providers', {
+        method: 'POST',
+        headers: adminHeaders(),
+        body: JSON.stringify({
+          name: 'Manual',
+          baseUrl: 'https://ai.test/v1',
+          model: 'mock-1',
+          apiKey: 'key',
+          timeoutMs: 120_000,
+        }),
+      });
+      const manual = (await manualRes.json()) as ProviderDetailEnvelope;
+      expect(manual.provider.timeoutMs).toBe(120_000);
+
+      const customLanguage = await app.request(`/api/ai/providers/${manual.provider.id}`, {
+        method: 'PATCH',
+        headers: adminHeaders(),
+        body: JSON.stringify({ responseLanguage: 'Use French only.' }),
+      });
+      expect(customLanguage.status).toBe(200);
+      const patched = (await customLanguage.json()) as ProviderDetailEnvelope;
+      expect(patched.provider.responseLanguage).toBe('Use French only.');
+      expect(patched.provider.timeoutMs).toBe(120_000);
+
+      const tooLong = await app.request(`/api/ai/providers/${manual.provider.id}`, {
+        method: 'PATCH',
+        headers: adminHeaders(),
+        body: JSON.stringify({ timeoutMs: 1_000_000 }),
+      });
+      expect(tooLong.status).toBe(400);
+
+      const badLanguage = await app.request(`/api/ai/providers/${manual.provider.id}`, {
+        method: 'PATCH',
+        headers: adminHeaders(),
+        body: JSON.stringify({ responseLanguage: '   ' }),
+      });
+      expect(badLanguage.status).toBe(400);
+    } finally {
+      runtime.close();
+    }
+  });
+
+  it('advertises the 15s probe deadline and keeps probes independent of a 900s node budget', async () => {
+    let abortedWith: AbortSignal | undefined;
+    const fetchImpl: FetchLike = (_input, init) => {
+      abortedWith = init?.signal ?? undefined;
+      return Promise.resolve(new Response('nope', { status: 403 }));
+    };
+    const runtime = createTestRuntime({ now: () => Date.now(), fetchImpl });
+    const liveHeaders = () => ({
+      'content-type': 'application/json',
+      cookie: adminCookieHeader(Date.now()),
+    });
+    try {
+      const app = createTestAdminApp(runtime);
+      const settings = await app.request('/api/ai/settings', { headers: liveHeaders() });
+      expect(await settings.json()).toMatchObject({ probeTimeoutMs: 15_000 });
+      const createRes = await app.request('/api/ai/providers', {
+        method: 'POST',
+        headers: liveHeaders(),
+        body: JSON.stringify({
+          name: 'Slow',
+          baseUrl: 'https://ai.test/v1',
+          model: 'mock-1',
+          apiKey: 'key',
+          timeoutMs: 900_000,
+        }),
+      });
+      expect(createRes.status).toBe(201);
+      const created = (await createRes.json()) as ProviderEnvelope;
+
+      const startedAt = Date.now();
+      const probe = await app.request(`/api/ai/providers/${created.provider.id}/test`, {
+        method: 'POST',
+        headers: liveHeaders(),
+      });
+      const body = (await probe.json()) as TestEnvelope;
+      expect(body.ok).toBe(false);
+      expect(body.status).toBe('http_error');
+      expect(body.error).toContain('403');
+      expect(body.error).toContain('API key');
+      // The node's own 900s budget never delays an interactive probe.
+      expect(Date.now() - startedAt).toBeLessThan(5000);
+      expect(abortedWith).toBeDefined();
+    } finally {
+      runtime.close();
+    }
+  });
+});

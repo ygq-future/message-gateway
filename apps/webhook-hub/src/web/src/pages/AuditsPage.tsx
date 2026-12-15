@@ -1,3 +1,4 @@
+import { DEFAULT_PAGE_SIZE } from '../../../defaults';
 import { useEffect, useState } from 'react';
 import {
   Badge,
@@ -18,6 +19,7 @@ import {
   type AuditStatus,
 } from '../api';
 import { AuditDetailDrawer } from '../components/AuditDetailDrawer';
+import { auditSenderLabel, auditSourceDetail } from '../presentation';
 
 const AUDIT_STATUSES: ReadonlyArray<AuditStatus> = [
   'dispatched',
@@ -39,7 +41,7 @@ const AI_STATUSES: ReadonlyArray<AiPipelineStatus> = [
   'provider_error',
   'corrupted_placeholder',
 ];
-const PAGE_SIZE = 20;
+const PAGE_SIZE = DEFAULT_PAGE_SIZE;
 
 const AUDIT_STATUS_TONE: Record<AuditStatus, 'success' | 'warning' | 'neutral' | 'danger'> = {
   dispatched: 'success',
@@ -94,6 +96,7 @@ export function AuditsPage({ onImportAudit }: AuditsPageProps) {
         if (!active) return;
         setItems(response.items);
         setTotal(response.total);
+        setError(null);
       })
       .catch((err: unknown) => {
         if (active) {
@@ -125,20 +128,38 @@ export function AuditsPage({ onImportAudit }: AuditsPageProps) {
     {
       key: 'source',
       header: t('hub.audits.col.source'),
-      mobilePrimary: true,
-      cell: (item) => (
-        <div className="flex min-w-0 flex-col gap-0.5">
-          <span className="truncate font-mono text-xs text-fg">{item.sourceKey}</span>
-          <span className="truncate font-mono text-[11px] text-fg-muted">{item.eventId}</span>
-        </div>
-      ),
+      cell: (item) => {
+        const detail = auditSourceDetail(item);
+        return (
+          <div className="flex min-w-0 flex-col gap-0.5">
+            <span className="truncate font-mono text-xs text-fg">{item.sourceKey}</span>
+            {detail ? (
+              <span className="truncate text-[11px] text-fg-muted" title={detail}>
+                {detail}
+              </span>
+            ) : null}
+          </div>
+        );
+      },
     },
     {
-      key: 'event',
-      header: t('hub.audits.col.event'),
-      mono: true,
-      hideOnMobile: true,
-      cell: (item) => <span className="truncate">{item.eventId}</span>,
+      key: 'message',
+      header: t('hub.audits.col.message'),
+      mobilePrimary: true,
+      cell: (item) => {
+        const subject = item.subject || t('hub.audits.noSubject');
+        const sender = auditSenderLabel(item) || t('hub.audits.unknownSender');
+        return (
+          <div className="flex min-w-0 flex-col gap-0.5">
+            <span className="truncate text-xs font-medium text-fg" title={subject}>
+              {subject}
+            </span>
+            <span className="truncate text-[11px] text-fg-muted" title={sender}>
+              {sender}
+            </span>
+          </div>
+        );
+      },
     },
     {
       key: 'status',
@@ -188,33 +209,34 @@ export function AuditsPage({ onImportAudit }: AuditsPageProps) {
   ];
 
   return (
-    <div className="flex flex-col gap-4">
-      <PageHeader
-        title={t('hub.audits.title')}
-        meta={
-          <Badge tone="neutral" mono>
-            {t('hub.audits.total', { count: total })}
-          </Badge>
-        }
-        actions={
-          <Button
-            size="sm"
-            variant="outline"
-            leadingIcon={<RefreshCw className="size-3.5" />}
-            loading={loading}
-            onClick={() => {
-              setLoading(true);
-              setReloadToken((value) => value + 1);
-            }}
-          >
-            {t('common.action.refresh')}
-          </Button>
-        }
-        sticky
-      />
+    <div className="flex h-[calc(100dvh-84px)] min-h-[22rem] flex-col overflow-hidden md:h-[calc(100dvh-88px)]">
+      <div className="shrink-0">
+        <PageHeader
+          title={t('hub.audits.title')}
+          meta={
+            <Badge tone="neutral" mono>
+              {t('hub.audits.total', { count: total })}
+            </Badge>
+          }
+          actions={
+            <Button
+              size="sm"
+              variant="outline"
+              leadingIcon={<RefreshCw className="size-3.5" />}
+              loading={loading}
+              onClick={() => {
+                setLoading(true);
+                setReloadToken((value) => value + 1);
+              }}
+            >
+              {t('common.action.refresh')}
+            </Button>
+          }
+        />
+      </div>
 
-      <section className="flex flex-col gap-2.5 rounded-lg border border-border bg-surface p-3 sm:flex-row sm:flex-wrap sm:items-end">
-        <div className="flex min-w-0 flex-1 flex-col gap-1 sm:max-w-56">
+      <section className="mb-3 grid shrink-0 grid-cols-2 gap-2 rounded-lg border border-border bg-surface p-3 sm:flex sm:flex-wrap sm:items-end">
+        <div className="col-span-2 flex min-w-0 flex-col gap-1 sm:max-w-56 sm:flex-1">
           <span className="text-[11px] font-medium text-fg-muted">
             {t('hub.audits.filters.source')}
           </span>
@@ -272,6 +294,7 @@ export function AuditsPage({ onImportAudit }: AuditsPageProps) {
         <Button
           size="sm"
           variant="outline"
+          className="col-span-2 sm:col-span-1"
           onClick={() => {
             setSourceFilter('');
             setStatusFilter('');
@@ -284,12 +307,14 @@ export function AuditsPage({ onImportAudit }: AuditsPageProps) {
       </section>
 
       {error ? (
-        <p role="alert" className="text-xs text-danger">
+        <p role="alert" className="mb-2 shrink-0 text-xs text-danger">
           {error}
         </p>
       ) : null}
 
       <ResponsiveTable
+        key={`${sourceFilter}|${statusFilter}|${aiFilter}|${offset}`}
+        fill
         columns={columns}
         rows={items}
         getRowKey={(item) => item.id}
@@ -300,7 +325,7 @@ export function AuditsPage({ onImportAudit }: AuditsPageProps) {
         onRowClick={(item) => setSelectedId(item.id)}
       />
 
-      <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-border/70 pt-3">
         <span className="text-xs text-fg-muted">{t('hub.audits.pageInfo', { page, pages })}</span>
         <div className="flex items-center gap-2">
           <Button

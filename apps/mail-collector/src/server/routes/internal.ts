@@ -1,8 +1,14 @@
-import { createPeerAuthMiddleware, mailboxListResponseSchema } from '@mg/shared';
+import {
+  createPeerAuthMiddleware,
+  mailEventStatusCallbackSchema,
+  mailEventStatusResponseSchema,
+  mailboxListResponseSchema,
+} from '@mg/shared';
 import { asc } from 'drizzle-orm';
 import type { Hono } from 'hono';
 import { parseFoldersJson } from '../accounts';
 import { mailAccounts, type MailCollectorDbHandle, type MailAccountRow } from '../db';
+import { applyHubStatus } from '../outbox/status';
 import type { MailCollectorRuntime } from '../runtime';
 
 /** Converts a stored account into the read-only mailbox contract consumed by Webhook Hub. */
@@ -47,5 +53,46 @@ export function registerInternalRoutes(app: Hono, runtime: MailCollectorRuntime)
       mailboxes: listMailboxSummaries(runtime.db),
     });
     return c.json(payload, 200);
+  });
+
+  /**
+   * Hub → Mail final status callback.
+   *
+   * Every accepted callback answers `200` with an explicit outcome: `stale` and `unknown` are
+   * normal (a late callback for a superseded generation, or a row purged by an operator), so the
+   * Hub stops retrying instead of hammering Mail. Only a malformed body is a `400`.
+   */
+  app.post('/internal/v1/event-status', async (c) => {
+    let raw: unknown;
+    try {
+      raw = await c.req.json();
+    } catch {
+      return c.json({ ok: false, error: 'Invalid JSON request body' }, 400);
+    }
+
+    const parsed = mailEventStatusCallbackSchema.safeParse(raw);
+    if (!parsed.success) {
+      return c.json(
+        {
+          ok: false,
+          error: 'Invalid mail status callback',
+          issues: parsed.error.issues.map((issue) => ({
+            path: issue.path.join('.'),
+            message: issue.message,
+          })),
+        },
+        400,
+      );
+    }
+
+    const outcome = applyHubStatus(runtime.db, parsed.data, runtime.now());
+    if (outcome === 'applied') {
+      runtime.logger.info('outbox', 'Applied Hub status callback', {
+        eventId: parsed.data.eventId,
+        attempt: parsed.data.attempt,
+        status: parsed.data.status,
+      });
+    }
+    return c.json(mailEventStatusResponseSchema.parse({ ok: true, outcome }), 200);
   });
 }

@@ -1,3 +1,4 @@
+import { AI_DEFAULTS } from '../../ai-config';
 import {
   index,
   integer,
@@ -6,6 +7,7 @@ import {
   text,
   uniqueIndex,
 } from 'drizzle-orm/sqlite-core';
+import { REDACTION_RULE_DEFAULTS, ROUTING_RULE_DEFAULTS, SOURCE_DEFAULTS } from '../../defaults';
 
 export const sources = sqliteTable(
   'sources',
@@ -13,21 +15,29 @@ export const sources = sqliteTable(
     id: text('id').primaryKey(),
     key: text('key').notNull(),
     name: text('name').notNull(),
-    enabled: integer('enabled', { mode: 'boolean' }).notNull().default(true),
+    enabled: integer('enabled', { mode: 'boolean' }).notNull().default(SOURCE_DEFAULTS.enabled),
     sourceType: text('source_type').notNull(),
-    mode: text('mode').notNull().default('pipeline'),
+    mode: text('mode').notNull().default(SOURCE_DEFAULTS.mode),
     authType: text('auth_type').notNull(),
     authConfigJson: text('auth_config_json').notNull().default('{}'),
     secretEnc: text('secret_enc'),
-    trustedInternal: integer('trusted_internal', { mode: 'boolean' }).notNull().default(false),
+    trustedInternal: integer('trusted_internal', { mode: 'boolean' })
+      .notNull()
+      .default(SOURCE_DEFAULTS.trustedInternal),
     adapterType: text('adapter_type').notNull(),
     adapterConfigJson: text('adapter_config_json').notNull().default('{}'),
     rateLimitJson: text('rate_limit_json').notNull().default('{}'),
-    dedupWindowSeconds: integer('dedup_window_seconds').notNull().default(300),
+    dedupWindowSeconds: integer('dedup_window_seconds')
+      .notNull()
+      .default(SOURCE_DEFAULTS.dedupWindowSeconds),
     dedupHeaderName: text('dedup_header_name'),
     replyConfigJson: text('reply_config_json').notNull().default('{}'),
-    retainRawPayload: integer('retain_raw_payload', { mode: 'boolean' }).notNull().default(false),
-    rawRetentionDays: integer('raw_retention_days').notNull().default(7),
+    retainRawPayload: integer('retain_raw_payload', { mode: 'boolean' })
+      .notNull()
+      .default(SOURCE_DEFAULTS.retainRawPayload),
+    rawRetentionDays: integer('raw_retention_days')
+      .notNull()
+      .default(SOURCE_DEFAULTS.rawRetentionDays),
     createdAt: text('created_at').notNull(),
     updatedAt: text('updated_at').notNull(),
   },
@@ -74,16 +84,18 @@ export const redactionRules = sqliteTable(
     id: text('id').primaryKey(),
     key: text('key').notNull(),
     name: text('name').notNull(),
-    description: text('description').notNull().default(''),
+    description: text('description').notNull().default(REDACTION_RULE_DEFAULTS.description),
     category: text('category').notNull(),
     placeholderType: text('placeholder_type').notNull(),
     pattern: text('pattern').notNull(),
-    flags: text('flags').notNull().default('g'),
-    validator: text('validator').notNull().default('none'),
-    captureGroup: integer('capture_group').notNull().default(0),
-    enabled: integer('enabled', { mode: 'boolean' }).notNull().default(true),
+    flags: text('flags').notNull().default(REDACTION_RULE_DEFAULTS.flags),
+    validator: text('validator').notNull().default(REDACTION_RULE_DEFAULTS.validator),
+    captureGroup: integer('capture_group').notNull().default(REDACTION_RULE_DEFAULTS.captureGroup),
+    enabled: integer('enabled', { mode: 'boolean' })
+      .notNull()
+      .default(REDACTION_RULE_DEFAULTS.enabled),
     builtIn: integer('built_in', { mode: 'boolean' }).notNull().default(false),
-    sortOrder: integer('sort_order').notNull().default(0),
+    sortOrder: integer('sort_order').notNull().default(REDACTION_RULE_DEFAULTS.storedSortOrder),
     createdAt: text('created_at').notNull(),
     updatedAt: text('updated_at').notNull(),
   },
@@ -101,9 +113,10 @@ export const aiProviders = sqliteTable(
     baseUrl: text('base_url').notNull(),
     apiKeyEnc: text('api_key_enc').notNull(),
     model: text('model').notNull(),
-    timeoutMs: integer('timeout_ms').notNull().default(8000),
-    priority: integer('priority').notNull().default(100),
-    enabled: integer('enabled', { mode: 'boolean' }).notNull().default(true),
+    responseLanguage: text('response_language').notNull().default(AI_DEFAULTS.responseLanguage),
+    timeoutMs: integer('timeout_ms').notNull().default(AI_DEFAULTS.timeoutMs),
+    priority: integer('priority').notNull().default(AI_DEFAULTS.priority),
+    enabled: integer('enabled', { mode: 'boolean' }).notNull().default(AI_DEFAULTS.enabled),
     createdAt: text('created_at').notNull(),
     updatedAt: text('updated_at').notNull(),
   },
@@ -118,15 +131,27 @@ export const routingRules = sqliteTable(
   {
     id: text('id').primaryKey(),
     name: text('name').notNull(),
-    enabled: integer('enabled', { mode: 'boolean' }).notNull().default(true),
-    priority: integer('priority').notNull().default(100),
-    stopOnMatch: integer('stop_on_match', { mode: 'boolean' }).notNull().default(true),
+    enabled: integer('enabled', { mode: 'boolean' })
+      .notNull()
+      .default(ROUTING_RULE_DEFAULTS.enabled),
+    priority: integer('priority').notNull().default(ROUTING_RULE_DEFAULTS.priority),
+    stopOnMatch: integer('stop_on_match', { mode: 'boolean' })
+      .notNull()
+      .default(ROUTING_RULE_DEFAULTS.stopOnMatch),
     conditionsJson: text('conditions_json').notNull().default('{}'),
-    aiPolicy: text('ai_policy').notNull().default('inherit'),
-    aiFailureFallback: text('ai_failure_fallback').notNull().default('forward_original'),
+    aiPolicy: text('ai_policy').notNull().default(ROUTING_RULE_DEFAULTS.aiPolicy),
+    aiFailureFallback: text('ai_failure_fallback')
+      .notNull()
+      .default(ROUTING_RULE_DEFAULTS.aiFailureFallback),
+    mode: text('mode').notNull().default(ROUTING_RULE_DEFAULTS.mode),
+    contentPreset: text('content_preset')
+      .notNull()
+      .default(ROUTING_RULE_DEFAULTS.storedContentPreset),
     targetChannelAlias: text('target_channel_alias').notNull(),
     messageTemplate: text('message_template').notNull(),
-    maskPushContent: integer('mask_push_content', { mode: 'boolean' }).notNull().default(false),
+    maskPushContent: integer('mask_push_content', { mode: 'boolean' })
+      .notNull()
+      .default(ROUTING_RULE_DEFAULTS.maskPushContent),
     createdAt: text('created_at').notNull(),
     updatedAt: text('updated_at').notNull(),
   },

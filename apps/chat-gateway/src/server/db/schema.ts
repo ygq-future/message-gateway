@@ -1,4 +1,6 @@
+import { DEFAULT_PUSH } from '@mg/shared/defaults';
 import { index, integer, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core';
+import { DELIVERY_DEFAULTS, QUOTA_DEFAULTS, RECORD_DEFAULTS } from '../../defaults';
 
 export const providerAccounts = sqliteTable(
   'provider_accounts',
@@ -6,7 +8,7 @@ export const providerAccounts = sqliteTable(
     id: text('id').primaryKey(),
     providerType: text('provider_type').notNull(),
     name: text('name').notNull(),
-    enabled: integer('enabled', { mode: 'boolean' }).notNull().default(true),
+    enabled: integer('enabled', { mode: 'boolean' }).notNull().default(RECORD_DEFAULTS.enabled),
     configJson: text('config_json').notNull().default('{}'),
     secretEnc: text('secret_enc').notNull(),
     proxyUrl: text('proxy_url'),
@@ -21,7 +23,7 @@ export const channelAliases = sqliteTable('channel_aliases', {
   alias: text('alias').notNull().unique(),
   displayName: text('display_name').notNull(),
   description: text('description'),
-  enabled: integer('enabled', { mode: 'boolean' }).notNull().default(true),
+  enabled: integer('enabled', { mode: 'boolean' }).notNull().default(RECORD_DEFAULTS.enabled),
   createdAt: text('created_at').notNull(),
   updatedAt: text('updated_at').notNull(),
 });
@@ -39,7 +41,7 @@ export const channelBindings = sqliteTable(
     targetType: text('target_type').notNull(),
     targetId: text('target_id').notNull(),
     targetLabel: text('target_label'),
-    enabled: integer('enabled', { mode: 'boolean' }).notNull().default(true),
+    enabled: integer('enabled', { mode: 'boolean' }).notNull().default(RECORD_DEFAULTS.enabled),
     createdAt: text('created_at').notNull(),
     updatedAt: text('updated_at').notNull(),
   },
@@ -71,12 +73,12 @@ export const deliveryJobs = sqliteTable(
     targetId: text('target_id').notNull(),
     title: text('title'),
     content: text('content').notNull(),
-    format: text('format').notNull().default('markdown'),
-    urgency: text('urgency').notNull().default('normal'),
+    format: text('format').notNull().default(DEFAULT_PUSH.format),
+    urgency: text('urgency').notNull().default(DEFAULT_PUSH.urgency),
     metadataJson: text('metadata_json').notNull().default('{}'),
     status: text('status').notNull().default('pending'),
     attemptCount: integer('attempt_count').notNull().default(0),
-    maxAttempts: integer('max_attempts').notNull().default(5),
+    maxAttempts: integer('max_attempts').notNull().default(DELIVERY_DEFAULTS.maxAttempts),
     nextAttemptAt: integer('next_attempt_at').notNull(),
     lastError: text('last_error'),
     lastErrorCode: text('last_error_code'),
@@ -110,8 +112,10 @@ export const quotaCounters = sqliteTable(
     targetId: text('target_id').notNull(),
     quotaDate: text('quota_date').notNull(),
     sentCount: integer('sent_count').notNull().default(0),
-    dailyLimit: integer('daily_limit').notNull().default(1000),
-    warningThreshold: integer('warning_threshold').notNull().default(800),
+    dailyLimit: integer('daily_limit').notNull().default(QUOTA_DEFAULTS.qqDailyLimit),
+    warningThreshold: integer('warning_threshold')
+      .notNull()
+      .default(QUOTA_DEFAULTS.qqWarningThreshold),
     warningTriggered: integer('warning_triggered', { mode: 'boolean' }).notNull().default(false),
     updatedAt: text('updated_at').notNull(),
   },

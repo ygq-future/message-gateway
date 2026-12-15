@@ -13,6 +13,7 @@ import {
   useToast,
 } from '@mg/ui';
 import { Globe, KeyRound, Network, Palette, PlugZap, ShieldCheck } from 'lucide-react';
+import { MIN_ADMIN_PASSWORD_LENGTH } from '@mg/shared/defaults';
 import { collectorApi, type CollectorSettings, type SettingsTestResult } from '../api';
 import { isValidProxyUrl } from '../presentation';
 
@@ -159,8 +160,8 @@ export function SettingsPage() {
   const changePassword = async (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault();
     setPasswordError(null);
-    if (newPassword.length < 8) {
-      setPasswordError(t('common.auth.passwordTooShort', { minLength: 8 }));
+    if (newPassword.length < MIN_ADMIN_PASSWORD_LENGTH) {
+      setPasswordError(t('common.auth.passwordTooShort', { minLength: MIN_ADMIN_PASSWORD_LENGTH }));
       return;
     }
     if (newPassword !== confirmPassword) {

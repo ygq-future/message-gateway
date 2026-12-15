@@ -1,13 +1,8 @@
 import { consoleSessionSecret } from '@mg/shared';
 import { issueSessionToken, type RuntimeSecrets, type ServiceLogger } from '@mg/shared';
 import type { Hono } from 'hono';
-import {
-  defaultGuardSettings,
-  type GuardInstallation,
-  type GuardSettings,
-  type GuardStatus,
-  type GuardTestResult,
-} from '../guard';
+import { defaultGuardSettings } from '../defaults';
+import type { GuardInstallation, GuardSettings, GuardStatus, GuardTestResult } from '../guard';
 import { createWebhookHubAdminApp, createWebhookHubPublicApp } from './index';
 import type { FetchLike } from './ai/types';
 import { PlaceholderVault } from './redaction/placeholder-vault';
@@ -47,6 +42,8 @@ export function createTestSecrets(): RuntimeSecrets {
 
 export interface TestRuntimeOptions {
   now?: () => number;
+  /** Keep the durable mail queue idle so tests can drive `flushMailQueue` deterministically. */
+  disableMailQueueWorker?: boolean;
   onEvent?: WebhookHubEventSink;
   fetchImpl?: FetchLike;
   gatewayBaseUrl?: string;
@@ -71,6 +68,7 @@ export function createTestRuntime(options?: TestRuntimeOptions): WebhookHubRunti
     guard: options?.guard ?? new FakeGuardController(),
     logger: options?.logger,
     adminPort: options?.adminPort ?? 3001,
+    disableMailQueueWorker: options?.disableMailQueueWorker ?? true,
     resolvePeer: options?.resolvePeer ?? (() => undefined),
     ...(options?.networkInterfaces ? { networkInterfaces: options.networkInterfaces } : {}),
     ...(options?.applyIngressBind ? { applyIngressBind: options.applyIngressBind } : {}),
@@ -252,6 +250,16 @@ export class FakeGuardController implements GuardController {
     this.closed = true;
     return Promise.resolve();
   }
+}
+
+/**
+ * Drains the durable internal-mail queue and its status callbacks to completion.
+ *
+ * Ingest is asynchronous by design, so tests that assert on pipeline side effects must flush
+ * instead of expecting them to happen inside the HTTP request.
+ */
+export async function flushMailQueue(runtime: WebhookHubRuntime): Promise<void> {
+  await runtime.mailQueue.flush();
 }
 
 export function seedSource(

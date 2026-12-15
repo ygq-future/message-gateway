@@ -22,6 +22,7 @@ import {
   Sparkles,
   Trash2,
 } from 'lucide-react';
+import { PROVIDER_SELECTION } from '../../../defaults';
 import {
   gatewayApi,
   type ChannelAlias,
@@ -50,7 +51,9 @@ export function ProvidersPage({ initialWizardRequest }: ProvidersPageProps) {
 
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [editingAccount, setEditingAccount] = useState<ProviderAccount | null>(null);
-  const [drawerDefaultType, setDrawerDefaultType] = useState<PushProviderType>('qq_official');
+  const [drawerDefaultType, setDrawerDefaultType] = useState<PushProviderType>(
+    PROVIDER_SELECTION.providerType,
+  );
 
   const [verifyingId, setVerifyingId] = useState<string | null>(null);
   const [lastDiagnostic, setLastDiagnostic] = useState<PushErrorDiagnostic | null>(null);
@@ -96,7 +99,7 @@ export function ProvidersPage({ initialWizardRequest }: ProvidersPageProps) {
     if (!initialWizardRequest) return;
     const timer = window.setTimeout(() => {
       setWizardAccount(initialWizardRequest.account);
-      setWizardType(initialWizardRequest.account?.providerType ?? 'qq_official');
+      setWizardType(initialWizardRequest.account?.providerType ?? PROVIDER_SELECTION.providerType);
       setWizardOpen(true);
     }, 0);
     return () => window.clearTimeout(timer);

@@ -1,4 +1,5 @@
 import type { BadgeTone, TranslationKey } from '@mg/ui';
+import { defaultGuardSettings, GUARD_FAST_POLL_MS, GUARD_IDLE_POLL_MS } from '../../defaults';
 import {
   guardSettingsSchema,
   type GuardSettings,
@@ -19,8 +20,8 @@ export type GuardBusy = 'save' | 'download' | 'install' | 'retry' | 'test' | 'de
 export type GuardDraftError = 'threshold' | 'idle';
 
 export const EMPTY_GUARD_DRAFT: GuardDraft = {
-  threshold: '80',
-  idleMinutes: '5',
+  threshold: String(Number((defaultGuardSettings.threshold * 100).toFixed(2))),
+  idleMinutes: String(Number((defaultGuardSettings.idleMs / 60_000).toFixed(5))),
   resident: false,
 };
 
@@ -61,9 +62,6 @@ export const GUARD_DRAFT_ERROR_KEYS = {
   threshold: 'hub.redaction.guard.validation.threshold',
   idle: 'hub.redaction.guard.validation.idle',
 } as const satisfies Record<GuardDraftError, TranslationKey>;
-
-export const GUARD_FAST_POLL_MS = 1500;
-export const GUARD_IDLE_POLL_MS = 5000;
 
 const BYTE_UNITS = ['B', 'KB', 'MB', 'GB'] as const;
 

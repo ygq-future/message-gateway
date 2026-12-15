@@ -3,23 +3,171 @@ import {
   Badge,
   Button,
   ConfirmDialog,
+  EmptyState,
   PageHeader,
-  ResponsiveTable,
+  Select,
+  Skeleton,
   Switch,
   useI18n,
   useToast,
-  type TableColumn,
 } from '@mg/ui';
 import type { ChannelAliasSummary } from '@mg/shared/contracts';
-import { ChevronDown, ChevronUp, Pencil, Plus, RefreshCw, Trash2 } from 'lucide-react';
 import {
-  hubApi,
-  type AiFailureFallback,
-  type AiPipelinePolicy,
-  type InternalMailbox,
-  type RoutingRule,
-} from '../api';
+  ArrowDown,
+  ArrowUp,
+  ChevronDown,
+  Pencil,
+  Plus,
+  RefreshCw,
+  Route,
+  Sparkles,
+  Trash2,
+} from 'lucide-react';
+import { hubApi, type InternalMailbox, type RoutingPushLocale, type RoutingRule } from '../api';
 import { RoutingRuleDrawer } from '../components/RoutingRuleDrawer';
+import { countUpgradableRules, summarizeRoutingRule } from '../components/routing/model';
+
+const PUSH_LOCALE_OPTIONS: ReadonlyArray<{ value: RoutingPushLocale; label: string }> = [
+  { value: 'zh-CN', label: '简体中文' },
+  { value: 'en-US', label: 'English' },
+];
+
+export function RuleCard({
+  rule,
+  index,
+  total,
+  channels,
+  mailboxes,
+  busy,
+  onToggle,
+  onMove,
+  onEdit,
+  onDelete,
+}: {
+  rule: RoutingRule;
+  index: number;
+  total: number;
+  channels: ReadonlyArray<ChannelAliasSummary>;
+  mailboxes: ReadonlyArray<InternalMailbox>;
+  busy: boolean;
+  onToggle: (enabled: boolean) => void;
+  onMove: (direction: -1 | 1) => void;
+  onEdit: () => void;
+  onDelete: () => void;
+}) {
+  const { t } = useI18n();
+  const summary = summarizeRoutingRule(rule, { t, channels, mailboxes });
+
+  return (
+    <li
+      className={`flex flex-col gap-2.5 rounded-lg border border-border bg-surface p-3 transition-colors ${
+        rule.enabled ? '' : 'opacity-70'
+      }`}
+    >
+      <div className="flex items-start justify-between gap-2">
+        <div className="flex min-w-0 items-center gap-2">
+          <span className="inline-flex size-6 shrink-0 items-center justify-center rounded-md border border-border bg-subtle font-mono text-[11px] text-fg-muted tabular-nums">
+            {index + 1}
+          </span>
+          <div className="min-w-0">
+            <p className="truncate text-[13px] font-medium text-fg">{rule.name}</p>
+            <p className="truncate text-[11px] text-fg-muted">{summary.extras.join(' · ')}</p>
+          </div>
+        </div>
+        <div className="flex shrink-0 items-center gap-0.5">
+          <Switch
+            checked={rule.enabled}
+            disabled={busy}
+            onCheckedChange={onToggle}
+            aria-label={`${rule.name} ${t('hub.routing.field.enabled')}`}
+          />
+        </div>
+      </div>
+
+      <dl className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+        <div className="flex min-w-0 flex-col gap-0.5">
+          <dt className="text-[10px] font-medium tracking-wide text-fg-subtle uppercase">
+            {t('hub.routing.card.messages')}
+          </dt>
+          <dd className="text-xs break-words text-fg">{summary.messages}</dd>
+        </div>
+        <div className="flex min-w-0 flex-col gap-0.5">
+          <dt className="text-[10px] font-medium tracking-wide text-fg-subtle uppercase">
+            {t('hub.routing.card.how')}
+          </dt>
+          <dd>
+            <Badge tone={rule.mode === 'direct' ? 'neutral' : 'accent'}>{summary.mode}</Badge>
+          </dd>
+        </div>
+        <div className="flex min-w-0 flex-col gap-0.5">
+          <dt className="text-[10px] font-medium tracking-wide text-fg-subtle uppercase">
+            {t('hub.routing.card.format')}
+          </dt>
+          <dd>
+            <Badge tone="neutral">{summary.format}</Badge>
+          </dd>
+        </div>
+        <div className="flex min-w-0 flex-col gap-0.5">
+          <dt className="text-[10px] font-medium tracking-wide text-fg-subtle uppercase">
+            {t('hub.routing.card.destination')}
+          </dt>
+          <dd className="flex flex-wrap items-center gap-1.5">
+            <Badge tone="accent" mono>
+              {summary.destination}
+            </Badge>
+            {summary.upgradable ? (
+              <Badge tone="warning">{t('hub.routing.card.legacyTemplate')}</Badge>
+            ) : null}
+          </dd>
+        </div>
+      </dl>
+
+      <div className="flex flex-wrap items-center justify-between gap-1 border-t border-border/70 pt-2">
+        <div className="flex items-center gap-0.5">
+          <Button
+            size="icon"
+            variant="ghost"
+            disabled={index === 0}
+            aria-label={t('hub.routing.moveUp')}
+            onClick={() => onMove(-1)}
+          >
+            <ArrowUp className="size-3.5" />
+          </Button>
+          <Button
+            size="icon"
+            variant="ghost"
+            disabled={index === total - 1}
+            aria-label={t('hub.routing.moveDown')}
+            onClick={() => onMove(1)}
+          >
+            <ArrowDown className="size-3.5" />
+          </Button>
+          <span className="ml-1 font-mono text-[11px] text-fg-subtle tabular-nums">
+            {t('hub.routing.field.priorityShort')} {rule.priority}
+          </span>
+        </div>
+        <div className="flex items-center gap-1">
+          <Button
+            size="sm"
+            variant="ghost"
+            leadingIcon={<Pencil className="size-3.5" />}
+            onClick={onEdit}
+          >
+            {t('common.action.edit')}
+          </Button>
+          <Button
+            size="icon"
+            variant="ghost"
+            aria-label={t('common.action.delete')}
+            onClick={onDelete}
+          >
+            <Trash2 className="size-3.5" />
+          </Button>
+        </div>
+      </div>
+    </li>
+  );
+}
 
 export function RoutingPage() {
   const { t } = useI18n();
@@ -31,12 +179,15 @@ export function RoutingPage() {
   const [stale, setStale] = useState(false);
   const [loading, setLoading] = useState(true);
   const [syncing, setSyncing] = useState(false);
+  const [upgrading, setUpgrading] = useState(false);
+  const [pushLocale, setPushLocale] = useState<RoutingPushLocale>('zh-CN');
   const [error, setError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [editing, setEditing] = useState<RoutingRule | null>(null);
   const [deleting, setDeleting] = useState<RoutingRule | null>(null);
   const [deleteBusy, setDeleteBusy] = useState(false);
+  const [upgradeConfirm, setUpgradeConfirm] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -45,14 +196,16 @@ export function RoutingPage() {
       hubApi.listGatewayChannels(),
       hubApi.listMailboxes(),
       hubApi.getSettings().catch(() => null),
+      hubApi.getRoutingPushLocale().catch(() => null),
     ])
-      .then(([list, sync, mailboxDiscovery, settings]) => {
+      .then(([list, sync, mailboxDiscovery, settings, pushCopy]) => {
         if (!active) return;
         setRules(list.rules);
         setChannels(sync.channels);
         setStale(sync.stale);
         setMailboxes(mailboxDiscovery.mailboxes);
         setGatewayPaired(settings?.gatewayPaired ?? false);
+        if (pushCopy) setPushLocale(pushCopy.pushLocale);
       })
       .catch((err: unknown) => {
         if (active) {
@@ -150,142 +303,50 @@ export function RoutingPage() {
     }
   };
 
-  const policyLabel: Record<AiPipelinePolicy, string> = {
-    inherit: t('hub.routing.aiPolicy.inherit'),
-    force_on: t('hub.routing.aiPolicy.force_on'),
-    skip_fast_path: t('hub.routing.aiPolicy.skip_fast_path'),
-  };
-  const fallbackLabel: Record<AiFailureFallback, string> = {
-    forward_original: t('hub.routing.fallback.forward_original'),
-    drop: t('hub.routing.fallback.drop'),
+  const upgradeDefaults = async () => {
+    setUpgrading(true);
+    try {
+      const response = await hubApi.upgradeDefaultRoutingTemplates();
+      setRules(response.rules);
+      setUpgradeConfirm(false);
+      toast.notify({
+        tone: response.upgraded > 0 ? 'success' : 'info',
+        title:
+          response.upgraded > 0
+            ? t('hub.routing.upgradeDefaultsDone', { count: response.upgraded })
+            : t('hub.routing.upgradeDefaultsNone'),
+      });
+    } catch (err) {
+      toast.notify({
+        tone: 'error',
+        title: t('hub.routing.upgradeDefaultsFailed', {
+          message: err instanceof Error ? err.message : String(err),
+        }),
+      });
+    } finally {
+      setUpgrading(false);
+    }
   };
 
-  const columns: TableColumn<RoutingRule>[] = [
-    {
-      key: 'priority',
-      header: t('hub.routing.col.priority'),
-      mono: true,
-      cell: (rule) => {
-        const index = rules.findIndex((row) => row.id === rule.id);
-        return (
-          <div className="flex items-center gap-0.5">
-            <Button
-              size="icon"
-              variant="ghost"
-              disabled={index <= 0}
-              aria-label={t('hub.routing.moveUp')}
-              onClick={() => {
-                void moveRule(index, -1);
-              }}
-            >
-              <ChevronUp className="size-3.5" />
-            </Button>
-            <Button
-              size="icon"
-              variant="ghost"
-              disabled={index === rules.length - 1}
-              aria-label={t('hub.routing.moveDown')}
-              onClick={() => {
-                void moveRule(index, 1);
-              }}
-            >
-              <ChevronDown className="size-3.5" />
-            </Button>
-            <span className="w-8 text-right tabular-nums">{rule.priority}</span>
-          </div>
-        );
-      },
-    },
-    {
-      key: 'name',
-      header: t('hub.routing.col.name'),
-      mobilePrimary: true,
-      cell: (rule) => (
-        <div className="flex min-w-0 flex-col gap-0.5">
-          <span className="truncate text-[13px] font-medium text-fg">{rule.name}</span>
-          <span className="truncate font-mono text-[11px] text-fg-muted">
-            {rule.stopOnMatch ? t('hub.routing.field.stopOnMatch') : rule.aiPolicy}
-          </span>
-        </div>
-      ),
-    },
-    {
-      key: 'conditions',
-      header: t('hub.routing.col.conditions'),
-      cell: (rule) => {
-        const count = Object.keys(rule.conditions).length;
-        return (
-          <Badge tone={count > 0 ? 'neutral' : 'accent'} mono>
-            {count > 0
-              ? t('hub.routing.conditions.count', { count })
-              : t('hub.routing.conditions.none')}
-          </Badge>
-        );
-      },
-    },
-    {
-      key: 'channel',
-      header: t('hub.routing.col.channel'),
-      cell: (rule) => (
-        <Badge tone="accent" mono>
-          {rule.targetChannelAlias}
-        </Badge>
-      ),
-    },
-    {
-      key: 'aiPolicy',
-      header: t('hub.routing.col.aiPolicy'),
-      hideOnMobile: true,
-      cell: (rule) => (
-        <div className="flex flex-col gap-0.5">
-          <span className="text-xs text-fg">{policyLabel[rule.aiPolicy]}</span>
-          <span className="text-[11px] text-fg-muted">{fallbackLabel[rule.aiFailureFallback]}</span>
-        </div>
-      ),
-    },
-    {
-      key: 'status',
-      header: t('hub.routing.col.status'),
-      cell: (rule) => (
-        <Switch
-          checked={rule.enabled}
-          disabled={busyId === rule.id}
-          onCheckedChange={(checked) => {
-            void toggleRule(rule, checked);
-          }}
-          aria-label={`${rule.name} ${t('hub.routing.field.enabled')}`}
-        />
-      ),
-    },
-    {
-      key: 'actions',
-      header: t('hub.routing.col.actions'),
-      isAction: true,
-      cell: (rule) => (
-        <div className="flex items-center justify-end gap-1">
-          <Button
-            size="icon"
-            variant="ghost"
-            aria-label={t('common.action.edit')}
-            onClick={() => {
-              setEditing(rule);
-              setDrawerOpen(true);
-            }}
-          >
-            <Pencil className="size-3.5" />
-          </Button>
-          <Button
-            size="icon"
-            variant="ghost"
-            aria-label={t('common.action.delete')}
-            onClick={() => setDeleting(rule)}
-          >
-            <Trash2 className="size-3.5" />
-          </Button>
-        </div>
-      ),
-    },
-  ];
+  const changePushLocale = async (next: RoutingPushLocale) => {
+    const previous = pushLocale;
+    setPushLocale(next);
+    try {
+      const response = await hubApi.updateRoutingPushLocale(next);
+      setPushLocale(response.pushLocale);
+      toast.notify({ tone: 'success', title: t('hub.routing.pushLocale.saved') });
+    } catch (err) {
+      setPushLocale(previous);
+      toast.notify({
+        tone: 'error',
+        title: t('hub.routing.pushLocale.failed', {
+          message: err instanceof Error ? err.message : String(err),
+        }),
+      });
+    }
+  };
+
+  const upgradable = countUpgradableRules(rules);
 
   return (
     <div className="flex flex-col gap-4">
@@ -305,6 +366,17 @@ export function RoutingPage() {
         }
         actions={
           <>
+            {upgradable > 0 ? (
+              <Button
+                size="sm"
+                variant="outline"
+                leadingIcon={<Sparkles className="size-3.5" />}
+                loading={upgrading}
+                onClick={() => setUpgradeConfirm(true)}
+              >
+                {t('hub.routing.upgradeDefaults')}
+              </Button>
+            ) : null}
             <Button
               size="sm"
               variant="outline"
@@ -332,34 +404,90 @@ export function RoutingPage() {
         sticky
       />
 
+      <p className="flex items-center gap-1.5 text-xs text-fg-muted">
+        <Route className="size-3.5 shrink-0" aria-hidden="true" />
+        {t('hub.routing.subtitle')}
+      </p>
+
       {error ? (
         <p role="alert" className="text-xs text-danger">
           {error}
         </p>
       ) : null}
 
-      <ResponsiveTable
-        columns={columns}
-        rows={rules}
-        getRowKey={(rule) => rule.id}
-        caption={t('hub.routing.title')}
-        loading={loading}
-        emptyTitle={t('hub.routing.emptyTitle')}
-        emptyDescription={t('hub.routing.emptyDesc')}
-        emptyAction={
-          <Button
-            variant="primary"
-            leadingIcon={<Plus className="size-3.5" />}
-            onClick={() => {
-              setEditing(null);
-              setDrawerOpen(true);
+      {loading ? (
+        <div className="flex flex-col gap-2">
+          {[0, 1, 2].map((index) => (
+            <Skeleton key={index} className="h-36 w-full rounded-lg" />
+          ))}
+        </div>
+      ) : rules.length === 0 ? (
+        <EmptyState
+          icon={<Route className="size-4" aria-hidden="true" />}
+          title={t('hub.routing.emptyTitle')}
+          description={t('hub.routing.emptyDesc')}
+          action={
+            <Button
+              variant="primary"
+              leadingIcon={<Plus className="size-3.5" />}
+              onClick={() => {
+                setEditing(null);
+                setDrawerOpen(true);
+              }}
+            >
+              {t('hub.routing.add')}
+            </Button>
+          }
+        />
+      ) : (
+        <ul className="flex flex-col gap-2" aria-label={t('hub.routing.title')}>
+          {rules.map((rule, index) => (
+            <RuleCard
+              key={rule.id}
+              rule={rule}
+              index={index}
+              total={rules.length}
+              channels={channels}
+              mailboxes={mailboxes}
+              busy={busyId === rule.id}
+              onToggle={(enabled) => {
+                void toggleRule(rule, enabled);
+              }}
+              onMove={(direction) => {
+                void moveRule(index, direction);
+              }}
+              onEdit={() => {
+                setEditing(rule);
+                setDrawerOpen(true);
+              }}
+              onDelete={() => setDeleting(rule)}
+            />
+          ))}
+        </ul>
+      )}
+
+      <details className="group rounded-md border border-border bg-subtle/40">
+        <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-3 py-2 text-xs font-medium text-fg select-none [&::-webkit-details-marker]:hidden">
+          {t('hub.routing.pushLocale.title')}
+          <ChevronDown
+            className="size-3.5 text-fg-muted transition-transform group-open:rotate-180 motion-reduce:transition-none"
+            aria-hidden="true"
+          />
+        </summary>
+        <div className="flex flex-col gap-1.5 border-t border-border p-3">
+          <span className="text-xs font-medium text-fg">{t('hub.routing.pushLocale.label')}</span>
+          <Select
+            value={pushLocale}
+            options={PUSH_LOCALE_OPTIONS}
+            onValueChange={(value) => {
+              void changePushLocale(value);
             }}
-          >
-            {t('hub.routing.add')}
-          </Button>
-        }
-        mobileStatusKey="status"
-      />
+            aria-label={t('hub.routing.pushLocale.label')}
+            className="w-40"
+          />
+          <p className="text-[11px] text-fg-muted">{t('hub.routing.pushLocale.hint')}</p>
+        </div>
+      </details>
 
       {drawerOpen ? (
         <RoutingRuleDrawer
@@ -391,6 +519,15 @@ export function RoutingPage() {
         variant="danger"
         loading={deleteBusy}
         onConfirm={handleDelete}
+      />
+
+      <ConfirmDialog
+        open={upgradeConfirm}
+        onOpenChange={setUpgradeConfirm}
+        title={t('hub.routing.upgradeDefaultsTitle')}
+        description={t('hub.routing.upgradeDefaultsConfirm', { count: upgradable })}
+        loading={upgrading}
+        onConfirm={upgradeDefaults}
       />
     </div>
   );

@@ -1,15 +1,16 @@
+import { DEFAULT_LISTEN_HOST, DEFAULT_PORTS } from '@mg/shared/defaults';
 import type { DiffSegment } from '@mg/ui';
 import { hubApi, type RestoredSpan } from './api';
 
 const PLACEHOLDER_RE = /\{\{[A-Z_]+_[0-9a-f]+\}\}/g;
-const FALLBACK_PUBLIC_ORIGIN = 'http://127.0.0.1:3000';
+const FALLBACK_PUBLIC_ORIGIN = `http://${DEFAULT_LISTEN_HOST}:${DEFAULT_PORTS.webhookHubPublic}`;
 
 let ingressBaseUrl: string | null = null;
 
 /** Public ingress origin used by hook links when network settings have not loaded yet. */
 export function fallbackIngressBaseUrl(): string {
   if (typeof window === 'undefined') return FALLBACK_PUBLIC_ORIGIN;
-  return `${window.location.protocol}//${window.location.hostname}:3000`;
+  return `${window.location.protocol}//${window.location.hostname}:${DEFAULT_PORTS.webhookHubPublic}`;
 }
 
 export function setIngressBaseUrl(baseUrl: string | null | undefined): void {
@@ -88,6 +89,26 @@ export function restorationSegments(
     segments.push({ text: restoredText.slice(restoredCursor), kind: 'plain' });
   }
   return segments;
+}
+
+export function auditSenderLabel(item: {
+  senderName: string | null;
+  senderAddress: string | null;
+}): string {
+  const name = item.senderName?.trim() ?? '';
+  const address = item.senderAddress?.trim() ?? '';
+  if (name && address) return `${name} <${address}>`;
+  return name || address;
+}
+
+export function auditSourceDetail(item: {
+  sourceMailbox: string | null;
+  sourceFolder: string | null;
+}): string {
+  return [item.sourceMailbox, item.sourceFolder]
+    .map((part) => part?.trim() ?? '')
+    .filter(Boolean)
+    .join(' · ');
 }
 
 export async function copyText(text: string): Promise<boolean> {

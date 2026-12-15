@@ -174,6 +174,15 @@ export class PlaceholderVault {
     return { text: restored, restoredCount, corrupted: [...corrupted], spans };
   }
 
+  /**
+   * Reads the raw value behind a placeholder this vault issued. Used only for operator-facing
+   * redaction history, which seals the value with the hub master key before writing it.
+   */
+  valueFor(placeholder: string): string | undefined {
+    this.assertActive();
+    return this.valueByPlaceholder.get(placeholder);
+  }
+
   destroy(): void {
     if (this.destroyed) return;
     this.destroyed = true;

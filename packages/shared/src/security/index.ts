@@ -28,10 +28,7 @@ export {
 } from './hmac';
 export {
   AdminSetupConflictError,
-  DEFAULT_SESSION_COOKIE_NAME,
-  DEFAULT_SESSION_TTL_SECONDS,
   InvalidCredentialsError,
-  MIN_ADMIN_PASSWORD_LENGTH,
   createBearerAuthMiddleware,
   createSessionAuthMiddleware,
   getAdminSession,

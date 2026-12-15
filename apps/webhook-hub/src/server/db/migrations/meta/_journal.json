@@ -36,6 +36,34 @@
       "when": 1797328800000,
       "tag": "0004_mail_body_claims",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "6",
+      "when": 1797332400000,
+      "tag": "0005_notification_preferences",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "6",
+      "when": 1797336000000,
+      "tag": "0006_mail_jobs",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "6",
+      "when": 1797339600000,
+      "tag": "0007_redaction_history",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "6",
+      "when": 1797343200000,
+      "tag": "0008_response_timeout",
+      "breakpoints": true
     }
   ]
 }

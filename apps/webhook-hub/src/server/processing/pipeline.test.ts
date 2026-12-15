@@ -186,6 +186,67 @@ async function process(runtime: ReturnType<typeof createTestRuntime>, event: Can
 }
 
 describe('hub event processor', () => {
+  it('organizes internal mail, restores key points, and keeps originals out of the AI request and audit', async () => {
+    const harness = createHarness({
+      aiContent: (text) => {
+        const otp = /{{OTP_[a-f0-9]+}}/.exec(text)?.[0];
+        return JSON.stringify({
+          shouldNotify: false,
+          urgency: 'high',
+          category: 'security',
+          title: '安全提醒',
+          summary: '请确认本次登录',
+          keyPoints: [`验证码 ${otp}`],
+          actions: ['检查设备列表'],
+          reason: 'internal decision',
+        });
+      },
+    });
+    const runtime = createTestRuntime({ now: () => NOW_MS, fetchImpl: harness.fetchImpl });
+    try {
+      seedAi(runtime);
+      createRoutingRule(
+        runtime.db,
+        routingRuleInputSchema.parse({ name: 'Mail', targetChannelAlias: 'alerts' }),
+        NOW_MS,
+      );
+      const event = makeEvent({
+        sourceType: 'email',
+        sourceKey: 'inbox',
+        sender: { name: 'Example Bank', address: 'alerts@example.com' },
+        metadata: { accountId: 'mailbox-work', accountName: '工作邮箱' },
+      });
+      const result = await runtime.processEvent(event, {
+        origin: 'internal',
+        sourceKey: event.sourceKey,
+        receivedAt: event.receivedAt,
+      });
+      expect(result.status).toBe('dispatched');
+      expect(harness.aiCalls).toHaveLength(1);
+      const request = JSON.stringify(harness.aiCalls[0]);
+      expect(request).not.toContain('654321');
+      expect(request).not.toContain('alerts@example.com');
+      const message = String(harness.dispatchCalls[0]?.content);
+      for (const value of [
+        '请确认本次登录',
+        '654321',
+        '检查设备列表',
+        'alerts@example.com',
+        '工作邮箱',
+      ]) {
+        expect(message).toContain(value);
+      }
+      expect(message).not.toContain('internal decision');
+      expect(message).not.toContain('Your verification code');
+      expect(message).not.toContain('{{OTP_');
+      const audit = findEventAudit(runtime.db, result.auditId);
+      expect(audit?.ai.output?.summary).toBe('请确认本次登录');
+      expect(JSON.stringify(audit)).not.toContain('654321');
+    } finally {
+      runtime.close();
+    }
+  });
+
   it('records AI suppression and never calls the Chat Gateway', async () => {
     const harness = createHarness({
       aiContent: () =>
@@ -201,7 +262,8 @@ describe('hub event processor', () => {
     const runtime = createTestRuntime({ now: () => NOW_MS, fetchImpl: harness.fetchImpl });
     try {
       seedSourceWith(runtime);
-      seedRule(runtime);
+      // Only an explicit AI-filter rule may let the model silence a message.
+      seedRule(runtime, { mode: 'ai_filter' });
       seedAi(runtime);
 
       const result = await process(runtime, makeEvent());

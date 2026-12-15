@@ -15,6 +15,7 @@ import {
   useI18n,
   useToast,
 } from '@mg/ui';
+import { REDACTION_RULE_DEFAULTS } from '../../../defaults';
 import {
   hubApi,
   type PlaceholderType,
@@ -44,14 +45,14 @@ const VALIDATOR_VALUES: ReadonlyArray<RuleValidator> = ['none', 'cn_id', 'luhn']
 function toDraft(rule: RedactionRule | null): RedactionRuleInput {
   return {
     name: rule?.name ?? '',
-    description: rule?.description ?? '',
-    placeholderType: rule?.placeholderType ?? 'CUSTOM',
+    description: rule?.description ?? REDACTION_RULE_DEFAULTS.description,
+    placeholderType: rule?.placeholderType ?? REDACTION_RULE_DEFAULTS.placeholderType,
     pattern: rule?.pattern ?? '',
-    flags: rule?.flags ?? 'g',
-    validator: rule?.validator ?? 'none',
-    captureGroup: rule?.captureGroup ?? 0,
-    enabled: rule?.enabled ?? true,
-    sortOrder: rule?.sortOrder ?? 1000,
+    flags: rule?.flags ?? REDACTION_RULE_DEFAULTS.flags,
+    validator: rule?.validator ?? REDACTION_RULE_DEFAULTS.validator,
+    captureGroup: rule?.captureGroup ?? REDACTION_RULE_DEFAULTS.captureGroup,
+    enabled: rule?.enabled ?? REDACTION_RULE_DEFAULTS.enabled,
+    sortOrder: rule?.sortOrder ?? REDACTION_RULE_DEFAULTS.sortOrder,
   };
 }
 
@@ -146,7 +147,6 @@ export function RedactionRuleDrawer({
         if (next) onOpenChange(true);
         else close();
       }}
-      dismissible={false}
       saving={saving}
       title={rule ? t('hub.redaction.editCustom') : t('hub.redaction.addCustom')}
     >

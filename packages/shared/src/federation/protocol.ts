@@ -1,6 +1,6 @@
+import { DEFAULT_FEDERATION_REQUEST_TIMEOUT_MS } from '../defaults';
 import { z } from 'zod';
 import {
-  DEFAULT_FEDERATION_REQUEST_TIMEOUT_MS,
   FEDERATION_PEER_ID_HEADER,
   FEDERATION_REMOTE_BASE_PATH,
   federationPeerIdSchema,

@@ -1,4 +1,5 @@
 import { AuthenticationFailure, ImapFlow, type StatusQuery } from 'imapflow';
+import { MAIL_DIAGNOSTICS_LIMITS, MAIL_IMAP_DEFAULTS } from '../../defaults';
 import { redactProxyCredentials } from '../proxy';
 import {
   ImapConnectionError,
@@ -10,9 +11,6 @@ import {
   type MailFailureCode,
   type RawMailMessage,
 } from './types';
-
-const DEFAULT_CONNECTION_TIMEOUT_MS = 15_000;
-const DEFAULT_SOCKET_TIMEOUT_MS = 60_000;
 
 const TLS_ERROR_CODES: Record<string, true> = {
   DEPTH_ZERO_SELF_SIGNED_CERT: true,
@@ -73,7 +71,10 @@ function readErrorText(err: unknown, key: string): string | undefined {
 }
 
 function sanitizeDiagnostic(value: string): string {
-  return redactProxyCredentials(value.replace(/\s+/g, ' ').trim()).slice(0, 300);
+  return redactProxyCredentials(value.replace(/\s+/g, ' ').trim()).slice(
+    0,
+    MAIL_DIAGNOSTICS_LIMITS.detailMaxChars,
+  );
 }
 
 function readErrorMessage(err: unknown): string {
@@ -317,8 +318,9 @@ export interface CreateImapConnectionFactoryOptions {
 export function createImapConnectionFactory(
   options?: CreateImapConnectionFactoryOptions,
 ): MailConnectionFactory {
-  const connectionTimeoutMs = options?.connectionTimeoutMs ?? DEFAULT_CONNECTION_TIMEOUT_MS;
-  const socketTimeoutMs = options?.socketTimeoutMs ?? DEFAULT_SOCKET_TIMEOUT_MS;
+  const connectionTimeoutMs =
+    options?.connectionTimeoutMs ?? MAIL_IMAP_DEFAULTS.connectionTimeoutMs;
+  const socketTimeoutMs = options?.socketTimeoutMs ?? MAIL_IMAP_DEFAULTS.socketTimeoutMs;
 
   return {
     async connect(config: ImapConnectConfig): Promise<MailConnection> {

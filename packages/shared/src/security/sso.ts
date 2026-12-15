@@ -1,3 +1,4 @@
+import { DEFAULT_SESSION_TTL_SECONDS } from '../defaults';
 import { createHmac, randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -11,7 +12,6 @@ import {
   getAdminSession,
   issueSessionToken,
   registerAdminAuthRoutes,
-  DEFAULT_SESSION_TTL_SECONDS,
 } from './auth';
 
 import {

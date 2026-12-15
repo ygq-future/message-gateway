@@ -164,7 +164,6 @@ export function SourceDrawer({ open, source, onOpenChange, onSaved }: SourceDraw
         if (next) onOpenChange(true);
         else close();
       }}
-      dismissible={false}
       saving={saving}
       title={source ? t('hub.sources.editTitle') : t('hub.sources.add')}
     >

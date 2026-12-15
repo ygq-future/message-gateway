@@ -1,3 +1,9 @@
+import {
+  DEFAULT_SOURCE_RATE_LIMIT,
+  SOURCE_AUTH_DEFAULTS,
+  SOURCE_DEFAULTS,
+  SOURCE_REPLY_DEFAULTS,
+} from '../../../../defaults';
 import type {
   AdminSource,
   GenericMapping,
@@ -58,52 +64,52 @@ const EMPTY_MAPPING: SourceDraft['mapping'] = {
   senderAddressPath: '',
   senderPlatformIdPath: '',
   titlePath: '',
-  contentPath: 'content',
+  contentPath: SOURCE_DEFAULTS.mappingContentPath,
   occurredAtPath: '',
   tagsPath: '',
   metadataPath: '',
 };
 
 const EMPTY_HMAC: HmacDraft = {
-  algorithm: 'sha256',
-  encoding: 'hex',
-  payloadMode: 'raw-body',
+  algorithm: SOURCE_AUTH_DEFAULTS.algorithm,
+  encoding: SOURCE_AUTH_DEFAULTS.encoding,
+  payloadMode: SOURCE_AUTH_DEFAULTS.payloadMode,
   payloadHeaderName: '',
-  signatureHeader: 'x-signature',
+  signatureHeader: SOURCE_AUTH_DEFAULTS.signatureHeader,
   signatureQueryParam: '',
   signaturePrefix: '',
-  timestampHeader: 'x-timestamp',
+  timestampHeader: SOURCE_AUTH_DEFAULTS.timestampHeader,
   timestampQueryParam: '',
-  timestampToleranceSeconds: '300',
-  timestampUnit: 'auto',
-  timestampOrder: 'body-first',
-  timestampSeparator: '.',
+  timestampToleranceSeconds: String(SOURCE_AUTH_DEFAULTS.timestampToleranceSeconds),
+  timestampUnit: SOURCE_AUTH_DEFAULTS.timestampUnit,
+  timestampOrder: SOURCE_AUTH_DEFAULTS.timestampOrder,
+  timestampSeparator: SOURCE_AUTH_DEFAULTS.timestampSeparator,
 };
 
 export function emptyDraft(): SourceDraft {
   return {
     name: '',
     key: '',
-    enabled: true,
-    sourceType: 'webhook',
-    mode: 'pipeline',
-    adapterType: 'android_income_sms_gateway_webhook',
+    enabled: SOURCE_DEFAULTS.enabled,
+    sourceType: SOURCE_DEFAULTS.sourceType,
+    mode: SOURCE_DEFAULTS.mode,
+    adapterType: SOURCE_DEFAULTS.adapterType,
     mapping: { ...EMPTY_MAPPING },
-    authType: 'none',
+    authType: SOURCE_AUTH_DEFAULTS.type,
     secret: '',
-    headerName: 'x-webhook-token',
-    queryParam: 'token',
+    headerName: SOURCE_AUTH_DEFAULTS.headerName,
+    queryParam: SOURCE_AUTH_DEFAULTS.queryParam,
     hmac: { ...EMPTY_HMAC },
-    trustedInternal: false,
-    rateLimit: '120',
-    rateWindow: '60',
-    dedupWindow: '300',
+    trustedInternal: SOURCE_DEFAULTS.trustedInternal,
+    rateLimit: String(DEFAULT_SOURCE_RATE_LIMIT.limit),
+    rateWindow: String(DEFAULT_SOURCE_RATE_LIMIT.windowSeconds),
+    dedupWindow: String(SOURCE_DEFAULTS.dedupWindowSeconds),
     dedupHeaderName: '',
-    replyStatus: '200',
-    replyBodyType: 'json',
+    replyStatus: String(SOURCE_REPLY_DEFAULTS.status),
+    replyBodyType: SOURCE_REPLY_DEFAULTS.bodyType,
     replyBody: '{\n  "ok": true\n}',
-    retainRawPayload: false,
-    rawRetentionDays: '7',
+    retainRawPayload: SOURCE_DEFAULTS.retainRawPayload,
+    rawRetentionDays: String(SOURCE_DEFAULTS.rawRetentionDays),
   };
 }
 
@@ -124,8 +130,8 @@ export function draftFromSource(source: AdminSource): SourceDraft {
     mapping,
     authType: auth.type,
     secret: '',
-    headerName: auth.type === 'header_token' ? auth.headerName : 'x-webhook-token',
-    queryParam: auth.type === 'query_token' ? auth.queryParam : 'token',
+    headerName: auth.type === 'header_token' ? auth.headerName : SOURCE_AUTH_DEFAULTS.headerName,
+    queryParam: auth.type === 'query_token' ? auth.queryParam : SOURCE_AUTH_DEFAULTS.queryParam,
     hmac:
       auth.type === 'hmac'
         ? {

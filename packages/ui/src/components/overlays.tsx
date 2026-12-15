@@ -91,12 +91,6 @@ export interface DrawerProps {
   side?: DrawerSide;
   children: ReactNode;
   footer?: ReactNode;
-  /**
-   * When false, backdrop presses and swipe gestures never dismiss the drawer. Esc, the X
-   * button and caller-owned buttons still route through `onOpenChange` so a dirty-form
-   * guard can decide. Defaults to true for viewer/navigation drawers.
-   */
-  dismissible?: boolean;
   /** Blocks every close attempt while a save is in flight. */
   saving?: boolean;
   className?: string;
@@ -127,7 +121,6 @@ export function Drawer({
   side = 'responsive',
   children,
   footer,
-  dismissible = true,
   saving = false,
   className,
 }: DrawerProps) {
@@ -170,14 +163,10 @@ export function Drawer({
         onOpenChange(next);
       }}
       swipeDirection={swipeDirection}
-      disablePointerDismissal={!dismissible}
     >
       <BaseDrawer.Portal>
         <BaseDrawer.Backdrop className="fixed inset-0 z-50 bg-scrim backdrop-blur-[1px] transition-opacity duration-200 data-ending-style:opacity-0 data-starting-style:opacity-0" />
-        <BaseDrawer.Viewport
-          className={cn('fixed inset-0 z-50 flex', viewportAlign)}
-          {...(!dismissible ? { 'data-base-ui-swipe-ignore': '' } : {})}
-        >
+        <BaseDrawer.Viewport className={cn('fixed inset-0 z-50 flex', viewportAlign)}>
           <BaseDrawer.Popup
             className={cn(
               'flex flex-col border-border bg-surface text-fg shadow-xl transition-transform duration-200 ease-out outline-none',

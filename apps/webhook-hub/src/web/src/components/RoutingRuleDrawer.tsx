@@ -1,188 +1,48 @@
 import { useEffect, useMemo, useRef, useState, type SubmitEvent } from 'react';
 import {
-  Button,
-  Checkbox,
   Drawer,
-  FormField,
-  Input,
-  Select,
-  StickyFormActions,
-  Switch,
-  Textarea,
   focusDrawerField,
   focusFirstInvalid,
-  openModule,
   useDrawerCloseGuard,
   useDrawerDraft,
   useI18n,
   useToast,
   type SelectOption,
+  type TranslateFn,
 } from '@mg/ui';
 import type { ChannelAliasSummary } from '@mg/shared/contracts';
+import { DEFAULT_PAGE_SIZE } from '../../../defaults';
+import { hubApi, type AuditListItem, type RoutingRule, type SourceType } from '../api';
+import { RoutingRuleForm, type RoutingPreviewState } from './RoutingRuleForm';
 import {
-  hubApi,
-  type AiFailureFallback,
-  type AiPipelinePolicy,
-  type AiUrgency,
-  type RoutingConditions,
-  type RoutingRule,
-  type RoutingRuleInput,
-  type SourceType,
-  type TextCondition,
-} from '../api';
+  SOURCE_TYPE_KEYS,
+  buildRoutingPayload,
+  draftChannelAlias,
+  previewAiMode,
+  toRoutingDraft,
+  validateRoutingDraft,
+  type RoutingDraft,
+} from './routing/model';
 
-const DEFAULT_TEMPLATE = '{{event.title}}\n\n{{event.content}}';
+const PREVIEW_AUDIT_LIMIT = DEFAULT_PAGE_SIZE;
 
-interface TextConditionDraft {
-  enabled: boolean;
-  mode: TextCondition['mode'];
-  value: string;
-  caseSensitive: boolean;
+/** Audit rows store the source type as text; unknown values fall back to the custom label. */
+function sourceTypeLabel(value: string | null, t: TranslateFn): string {
+  const type: SourceType =
+    value === 'email' || value === 'sms' || value === 'webhook' ? value : 'custom';
+  return t(SOURCE_TYPE_KEYS[type]);
 }
 
-interface RoutingDraft {
-  name: string;
-  enabled: boolean;
-  priority: string;
-  stopOnMatch: boolean;
-  maskPushContent: boolean;
-  channel: string;
-  manualChannel: string;
-  aiPolicy: AiPipelinePolicy;
-  fallback: AiFailureFallback;
-  sourceKeys: string;
-  sourceTypes: SourceType[];
-  mailboxIds: string[];
-  sender: TextConditionDraft;
-  title: TextConditionDraft;
-  content: TextConditionDraft;
-  aiCategories: string;
-  aiUrgencies: AiUrgency[];
-  notify: 'any' | 'yes' | 'no';
-  template: string;
-}
-
-const EMPTY_TEXT_CONDITION: TextConditionDraft = {
-  enabled: false,
-  mode: 'contains',
-  value: '',
-  caseSensitive: false,
-};
-
-function textDraft(condition: TextCondition | undefined): TextConditionDraft {
-  return condition
-    ? {
-        enabled: true,
-        mode: condition.mode,
-        value: condition.value,
-        caseSensitive: condition.caseSensitive,
-      }
-    : { ...EMPTY_TEXT_CONDITION };
-}
-
-function toDraft(rule: RoutingRule | null): RoutingDraft {
-  const conditions = rule?.conditions ?? {};
-  return {
-    name: rule?.name ?? '',
-    enabled: rule?.enabled ?? true,
-    priority: String(rule?.priority ?? 100),
-    stopOnMatch: rule?.stopOnMatch ?? true,
-    maskPushContent: rule?.maskPushContent ?? false,
-    channel: rule?.targetChannelAlias ?? '',
-    manualChannel: '',
-    aiPolicy: rule?.aiPolicy ?? 'inherit',
-    fallback: rule?.aiFailureFallback ?? 'forward_original',
-    sourceKeys: conditions.sourceKeys?.join(', ') ?? '',
-    sourceTypes: conditions.sourceTypes ?? [],
-    mailboxIds: conditions.mailboxIds ?? [],
-    sender: textDraft(conditions.sender),
-    title: textDraft(conditions.title),
-    content: textDraft(conditions.content),
-    aiCategories: conditions.aiCategories?.join(', ') ?? '',
-    aiUrgencies: conditions.aiUrgencies ?? [],
-    notify:
-      conditions.aiShouldNotify === undefined ? 'any' : conditions.aiShouldNotify ? 'yes' : 'no',
-    template: rule?.messageTemplate ?? DEFAULT_TEMPLATE,
-  };
-}
-
-function splitList(value: string): string[] {
-  return value
-    .split(',')
-    .map((entry) => entry.trim())
-    .filter((entry) => entry.length > 0);
-}
-
-function textCondition(draft: TextConditionDraft): TextCondition | undefined {
-  if (!draft.enabled || !draft.value.trim()) return undefined;
-  return { mode: draft.mode, value: draft.value.trim(), caseSensitive: draft.caseSensitive };
-}
-
-function buildConditions(draft: RoutingDraft): RoutingConditions {
-  const sourceKeys = splitList(draft.sourceKeys);
-  const aiCategories = splitList(draft.aiCategories);
-  const sender = textCondition(draft.sender);
-  const title = textCondition(draft.title);
-  const content = textCondition(draft.content);
-  return {
-    ...(sourceKeys.length > 0 ? { sourceKeys } : {}),
-    ...(draft.sourceTypes.length > 0 ? { sourceTypes: draft.sourceTypes } : {}),
-    ...(draft.mailboxIds.length > 0 ? { mailboxIds: draft.mailboxIds } : {}),
-    ...(sender ? { sender } : {}),
-    ...(title ? { title } : {}),
-    ...(content ? { content } : {}),
-    ...(aiCategories.length > 0 ? { aiCategories } : {}),
-    ...(draft.aiUrgencies.length > 0 ? { aiUrgencies: draft.aiUrgencies } : {}),
-    ...(draft.notify === 'any' ? {} : { aiShouldNotify: draft.notify === 'yes' }),
-  };
-}
-
-interface TextConditionEditorProps {
-  label: string;
-  draft: TextConditionDraft;
-  patch: (next: Partial<TextConditionDraft>) => void;
-  modeOptions: SelectOption<TextCondition['mode']>[];
-}
-
-function TextConditionEditor({ label, draft, patch, modeOptions }: TextConditionEditorProps) {
-  const { t } = useI18n();
-  return (
-    <div className="flex flex-col gap-2 rounded-md border border-border/80 bg-canvas/40 p-2.5">
-      <Switch
-        checked={draft.enabled}
-        onCheckedChange={(checked) => patch({ enabled: checked })}
-        label={label}
-        description={t('hub.routing.conditions.textEnabled')}
-      />
-      {draft.enabled ? (
-        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-          <FormField label={t('hub.routing.conditions.mode')}>
-            {({ id }) => (
-              <Select
-                id={id}
-                value={draft.mode}
-                options={modeOptions}
-                onValueChange={(value) => patch({ mode: value })}
-              />
-            )}
-          </FormField>
-          <FormField label={t('hub.routing.conditions.value')}>
-            {({ id }) => (
-              <Input
-                id={id}
-                value={draft.value}
-                onChange={(event) => patch({ value: event.target.value })}
-              />
-            )}
-          </FormField>
-          <Checkbox
-            checked={draft.caseSensitive}
-            onCheckedChange={(checked) => patch({ caseSensitive: checked })}
-            label={t('hub.routing.conditions.caseSensitive')}
-          />
-        </div>
-      ) : null}
-    </div>
+/** Advanced keyword/AI filters start expanded only when the rule actually uses one. */
+function hasExtraConditions(draft: RoutingDraft): boolean {
+  return Boolean(
+    draft.sourceKeys.trim() ||
+    draft.sender.enabled ||
+    draft.title.enabled ||
+    draft.content.enabled ||
+    draft.aiCategories.trim() ||
+    draft.aiUrgencies.length > 0 ||
+    draft.notify !== 'any',
   );
 }
 
@@ -205,16 +65,29 @@ export function RoutingRuleDrawer({
   onOpenChange,
   onSaved,
 }: RoutingRuleDrawerProps) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const toast = useToast();
-  const [draft, setDraft] = useState<RoutingDraft>(() => toDraft(rule));
+  const [draft, setDraft] = useState<RoutingDraft>(() => toRoutingDraft(rule));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  // Audit options load lazily per open drawer; `loadedKey` derives the loading state so the
+  // effect never sets state synchronously.
+  const [auditsState, setAuditsState] = useState<{
+    key: string;
+    items: AuditListItem[];
+    error: string | null;
+  }>({ key: '', items: [], error: null });
+  const [previewAuditId, setPreviewAuditId] = useState('');
+  const previewRevision = useRef(0);
+  const [aiEnabled, setAiEnabled] = useState(false);
+  const [previewing, setPreviewing] = useState(false);
+  const [preview, setPreview] = useState<RoutingPreviewState | null>(null);
   const formRef = useRef<HTMLFormElement>(null);
   const initializedKeyRef = useRef<string | null>(null);
 
   const draftKey = rule ? `hub:routing:${rule.id}` : 'hub:routing:new';
-  const baseline = useMemo(() => toDraft(rule), [rule]);
+  const baseline = useMemo(() => toRoutingDraft(rule), [rule]);
   const formDraft = useDrawerDraft({ key: draftKey, baseline, value: draft, enabled: open });
   const close = useDrawerCloseGuard({
     isDirty: formDraft.isDirty,
@@ -227,125 +100,149 @@ export function RoutingRuleDrawer({
   useEffect(() => {
     if (!open) {
       initializedKeyRef.current = null;
+      previewRevision.current++;
       return;
     }
     if (initializedKeyRef.current === draftKey) return;
     initializedKeyRef.current = draftKey;
-    setDraft(formDraft.restoredValue ?? formDraft.baselineValue);
+    const restored = formDraft.restoredValue ?? formDraft.baselineValue;
+    setDraft(restored);
     setError(null);
+    setPreview(null);
+    setPreviewing(false);
+    setPreviewAuditId('');
+    setFiltersOpen(hasExtraConditions(restored));
   }, [open, draftKey, formDraft.baselineValue, formDraft.restoredValue]);
 
-  const patch = (next: Partial<RoutingDraft>) => setDraft((prev) => ({ ...prev, ...next }));
-
-  const modeOptions: SelectOption<TextCondition['mode']>[] = [
-    { value: 'contains', label: t('hub.routing.mode.contains') },
-    { value: 'equals', label: t('hub.routing.mode.equals') },
-    { value: 'regex', label: t('hub.routing.mode.regex') },
-  ];
-  const channelOptions: SelectOption[] = channels.map((channel) => ({
-    value: channel.alias,
-    label: `${channel.displayName} (${channel.alias})`,
-  }));
-  const sourceTypeOptions: ReadonlyArray<{ value: SourceType; label: string }> = [
-    { value: 'sms', label: t('hub.sources.type.sms') },
-    { value: 'email', label: t('hub.sources.type.email') },
-    { value: 'webhook', label: t('hub.sources.type.webhook') },
-    { value: 'custom', label: t('hub.sources.type.custom') },
-  ];
-  const urgencyOptions: ReadonlyArray<{ value: AiUrgency; label: string }> = [
-    { value: 'low', label: t('hub.routing.urgency.low') },
-    { value: 'normal', label: t('hub.routing.urgency.normal') },
-    { value: 'high', label: t('hub.routing.urgency.high') },
-    { value: 'critical', label: t('hub.routing.urgency.critical') },
-  ];
-  const mailboxOptions = mailboxes.map((mailbox) => ({
-    value: mailbox.id,
-    label: `${mailbox.name} (${mailbox.emailAddress})`,
-  }));
-  for (const id of draft.mailboxIds) {
-    if (!mailboxOptions.some((option) => option.value === id)) {
-      mailboxOptions.push({
-        value: id,
-        label: t('hub.routing.conditions.unavailableMailbox', { id }),
+  useEffect(() => {
+    if (!open) return;
+    let active = true;
+    hubApi
+      .getAiSettings()
+      .then((settings) => {
+        if (active) setAiEnabled(settings.enabled);
+      })
+      .catch(() => {
+        if (active) setAiEnabled(false);
       });
-    }
-  }
-  const chips: ReadonlyArray<{ label: string; token: string }> = [
-    { label: t('hub.routing.template.chip.eventTitle'), token: '{{event.title}}' },
-    { label: t('hub.routing.template.chip.eventContent'), token: '{{event.content}}' },
-    { label: t('hub.routing.template.chip.senderName'), token: '{{event.sender.name}}' },
-    { label: t('hub.routing.template.chip.senderAddress'), token: '{{event.sender.address}}' },
-    { label: t('hub.routing.template.chip.sourceType'), token: '{{event.sourceType}}' },
-    { label: t('hub.routing.template.chip.occurredAt'), token: '{{event.occurredAt}}' },
-    { label: t('hub.routing.template.chip.aiSummary'), token: '{{ai.summary}}' },
-    { label: t('hub.routing.template.chip.aiUrgency'), token: '{{ai.urgency}}' },
-  ];
+    hubApi
+      .listAudits({ limit: PREVIEW_AUDIT_LIMIT })
+      .then((response) => {
+        if (active) setAuditsState({ key: draftKey, items: response.items, error: null });
+      })
+      .catch((err: unknown) => {
+        if (!active) return;
+        setAuditsState({
+          key: draftKey,
+          items: [],
+          error: t('hub.routing.preview.loadFailed', {
+            message: err instanceof Error ? err.message : String(err),
+          }),
+        });
+      });
+    return () => {
+      active = false;
+    };
+  }, [open, draftKey, t]);
 
-  const toggleUrgency = (value: AiUrgency, checked: boolean) =>
-    patch({
-      aiUrgencies: checked
-        ? [...draft.aiUrgencies, value]
-        : draft.aiUrgencies.filter((entry) => entry !== value),
-    });
-  const toggleSourceType = (value: SourceType, checked: boolean) =>
-    patch({
-      sourceTypes: checked
-        ? [...draft.sourceTypes, value]
-        : draft.sourceTypes.filter((entry) => entry !== value),
-    });
-  const toggleMailbox = (value: string, checked: boolean) =>
-    patch({
-      mailboxIds: checked
-        ? [...draft.mailboxIds, value]
-        : draft.mailboxIds.filter((entry) => entry !== value),
-    });
+  const audits = auditsState.items;
+  const auditsLoading = open && auditsState.key !== draftKey;
+  const auditsError = auditsState.key === draftKey ? auditsState.error : null;
+
+  function invalidatePreview() {
+    previewRevision.current++;
+    setPreview(null);
+    setPreviewing(false);
+  }
+
+  const patch = (next: Partial<RoutingDraft>) => {
+    invalidatePreview();
+    setDraft((prev) => ({ ...prev, ...next }));
+  };
+
+  const previewOptions: SelectOption[] = audits.map((audit) => ({
+    value: audit.id,
+    label: audit.subject || audit.eventId,
+    description: [
+      audit.sourceMailbox || audit.sourceKey,
+      audit.senderName || sourceTypeLabel(audit.sourceType, t),
+      new Date(audit.receivedAt).toLocaleString(locale),
+    ].join(' · '),
+  }));
+
+  const runPreview = async () => {
+    if (!previewAuditId || previewing) return;
+    const revision = ++previewRevision.current;
+    setPreviewing(true);
+    setPreview(null);
+    try {
+      const alias = draftChannelAlias(draft);
+      const payload = buildRoutingPayload(
+        { ...draft, name: draft.name.trim() || t('hub.routing.preview.draftName') },
+        alias,
+      );
+      const result = await hubApi.runDryRun({
+        auditId: previewAuditId,
+        aiMode: previewAiMode(draft, aiEnabled),
+        draftRule: { ...payload, id: rule?.id },
+      });
+      if (revision !== previewRevision.current) return;
+      const first = result.stages.routing.previews[0];
+      setPreview(
+        first
+          ? {
+              content: first.content,
+              wouldDispatch: first.wouldDispatch,
+              fallbackApplied: first.fallbackApplied ?? false,
+              reason: first.reason,
+            }
+          : { wouldDispatch: false, fallbackApplied: false },
+      );
+    } catch (err) {
+      if (revision !== previewRevision.current) return;
+      toast.notify({
+        tone: 'error',
+        title: t('hub.routing.preview.failed', {
+          message: err instanceof Error ? err.message : String(err),
+        }),
+      });
+    } finally {
+      if (revision === previewRevision.current) setPreviewing(false);
+    }
+  };
 
   const handleSave = async (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (saving) return;
     setError(null);
-    if (!draft.name.trim()) {
-      setError(t('hub.routing.error.nameRequired'));
-      if (!focusDrawerField(formRef.current, 'routing-name')) focusFirstInvalid(formRef.current);
-      return;
-    }
-    const alias = draft.manualChannel.trim() || draft.channel.trim();
-    if (!alias) {
-      setError(t('hub.routing.error.channelRequired'));
-      if (!focusDrawerField(formRef.current, 'routing-channel')) {
+    const alias = draftChannelAlias(draft);
+    const invalid = validateRoutingDraft(draft, alias);
+    if (invalid) {
+      setError(
+        t(
+          invalid === 'name'
+            ? 'hub.routing.error.nameRequired'
+            : invalid === 'channel'
+              ? 'hub.routing.error.channelRequired'
+              : invalid === 'template'
+                ? 'hub.routing.error.templateRequired'
+                : 'hub.routing.error.priority',
+        ),
+      );
+      if (!focusDrawerField(formRef.current, `routing-${invalid}`)) {
         focusFirstInvalid(formRef.current);
       }
       return;
     }
-    const priority = Number(draft.priority);
-    if (!Number.isInteger(priority) || priority < 0 || priority > 10_000) {
-      setError(t('hub.routing.error.priority'));
-      if (!focusDrawerField(formRef.current, 'routing-priority')) {
-        focusFirstInvalid(formRef.current);
-      }
-      return;
-    }
-
-    const payload: RoutingRuleInput = {
-      name: draft.name.trim(),
-      enabled: draft.enabled,
-      priority,
-      stopOnMatch: draft.stopOnMatch,
-      conditions: buildConditions(draft),
-      aiPolicy: draft.aiPolicy,
-      aiFailureFallback: draft.fallback,
-      targetChannelAlias: alias,
-      messageTemplate: draft.template.trim() || DEFAULT_TEMPLATE,
-      maskPushContent: draft.maskPushContent,
-    };
 
     setSaving(true);
     try {
+      const payload = buildRoutingPayload(draft, alias);
       const saved = rule
         ? await hubApi.updateRoutingRule(rule.id, payload)
         : await hubApi.createRoutingRule(payload);
       toast.notify({ tone: 'success', title: t('hub.routing.savedToast') });
-      formDraft.markSaved();
+      formDraft.markSaved(toRoutingDraft(saved.rule));
       onSaved(saved.rule);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -361,287 +258,38 @@ export function RoutingRuleDrawer({
         if (next) onOpenChange(true);
         else close();
       }}
-      dismissible={false}
       saving={saving}
       title={rule ? t('hub.routing.editRule') : t('hub.routing.add')}
     >
-      <form
-        ref={formRef}
-        className="flex flex-col gap-4"
+      <RoutingRuleForm
+        draft={draft}
+        patch={patch}
+        channels={channels}
+        mailboxes={mailboxes}
+        gatewayPaired={gatewayPaired}
+        filtersOpen={filtersOpen}
+        onFiltersOpenChange={setFiltersOpen}
+        previewOptions={previewOptions}
+        previewAuditsLoading={auditsLoading}
+        previewAuditsError={auditsError}
+        previewAuditId={previewAuditId}
+        onPreviewAuditChange={(id) => {
+          setPreviewAuditId(id);
+          invalidatePreview();
+        }}
+        onRunPreview={() => {
+          void runPreview();
+        }}
+        previewing={previewing}
+        preview={preview}
+        saving={saving}
+        error={error}
+        formRef={formRef}
         onSubmit={(event) => {
           void handleSave(event);
         }}
-      >
-        <section className="grid grid-cols-1 gap-3">
-          <FormField label={t('hub.routing.field.name')} htmlFor="routing-name" required>
-            {({ id }) => (
-              <Input
-                id={id}
-                value={draft.name}
-                onChange={(event) => patch({ name: event.target.value })}
-              />
-            )}
-          </FormField>
-          <div className="grid grid-cols-2 gap-3">
-            <FormField label={t('hub.routing.field.priority')} htmlFor="routing-priority">
-              {({ id }) => (
-                <Input
-                  id={id}
-                  value={draft.priority}
-                  inputMode="numeric"
-                  onChange={(event) => patch({ priority: event.target.value })}
-                  className="font-mono"
-                />
-              )}
-            </FormField>
-            <div className="flex flex-col justify-center gap-2 pt-5">
-              <Switch
-                checked={draft.enabled}
-                onCheckedChange={(checked) => patch({ enabled: checked })}
-                label={t('hub.routing.field.enabled')}
-              />
-              <Switch
-                checked={draft.stopOnMatch}
-                onCheckedChange={(checked) => patch({ stopOnMatch: checked })}
-                label={t('hub.routing.field.stopOnMatch')}
-              />
-            </div>
-          </div>
-        </section>
-
-        <section className="flex flex-col gap-3 rounded-lg border border-border bg-surface p-3">
-          <FormField label={t('hub.routing.field.channel')} htmlFor="routing-channel">
-            {({ id }) => (
-              <Select
-                id={id}
-                value={draft.channel || null}
-                options={channelOptions}
-                emptyText={
-                  gatewayPaired
-                    ? t('hub.routing.field.channelEmptyPaired')
-                    : t('hub.routing.field.channelEmptyUnpaired')
-                }
-                emptyAction={
-                  gatewayPaired
-                    ? {
-                        label: t('hub.routing.field.channelEmptyAction'),
-                        onClick: () => openModule('chat-gateway', '/channels'),
-                      }
-                    : undefined
-                }
-                onValueChange={(value) => patch({ channel: value })}
-              />
-            )}
-          </FormField>
-          <FormField
-            label={t('hub.routing.field.channelManual')}
-            htmlFor="routing-channel-manual"
-            hint={t('hub.routing.field.channelManualHint')}
-          >
-            {({ id }) => (
-              <Input
-                id={id}
-                value={draft.manualChannel}
-                onChange={(event) => patch({ manualChannel: event.target.value })}
-                className="font-mono"
-              />
-            )}
-          </FormField>
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <FormField label={t('hub.routing.field.aiPolicy')}>
-              {({ id }) => (
-                <Select
-                  id={id}
-                  value={draft.aiPolicy}
-                  options={[
-                    { value: 'inherit', label: t('hub.routing.aiPolicy.inherit') },
-                    { value: 'force_on', label: t('hub.routing.aiPolicy.force_on') },
-                    { value: 'skip_fast_path', label: t('hub.routing.aiPolicy.skip_fast_path') },
-                  ]}
-                  onValueChange={(value) => patch({ aiPolicy: value })}
-                />
-              )}
-            </FormField>
-            <FormField label={t('hub.routing.field.fallback')}>
-              {({ id }) => (
-                <Select
-                  id={id}
-                  value={draft.fallback}
-                  options={[
-                    {
-                      value: 'forward_original',
-                      label: t('hub.routing.fallback.forward_original'),
-                    },
-                    { value: 'drop', label: t('hub.routing.fallback.drop') },
-                  ]}
-                  onValueChange={(value) => patch({ fallback: value })}
-                />
-              )}
-            </FormField>
-          </div>
-        </section>
-
-        <section className="flex flex-col gap-3 rounded-lg border border-border bg-surface p-3">
-          <h3 className="text-sm font-semibold text-fg">{t('hub.routing.conditions.title')}</h3>
-          <FormField
-            label={t('hub.routing.conditions.sourceKeys')}
-            hint={t('hub.routing.conditions.sourceKeysHint')}
-          >
-            {({ id }) => (
-              <Input
-                id={id}
-                value={draft.sourceKeys}
-                onChange={(event) => patch({ sourceKeys: event.target.value })}
-                className="font-mono"
-              />
-            )}
-          </FormField>
-          <div className="flex flex-col gap-1.5">
-            <span className="text-xs font-medium text-fg">
-              {t('hub.routing.conditions.sourceTypes')}
-            </span>
-            <div className="flex flex-wrap gap-3">
-              {sourceTypeOptions.map((option) => (
-                <Checkbox
-                  key={option.value}
-                  checked={draft.sourceTypes.includes(option.value)}
-                  onCheckedChange={(checked) => toggleSourceType(option.value, checked)}
-                  label={option.label}
-                />
-              ))}
-            </div>
-          </div>
-          {mailboxOptions.length > 0 ? (
-            <div className="flex flex-col gap-1.5">
-              <span className="text-xs font-medium text-fg">
-                {t('hub.routing.conditions.mailboxes')}
-              </span>
-              <p className="text-[11px] leading-snug text-fg-muted">
-                {t('hub.routing.conditions.mailboxesHint')}
-              </p>
-              <div className="grid max-h-48 grid-cols-1 gap-1 overflow-y-auto sm:grid-cols-2">
-                {mailboxOptions.map((option) => (
-                  <Checkbox
-                    key={option.value}
-                    checked={draft.mailboxIds.includes(option.value)}
-                    onCheckedChange={(checked) => toggleMailbox(option.value, checked)}
-                    label={option.label}
-                  />
-                ))}
-              </div>
-            </div>
-          ) : null}
-          <TextConditionEditor
-            label={t('hub.routing.conditions.sender')}
-            draft={draft.sender}
-            patch={(next) => patch({ sender: { ...draft.sender, ...next } })}
-            modeOptions={modeOptions}
-          />
-          <TextConditionEditor
-            label={t('hub.routing.conditions.titleField')}
-            draft={draft.title}
-            patch={(next) => patch({ title: { ...draft.title, ...next } })}
-            modeOptions={modeOptions}
-          />
-          <TextConditionEditor
-            label={t('hub.routing.conditions.content')}
-            draft={draft.content}
-            patch={(next) => patch({ content: { ...draft.content, ...next } })}
-            modeOptions={modeOptions}
-          />
-          <FormField
-            label={t('hub.routing.conditions.aiCategories')}
-            hint={t('hub.routing.conditions.aiCategoriesHint')}
-          >
-            {({ id }) => (
-              <Input
-                id={id}
-                value={draft.aiCategories}
-                onChange={(event) => patch({ aiCategories: event.target.value })}
-              />
-            )}
-          </FormField>
-          <div className="flex flex-col gap-1.5">
-            <span className="text-xs font-medium text-fg">
-              {t('hub.routing.conditions.aiUrgencies')}
-            </span>
-            <div className="flex flex-wrap gap-3">
-              {urgencyOptions.map((option) => (
-                <Checkbox
-                  key={option.value}
-                  checked={draft.aiUrgencies.includes(option.value)}
-                  onCheckedChange={(checked) => toggleUrgency(option.value, checked)}
-                  label={option.label}
-                />
-              ))}
-            </div>
-          </div>
-          <FormField label={t('hub.routing.conditions.aiShouldNotify')}>
-            {({ id }) => (
-              <Select
-                id={id}
-                value={draft.notify}
-                options={[
-                  { value: 'any', label: t('hub.routing.conditions.notifyAny') },
-                  { value: 'yes', label: t('hub.routing.conditions.notifyYes') },
-                  { value: 'no', label: t('hub.routing.conditions.notifyNo') },
-                ]}
-                onValueChange={(value) => patch({ notify: value })}
-              />
-            )}
-          </FormField>
-        </section>
-
-        <section className="flex flex-col gap-2 rounded-lg border border-border bg-surface p-3">
-          <FormField
-            label={t('hub.routing.field.template')}
-            hint={t('hub.routing.field.templateHint')}
-          >
-            {({ id }) => (
-              <Textarea
-                id={id}
-                value={draft.template}
-                onChange={(event) => patch({ template: event.target.value })}
-                rows={5}
-                className="min-h-24 font-mono text-xs"
-              />
-            )}
-          </FormField>
-          <div className="flex flex-wrap gap-1.5">
-            {chips.map((chip) => (
-              <Button
-                key={chip.token}
-                type="button"
-                size="sm"
-                variant="outline"
-                onClick={() => patch({ template: `${draft.template}${chip.token}` })}
-              >
-                {chip.label}
-              </Button>
-            ))}
-          </div>
-          <Switch
-            checked={draft.maskPushContent}
-            onCheckedChange={(checked) => patch({ maskPushContent: checked })}
-            label={t('hub.routing.field.maskPushContent')}
-          />
-        </section>
-
-        {error ? (
-          <p role="alert" className="text-xs text-danger">
-            {error}
-          </p>
-        ) : null}
-
-        <StickyFormActions>
-          <Button type="button" variant="outline" onClick={close} disabled={saving}>
-            {t('common.action.cancel')}
-          </Button>
-          <Button type="submit" loading={saving}>
-            {t('common.action.save')}
-          </Button>
-        </StickyFormActions>
-      </form>
+        onClose={close}
+      />
     </Drawer>
   );
 }

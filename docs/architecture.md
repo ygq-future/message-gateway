@@ -7,6 +7,7 @@ Message Gateway 采用 **Bun Workspace Monorepo + 三层解耦微服务 + 共享
 ```mermaid
 flowchart LR
   MC["apps/mail-collector<br/>(:3100 内网)"] -->|"HTTP Bearer /internal/v1/events"| HUB_INT["apps/webhook-hub<br/>(:3001 内网管理与内部 API)"]
+  HUB_INT -->|"HTTP Bearer /internal/v1/event-status"| MC
   EXT["公网 Webhook 来源"] -->|"HTTPS /hooks/:sourceKey"| HUB_PUB["apps/webhook-hub<br/>(:3000 公网入口)"]
   HUB_INT -->|"HTTP Bearer /internal/v1/dispatch"| CG["apps/chat-gateway<br/>(:3200 内网)"]
   HUB_PUB -.->|"同进程共享流水线"| HUB_INT
@@ -37,68 +38,76 @@ flowchart LR
 
 ## 2. Core File Map
 
-| Area                    | File                                                    | Responsibility                                                                                                 |
-| :---------------------- | :------------------------------------------------------ | :------------------------------------------------------------------------------------------------------------- |
-| Root Lifecycle & Gate   | `scripts/ctl.mjs`                                       | 唯一原生运维与质量门禁入口（`dev`/`start`/`stop`/`restart`/`status`/`build`/`quality`/`commit-*`）             |
-| Development Server      | `scripts/dev.mjs`、`scripts/dev-worker.mjs`             | Vite 在各管理端口提供页面和热更新，通过进程内 Worker 处理管理与内部请求。Hub 的 Webhook 监听独立使用 3000。    |
-| Shared Contracts        | `packages/shared/src/version.ts`                        | 应用版本导出与统一健康检查 Zod Schema（`healthPayloadSchema`）                                                 |
-| Shared Static Hosting   | `packages/shared/src/static.ts`                         | 兼容源码磁盘（`out/dist/<svc>`）与单文件内嵌资源的 Hono 静态托管工厂                                           |
-| Shared HTTP Contracts   | `packages/shared/src/contracts/index.ts`                | 跨模块 Zod v4 契约（`CanonicalEvent v1`、`PushDispatchRequest/Response`、`ChannelAliasSummary`）               |
-| Shared Security         | `packages/shared/src/security/`                         | AES-256-GCM 密文加解密、scrypt 口令哈希、通用入站 HMAC 验签、Bearer/Cookie 会话鉴权中间件与登录端点助手        |
-| Module Trust            | `packages/shared/src/federation/`                       | 模块地址、健康状态、一次性邀请、配对与解除信任                                                                 |
-| Console Login           | `packages/shared/src/security/sso.ts`                   | 各后台独立会话、短时单次登录授权与全局退出                                                                     |
-| Shared Runtime & DB     | `packages/shared/src/runtime/`                          | 双模式密钥加载器、结构化脱敏日志与 HTTP 请求日志中间件（`logger.ts`）、`bun:sqlite` WAL 初始化与 Drizzle 迁移  |
-| Shared Expression       | `packages/shared/src/expr/index.ts`                     | 零依赖 `getByPath`（点路径/数组下标安全读取）与单趟 `{{ path }}` 模板渲染器                                    |
-| Shared UI Tokens        | `packages/ui/src/tokens.css`                            | OKLCH 明暗双色设计令牌、Tailwind v4 `@theme` 映射与动效/滚动条基线                                             |
-| Shared UI Theme         | `packages/ui/src/theme.tsx`                             | `light`/`dark`/`system` 三态主题管理、`mg-theme` 持久化、`<meta name="color-scheme">` 同步与防 FOUC 脚本       |
-| Shared UI i18n          | `packages/ui/src/i18n/`                                 | 零依赖强类型 `zh-CN`/`en-US` 词典（`common`/`collector`/`hub`/`gateway`）与 `mg-locale` / `<html lang>` 同步   |
-| Shared UI Primitives    | `packages/ui/src/components/`                           | 基于 `@base-ui/react` 与 `LazyMotion` 的表单、浮层、反馈、数据展示、响应式 `AppShell` 及登录/首次初始化视图    |
-| Module Navigation       | `packages/ui/src/federation/`                           | 模块目录、连接管理、直接跳转及经共同配对模块的跨站跳转                                                         |
-| Form Drafts             | `packages/ui/src/components/drawer-drafts.ts`           | 表单关闭确认、草稿与离开保护                                                                                   |
-| Shared UI Router        | `packages/ui/src/router.ts`                             | History API 页面级路由（`useSectionRoute`）：URL 即当前页面，刷新/深链/前进后退保持视图，非法路径回落默认页    |
-| Mail Collector Entry    | `apps/mail-collector/src/server/index.ts`               | 邮箱采集 HTTP 入口（`:3100`）、会话鉴权、管理 API 装配与静态托管                                               |
-| Mail Collector Runtime  | `apps/mail-collector/src/server/runtime.ts`             | 采集运行时装配（DB、双模式密钥、IMAP 工厂、轮询调度器与 Outbox Worker）                                        |
-| Mail Collector DB       | `apps/mail-collector/src/server/db/`                    | `mail-collector.db` Drizzle Schema、内嵌 SQL 迁移、账号/游标/Outbox/轮询日志与系统设置表                       |
-| Mail Collector IMAP     | `apps/mail-collector/src/server/imap/`                  | IMAP 连接与代理、邮件解析、文件夹探测、UID/UIDVALIDITY 游标轮询及调度                                          |
-| Mail Body Fingerprints  | `apps/mail-collector/src/server/imap/body-hashes.ts`    | 截断前对解码正文计算精确、标准化和可选去转发头的 SHA-256                                                       |
-| Mail Collector Proxy    | `apps/mail-collector/src/server/proxy.ts`               | 全局代理、邮箱代理选择、校验和诊断脱敏                                                                         |
-| Mail Collector Outbox   | `apps/mail-collector/src/server/outbox/worker.ts`       | 本地出站队列：Bearer 推送 Hub、指数退避、永久失败停泊与单条/批量补推/清理                                      |
-| Mail Collector Routes   | `apps/mail-collector/src/server/routes/`                | 会话鉴权管理 API（账号 CRUD、连接探测、手动轮询、游标重置、日志/总览、Outbox 补推与 Hub 设置）                 |
-| Mail Collector Web      | `apps/mail-collector/src/web/src/App.tsx`               | 邮箱采集 4 页响应式管理后台（登录/首次设密、总览、邮箱账号、轮询与 Outbox 日志、系统设置）                     |
-| Webhook Hub Entry       | `apps/webhook-hub/src/server/index.ts`                  | 中枢层双端口物理隔离 HTTP 入口（公网 `:3000` / 管理 `:3001`）与运行时装配                                      |
-| Webhook Ingress Network | `apps/webhook-hub/src/server/network.ts`                | Webhook 监听范围、网卡与接入地址管理                                                                           |
-| Webhook Hub Runtime     | `apps/webhook-hub/src/server/runtime.ts`                | 中枢运行时装配（DB、双模式密钥、结构化日志、网关客户端、路由/审计/派发流水线与保留期 Worker）                  |
-| Webhook Hub DB          | `apps/webhook-hub/src/server/db/`                       | `webhook-hub.db` Drizzle Schema、内嵌 SQL 迁移、接入源、脱敏规则、AI 节点、路由规则与 5 段审计表               |
-| Webhook Hub Ingress     | `apps/webhook-hub/src/server/ingress/`                  | 公网入站链路：按源 IP 固定窗口限流、Bearer/Header/Query/HMAC 验签、`pipeline`/`reply` 分支与持久化去重         |
-| Mail Content Dedup      | `apps/webhook-hub/src/server/ingress/mail-dedup.ts`     | 内部邮件的正文去重范围、固定窗口、并发等待与按日计数                                                           |
-| Webhook Hub Adapters    | `apps/webhook-hub/src/server/adapters/`                 | Android SMS、mail-collector CanonicalEvent 直通与通用 JSON/Form/Plain-Text 点路径 Adapter                      |
-| Webhook Hub Redaction   | `apps/webhook-hub/src/server/redaction/`                | 可插拔检测器、GB 11643/Luhn 校验、正则安全护栏、HMAC-SHA256 请求级占位符 Vault 与 `AiSafeEvent` 编译期隐私边界 |
-| Webhook Hub 出网代理    | `apps/webhook-hub/src/server/outbound-proxy.ts`         | 外部 AI、节点探测和 Guard 模型下载使用 Hub 代理，模块通信直连                                                  |
-| Webhook Hub Guard       | `apps/webhook-hub/src/server/redaction/astrlink-guard/` | 模型下载与手动安装、SHA-256 校验、分词与跨度映射、WASM 推理、启用预加载和空闲回收                              |
-| Webhook Hub Guard API   | `apps/webhook-hub/src/server/routes/admin-guard.ts`     | 会话鉴权的安装指引、模型管理、重试和本地识别测试，测试文本只在 Hub 内处理                                      |
-| Webhook Hub Guard UI    | `apps/webhook-hub/src/web/src/components/GuardCard.tsx` | 组合安装指引、高级设置与本地测试面板，`use-guard-lifecycle.ts` 管理状态刷新与操作                              |
-| Webhook Hub AI          | `apps/webhook-hub/src/server/ai/`                       | 加密 AI 节点仓储、OpenAI 兼容 JSON 客户端、`triage` 模块、Token 用量采集、总开关与超时/异常可降级旁路流水线    |
-| Webhook Hub Routing     | `apps/webhook-hub/src/server/routing/`                  | 优先级路由规则仓储、静态/AI 条件匹配、停止匹配、模板渲染、`maskPushContent` 与确定性 dispatchId                |
-| Webhook Hub Gateway     | `apps/webhook-hub/src/server/gateway/client.ts`         | 频道同步 TTL 缓存与离线回退、Bearer 内部派发、`X-Request-Id` 幂等请求                                          |
-| Webhook Hub Audit       | `apps/webhook-hub/src/server/audit/`                    | 5 段审计落库（占位符态/脱敏 Header）、加密原文重放列、保留期与过期清理 Worker                                  |
-| Webhook Hub Process     | `apps/webhook-hub/src/server/processing/pipeline.ts`    | 入站事件全链路编排：归一化快照 → 脱敏摘要 → AI 降级 → 路由匹配 → 网关派发 → 审计                               |
-| Webhook Hub Dry-Run     | `apps/webhook-hub/src/server/dry-run/simulator.ts`      | 纯内存 5 阶段模拟、字符级脱敏/还原 Diff、live/mock/skip AI 与审计导入，零写库零派发                            |
-| Webhook Hub Sources     | `apps/webhook-hub/src/server/sources/`                  | 接入源配置校验/序列化、加密密钥留空沿用与 Sources CRUD 仓储                                                    |
-| Webhook Hub Routes      | `apps/webhook-hub/src/server/routes/`                   | 会话鉴权 Sources/脱敏/AI/路由/审计/Dry-Run/设置管理 API 与 Bearer 内部事件接收                                 |
-| Webhook Hub Web         | `apps/webhook-hub/src/web/src/App.tsx`                  | 中枢层响应式管理后台外壳（登录/首次设密、8 个分区路由、全局 AI 总开关、Dry-Run 审计导入种子）                  |
-| Webhook Hub Pages       | `apps/webhook-hub/src/web/src/pages/`                   | 总览 KPI、接入源、脱敏实时测试、AI 节点、路由规则、Dry-Run 五段模拟台、审计日志与系统设置页                    |
-| Webhook Hub Drawers     | `apps/webhook-hub/src/web/src/components/`              | 接入源适配/鉴权表单、自定义正则与 AI 节点抽屉、路由条件/模板编辑、审计详情与 Dry-Run 阶段时间线                |
-| Chat Gateway Entry      | `apps/chat-gateway/src/server/index.ts`                 | 推送网关 HTTP 入口（`:3200`）、认证/管理/内部路由装配与优雅停机                                                |
-| Chat Gateway Runtime    | `apps/chat-gateway/src/server/runtime.ts`               | 推送网关运行时装配（DB、双模式密钥、多账号 Provider 注册表、临时绑定会话引擎、持久化投递 Worker）              |
-| Chat Gateway DB         | `apps/chat-gateway/src/server/db/`                      | `chat-gateway.db` Drizzle Schema、内嵌 SQL 迁移、系统设置与每日配额原子计数                                    |
-| Chat Gateway Drivers    | `apps/chat-gateway/src/server/providers/`               | 按类型注册的 `PushProviderRegistry` 与多账号 QQ 官方 Bot / Telegram Bot 驱动（含凭证校验）                     |
-| Chat Gateway Binding    | `apps/chat-gateway/src/server/binding/`                 | 按需 120s 临时绑定会话引擎（QQ Gateway WS `op=10/2/1` + 代理、Telegram `getUpdates` 轮询与零泄漏清理）         |
-| Chat Gateway Diagnose   | `apps/chat-gateway/src/server/diagnostics.ts`           | QQ 官方 Bot 与 Telegram API 常见错误码中英双语可操作排障翻译器                                                 |
-| Chat Gateway Worker     | `apps/chat-gateway/src/server/worker/`                  | SQLite 持久化投递队列、指数退避重试（5s→30m）、5 次转死信与单条/批量重发                                       |
-| Chat Gateway Routes     | `apps/chat-gateway/src/server/routes/`                  | 会话鉴权管理端 API（总览/账号/凭证校验/测试推送/临时绑定/频道/投递与死信/配额/设置）与 Bearer 内部派发 API     |
-| Chat Gateway Web        | `apps/chat-gateway/src/web/src/`                        | 推送网关 5 页响应式管理后台（总览与 QQ 日配额、平台与 4 步引导绑定向导、频道、投递与死信、系统设置）           |
-| Binary Launcher         | `apps/launcher/src/index.ts`                            | 单文件二进制模式 CLI 参数解析与多/单模块进程装配入口                                                           |
-| Product Plan            | `docs/plan.md`                                          | 完整产品架构、契约、脱敏与 AI 流水线、三后台功能及里程碑计划书                                                 |
-| UI Design System        | `docs/ui-design-system.md`                              | `@mg/ui` 视觉风格、明暗三态、强类型 i18n、分层动效与移动端响应式规范                                           |
-| MVP Task Slices         | `docs/tasks/mvp-delivery.md`                            | M1–M5 12 个垂直切片、依赖图、验收标准及 M6 远期需求记录                                                        |
-| Quality Contract        | `docs/quality.md`                                       | 质量门禁能力矩阵、工具版本选型证据与诊断边界说明                                                               |
+| Area                          | File                                                          | Responsibility                                                                                                 |
+| :---------------------------- | :------------------------------------------------------------ | :------------------------------------------------------------------------------------------------------------- |
+| Root Lifecycle & Gate         | `scripts/ctl.mjs`                                             | 唯一原生运维与质量门禁入口（`dev`/`start`/`stop`/`restart`/`status`/`build`/`quality`/`commit-*`）             |
+| Development Server            | `scripts/dev.mjs`、`scripts/dev-worker.mjs`                   | Vite 在各管理端口提供页面和热更新，通过进程内 Worker 处理管理与内部请求。Hub 的 Webhook 监听独立使用 3000。    |
+| Shared Contracts              | `packages/shared/src/version.ts`                              | 应用版本导出与统一健康检查 Zod Schema（`healthPayloadSchema`）                                                 |
+| Shared Static Hosting         | `packages/shared/src/static.ts`                               | 兼容源码磁盘（`out/dist/<svc>`）与单文件内嵌资源的 Hono 静态托管工厂                                           |
+| Shared HTTP Contracts         | `packages/shared/src/contracts/index.ts`                      | 跨模块 Zod v4 契约（`CanonicalEvent v1`、`PushDispatchRequest/Response`、`ChannelAliasSummary`）               |
+| Shared Security               | `packages/shared/src/security/`                               | AES-256-GCM 密文加解密、scrypt 口令哈希、通用入站 HMAC 验签、Bearer/Cookie 会话鉴权中间件与登录端点助手        |
+| Module Trust                  | `packages/shared/src/federation/`                             | 模块地址、健康状态、一次性邀请、配对与解除信任                                                                 |
+| Console Login                 | `packages/shared/src/security/sso.ts`                         | 各后台独立会话、短时单次登录授权与全局退出                                                                     |
+| Shared Runtime & DB           | `packages/shared/src/runtime/`                                | 双模式密钥加载器、结构化脱敏日志与 HTTP 请求日志中间件（`logger.ts`）、`bun:sqlite` WAL 初始化与 Drizzle 迁移  |
+| Shared Expression             | `packages/shared/src/expr/index.ts`                           | 零依赖 `getByPath`（点路径/数组下标安全读取）与单趟 `{{ path }}` 模板渲染器                                    |
+| Shared UI Tokens              | `packages/ui/src/tokens.css`                                  | OKLCH 明暗双色设计令牌、Tailwind v4 `@theme` 映射与动效/滚动条基线                                             |
+| Shared UI Theme               | `packages/ui/src/theme.tsx`                                   | `light`/`dark`/`system` 三态主题管理、`mg-theme` 持久化、`<meta name="color-scheme">` 同步与防 FOUC 脚本       |
+| Shared UI i18n                | `packages/ui/src/i18n/`                                       | 零依赖强类型 `zh-CN`/`en-US` 词典（`common`/`collector`/`hub`/`gateway`）与 `mg-locale` / `<html lang>` 同步   |
+| Shared Defaults               | `packages/shared/src/defaults.ts`                             | 服务监听地址与端口、模块通信、会话与数据库默认值，启动脚本和浏览器通过纯配置入口读取                           |
+| Service Defaults              | `apps/*/src/defaults.ts`                                      | 各服务的业务配置默认值，表单、API 和数据库定义共用                                                             |
+| AI Configuration              | `apps/webhook-hub/src/ai-config.ts`                           | AI 节点回复超时、探测时限、语言、优先级和校验范围                                                              |
+| Shared UI Primitives          | `packages/ui/src/components/`                                 | 基于 `@base-ui/react` 与 `LazyMotion` 的表单、浮层、反馈、数据展示、响应式 `AppShell` 及登录/首次初始化视图    |
+| Module Navigation             | `packages/ui/src/federation/`                                 | 模块目录、连接管理、直接跳转及经共同配对模块的跨站跳转                                                         |
+| Form Drafts                   | `packages/ui/src/components/drawer-drafts.ts`                 | 表单关闭确认、草稿与离开保护                                                                                   |
+| Shared UI Router              | `packages/ui/src/router.ts`                                   | History API 页面级路由（`useSectionRoute`）：URL 即当前页面，刷新/深链/前进后退保持视图，非法路径回落默认页    |
+| Mail Collector Entry          | `apps/mail-collector/src/server/index.ts`                     | 邮箱采集 HTTP 入口（`:3100`）、会话鉴权、管理 API 装配与静态托管                                               |
+| Mail Collector Runtime        | `apps/mail-collector/src/server/runtime.ts`                   | 采集运行时装配（DB、双模式密钥、IMAP 工厂、轮询调度器与 Outbox Worker）                                        |
+| Mail Collector DB             | `apps/mail-collector/src/server/db/`                          | `mail-collector.db` Drizzle Schema、内嵌 SQL 迁移、账号/游标/Outbox/轮询日志与系统设置表                       |
+| Mail Collector IMAP           | `apps/mail-collector/src/server/imap/`                        | IMAP 连接与代理、邮件解析、文件夹探测、UID/UIDVALIDITY 游标轮询及调度                                          |
+| Mail Body Fingerprints        | `apps/mail-collector/src/server/imap/body-hashes.ts`          | 截断前对解码正文计算精确、标准化和可选去转发头的 SHA-256                                                       |
+| Mail Collector Proxy          | `apps/mail-collector/src/server/proxy.ts`                     | 全局代理、邮箱代理选择、校验和诊断脱敏                                                                         |
+| Mail Collector Outbox         | `apps/mail-collector/src/server/outbox/worker.ts`             | 本地出站队列、Hub 入队确认、等待处理回写、指数退避与失败补推                                                   |
+| Mail Collector Receipts       | `apps/mail-collector/src/server/outbox/status.ts`             | 处理 Hub 回写、区分传输与处理状态、隔离不同补推批次                                                            |
+| Mail Collector Routes         | `apps/mail-collector/src/server/routes/`                      | 会话鉴权管理 API（账号 CRUD、连接探测、手动轮询、游标重置、日志/总览、Outbox 补推与 Hub 设置）                 |
+| Mail Collector Web            | `apps/mail-collector/src/web/src/App.tsx`                     | 邮箱采集 4 页响应式管理后台（登录/首次设密、总览、邮箱账号、轮询与 Outbox 日志、系统设置）                     |
+| Webhook Hub Entry             | `apps/webhook-hub/src/server/index.ts`                        | 中枢层双端口物理隔离 HTTP 入口（公网 `:3000` / 管理 `:3001`）与运行时装配                                      |
+| Webhook Ingress Network       | `apps/webhook-hub/src/server/network.ts`                      | Webhook 监听范围、网卡与接入地址管理                                                                           |
+| Webhook Hub Runtime           | `apps/webhook-hub/src/server/runtime.ts`                      | 中枢运行时装配（DB、双模式密钥、结构化日志、网关客户端、路由/审计/派发流水线与保留期 Worker）                  |
+| Webhook Hub DB                | `apps/webhook-hub/src/server/db/`                             | `webhook-hub.db` Drizzle Schema、内嵌 SQL 迁移、接入源、脱敏规则、AI 节点、路由规则与 5 段审计表               |
+| Webhook Hub Ingress           | `apps/webhook-hub/src/server/ingress/`                        | 公网入站链路：按源 IP 固定窗口限流、Bearer/Header/Query/HMAC 验签、`pipeline`/`reply` 分支与持久化去重         |
+| Mail Content Dedup            | `apps/webhook-hub/src/server/ingress/mail-dedup.ts`           | 内部邮件的正文去重范围、固定窗口、并发等待与按日计数                                                           |
+| Webhook Hub Adapters          | `apps/webhook-hub/src/server/adapters/`                       | Android SMS、mail-collector CanonicalEvent 直通与通用 JSON/Form/Plain-Text 点路径 Adapter                      |
+| Webhook Hub Redaction         | `apps/webhook-hub/src/server/redaction/`                      | 可插拔检测器、GB 11643/Luhn 校验、正则安全护栏、HMAC-SHA256 请求级占位符 Vault 与 `AiSafeEvent` 编译期隐私边界 |
+| Webhook Hub 出网代理          | `apps/webhook-hub/src/server/outbound-proxy.ts`               | 外部 AI、节点探测和 Guard 模型下载使用 Hub 代理，模块通信直连                                                  |
+| Webhook Hub Guard             | `apps/webhook-hub/src/server/redaction/astrlink-guard/`       | 模型下载与手动安装、SHA-256 校验、分词与跨度映射、WASM 推理、启用预加载和空闲回收                              |
+| Webhook Hub Guard API         | `apps/webhook-hub/src/server/routes/admin-guard.ts`           | 会话鉴权的安装指引、模型管理、重试和本地识别测试，测试文本只在 Hub 内处理                                      |
+| Webhook Hub Guard UI          | `apps/webhook-hub/src/web/src/components/GuardCard.tsx`       | 组合安装指引、高级设置与本地测试面板，`use-guard-lifecycle.ts` 管理状态刷新与操作                              |
+| Webhook Hub Mail Queue        | `apps/webhook-hub/src/server/mail-queue/`                     | 内部邮件持久化接收、任务恢复、网关派发结果与 Mail 回写重试                                                     |
+| Webhook Hub Privacy Records   | `apps/webhook-hub/src/server/audit/redaction-mappings.ts`     | 事件级脱敏映射、加密原文核对、审计关联与定期删除                                                               |
+| Webhook Hub AI                | `apps/webhook-hub/src/server/ai/`                             | 加密节点配置、独立探测与非流式分析时限、目标语言、结构化摘要、Token 用量与异常降级                             |
+| Webhook Hub Routing           | `apps/webhook-hub/src/server/routing/`                        | 按优先级匹配、直接转发、智能整理与筛选、分级消息渲染、出站脱敏与确定性 dispatchId                              |
+| Webhook Hub Message Rendering | `apps/webhook-hub/src/server/routing/render.ts`               | 消息展示预设、紧急程度、发件人和邮箱来源                                                                       |
+| Webhook Hub Rule Editor       | `apps/webhook-hub/src/web/src/components/RoutingRuleForm.tsx` | 路由条件、处理方式、目标和通知内容表单                                                                         |
+| Webhook Hub Gateway           | `apps/webhook-hub/src/server/gateway/client.ts`               | 频道同步 TTL 缓存与离线回退、Bearer 内部派发、`X-Request-Id` 幂等请求                                          |
+| Webhook Hub Audit             | `apps/webhook-hub/src/server/audit/`                          | 5 段审计落库（占位符态/脱敏 Header）、加密原文重放列、保留期与过期清理 Worker                                  |
+| Webhook Hub Process           | `apps/webhook-hub/src/server/processing/pipeline.ts`          | 入站事件全链路编排：归一化快照 → 脱敏摘要 → AI 降级 → 路由匹配 → 网关派发 → 审计                               |
+| Webhook Hub Dry-Run           | `apps/webhook-hub/src/server/dry-run/simulator.ts`            | 纯内存 5 阶段模拟、字符级脱敏/还原 Diff、live/mock/skip AI 与审计导入，零写库零派发                            |
+| Webhook Hub Sources           | `apps/webhook-hub/src/server/sources/`                        | 接入源配置校验/序列化、加密密钥留空沿用与 Sources CRUD 仓储                                                    |
+| Webhook Hub Routes            | `apps/webhook-hub/src/server/routes/`                         | 会话鉴权 Sources/脱敏/AI/路由/审计/Dry-Run/设置管理 API 与 Bearer 内部事件接收                                 |
+| Webhook Hub Web               | `apps/webhook-hub/src/web/src/App.tsx`                        | 中枢层响应式管理后台外壳（登录/首次设密、8 个分区路由、全局 AI 总开关、Dry-Run 审计导入种子）                  |
+| Webhook Hub Pages             | `apps/webhook-hub/src/web/src/pages/`                         | 总览 KPI、接入源、脱敏实时测试、AI 节点、路由规则、Dry-Run 五段模拟台、审计日志与系统设置页                    |
+| Webhook Hub Drawers           | `apps/webhook-hub/src/web/src/components/`                    | 接入源适配/鉴权表单、自定义正则与 AI 节点抽屉、路由条件/模板编辑、审计详情与 Dry-Run 阶段时间线                |
+| Chat Gateway Entry            | `apps/chat-gateway/src/server/index.ts`                       | 推送网关 HTTP 入口（`:3200`）、认证/管理/内部路由装配与优雅停机                                                |
+| Chat Gateway Runtime          | `apps/chat-gateway/src/server/runtime.ts`                     | 推送网关运行时装配（DB、双模式密钥、多账号 Provider 注册表、临时绑定会话引擎、持久化投递 Worker）              |
+| Chat Gateway DB               | `apps/chat-gateway/src/server/db/`                            | `chat-gateway.db` Drizzle Schema、内嵌 SQL 迁移、系统设置与每日配额原子计数                                    |
+| Chat Gateway Drivers          | `apps/chat-gateway/src/server/providers/`                     | 按类型注册的 `PushProviderRegistry` 与多账号 QQ 官方 Bot / Telegram Bot 驱动（含凭证校验）                     |
+| Chat Gateway Binding          | `apps/chat-gateway/src/server/binding/`                       | 按需 120s 临时绑定会话引擎（QQ Gateway WS `op=10/2/1` + 代理、Telegram `getUpdates` 轮询与零泄漏清理）         |
+| Chat Gateway Diagnose         | `apps/chat-gateway/src/server/diagnostics.ts`                 | QQ 官方 Bot 与 Telegram API 常见错误码中英双语可操作排障翻译器                                                 |
+| Chat Gateway Worker           | `apps/chat-gateway/src/server/worker/`                        | SQLite 持久化投递队列、指数退避重试（5s→30m）、5 次转死信与单条/批量重发                                       |
+| Chat Gateway Routes           | `apps/chat-gateway/src/server/routes/`                        | 会话鉴权管理端 API（总览/账号/凭证校验/测试推送/临时绑定/频道/投递与死信/配额/设置）与 Bearer 内部派发 API     |
+| Chat Gateway Web              | `apps/chat-gateway/src/web/src/`                              | 推送网关 5 页响应式管理后台（总览与 QQ 日配额、平台与 4 步引导绑定向导、频道、投递与死信、系统设置）           |
+| Binary Launcher               | `apps/launcher/src/index.ts`                                  | 单文件二进制模式 CLI 参数解析与多/单模块进程装配入口                                                           |
+| Product Plan                  | `docs/plan.md`                                                | 完整产品架构、契约、脱敏与 AI 流水线、三后台功能及里程碑计划书                                                 |
+| UI Design System              | `docs/ui-design-system.md`                                    | `@mg/ui` 视觉风格、明暗三态、强类型 i18n、分层动效与移动端响应式规范                                           |
+| MVP Task Slices               | `docs/tasks/mvp-delivery.md`                                  | M1–M5 12 个垂直切片、依赖图、验收标准及 M6 远期需求记录                                                        |
+| Quality Contract              | `docs/quality.md`                                             | 质量门禁能力矩阵、工具版本选型证据与诊断边界说明                                                               |

@@ -3,6 +3,15 @@ export type FirstSyncPolicy = 'future_only' | 'latest_n';
 export type MailProxyMode = 'inherit' | 'direct' | 'custom';
 export type PollLogStatus = 'success' | 'baseline' | 'uidvalidity_reset' | 'error';
 export type OutboxStatus = 'pending' | 'processing' | 'delivered' | 'failed';
+export type OutboxHubStatus =
+  | 'processing'
+  | 'dispatched'
+  | 'partial'
+  | 'suppressed'
+  | 'deduplicated'
+  | 'unrouted'
+  | 'failed'
+  | 'legacy';
 
 export interface AuthStatus {
   ok: true;
@@ -145,6 +154,14 @@ export interface OutboxEntry {
   createdAt: string;
   updatedAt: string;
   deliveredAt: string | null;
+  /** Hub processing outcome reported asynchronously after transport acceptance. */
+  hubStatus: OutboxHubStatus | null;
+  hubStatusReason: string | null;
+  hubUpdatedAt: string | null;
+  hubAttempt: number | null;
+  /** Server-computed eligibility for batch/single replay and purge actions. */
+  replayable: boolean;
+  purgeable: boolean;
   title?: string;
   senderAddress?: string;
   occurredAt?: string;
@@ -194,12 +211,14 @@ export interface RedriveBatchResult {
   ok: true;
   redrivenCount: number;
   ids: string[];
+  skippedIds: string[];
 }
 
 export interface PurgeResult {
   ok: true;
   purgedCount: number;
   ids: string[];
+  skippedIds: string[];
 }
 
 export class CollectorApiError extends Error {
@@ -374,8 +393,8 @@ export const collectorApi = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
-  retryOutbox: (id: string) =>
-    requestJson<{ ok: true; entry: OutboxEntry }>(`/api/outbox/${encodeURIComponent(id)}/retry`, {
+  replayOutbox: (id: string) =>
+    requestJson<{ ok: true; entry: OutboxEntry }>(`/api/outbox/${encodeURIComponent(id)}/replay`, {
       method: 'POST',
     }),
   purgeOutbox: (payload: { ids?: string[]; status?: OutboxStatus }) =>

@@ -1,6 +1,12 @@
 import { sourceTypeSchema, type SourceType } from '@mg/shared';
 import { z } from 'zod';
 import type { $RefinementCtx } from 'zod/v4/core';
+import {
+  DEFAULT_SOURCE_RATE_LIMIT,
+  SOURCE_AUTH_DEFAULTS,
+  SOURCE_DEFAULTS,
+  SOURCE_REPLY_DEFAULTS,
+} from '../../defaults';
 import type { SourceRow } from '../db/schema';
 
 export const SOURCE_KEY_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/;
@@ -13,27 +19,44 @@ export const sourceAuthSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('bearer') }),
   z.object({
     type: z.literal('header_token'),
-    headerName: z.string().trim().min(1).max(128).default('x-webhook-token'),
+    headerName: z.string().trim().min(1).max(128).default(SOURCE_AUTH_DEFAULTS.headerName),
   }),
   z.object({
     type: z.literal('query_token'),
-    queryParam: z.string().trim().min(1).max(128).default('token'),
+    queryParam: z.string().trim().min(1).max(128).default(SOURCE_AUTH_DEFAULTS.queryParam),
   }),
   z.object({
     type: z.literal('hmac'),
-    algorithm: z.enum(['sha256', 'sha1', 'sha512']).default('sha256'),
-    encoding: z.enum(['hex', 'base64']).default('hex'),
-    payloadMode: z.enum(['raw-body', 'raw-body+ts', 'query', 'header']).default('raw-body'),
+    algorithm: z.enum(['sha256', 'sha1', 'sha512']).default(SOURCE_AUTH_DEFAULTS.algorithm),
+    encoding: z.enum(['hex', 'base64']).default(SOURCE_AUTH_DEFAULTS.encoding),
+    payloadMode: z
+      .enum(['raw-body', 'raw-body+ts', 'query', 'header'])
+      .default(SOURCE_AUTH_DEFAULTS.payloadMode),
     payloadHeaderName: z.string().trim().min(1).max(128).optional(),
-    signatureHeader: z.string().trim().min(1).max(128).default('x-signature'),
+    signatureHeader: z
+      .string()
+      .trim()
+      .min(1)
+      .max(128)
+      .default(SOURCE_AUTH_DEFAULTS.signatureHeader),
     signatureQueryParam: z.string().trim().min(1).max(128).optional(),
     signaturePrefix: z.string().max(32).optional(),
-    timestampHeader: z.string().trim().min(1).max(128).default('x-timestamp'),
+    timestampHeader: z
+      .string()
+      .trim()
+      .min(1)
+      .max(128)
+      .default(SOURCE_AUTH_DEFAULTS.timestampHeader),
     timestampQueryParam: z.string().trim().min(1).max(128).optional(),
-    timestampToleranceSeconds: z.number().int().min(1).max(86_400).default(300),
-    timestampUnit: z.enum(['auto', 's', 'ms', 'iso']).default('auto'),
-    timestampOrder: z.enum(['body-first', 'ts-first']).default('body-first'),
-    timestampSeparator: z.string().min(1).max(8).default('.'),
+    timestampToleranceSeconds: z
+      .number()
+      .int()
+      .min(1)
+      .max(86_400)
+      .default(SOURCE_AUTH_DEFAULTS.timestampToleranceSeconds),
+    timestampUnit: z.enum(['auto', 's', 'ms', 'iso']).default(SOURCE_AUTH_DEFAULTS.timestampUnit),
+    timestampOrder: z.enum(['body-first', 'ts-first']).default(SOURCE_AUTH_DEFAULTS.timestampOrder),
+    timestampSeparator: z.string().min(1).max(8).default(SOURCE_AUTH_DEFAULTS.timestampSeparator),
   }),
 ]);
 export type SourceAuth = z.infer<typeof sourceAuthSchema>;
@@ -47,19 +70,22 @@ export function sourceAuthConfigStorage(auth: SourceAuth): Record<string, unknow
 }
 
 export const sourceRateLimitSchema = z.object({
-  limit: z.number().int().min(1).max(1_000_000).default(120),
-  windowSeconds: z.number().int().min(1).max(86_400).default(60),
+  limit: z.number().int().min(1).max(1_000_000).default(DEFAULT_SOURCE_RATE_LIMIT.limit),
+  windowSeconds: z
+    .number()
+    .int()
+    .min(1)
+    .max(86_400)
+    .default(DEFAULT_SOURCE_RATE_LIMIT.windowSeconds),
 });
 export type SourceRateLimit = z.infer<typeof sourceRateLimitSchema>;
 
-export const DEFAULT_SOURCE_RATE_LIMIT: SourceRateLimit = { limit: 120, windowSeconds: 60 };
-
 export const sourceReplySchema = z
   .object({
-    status: z.number().int().min(200).max(599).default(200),
-    headers: z.record(z.string().min(1), z.string()).default({}),
-    body: z.unknown().default({ ok: true }),
-    bodyType: z.enum(['json', 'text']).default('json'),
+    status: z.number().int().min(200).max(599).default(SOURCE_REPLY_DEFAULTS.status),
+    headers: z.record(z.string().min(1), z.string()).default(SOURCE_REPLY_DEFAULTS.headers),
+    body: z.unknown().default(SOURCE_REPLY_DEFAULTS.body),
+    bodyType: z.enum(['json', 'text']).default(SOURCE_REPLY_DEFAULTS.bodyType),
   })
   .superRefine((value, ctx) => {
     if (value.bodyType === 'text' && typeof value.body !== 'string') {
@@ -70,7 +96,7 @@ export const sourceReplySchema = z
       });
     }
   })
-  .default({ status: 200, headers: {}, body: { ok: true }, bodyType: 'json' });
+  .default(SOURCE_REPLY_DEFAULTS);
 export type SourceReply = z.infer<typeof sourceReplySchema>;
 
 const genericMappingSchema = z.object({
@@ -119,18 +145,23 @@ export const sourceDefinitionObjectSchema = z.object({
     .trim()
     .regex(SOURCE_KEY_RE, 'Source key must match ^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$'),
   name: z.string().trim().min(1).max(120),
-  enabled: z.boolean().default(true),
-  sourceType: sourceTypeSchema.default('webhook'),
-  mode: sourceModeSchema.default('pipeline'),
-  auth: sourceAuthSchema.default({ type: 'none' }),
-  trustedInternal: z.boolean().default(false),
+  enabled: z.boolean().default(SOURCE_DEFAULTS.enabled),
+  sourceType: sourceTypeSchema.default(SOURCE_DEFAULTS.sourceType),
+  mode: sourceModeSchema.default(SOURCE_DEFAULTS.mode),
+  auth: sourceAuthSchema.default({ type: SOURCE_AUTH_DEFAULTS.type }),
+  trustedInternal: z.boolean().default(SOURCE_DEFAULTS.trustedInternal),
   adapter: sourceAdapterSchema,
   rateLimit: sourceRateLimitSchema.default(DEFAULT_SOURCE_RATE_LIMIT),
-  dedupWindowSeconds: z.number().int().min(0).max(604_800).default(300),
+  dedupWindowSeconds: z
+    .number()
+    .int()
+    .min(0)
+    .max(604_800)
+    .default(SOURCE_DEFAULTS.dedupWindowSeconds),
   dedupHeaderName: z.string().trim().min(1).max(128).nullable().optional(),
   reply: sourceReplySchema,
-  retainRawPayload: z.boolean().default(false),
-  rawRetentionDays: z.number().int().min(1).max(30).default(7),
+  retainRawPayload: z.boolean().default(SOURCE_DEFAULTS.retainRawPayload),
+  rawRetentionDays: z.number().int().min(1).max(30).default(SOURCE_DEFAULTS.rawRetentionDays),
 });
 
 type SourceDefinition = z.infer<typeof sourceDefinitionObjectSchema>;

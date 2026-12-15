@@ -3,11 +3,9 @@ import {
   mailboxListResponseSchema,
   type MailboxSummary,
 } from '@mg/shared';
+import { DEFAULT_MAIL_SOURCE_TIMEOUT_MS, MAIL_SOURCE_CACHE_TTL_MS } from '../../defaults';
 import type { FetchLike } from '../ai/types';
 import { describeError } from '../errors';
-
-export const MAIL_SOURCE_CACHE_TTL_MS = 30_000;
-export const DEFAULT_MAIL_SOURCE_TIMEOUT_MS = 5_000;
 
 export interface PeerConnection {
   url: string;

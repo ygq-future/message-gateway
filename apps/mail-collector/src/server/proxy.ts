@@ -1,5 +1,6 @@
 import { eq } from 'drizzle-orm';
 import { z } from 'zod';
+import { MAIL_PROXY_DEFAULTS } from '../defaults';
 import type { MailCollectorDbHandle } from './db';
 import { systemSettings } from './db/schema';
 import { ImapConnectionError } from './imap/types';
@@ -12,9 +13,7 @@ import { readSetting, writeSetting } from './settings';
 export const MAIL_PROXY_MODES = ['inherit', 'direct', 'custom'] as const;
 export type MailProxyMode = (typeof MAIL_PROXY_MODES)[number];
 
-export const DEFAULT_MAIL_PROXY_MODE: MailProxyMode = 'inherit';
 export const MAIL_PROXY_URL_SETTING_KEY = 'imap.proxyUrl';
-export const MAIL_PROXY_MAX_URL_LENGTH = 2048;
 
 const URL_CREDENTIALS_RE = /([a-z][a-z0-9+.-]*:\/\/)([^/\s@]+)@/gi;
 
@@ -35,7 +34,7 @@ export const mailProxyUrlSchema = z
   .string()
   .trim()
   .min(1)
-  .max(MAIL_PROXY_MAX_URL_LENGTH)
+  .max(MAIL_PROXY_DEFAULTS.maxUrlLength)
   .refine(isHttpProxyUrl, { error: 'Proxy URL must be a valid http:// or https:// URL' });
 
 /** Normalizes a configured proxy URL, failing closed when it cannot be used. */
@@ -44,7 +43,7 @@ export function normalizeMailProxyUrl(raw: string): string {
   if (trimmed.length === 0) {
     throw new ImapConnectionError('Mail proxy URL is empty', 'proxy_error');
   }
-  if (trimmed.length > MAIL_PROXY_MAX_URL_LENGTH) {
+  if (trimmed.length > MAIL_PROXY_DEFAULTS.maxUrlLength) {
     throw new ImapConnectionError('Mail proxy URL is too long', 'proxy_error');
   }
   if (!isHttpProxyUrl(trimmed)) {

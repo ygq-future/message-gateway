@@ -1,5 +1,7 @@
 import { createSilentLogger, type ServiceLogger } from '@mg/shared';
+import { DEFAULT_PUSH } from '@mg/shared/defaults';
 import { and, asc, eq, inArray, lte } from 'drizzle-orm';
+import { DELIVERY_DEFAULTS, PAGINATION_DEFAULTS } from '../../defaults';
 import {
   deliveryJobs,
   providerAccounts,
@@ -15,12 +17,6 @@ import {
   type PushMessagePayload,
   type PushProviderRegistry,
 } from '../providers';
-
-export const DELIVERY_BACKOFF_SCHEDULE_MS = [5_000, 30_000, 120_000, 600_000, 1_800_000] as const;
-
-export const DEFAULT_MAX_DELIVERY_ATTEMPTS = 5;
-export const DEFAULT_WORKER_POLL_INTERVAL_MS = 1_000;
-export const DEFAULT_WORKER_BATCH_SIZE = 20;
 
 export type DeliveryJobStatus = 'pending' | 'processing' | 'delivered' | 'retrying' | 'dead_letter';
 
@@ -94,10 +90,10 @@ export class DeliveryWorker {
     this.providers = options.providers;
     this.encryptKey = options.encryptKey;
     this.now = options.now ?? (() => Date.now());
-    this.pollIntervalMs = options.pollIntervalMs ?? DEFAULT_WORKER_POLL_INTERVAL_MS;
-    this.batchSize = options.batchSize ?? DEFAULT_WORKER_BATCH_SIZE;
-    this.maxAttempts = options.maxAttempts ?? DEFAULT_MAX_DELIVERY_ATTEMPTS;
-    this.backoffScheduleMs = options.backoffScheduleMs ?? DELIVERY_BACKOFF_SCHEDULE_MS;
+    this.pollIntervalMs = options.pollIntervalMs ?? DELIVERY_DEFAULTS.pollIntervalMs;
+    this.batchSize = options.batchSize ?? DELIVERY_DEFAULTS.batchSize;
+    this.maxAttempts = options.maxAttempts ?? DELIVERY_DEFAULTS.maxAttempts;
+    this.backoffScheduleMs = options.backoffScheduleMs ?? DELIVERY_DEFAULTS.backoffScheduleMs;
     this.logger = options.logger ?? createSilentLogger('chat-gateway');
     this.onWorkerError =
       options.onWorkerError ??
@@ -272,7 +268,13 @@ export class DeliveryWorker {
   redriveBatch(filter?: RedriveFilter): RedriveBatchResult {
     const nowMs = this.now();
     const nowIso = new Date(nowMs).toISOString();
-    const limit = Math.max(1, Math.min(filter?.limit ?? 100, 500));
+    const limit = Math.max(
+      1,
+      Math.min(
+        filter?.limit ?? PAGINATION_DEFAULTS.redriveDefaultLimit,
+        PAGINATION_DEFAULTS.redriveMaxLimit,
+      ),
+    );
 
     const result = this.db.client.transaction((): RedriveBatchResult => {
       const targetStatuses: readonly string[] = filter?.status
@@ -429,14 +431,14 @@ export class DeliveryWorker {
         deliveryJobId: job.id,
         title: job.title ?? undefined,
         content: job.content,
-        format: job.format === 'text' ? 'text' : 'markdown',
+        format: job.format === 'text' ? 'text' : DEFAULT_PUSH.format,
         urgency:
           job.urgency === 'low' ||
-          job.urgency === 'normal' ||
+          job.urgency === DEFAULT_PUSH.urgency ||
           job.urgency === 'high' ||
           job.urgency === 'critical'
             ? job.urgency
-            : 'normal',
+            : DEFAULT_PUSH.urgency,
         metadata: parseMetadataJson(job.metadataJson),
       };
 
@@ -512,7 +514,7 @@ export class DeliveryWorker {
         .set({
           status: 'dead_letter',
           attemptCount: nextAttemptCount,
-          lastError: deliveryError.message.slice(0, 1000),
+          lastError: deliveryError.message.slice(0, DELIVERY_DEFAULTS.lastErrorMaxChars),
           lastErrorCode: deliveryError.code,
           updatedAt: nowIso,
         })
@@ -530,7 +532,9 @@ export class DeliveryWorker {
     }
 
     const scheduleIndex = Math.min(nextAttemptCount - 1, this.backoffScheduleMs.length - 1);
-    const baseDelayMs = this.backoffScheduleMs[scheduleIndex] ?? 1_800_000;
+    const defaultSchedule = DELIVERY_DEFAULTS.backoffScheduleMs;
+    const baseDelayMs =
+      this.backoffScheduleMs[scheduleIndex] ?? defaultSchedule[defaultSchedule.length - 1] ?? 0;
     const delayMs = Math.max(baseDelayMs, deliveryError.retryAfterMs ?? 0);
 
     this.db.db
@@ -539,7 +543,7 @@ export class DeliveryWorker {
         status: 'retrying',
         attemptCount: nextAttemptCount,
         nextAttemptAt: nowMs + delayMs,
-        lastError: deliveryError.message.slice(0, 1000),
+        lastError: deliveryError.message.slice(0, DELIVERY_DEFAULTS.lastErrorMaxChars),
         lastErrorCode: deliveryError.code,
         updatedAt: nowIso,
       })

@@ -1,9 +1,9 @@
 import { encryptSecret } from '@mg/shared';
 import { z } from 'zod';
+import { MAIL_ACCOUNT_DEFAULTS, MAIL_ACCOUNT_LIMITS } from '../defaults';
 import type { MailAccountRow } from './db';
 import { MAIL_PROVIDER_PRESETS, mailProviderPresetSchema } from './presets';
 import {
-  DEFAULT_MAIL_PROXY_MODE,
   MAIL_PROXY_MODES,
   mailProxyUrlSchema,
   normalizeMailProxyUrl,
@@ -15,32 +15,51 @@ export type MailAuthType = (typeof MAIL_AUTH_TYPES)[number];
 
 export const FIRST_SYNC_POLICY_VALUES = ['future_only', 'latest_n'] as const;
 
-export const DEFAULT_POLL_INTERVAL_SECONDS = 300;
-export const DEFAULT_BODY_MAX_CHARS = 8000;
-export const DEFAULT_LATEST_N = 10;
-
-const folderListSchema = z.array(z.string().trim().min(1)).min(1).max(50);
+const folderListSchema = z
+  .array(z.string().trim().min(1).max(MAIL_ACCOUNT_LIMITS.folderPathMaxLength))
+  .min(1)
+  .max(MAIL_ACCOUNT_LIMITS.folderMaxCount);
 
 const PRESET_HOSTS: Record<string, string> = Object.fromEntries(
   MAIL_PROVIDER_PRESETS.map((preset) => [preset.id, preset.host]),
 );
 
 const accountFields = {
-  name: z.string().trim().min(1).max(100).optional(),
-  providerPreset: mailProviderPresetSchema.default('custom'),
-  emailAddress: z.string().trim().min(1).max(320),
+  name: z.string().trim().min(1).max(MAIL_ACCOUNT_LIMITS.nameMaxLength).optional(),
+  providerPreset: mailProviderPresetSchema.default(MAIL_ACCOUNT_DEFAULTS.providerPreset),
+  emailAddress: z.string().trim().min(1).max(MAIL_ACCOUNT_LIMITS.emailAddressMaxLength),
   /** Optional for presets that ship an IMAP host; required for custom servers. */
-  imapHost: z.string().trim().min(1).max(255).optional(),
-  imapPort: z.number().int().min(1).max(65535).default(993),
-  imapSecure: z.boolean().default(true),
-  username: z.string().trim().min(1).max(320).optional(),
-  folders: folderListSchema.default(['INBOX']),
-  pollIntervalSeconds: z.number().int().min(60).max(86_400).default(DEFAULT_POLL_INTERVAL_SECONDS),
-  firstSyncPolicy: z.enum(FIRST_SYNC_POLICY_VALUES).default('future_only'),
-  latestN: z.number().int().min(1).max(100).default(DEFAULT_LATEST_N),
-  bodyMaxChars: z.number().int().min(500).max(200_000).default(DEFAULT_BODY_MAX_CHARS),
-  enabled: z.boolean().default(true),
-  authType: z.enum(MAIL_AUTH_TYPES).default('password'),
+  imapHost: z.string().trim().min(1).max(MAIL_ACCOUNT_LIMITS.imapHostMaxLength).optional(),
+  imapPort: z
+    .number()
+    .int()
+    .min(MAIL_ACCOUNT_LIMITS.imapPortMin)
+    .max(MAIL_ACCOUNT_LIMITS.imapPortMax)
+    .default(MAIL_ACCOUNT_DEFAULTS.imapPort),
+  imapSecure: z.boolean().default(MAIL_ACCOUNT_DEFAULTS.imapSecure),
+  username: z.string().trim().min(1).max(MAIL_ACCOUNT_LIMITS.usernameMaxLength).optional(),
+  folders: folderListSchema.default([...MAIL_ACCOUNT_DEFAULTS.folders]),
+  pollIntervalSeconds: z
+    .number()
+    .int()
+    .min(MAIL_ACCOUNT_LIMITS.pollIntervalSecondsMin)
+    .max(MAIL_ACCOUNT_LIMITS.pollIntervalSecondsMax)
+    .default(MAIL_ACCOUNT_DEFAULTS.pollIntervalSeconds),
+  firstSyncPolicy: z.enum(FIRST_SYNC_POLICY_VALUES).default(MAIL_ACCOUNT_DEFAULTS.firstSyncPolicy),
+  latestN: z
+    .number()
+    .int()
+    .min(MAIL_ACCOUNT_LIMITS.latestNMin)
+    .max(MAIL_ACCOUNT_LIMITS.latestNMax)
+    .default(MAIL_ACCOUNT_DEFAULTS.latestN),
+  bodyMaxChars: z
+    .number()
+    .int()
+    .min(MAIL_ACCOUNT_LIMITS.bodyMaxCharsMin)
+    .max(MAIL_ACCOUNT_LIMITS.bodyMaxCharsMax)
+    .default(MAIL_ACCOUNT_DEFAULTS.bodyMaxChars),
+  enabled: z.boolean().default(MAIL_ACCOUNT_DEFAULTS.enabled),
+  authType: z.enum(MAIL_AUTH_TYPES).default(MAIL_ACCOUNT_DEFAULTS.authType),
   proxyMode: z.enum(MAIL_PROXY_MODES).optional(),
   proxyUrl: z.union([mailProxyUrlSchema, z.literal(''), z.null()]).optional(),
 };
@@ -60,7 +79,7 @@ export const createMailAccountSchema = z
     ...accountFields,
     password: z
       .string()
-      .max(500)
+      .max(MAIL_ACCOUNT_LIMITS.passwordMaxLength)
       .refine((value) => value.trim().length > 0, 'Mailbox credential is required'),
   })
   .superRefine((value, ctx) => {
@@ -81,7 +100,8 @@ export const createMailAccountSchema = z
   })
   .transform((value) => {
     const imapHost = value.imapHost ?? PRESET_HOSTS[value.providerPreset] ?? '';
-    const proxyMode = value.proxyMode ?? (value.proxyUrl ? 'custom' : DEFAULT_MAIL_PROXY_MODE);
+    const proxyMode =
+      value.proxyMode ?? (value.proxyUrl ? 'custom' : MAIL_ACCOUNT_DEFAULTS.proxyMode);
     return {
       ...value,
       name: value.name ?? value.emailAddress,
@@ -96,23 +116,43 @@ export const createMailAccountSchema = z
 export type CreateMailAccountInput = z.infer<typeof createMailAccountSchema>;
 
 export const updateMailAccountSchema = z.object({
-  name: z.string().trim().min(1).max(100).optional(),
+  name: z.string().trim().min(1).max(MAIL_ACCOUNT_LIMITS.nameMaxLength).optional(),
   providerPreset: mailProviderPresetSchema.optional(),
-  emailAddress: z.string().trim().min(1).max(320).optional(),
-  imapHost: z.string().trim().min(1).max(255).optional(),
-  imapPort: z.number().int().min(1).max(65535).optional(),
+  emailAddress: z.string().trim().min(1).max(MAIL_ACCOUNT_LIMITS.emailAddressMaxLength).optional(),
+  imapHost: z.string().trim().min(1).max(MAIL_ACCOUNT_LIMITS.imapHostMaxLength).optional(),
+  imapPort: z
+    .number()
+    .int()
+    .min(MAIL_ACCOUNT_LIMITS.imapPortMin)
+    .max(MAIL_ACCOUNT_LIMITS.imapPortMax)
+    .optional(),
   imapSecure: z.boolean().optional(),
-  username: z.string().trim().min(1).max(320).optional(),
+  username: z.string().trim().min(1).max(MAIL_ACCOUNT_LIMITS.usernameMaxLength).optional(),
   folders: folderListSchema.optional(),
-  pollIntervalSeconds: z.number().int().min(60).max(86_400).optional(),
+  pollIntervalSeconds: z
+    .number()
+    .int()
+    .min(MAIL_ACCOUNT_LIMITS.pollIntervalSecondsMin)
+    .max(MAIL_ACCOUNT_LIMITS.pollIntervalSecondsMax)
+    .optional(),
   firstSyncPolicy: z.enum(FIRST_SYNC_POLICY_VALUES).optional(),
-  latestN: z.number().int().min(1).max(100).optional(),
-  bodyMaxChars: z.number().int().min(500).max(200_000).optional(),
+  latestN: z
+    .number()
+    .int()
+    .min(MAIL_ACCOUNT_LIMITS.latestNMin)
+    .max(MAIL_ACCOUNT_LIMITS.latestNMax)
+    .optional(),
+  bodyMaxChars: z
+    .number()
+    .int()
+    .min(MAIL_ACCOUNT_LIMITS.bodyMaxCharsMin)
+    .max(MAIL_ACCOUNT_LIMITS.bodyMaxCharsMax)
+    .optional(),
   enabled: z.boolean().optional(),
   authType: z.enum(MAIL_AUTH_TYPES).optional(),
   proxyMode: z.enum(MAIL_PROXY_MODES).optional(),
   proxyUrl: z.union([mailProxyUrlSchema, z.literal(''), z.null()]).optional(),
-  password: z.string().max(500).optional(),
+  password: z.string().max(MAIL_ACCOUNT_LIMITS.passwordMaxLength).optional(),
 });
 
 export type UpdateMailAccountInput = z.infer<typeof updateMailAccountSchema>;
@@ -120,9 +160,9 @@ export type UpdateMailAccountInput = z.infer<typeof updateMailAccountSchema>;
 export function parseFoldersJson(raw: string): string[] {
   try {
     const parsed = folderListSchema.safeParse(JSON.parse(raw));
-    return parsed.success ? parsed.data : ['INBOX'];
+    return parsed.success ? parsed.data : [...MAIL_ACCOUNT_DEFAULTS.folders];
   } catch {
-    return ['INBOX'];
+    return [...MAIL_ACCOUNT_DEFAULTS.folders];
   }
 }
 

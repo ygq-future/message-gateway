@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import { pushFormatSchema, pushProviderTypeSchema } from '@mg/shared';
+import { DEFAULT_PUSH } from '@mg/shared/defaults';
 import { eq } from 'drizzle-orm';
 import type { Context, Hono } from 'hono';
 import { z } from 'zod';
-import { MAX_BINDING_TTL_MS, MIN_BINDING_TTL_MS } from '../binding';
+import { BINDING_DEFAULTS, PAYLOAD_LIMITS, TEST_PUSH_DEFAULTS } from '../../defaults';
 import { httpProxyUrlSchema, providerAccounts, readGatewaySettings } from '../db';
 import { translateProviderError } from '../diagnostics';
 import {
@@ -33,17 +34,17 @@ const createBindingSessionSchema = z.object({
   ttlSeconds: z
     .number()
     .int()
-    .min(Math.ceil(MIN_BINDING_TTL_MS / 1000))
-    .max(Math.floor(MAX_BINDING_TTL_MS / 1000))
+    .min(Math.ceil(BINDING_DEFAULTS.minTtlMs / 1000))
+    .max(Math.floor(BINDING_DEFAULTS.maxTtlMs / 1000))
     .optional(),
 });
 
 const testPushSchema = z.object({
   targetType: providerTargetTypeSchema,
-  targetId: z.string().trim().min(1, 'targetId is required').max(256),
-  title: z.string().trim().max(200).optional(),
-  content: z.string().trim().min(1).max(8000).optional(),
-  format: pushFormatSchema.default('markdown'),
+  targetId: z.string().trim().min(1, 'targetId is required').max(PAYLOAD_LIMITS.targetIdChars),
+  title: z.string().trim().max(PAYLOAD_LIMITS.testTitleChars).optional(),
+  content: z.string().trim().min(1).max(PAYLOAD_LIMITS.testContentChars).optional(),
+  format: pushFormatSchema.default(DEFAULT_PUSH.format),
 });
 
 function formatZodIssues(err: z.ZodError) {
@@ -299,7 +300,7 @@ export function registerAdminBindingRoutes(app: Hono, runtime: ChatGatewayRuntim
     const settings = readGatewaySettings(runtime.db);
     const effectiveProxy = decoded.proxyUrl ?? settings.defaultProxyUrl;
     const timestamp = new Date(runtime.now()).toISOString();
-    const title = parsed.data.title ?? 'Message Gateway 测试推送';
+    const title = parsed.data.title ?? TEST_PUSH_DEFAULTS.title;
     const content =
       parsed.data.content ?? `通道连通性验证成功。\n- 账号：${decoded.name}\n- 时间：${timestamp}`;
 
@@ -315,7 +316,7 @@ export function registerAdminBindingRoutes(app: Hono, runtime: ChatGatewayRuntim
           title,
           content,
           format: parsed.data.format,
-          urgency: 'normal',
+          urgency: DEFAULT_PUSH.urgency,
           metadata: { source: 'chat-gateway-test-push' },
         },
         proxyUrl: effectiveProxy,

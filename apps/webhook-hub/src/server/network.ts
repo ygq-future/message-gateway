@@ -2,13 +2,11 @@ import { isIP } from 'node:net';
 import os from 'node:os';
 import { eq } from 'drizzle-orm';
 import { z } from 'zod';
+import { ALL_IPV4_BIND_HOST, LOOPBACK_BIND_HOST, NETWORK_DEFAULTS } from '../defaults';
 import type { WebhookHubDbHandle } from './db';
 import { systemSettings } from './db/schema';
 
 export const INGRESS_NETWORK_SETTING_KEY = 'network.ingress';
-export const DEFAULT_INGRESS_PORT = 3000;
-export const LOOPBACK_BIND_HOST = '127.0.0.1';
-export const ALL_IPV4_BIND_HOST = '0.0.0.0';
 
 export const networkModeSchema = z.enum(['loopback', 'lan', 'all', 'custom']);
 export type NetworkMode = z.infer<typeof networkModeSchema>;
@@ -58,18 +56,11 @@ export interface IngressBindTarget {
   port: number;
 }
 
-const DEFAULT_SETTINGS: IngressNetworkSettings = {
-  mode: 'loopback',
-  port: DEFAULT_INGRESS_PORT,
-  interfaceName: null,
-  address: null,
-  customBindHost: null,
-  externalBaseUrl: null,
-};
+const DEFAULT_SETTINGS: IngressNetworkSettings = { ...NETWORK_DEFAULTS };
 
 const storedNetworkSettingsSchema = z.object({
-  mode: networkModeSchema.catch('loopback'),
-  port: z.number().int().min(1).max(65535).catch(DEFAULT_INGRESS_PORT),
+  mode: networkModeSchema.catch(NETWORK_DEFAULTS.mode),
+  port: z.number().int().min(1).max(65535).catch(NETWORK_DEFAULTS.port),
   interfaceName: z.string().nullable().catch(null),
   address: z.string().nullable().catch(null),
   customBindHost: z.string().nullable().catch(null),

@@ -1,10 +1,9 @@
+import { AI_DEFAULTS } from '../../ai-config';
 import type { Hono } from 'hono';
 import { z } from 'zod';
-import { extractJsonObject } from '../ai/parsing';
-import { requestChatCompletion, requestModelList } from '../ai/openai-client';
+import { probeAiModels, probeAiProvider } from '../ai/probe';
 import {
   BASE_URL_RE,
-  DEFAULT_AI_TIMEOUT_MS,
   createAiProvider,
   createAiProviderSchema,
   deleteAiProvider,
@@ -16,7 +15,6 @@ import {
   updateAiProvider,
   updateAiProviderSchema,
 } from '../ai/providers';
-import { classifyAiError } from '../ai/types';
 import type { WebhookHubRuntime } from '../runtime';
 
 const masterSwitchSchema = z.object({ enabled: z.boolean() });
@@ -32,11 +30,6 @@ const modelListSchema = z.object({
   apiKey: z.string().trim().max(4096).optional(),
 });
 
-const connectionTestMessages = [
-  { role: 'system' as const, content: 'Respond with a single JSON object and no prose.' },
-  { role: 'user' as const, content: '{"probe":"ok","reply":"pong"}' },
-];
-
 function formatIssues(error: z.ZodError) {
   return error.issues.map((issue) => ({
     path: issue.path.join('.'),
@@ -46,7 +39,11 @@ function formatIssues(error: z.ZodError) {
 
 export function registerAdminAiRoutes(app: Hono, runtime: WebhookHubRuntime): void {
   app.get('/api/ai/settings', (c) => {
-    return c.json({ ok: true, enabled: getAiMasterSwitch(runtime.db) });
+    return c.json({
+      ok: true,
+      enabled: getAiMasterSwitch(runtime.db),
+      probeTimeoutMs: AI_DEFAULTS.probeTimeoutMs,
+    });
   });
 
   app.put('/api/ai/settings', async (c) => {
@@ -92,7 +89,6 @@ export function registerAdminAiRoutes(app: Hono, runtime: WebhookHubRuntime): vo
 
     let baseUrl = parsed.data.baseUrl;
     let apiKey = parsed.data.apiKey;
-    let timeoutMs = DEFAULT_AI_TIMEOUT_MS;
     if (parsed.data.providerId) {
       const provider = loadAiProviderConfig(
         runtime.db,
@@ -102,30 +98,18 @@ export function registerAdminAiRoutes(app: Hono, runtime: WebhookHubRuntime): vo
       if (!provider) return c.json({ ok: false, error: 'AI provider not found' }, 404);
       baseUrl = parsed.data.baseUrl ?? provider.baseUrl;
       apiKey = parsed.data.apiKey || provider.apiKey;
-      timeoutMs = provider.timeoutMs;
     }
     if (!baseUrl) {
       return c.json({ ok: false, error: 'baseUrl or providerId is required' }, 400);
     }
 
-    const startedAt = runtime.now();
-    try {
-      const models = await requestModelList({
-        baseUrl,
-        ...(apiKey ? { apiKey } : {}),
-        timeoutMs,
-        fetchImpl: runtime.outboundFetch,
-      });
-      return c.json({ ok: true, models, latencyMs: runtime.now() - startedAt });
-    } catch (err) {
-      return c.json({
-        ok: false,
-        models: [],
-        status: classifyAiError(err),
-        latencyMs: runtime.now() - startedAt,
-        error: err instanceof Error ? err.message.slice(0, 300) : String(err).slice(0, 300),
-      });
-    }
+    const result = await probeAiModels({
+      baseUrl,
+      ...(apiKey ? { apiKey } : {}),
+      fetchImpl: runtime.outboundFetch,
+      now: runtime.now,
+    });
+    return c.json(result);
   });
 
   app.post('/api/ai/providers', async (c) => {
@@ -196,26 +180,10 @@ export function registerAdminAiRoutes(app: Hono, runtime: WebhookHubRuntime): vo
     );
     if (!provider) return c.json({ ok: false, error: 'AI provider not found' }, 404);
 
-    const startedAt = runtime.now();
-    try {
-      const content = await requestChatCompletion({
-        provider,
-        fetchImpl: runtime.outboundFetch,
-        messages: connectionTestMessages,
-      });
-      extractJsonObject(content);
-      return c.json({
-        ok: true,
-        status: 'ok',
-        latencyMs: runtime.now() - startedAt,
-      });
-    } catch (err) {
-      return c.json({
-        ok: false,
-        status: classifyAiError(err),
-        latencyMs: runtime.now() - startedAt,
-        error: err instanceof Error ? err.message.slice(0, 300) : String(err).slice(0, 300),
-      });
-    }
+    const result = await probeAiProvider(provider, {
+      fetchImpl: runtime.outboundFetch,
+      now: runtime.now,
+    });
+    return c.json(result);
   });
 }

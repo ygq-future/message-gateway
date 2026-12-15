@@ -1,6 +1,6 @@
 import path from 'node:path';
+import { GUARD_RETRY_COOLDOWN_MS, GUARD_TEST_LIMIT } from '../../../defaults';
 import {
-  GUARD_TEST_LIMIT,
   guardEntityByLabel,
   type GuardInstallation,
   type GuardSettings,
@@ -32,7 +32,6 @@ import { PlaceholderVault } from '../placeholder-vault';
 import type { DetectedSpan } from '../types';
 
 /** Bounded backoff after ORT load/inference failures to avoid re-reading 39 MB per field. */
-export const GUARD_RETRY_COOLDOWN_MS = 30_000;
 
 /**
  * Owns the optional AstrLink Guard model lifecycle: verification of manually placed weights, lazy

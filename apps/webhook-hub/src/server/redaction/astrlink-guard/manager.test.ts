@@ -2,7 +2,8 @@ import path from 'node:path';
 import { mkdtemp, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { afterEach, describe, expect, it } from 'bun:test';
-import { GUARD_TEST_LIMIT, defaultGuardSettings, type GuardSettings } from '../../../guard';
+import { GUARD_TEST_LIMIT, defaultGuardSettings } from '../../../defaults';
+import type { GuardSettings } from '../../../guard';
 import type { GuardDetectedSpan } from './inference';
 import {
   GUARD_MODEL_FILES,

@@ -1,5 +1,6 @@
 import telegramifyMarkdown from 'telegramify-markdown';
 import { z } from 'zod';
+import { PROVIDER_DEFAULTS } from '../../defaults';
 import {
   PushDeliveryError,
   buildFetchInit,
@@ -13,10 +14,6 @@ import {
   type PushProviderSendInput,
   type PushProviderTypeMetadata,
 } from './types';
-
-export const DEFAULT_TELEGRAM_API_BASE_URL = 'https://api.telegram.org';
-export const TELEGRAM_MAX_CHUNK_LENGTH = 3800;
-const TELEGRAM_RAW_PRE_SPLIT_LENGTH = 3200;
 
 export const telegramConfigSchema = z.object({
   apiBaseUrl: httpUrlSchema.optional(),
@@ -69,7 +66,7 @@ function countTrailingBackslashes(text: string, endExclusive: number): number {
  */
 export function splitTelegramMessage(
   text: string,
-  maxLength = TELEGRAM_MAX_CHUNK_LENGTH,
+  maxLength: number = PROVIDER_DEFAULTS.telegramMaxChunkLength,
   avoidTrailingBackslash = false,
 ): string[] {
   if (text.length <= maxLength) {
@@ -179,7 +176,7 @@ function buildMarkdownChunkPairs(
 
   const preSplitMax = Math.max(
     1,
-    Math.min(TELEGRAM_RAW_PRE_SPLIT_LENGTH, Math.floor(maxChunkLength * 0.85)),
+    Math.min(PROVIDER_DEFAULTS.telegramRawPreSplitLength, Math.floor(maxChunkLength * 0.85)),
   );
   const rawChunks = splitTelegramMessage(rawMarkdown, preSplitMax);
   const pairs: MarkdownChunkPair[] = [];
@@ -231,7 +228,7 @@ export class TelegramPushProvider implements PushProvider {
   constructor(options?: TelegramProviderOptions) {
     this.fetchFn = options?.fetch ?? ((input, init) => fetch(input, init));
     this.now = options?.now ?? (() => Date.now());
-    this.maxChunkLength = options?.maxChunkLength ?? TELEGRAM_MAX_CHUNK_LENGTH;
+    this.maxChunkLength = options?.maxChunkLength ?? PROVIDER_DEFAULTS.telegramMaxChunkLength;
   }
 
   parseConfig(raw: unknown): TelegramAccountConfig {
@@ -256,7 +253,7 @@ export class TelegramPushProvider implements PushProvider {
     const startedAt = this.now();
     const config = this.parseConfig(input.config);
     const secret = this.parseSecret(input.secret);
-    const baseUrl = (config.apiBaseUrl ?? DEFAULT_TELEGRAM_API_BASE_URL).replace(/\/+$/, '');
+    const baseUrl = (config.apiBaseUrl ?? PROVIDER_DEFAULTS.telegramApiBaseUrl).replace(/\/+$/, '');
     const endpoint = `${baseUrl}/bot${encodeURIComponent(secret.botToken)}/getMe`;
 
     let response: Response;
@@ -314,7 +311,7 @@ export class TelegramPushProvider implements PushProvider {
         typeof body?.description === 'string' && body.description.trim().length > 0
           ? redactTelegramSecrets(body.description.trim())
           : rawText.trim().length > 0
-            ? redactTelegramSecrets(rawText.trim().slice(0, 300))
+            ? redactTelegramSecrets(rawText.trim().slice(0, PROVIDER_DEFAULTS.errorMessageMaxChars))
             : `Telegram API returned HTTP ${response.status}`;
       throw new PushDeliveryError(description, {
         code:
@@ -363,7 +360,7 @@ export class TelegramPushProvider implements PushProvider {
     | { ok: true; messageId?: string }
     | { ok: false; status: number; errorCode?: number; description: string; retryAfterMs?: number }
   > {
-    const baseUrl = (config.apiBaseUrl ?? DEFAULT_TELEGRAM_API_BASE_URL).replace(/\/+$/, '');
+    const baseUrl = (config.apiBaseUrl ?? PROVIDER_DEFAULTS.telegramApiBaseUrl).replace(/\/+$/, '');
     const endpoint = `${baseUrl}/bot${encodeURIComponent(secret.botToken)}/sendMessage`;
 
     const payload: Record<string, unknown> = {
@@ -429,7 +426,7 @@ export class TelegramPushProvider implements PushProvider {
       typeof body?.description === 'string' && body.description.trim().length > 0
         ? redactTelegramSecrets(body.description.trim())
         : rawText.trim().length > 0
-          ? redactTelegramSecrets(rawText.trim().slice(0, 300))
+          ? redactTelegramSecrets(rawText.trim().slice(0, PROVIDER_DEFAULTS.errorMessageMaxChars))
           : `Telegram API returned HTTP ${response.status}`;
 
     const retryAfterSec =

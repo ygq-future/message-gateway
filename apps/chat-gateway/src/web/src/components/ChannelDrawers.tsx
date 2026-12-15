@@ -14,6 +14,7 @@ import {
   useI18n,
   type SelectOption,
 } from '@mg/ui';
+import { PROVIDER_SELECTION, RECORD_DEFAULTS } from '../../../defaults';
 import {
   gatewayApi,
   type ChannelAlias,
@@ -131,7 +132,6 @@ export function ChannelAliasDrawer({
         if (next) onOpenChange(true);
         else close();
       }}
-      dismissible={false}
       saving={saving}
       title={editingAlias ? t('gateway.channels.editAlias') : t('gateway.channels.createAlias')}
     >
@@ -266,10 +266,13 @@ export function ChannelBindingDrawer({
     const firstAcc = accounts[0];
     return {
       accountId: firstAcc?.id ?? '',
-      targetType: firstAcc?.providerType === 'telegram' ? 'chat' : 'c2c',
+      targetType:
+        firstAcc?.providerType === 'telegram'
+          ? PROVIDER_SELECTION.telegramTargetType
+          : PROVIDER_SELECTION.qqTargetType,
       targetId: '',
       targetLabel: '',
-      enabled: true,
+      enabled: RECORD_DEFAULTS.enabled,
     };
   }, [editingBinding, accounts]);
   const value = useMemo(
@@ -361,7 +364,6 @@ export function ChannelBindingDrawer({
         if (next) onOpenChange(true);
         else close();
       }}
-      dismissible={false}
       saving={saving}
       title={editingBinding ? t('gateway.channels.editBinding') : t('gateway.channels.addBinding')}
       description={channel ? `${channel.displayName} (${channel.alias})` : undefined}
@@ -386,7 +388,11 @@ export function ChannelBindingDrawer({
                 setAccountId(nextId);
                 const nextAcc = accounts.find((a) => a.id === nextId);
                 if (nextAcc) {
-                  setTargetType(nextAcc.providerType === 'telegram' ? 'chat' : 'c2c');
+                  setTargetType(
+                    nextAcc.providerType === 'telegram'
+                      ? PROVIDER_SELECTION.telegramTargetType
+                      : PROVIDER_SELECTION.qqTargetType,
+                  );
                 }
               }}
               options={accountOptions}

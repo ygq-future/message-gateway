@@ -1,8 +1,35 @@
+import { DEFAULT_PUSH } from '@mg/shared/defaults';
+import {
+  AI_DEFAULTS,
+  AI_LIMITS,
+  isAiResponseLanguagePreset,
+  type AiResponseLanguagePreset,
+} from '../../ai-config';
 import { z } from 'zod';
 import type { AiSafeEvent } from '../redaction/ai-safe-event';
 
 export const AI_URGENCIES = ['low', 'normal', 'high', 'critical'] as const;
 export type AiUrgency = (typeof AI_URGENCIES)[number];
+
+const LANGUAGE_INSTRUCTIONS: Record<AiResponseLanguagePreset, string> = {
+  'zh-CN': 'Write every natural-language field in Simplified Chinese (简体中文).',
+  'zh-TW': 'Write every natural-language field in Traditional Chinese (繁體中文).',
+  en: 'Write every natural-language field in English.',
+  ja: 'Write every natural-language field in Japanese (日本語).',
+  ko: 'Write every natural-language field in Korean (한국어).',
+  original: 'Write every natural-language field in the same language as the source message.',
+};
+
+/** Prompt clause for a stored response-language preference (preset or custom guidance). */
+export function buildResponseLanguageInstruction(responseLanguage: string): string {
+  const trimmed = responseLanguage.trim();
+  if (trimmed.length === 0) return LANGUAGE_INSTRUCTIONS[AI_DEFAULTS.responseLanguage];
+  if (isAiResponseLanguagePreset(trimmed)) return LANGUAGE_INSTRUCTIONS[trimmed];
+  return `Write every natural-language field following this operator instruction: ${trimmed.slice(
+    0,
+    AI_LIMITS.languageChars,
+  )}`;
+}
 
 function normalizeBooleanish(value: unknown): boolean {
   if (typeof value === 'boolean') return value;
@@ -25,23 +52,48 @@ function normalizeUrgency(value: unknown): AiUrgency {
 
 const booleanishSchema = z.preprocess(normalizeBooleanish, z.boolean());
 const urgencySchema = z.preprocess(normalizeUrgency, z.enum(AI_URGENCIES));
-const tagsSchema = z.preprocess(
-  (value) => {
-    if (typeof value === 'string') {
-      return value
-        .split(',')
-        .map((tag) => tag.trim())
-        .filter((tag) => tag.length > 0);
-    }
-    return value;
-  },
-  z.array(z.string().trim().min(1).max(64)).max(20),
-);
+
+function toTrimmedList(value: unknown, maxItems: number): unknown {
+  if (typeof value === 'string') {
+    return value
+      .split(/[,\n]/)
+      .map((item) => item.trim())
+      .filter((item) => item.length > 0)
+      .slice(0, maxItems);
+  }
+  if (Array.isArray(value)) {
+    return value
+      .filter((item): item is string => typeof item === 'string')
+      .map((item) => item.trim())
+      .filter((item) => item.length > 0)
+      .slice(0, maxItems);
+  }
+  return value;
+}
+
+function listSchema(maxItems: number, maxLength: number) {
+  return z.preprocess(
+    (value) => toTrimmedList(value, maxItems),
+    z.array(z.string().trim().min(1).max(maxLength)).max(maxItems),
+  );
+}
+
+const tagsSchema = listSchema(20, 64);
+const keyPointsSchema = listSchema(8, 200);
+const actionsSchema = listSchema(8, 200);
 
 export const aiPatchSchema = z.object({
   shouldNotify: booleanishSchema.catch(true).default(true),
-  urgency: urgencySchema.catch('normal').default('normal'),
+  urgency: urgencySchema.catch(DEFAULT_PUSH.urgency).default(DEFAULT_PUSH.urgency),
   category: z.string().trim().min(1).max(64).catch('other').default('other'),
+  /** Short structured headline; optional so older prompts keep working. */
+  title: z
+    .preprocess(
+      (value) => (typeof value === 'string' ? value.slice(0, 200) : value),
+      z.string().max(200),
+    )
+    .catch('')
+    .default(''),
   summary: z
     .preprocess(
       (value) => (typeof value === 'string' ? value.slice(0, 4000) : value),
@@ -49,6 +101,8 @@ export const aiPatchSchema = z.object({
     )
     .catch('')
     .default(''),
+  keyPoints: keyPointsSchema.catch([]).default([]),
+  actions: actionsSchema.catch([]).default([]),
   reason: z
     .preprocess(
       (value) => (typeof value === 'string' ? value.slice(0, 2000) : value),
@@ -67,18 +121,23 @@ export class AiError extends Error {
   }
 }
 
+/** The provider did not finish the response within the configured response budget. */
 export class AiTimeoutError extends AiError {
   constructor(timeoutMs: number) {
-    super(`AI request timed out after ${timeoutMs}ms`);
+    super(`AI response budget of ${timeoutMs}ms was exhausted before the reply completed`);
     this.name = 'AiTimeoutError';
   }
 }
 
+/**
+ * Non-2xx provider reply. The response body is deliberately never embedded: it can echo the
+ * request, the key or personal data, and this message reaches audit rows.
+ */
 export class AiHttpError extends AiError {
   readonly status: number;
 
-  constructor(status: number, detail: string) {
-    super(`AI provider responded with HTTP ${status}${detail ? `: ${detail}` : ''}`);
+  constructor(status: number) {
+    super(`AI provider responded with HTTP ${status}`);
     this.name = 'AiHttpError';
     this.status = status;
   }
@@ -113,6 +172,7 @@ export interface AiProviderConfig {
   baseUrl: string;
   apiKey: string;
   model: string;
+  responseLanguage: string;
   timeoutMs: number;
   priority: number;
   enabled: boolean;

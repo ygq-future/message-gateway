@@ -1,3 +1,4 @@
+import { MIN_ADMIN_PASSWORD_LENGTH } from '@mg/shared/defaults';
 import { useEffect, useRef, useState, type ReactNode, type SubmitEvent } from 'react';
 import { ShieldCheck } from 'lucide-react';
 import { cn } from '../cn';
@@ -206,7 +207,7 @@ export function FirstRunSetupView({
   serviceName,
   serviceIcon,
   version,
-  minLength = 8,
+  minLength = MIN_ADMIN_PASSWORD_LENGTH,
   onSubmit,
   error: externalError,
   loading = false,

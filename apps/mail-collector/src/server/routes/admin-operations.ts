@@ -1,8 +1,10 @@
 import { canonicalEventSchema } from '@mg/shared';
 import { and, desc, eq, gte, sql } from 'drizzle-orm';
-import type { Hono } from 'hono';
+import type { Context, Handler, Hono } from 'hono';
 import { z } from 'zod';
+import { MAIL_CONSOLE_DEFAULTS, MAIL_OUTBOX_LIMITS } from '../../defaults';
 import { mailAccounts, pollLogs, pushOutbox, type PushOutboxRow } from '../db';
+import { isPurgeable, isReplayable, parseHubRoutes } from '../outbox/status';
 import { OUTBOX_STATUSES } from '../outbox/worker';
 import type { MailCollectorRuntime } from '../runtime';
 import { formatIssues, readJsonBody } from './http';
@@ -10,21 +12,31 @@ import { formatIssues, readJsonBody } from './http';
 const listQuerySchema = z.object({
   accountId: z.string().trim().min(1).optional(),
   status: z.string().trim().min(1).optional(),
-  limit: z.coerce.number().int().min(1).max(200).default(50),
+  limit: z.coerce
+    .number()
+    .int()
+    .min(1)
+    .max(MAIL_CONSOLE_DEFAULTS.pollLogLimitMax)
+    .default(MAIL_CONSOLE_DEFAULTS.pollLogLimit),
 });
 
 const outboxQuerySchema = z.object({
   status: z.enum(OUTBOX_STATUSES).optional(),
-  limit: z.coerce.number().int().min(1).max(200).default(50),
+  limit: z.coerce
+    .number()
+    .int()
+    .min(1)
+    .max(MAIL_CONSOLE_DEFAULTS.outboxLimitMax)
+    .default(MAIL_CONSOLE_DEFAULTS.outboxLimit),
 });
 
 const redriveSchema = z.object({
-  ids: z.array(z.string().trim().min(1)).max(500).optional(),
+  ids: z.array(z.string().trim().min(1)).max(MAIL_OUTBOX_LIMITS.idFilterMaxCount).optional(),
   status: z.enum(OUTBOX_STATUSES).optional(),
 });
 
 const purgeSchema = z.object({
-  ids: z.array(z.string().trim().min(1)).max(500).optional(),
+  ids: z.array(z.string().trim().min(1)).max(MAIL_OUTBOX_LIMITS.idFilterMaxCount).optional(),
   status: z.enum(OUTBOX_STATUSES).optional(),
 });
 
@@ -63,6 +75,17 @@ function serializeOutboxRow(row: PushOutboxRow) {
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
     deliveredAt: row.deliveredAt,
+    /** Dispatch generation sent to the Hub; bumped by a replay. */
+    dispatchAttempt: row.dispatchAttempt,
+    /** Terminal Hub outcome, or `processing`/`legacy`; `null` while no acknowledgement arrived. */
+    hubStatus: row.hubStatus,
+    hubStatusReason: row.hubStatusReason,
+    hubRoutes: parseHubRoutes(row.hubRoutesJson),
+    hubUpdatedAt: row.hubUpdatedAt,
+    hubAttempt: row.hubAttempt,
+    /** Server-decided eligibility so the UI never re-derives retry/purge rules. */
+    replayable: isReplayable(row),
+    purgeable: isPurgeable(row),
     ...summary,
   };
 }
@@ -70,7 +93,7 @@ function serializeOutboxRow(row: PushOutboxRow) {
 export function registerAdminOperationRoutes(app: Hono, runtime: MailCollectorRuntime): void {
   app.get('/api/overview', (c) => {
     const nowMs = runtime.now();
-    const sinceIso = new Date(nowMs - 24 * 60 * 60 * 1000).toISOString();
+    const sinceIso = new Date(nowMs - MAIL_CONSOLE_DEFAULTS.overviewWindowMs).toISOString();
     const accountRows = runtime.db.db
       .select({ enabled: mailAccounts.enabled })
       .from(mailAccounts)
@@ -185,16 +208,21 @@ export function registerAdminOperationRoutes(app: Hono, runtime: MailCollectorRu
     return c.json({ ok: true, ...result });
   });
 
-  app.post('/api/outbox/:id/retry', (c) => {
-    const outcome = runtime.outbox.redriveJob(c.req.param('id'));
+  const replayHandler: Handler = (c: Context) => {
+    const outcome = runtime.outbox.redriveJob(c.req.param('id') ?? '');
     if (!outcome.ok) {
       return c.json(
-        { ok: false, error: `Cannot redrive outbox entry (${outcome.reason})` },
+        { ok: false, error: `Cannot replay outbox entry (${outcome.reason})` },
         outcome.reason === 'not_found' ? 404 : 409,
       );
     }
     return c.json({ ok: true, entry: serializeOutboxRow(outcome.job) });
-  });
+  };
+
+  // `retry` predates the Hub callback; `replay` covers the same rows plus delivered events whose
+  // Hub outcome failed or was partial. Both share one implementation so eligibility stays in one place.
+  app.post('/api/outbox/:id/retry', replayHandler);
+  app.post('/api/outbox/:id/replay', replayHandler);
 
   app.post('/api/outbox/purge', async (c) => {
     const raw = await readJsonBody(c);

@@ -1,11 +1,19 @@
-import { createSilentLogger, eventIngestResponseSchema, type ServiceLogger } from '@mg/shared';
+import {
+  MAIL_DISPATCH_GENERATION_HEADER,
+  createSilentLogger,
+  eventIngestAcceptedResponseSchema,
+  type ServiceLogger,
+} from '@mg/shared';
 import { and, asc, eq, inArray, lte } from 'drizzle-orm';
+import { MAIL_DIAGNOSTICS_LIMITS, MAIL_OUTBOX_DEFAULTS, MAIL_OUTBOX_LIMITS } from '../../defaults';
 import { pushOutbox, type MailCollectorDbHandle, type PushOutboxRow } from '../db';
-
-export const OUTBOX_BACKOFF_SCHEDULE_MS = [5_000, 15_000, 60_000, 300_000, 900_000] as const;
-export const DEFAULT_OUTBOX_POLL_INTERVAL_MS = 1_000;
-export const DEFAULT_OUTBOX_BATCH_SIZE = 20;
-export const DEFAULT_OUTBOX_REQUEST_TIMEOUT_MS = 10_000;
+import {
+  clearHubStatus,
+  isReplayable,
+  markHubLegacyAccepted,
+  markHubProcessing,
+  reserveDispatchAttempt,
+} from './status';
 
 export const OUTBOX_STATUSES = ['pending', 'processing', 'delivered', 'failed'] as const;
 export type OutboxStatus = (typeof OUTBOX_STATUSES)[number];
@@ -38,6 +46,8 @@ export interface RedriveFilter {
 export interface RedriveBatchResult {
   redrivenCount: number;
   ids: string[];
+  /** Selected rows that were not eligible (still pending, or a successful Hub outcome). */
+  skippedIds: string[];
 }
 
 export interface PurgeFilter {
@@ -48,6 +58,7 @@ export interface PurgeFilter {
 export interface PurgeResult {
   purgedCount: number;
   ids: string[];
+  skippedIds: string[];
 }
 
 export type SingleRedriveOutcome =
@@ -73,8 +84,9 @@ function isRetryableStatus(status: number): boolean {
 }
 
 function describeError(err: unknown): string {
-  if (err instanceof Error) return err.message.replace(/\s+/g, ' ').trim().slice(0, 500);
-  return String(err).slice(0, 500);
+  const max = MAIL_DIAGNOSTICS_LIMITS.errorMessageMaxChars;
+  if (err instanceof Error) return err.message.replace(/\s+/g, ' ').trim().slice(0, max);
+  return String(err).slice(0, max);
 }
 
 /**
@@ -103,10 +115,10 @@ export class PushOutboxWorker {
     this.resolveHubConfig = options.resolveHubConfig;
     this.fetchImpl = options.fetchImpl ?? fetch;
     this.now = options.now ?? (() => Date.now());
-    this.pollIntervalMs = options.pollIntervalMs ?? DEFAULT_OUTBOX_POLL_INTERVAL_MS;
-    this.batchSize = options.batchSize ?? DEFAULT_OUTBOX_BATCH_SIZE;
-    this.backoffScheduleMs = options.backoffScheduleMs ?? OUTBOX_BACKOFF_SCHEDULE_MS;
-    this.requestTimeoutMs = options.requestTimeoutMs ?? DEFAULT_OUTBOX_REQUEST_TIMEOUT_MS;
+    this.pollIntervalMs = options.pollIntervalMs ?? MAIL_OUTBOX_DEFAULTS.pollIntervalMs;
+    this.batchSize = options.batchSize ?? MAIL_OUTBOX_DEFAULTS.batchSize;
+    this.backoffScheduleMs = options.backoffScheduleMs ?? MAIL_OUTBOX_DEFAULTS.backoffScheduleMs;
+    this.requestTimeoutMs = options.requestTimeoutMs ?? MAIL_OUTBOX_DEFAULTS.requestTimeoutMs;
     this.logger = options.logger ?? createSilentLogger('mail-collector');
   }
 
@@ -200,23 +212,36 @@ export class PushOutboxWorker {
     return attempts;
   }
 
+  /**
+   * Replays one outbox row.
+   *
+   * Replay bumps the dispatch generation and clears the Hub outcome, so the Hub treats it as a new
+   * dispatch and any callback from the previous generation is rejected as stale by Mail itself.
+   */
   redriveJob(jobId: string): SingleRedriveOutcome {
     const nowMs = this.now();
     const nowIso = new Date(nowMs).toISOString();
     const outcome = this.db.client.transaction((): SingleRedriveOutcome => {
       const existing = this.db.db.select().from(pushOutbox).where(eq(pushOutbox.id, jobId)).get();
       if (!existing) return { ok: false, reason: 'not_found' };
-      if (existing.status !== 'failed') {
+      if (!isReplayable(existing)) {
         return { ok: false, reason: 'invalid_status', currentStatus: existing.status };
       }
       this.db.db
         .update(pushOutbox)
         .set({
           status: 'pending',
+          dispatchAttempt: existing.dispatchAttempt + 1,
           attemptCount: 0,
           nextAttemptAt: nowMs,
           lastError: null,
           lastStatusCode: null,
+          hubStatus: null,
+          hubStatusReason: null,
+          hubRoutesJson: null,
+          hubUpdatedAt: null,
+          hubAttempt: null,
+          deliveredAt: null,
           updatedAt: nowIso,
         })
         .where(eq(pushOutbox.id, jobId))
@@ -228,42 +253,65 @@ export class PushOutboxWorker {
     return outcome;
   }
 
+  /**
+   * Replays every eligible row in the filter. Ineligible selections are reported back instead of
+   * being silently redriven, so a "select all" action can span statuses safely.
+   */
   redriveBatch(filter?: RedriveFilter): RedriveBatchResult {
     const nowMs = this.now();
     const nowIso = new Date(nowMs).toISOString();
-    const limit = Math.max(1, Math.min(filter?.limit ?? 100, 500));
+    const limit = Math.max(
+      1,
+      Math.min(
+        filter?.limit ?? MAIL_OUTBOX_DEFAULTS.redriveBatchLimit,
+        MAIL_OUTBOX_LIMITS.redriveBatchLimitMax,
+      ),
+    );
     const result = this.db.client.transaction((): RedriveBatchResult => {
-      const conditions = [eq(pushOutbox.status, filter?.status ?? 'failed')];
+      const conditions = [];
+      if (filter?.status) conditions.push(eq(pushOutbox.status, filter.status));
       if (filter?.ids && filter.ids.length > 0) {
         conditions.push(inArray(pushOutbox.id, [...filter.ids]));
       }
       const rows = this.db.db
-        .select({ id: pushOutbox.id })
+        .select()
         .from(pushOutbox)
-        .where(and(...conditions))
+        .where(conditions.length > 0 ? and(...conditions) : undefined)
         .orderBy(asc(pushOutbox.createdAt))
         .limit(limit)
         .all();
-      if (rows.length === 0) return { redrivenCount: 0, ids: [] };
-      const ids = rows.map((row) => row.id);
-      this.db.db
-        .update(pushOutbox)
-        .set({
-          status: 'pending',
-          attemptCount: 0,
-          nextAttemptAt: nowMs,
-          lastError: null,
-          lastStatusCode: null,
-          updatedAt: nowIso,
-        })
-        .where(inArray(pushOutbox.id, ids))
-        .run();
-      return { redrivenCount: ids.length, ids };
+      const eligible = rows.filter(isReplayable);
+      const skippedIds = rows.filter((row) => !isReplayable(row)).map((row) => row.id);
+      if (eligible.length === 0) return { redrivenCount: 0, ids: [], skippedIds };
+      const ids = eligible.map((row) => row.id);
+      for (const row of eligible) {
+        this.db.db
+          .update(pushOutbox)
+          .set({
+            status: 'pending',
+            dispatchAttempt: row.dispatchAttempt + 1,
+            attemptCount: 0,
+            nextAttemptAt: nowMs,
+            lastError: null,
+            lastStatusCode: null,
+            hubStatus: null,
+            hubStatusReason: null,
+            hubRoutesJson: null,
+            hubUpdatedAt: null,
+            hubAttempt: null,
+            deliveredAt: null,
+            updatedAt: nowIso,
+          })
+          .where(eq(pushOutbox.id, row.id))
+          .run();
+      }
+      return { redrivenCount: ids.length, ids, skippedIds };
     })();
     if (result.redrivenCount > 0) this.kick();
     return result;
   }
 
+  /** Deletes only rows whose transport finished; in-flight rows are reported as skipped. */
   purge(filter?: PurgeFilter): PurgeResult {
     const status = filter?.status;
     const conditions = status
@@ -273,11 +321,17 @@ export class PushOutboxWorker {
       conditions.push(inArray(pushOutbox.id, [...filter.ids]));
     }
     const rows = this.db.db
-      .delete(pushOutbox)
+      .select({ id: pushOutbox.id, status: pushOutbox.status })
+      .from(pushOutbox)
       .where(and(...conditions))
-      .returning({ id: pushOutbox.id })
       .all();
-    return { purgedCount: rows.length, ids: rows.map((row) => row.id) };
+    const ids = rows
+      .filter((row) => row.status === 'delivered' || row.status === 'failed')
+      .map((row) => row.id);
+    const skippedIds = rows.filter((row) => !ids.includes(row.id)).map((row) => row.id);
+    if (ids.length === 0) return { purgedCount: 0, ids: [], skippedIds };
+    this.db.db.delete(pushOutbox).where(inArray(pushOutbox.id, ids)).run();
+    return { purgedCount: ids.length, ids, skippedIds };
   }
 
   private claimDueBatch(): PushOutboxRow[] {
@@ -321,6 +375,9 @@ export class PushOutboxWorker {
 
   private async executeJob(job: PushOutboxRow): Promise<void> {
     const config = this.resolveHubConfig();
+    // Reserve the generation before the request leaves: a Hub callback can arrive before Mail has
+    // read the ACK, and it must match this row instead of looking like a future generation.
+    reserveDispatchAttempt(this.db, job.id, this.now());
     const controller = new AbortController();
     this.activeControllers.add(controller);
     const timer = setTimeout(() => controller.abort(), this.requestTimeoutMs);
@@ -333,6 +390,7 @@ export class PushOutboxWorker {
             authorization: `Bearer ${config.token}`,
             'content-type': 'application/json',
             accept: 'application/json',
+            [MAIL_DISPATCH_GENERATION_HEADER]: String(job.dispatchAttempt),
           },
           body: job.payloadJson,
           signal: controller.signal,
@@ -340,13 +398,20 @@ export class PushOutboxWorker {
       );
 
       if (response.ok) {
-        await this.parseIngestResponse(response);
+        const accepted = await this.parseIngestResponse(response);
         this.markDelivered(job.id, response.status);
+        // A current Hub promises a callback; a legacy Hub answers with the original shape only.
+        // Recording the distinction keeps the UI from showing "awaiting status" forever.
+        if (accepted.callbackPending) {
+          markHubProcessing(this.db, job.id, job.dispatchAttempt, this.now());
+        } else {
+          markHubLegacyAccepted(this.db, job.id, job.dispatchAttempt, this.now());
+        }
         return;
       }
 
       const bodyText = await response.text().catch(() => '');
-      const detail = bodyText.trim().slice(0, 300);
+      const detail = bodyText.trim().slice(0, MAIL_DIAGNOSTICS_LIMITS.detailMaxChars);
       if (isRetryableStatus(response.status)) {
         this.markRetry(
           job,
@@ -372,19 +437,25 @@ export class PushOutboxWorker {
     }
   }
 
-  private async parseIngestResponse(response: Response): Promise<void> {
+  /**
+   * Reads the ingest acknowledgement. A body that is not JSON, or a legacy-shaped body without the
+   * async extras, is treated as "no callback coming" so the row never waits on a status forever.
+   */
+  private async parseIngestResponse(response: Response): Promise<{ callbackPending: boolean }> {
     let raw: unknown;
     try {
       raw = await response.json();
     } catch {
-      return;
+      return { callbackPending: false };
     }
-    const parsed = eventIngestResponseSchema.safeParse(raw);
+    const parsed = eventIngestAcceptedResponseSchema.safeParse(raw);
     if (!parsed.success) {
       this.logger.warn('outbox', 'Hub accepted event with an unexpected response shape', {
         status: response.status,
       });
+      return { callbackPending: false };
     }
+    return { callbackPending: parsed.data.callbackPending };
   }
 
   private markDelivered(jobId: string, statusCode: number): void {
@@ -408,19 +479,20 @@ export class PushOutboxWorker {
     const delay =
       this.backoffScheduleMs[
         Math.min(job.attemptCount, Math.max(0, this.backoffScheduleMs.length - 1))
-      ] ?? 5_000;
+      ] ?? MAIL_OUTBOX_DEFAULTS.retryFallbackDelayMs;
     this.db.db
       .update(pushOutbox)
       .set({
         status: 'pending',
         attemptCount,
         nextAttemptAt: nowMs + delay,
-        lastError: message.slice(0, 500),
+        lastError: message.slice(0, MAIL_DIAGNOSTICS_LIMITS.errorMessageMaxChars),
         lastStatusCode: statusCode,
         updatedAt: new Date(nowMs).toISOString(),
       })
       .where(eq(pushOutbox.id, job.id))
       .run();
+    clearHubStatus(this.db, job.id, nowMs);
     this.logger.warn('outbox', 'Hub delivery failed; retry scheduled', {
       outboxId: job.id,
       attemptCount,
@@ -437,12 +509,13 @@ export class PushOutboxWorker {
       .set({
         status: 'failed',
         attemptCount: job.attemptCount + 1,
-        lastError: message.slice(0, 500),
+        lastError: message.slice(0, MAIL_DIAGNOSTICS_LIMITS.errorMessageMaxChars),
         lastStatusCode: statusCode,
         updatedAt: new Date(nowMs).toISOString(),
       })
       .where(eq(pushOutbox.id, job.id))
       .run();
+    clearHubStatus(this.db, job.id, nowMs);
     this.logger.error('outbox', 'Hub permanently rejected event', {
       outboxId: job.id,
       statusCode,

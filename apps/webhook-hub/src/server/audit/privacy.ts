@@ -4,17 +4,16 @@ import type { SyncRedactionDetector } from '../redaction/types';
 import {
   AUDIT_HEADER_MAX_ENTRIES,
   AUDIT_HEADER_VALUE_MAX_CHARS,
+  AUDIT_MAX_REDACTION_HITS,
+  AUDIT_METADATA_MAX_DEPTH,
+  AUDIT_METADATA_MAX_ITEMS,
+  AUDIT_METADATA_MAX_STRING_CHARS,
   AUDIT_TEXT_MAX_CHARS,
-  type AuditEventSnapshot,
-  type AuditRedactionHit,
-} from './types';
+} from '../../defaults';
+import type { AuditEventSnapshot, AuditRedactionHit } from './types';
 
 const SENSITIVE_KEY_RE =
   /(authorization|cookie|token|secret|api[-_]?key|password|signature|session)/i;
-const MAX_HITS = 2000;
-const METADATA_MAX_STRING_CHARS = 4000;
-const METADATA_MAX_ITEMS = 100;
-const METADATA_MAX_DEPTH = 6;
 
 /** Masks credential-like inbound headers and bounds the persisted metadata. */
 export function sanitizeAuditHeaders(
@@ -47,7 +46,7 @@ function redactText(
 ): string {
   const text = clipText(value);
   const protectedValue = vault.protect(text, detector.detect(text));
-  if (hits.length < MAX_HITS) {
+  if (hits.length < AUDIT_MAX_REDACTION_HITS) {
     for (const span of protectedValue.spans) {
       hits.push({ field, ...span });
     }
@@ -64,20 +63,26 @@ function redactMetadataValue(
   depth: number,
 ): unknown {
   if (typeof value === 'string') {
-    return redactText(value.slice(0, METADATA_MAX_STRING_CHARS), field, detector, vault, hits);
+    return redactText(
+      value.slice(0, AUDIT_METADATA_MAX_STRING_CHARS),
+      field,
+      detector,
+      vault,
+      hits,
+    );
   }
   if (typeof value === 'number' || typeof value === 'boolean' || value === null) return value;
-  if (depth >= METADATA_MAX_DEPTH) return '[truncated]';
+  if (depth >= AUDIT_METADATA_MAX_DEPTH) return '[truncated]';
   if (Array.isArray(value)) {
     return value
-      .slice(0, METADATA_MAX_ITEMS)
+      .slice(0, AUDIT_METADATA_MAX_ITEMS)
       .map((entry, index) =>
         redactMetadataValue(entry, `${field}[${index}]`, detector, vault, hits, depth + 1),
       );
   }
   if (typeof value === 'object') {
     const output: Record<string, unknown> = {};
-    for (const [key, entry] of Object.entries(value).slice(0, METADATA_MAX_ITEMS)) {
+    for (const [key, entry] of Object.entries(value).slice(0, AUDIT_METADATA_MAX_ITEMS)) {
       const childField = `${field}.${key}`;
       output[key] = SENSITIVE_KEY_RE.test(key)
         ? '[redacted]'

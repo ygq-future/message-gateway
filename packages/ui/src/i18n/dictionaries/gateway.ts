@@ -1,9 +1,10 @@
+import { DEFAULT_PORTS } from '@mg/shared/defaults';
 import { defineDictionary } from './types';
 
 export const gatewayDictionary = defineDictionary({
   'zh-CN': {
     'service.name': 'Chat Gateway',
-    'service.port': ':3200',
+    'service.port': `:${DEFAULT_PORTS.chatGateway}`,
     'nav.overview': '总览',
     'nav.providers': '推送平台',
     'nav.channels': '频道别名',
@@ -261,7 +262,7 @@ export const gatewayDictionary = defineDictionary({
   },
   'en-US': {
     'service.name': 'Chat Gateway',
-    'service.port': ':3200',
+    'service.port': `:${DEFAULT_PORTS.chatGateway}`,
     'nav.overview': 'Overview',
     'nav.providers': 'Providers',
     'nav.channels': 'Channels',

@@ -32,12 +32,6 @@ export const guardSettingsSchema = z.strictObject({
 
 export type GuardSettings = z.infer<typeof guardSettingsSchema>;
 
-export const defaultGuardSettings: GuardSettings = {
-  enabled: false,
-  threshold: 0.8,
-  idleMs: 300_000,
-};
-
 export interface GuardStatus {
   settings: GuardSettings;
   state: 'missing' | 'downloading' | 'installed' | 'loading' | 'ready' | 'error';
@@ -51,8 +45,6 @@ export interface GuardInstallation {
   directory: string;
   files: { name: string; size: number; url: string }[];
 }
-
-export const GUARD_TEST_LIMIT = 2000;
 
 export interface GuardTestResult {
   text: string;

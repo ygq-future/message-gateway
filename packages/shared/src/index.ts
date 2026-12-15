@@ -7,6 +7,7 @@ export {
   type ServiceName,
 } from './version';
 export { resolveDistRoot, serveSpaAsset } from './static';
+export * from './defaults';
 export * from './contracts';
 export * from './security';
 export * from './security/sso';

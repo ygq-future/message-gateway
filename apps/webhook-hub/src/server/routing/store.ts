@@ -1,13 +1,18 @@
 import { randomUUID } from 'node:crypto';
-import { asc, eq } from 'drizzle-orm';
+import { and, asc, eq } from 'drizzle-orm';
 import type { WebhookHubDbHandle } from '../db';
 import { routingRules, type RoutingRuleInsert, type RoutingRuleRow } from '../db/schema';
+import { DEFAULT_MESSAGE_TEMPLATE, ROUTING_RULE_DEFAULTS } from '../../defaults';
 import { compileSafePattern, RedactionRuleError } from '../redaction/regex-safety';
 import {
   ROUTING_AI_FAILURE_FALLBACKS,
   ROUTING_AI_POLICIES,
+  ROUTING_CONTENT_PRESETS,
+  ROUTING_MODES,
   routingConditionsSchema,
+  type RoutingAiPolicy,
   type RoutingConditions,
+  type RoutingMode,
   type RoutingRule,
   type RoutingRuleInput,
   type RoutingRulePatch,
@@ -59,6 +64,11 @@ function parseEnum<T extends string>(value: string, values: readonly T[], column
   throw new Error(`Invalid stored routing_rules.${column} value "${value}"`);
 }
 
+/** The DB keeps `ai_policy` in sync with `mode` so both views of the policy agree. */
+function aiPolicyForMode(mode: RoutingMode): RoutingAiPolicy {
+  return mode === 'direct' ? ROUTING_RULE_DEFAULTS.directAiPolicy : ROUTING_RULE_DEFAULTS.aiPolicy;
+}
+
 function rowToRoutingRule(row: RoutingRuleRow): RoutingRule {
   return {
     id: row.id,
@@ -67,6 +77,7 @@ function rowToRoutingRule(row: RoutingRuleRow): RoutingRule {
     priority: row.priority,
     stopOnMatch: row.stopOnMatch,
     conditions: parseStoredConditions(row.conditionsJson),
+    mode: parseEnum(row.mode, ROUTING_MODES, 'mode'),
     aiPolicy: parseEnum(row.aiPolicy, ROUTING_AI_POLICIES, 'ai_policy'),
     aiFailureFallback: parseEnum(
       row.aiFailureFallback,
@@ -74,6 +85,7 @@ function rowToRoutingRule(row: RoutingRuleRow): RoutingRule {
       'ai_failure_fallback',
     ),
     targetChannelAlias: row.targetChannelAlias,
+    contentPreset: parseEnum(row.contentPreset, ROUTING_CONTENT_PRESETS, 'content_preset'),
     messageTemplate: row.messageTemplate,
     maskPushContent: row.maskPushContent,
     createdAt: row.createdAt,
@@ -123,9 +135,11 @@ export function createRoutingRule(
     priority: input.priority,
     stopOnMatch: input.stopOnMatch,
     conditionsJson: JSON.stringify(input.conditions),
-    aiPolicy: input.aiPolicy,
+    mode: input.mode,
+    aiPolicy: input.aiPolicy ?? aiPolicyForMode(input.mode),
     aiFailureFallback: input.aiFailureFallback,
     targetChannelAlias: input.targetChannelAlias,
+    contentPreset: input.contentPreset,
     messageTemplate: input.messageTemplate,
     maskPushContent: input.maskPushContent,
     createdAt: nowIso,
@@ -147,6 +161,16 @@ export function updateRoutingRule(
   if (!existing) return undefined;
 
   if (patch.conditions) assertSafeTextConditions(patch.conditions);
+  // A legacy client that only PATCHes `aiPolicy` keeps its old semantics.
+  const mode =
+    patch.mode ??
+    (patch.aiPolicy
+      ? patch.aiPolicy === 'skip_fast_path'
+        ? 'direct'
+        : 'ai_filter'
+      : existing.mode);
+  const contentPreset = patch.contentPreset ?? existing.contentPreset;
+  const messageTemplate = patch.messageTemplate ?? existing.messageTemplate;
   handle.db
     .update(routingRules)
     .set({
@@ -154,14 +178,13 @@ export function updateRoutingRule(
       enabled: patch.enabled ?? existing.enabled,
       priority: patch.priority ?? existing.priority,
       stopOnMatch: patch.stopOnMatch ?? existing.stopOnMatch,
-      conditionsJson:
-        patch.conditions !== undefined
-          ? JSON.stringify(patch.conditions)
-          : JSON.stringify(existing.conditions),
-      aiPolicy: patch.aiPolicy ?? existing.aiPolicy,
+      conditionsJson: JSON.stringify(patch.conditions ?? existing.conditions),
+      mode,
+      aiPolicy: patch.aiPolicy ?? (patch.mode ? aiPolicyForMode(mode) : existing.aiPolicy),
       aiFailureFallback: patch.aiFailureFallback ?? existing.aiFailureFallback,
       targetChannelAlias: patch.targetChannelAlias ?? existing.targetChannelAlias,
-      messageTemplate: patch.messageTemplate ?? existing.messageTemplate,
+      contentPreset,
+      messageTemplate,
       maskPushContent: patch.maskPushContent ?? existing.maskPushContent,
       updatedAt: new Date(nowMs).toISOString(),
     })
@@ -177,6 +200,40 @@ export function deleteRoutingRule(handle: WebhookHubDbHandle, id: string): boole
     .returning({ id: routingRules.id })
     .all();
   return removed.length > 0;
+}
+
+/**
+ * Moves rules still on the shipped default template to the `smart` preset. Rules already on a
+ * preset, or on a hand-written template, are left untouched so nobody loses a customization.
+ */
+export function upgradeDefaultTemplateRules(
+  handle: WebhookHubDbHandle,
+  nowMs = Date.now(),
+): { rules: RoutingRule[]; upgraded: number } {
+  const candidates = handle.db
+    .select({ id: routingRules.id })
+    .from(routingRules)
+    .where(
+      and(
+        eq(routingRules.messageTemplate, DEFAULT_MESSAGE_TEMPLATE),
+        eq(routingRules.contentPreset, 'custom'),
+      ),
+    )
+    .all();
+
+  if (candidates.length > 0) {
+    const nowIso = new Date(nowMs).toISOString();
+    handle.client.transaction(() => {
+      for (const row of candidates) {
+        handle.db
+          .update(routingRules)
+          .set({ contentPreset: ROUTING_RULE_DEFAULTS.contentPreset, updatedAt: nowIso })
+          .where(eq(routingRules.id, row.id))
+          .run();
+      }
+    })();
+  }
+  return { rules: listRoutingRules(handle), upgraded: candidates.length };
 }
 
 /** Rewrites priorities to the requested order (`index * 10`, so single rules stay insertable). */
@@ -200,7 +257,7 @@ export function reorderRoutingRules(
     ids.forEach((id, index) => {
       handle.db
         .update(routingRules)
-        .set({ priority: index * 10, updatedAt: nowIso })
+        .set({ priority: index * ROUTING_RULE_DEFAULTS.priorityStep, updatedAt: nowIso })
         .where(eq(routingRules.id, id))
         .run();
     });

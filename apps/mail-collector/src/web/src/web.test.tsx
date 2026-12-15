@@ -1,7 +1,12 @@
 import { describe, expect, it } from 'bun:test';
 import { createTranslator, MgUiProvider } from '@mg/ui';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { CollectorApiError, type MailAccount, type MailProviderPreset } from './api';
+import {
+  CollectorApiError,
+  type MailAccount,
+  type MailProviderPreset,
+  type OutboxEntry,
+} from './api';
 import { App } from './App';
 import { AccountsPage } from './pages/AccountsPage';
 import { LogsPage } from './pages/LogsPage';
@@ -14,11 +19,13 @@ import {
   buildCreatePayload,
   buildUpdatePayload,
   emptyAccountForm,
+  hubStatusTone,
   imapFailureText,
   inferPresetFromEmail,
   isValidProxyUrl,
   localizedImapError,
   redactProxyUrlCredentials,
+  summarizeOutboxSelection,
   toggleFolder,
   validateAccountForm,
 } from './presentation';
@@ -309,5 +316,84 @@ describe('Mail Collector Slice 10 Web UI contracts', () => {
       '连接超时，请检查网络、代理或防火墙设置。',
     );
     expect(localizedImapError(createTranslator('en-US'), null, 'raw timeout')).toBe('raw timeout');
+  });
+
+  it('selects the filtered page and counts only eligible outbox actions', () => {
+    const entry = (overrides: Partial<OutboxEntry> & { id: string }): OutboxEntry => ({
+      eventId: `evt-${overrides.id}`,
+      idempotencyKey: `idem-${overrides.id}`,
+      sourceKey: 'mail-collector',
+      status: 'delivered',
+      attemptCount: 1,
+      nextAttemptAt: 0,
+      lastError: null,
+      lastStatusCode: 200,
+      createdAt: '2026-12-12T08:00:00.000Z',
+      updatedAt: '2026-12-12T08:00:00.000Z',
+      deliveredAt: '2026-12-12T08:00:01.000Z',
+      hubStatus: 'dispatched',
+      hubStatusReason: null,
+      hubUpdatedAt: '2026-12-12T08:00:02.000Z',
+      hubAttempt: 1,
+      replayable: false,
+      purgeable: true,
+      ...overrides,
+    });
+
+    const entries: OutboxEntry[] = [
+      entry({
+        id: 'pending',
+        status: 'pending',
+        deliveredAt: null,
+        replayable: false,
+        purgeable: false,
+      }),
+      entry({ id: 'accepted', replayable: false, purgeable: true }),
+      entry({
+        id: 'partial',
+        hubStatus: 'partial',
+        hubStatusReason: 'one route failed',
+        replayable: true,
+        purgeable: true,
+      }),
+      entry({
+        id: 'failed',
+        status: 'failed',
+        hubStatus: 'failed',
+        replayable: true,
+        purgeable: true,
+      }),
+    ];
+
+    const all = summarizeOutboxSelection(entries, new Set(entries.map((item) => item.id)));
+    expect(all).toEqual({
+      selectedIds: ['pending', 'accepted', 'partial', 'failed'],
+      replayableIds: ['partial', 'failed'],
+      purgeableIds: ['accepted', 'partial', 'failed'],
+      allSelected: true,
+      someSelected: false,
+    });
+
+    const mixed = summarizeOutboxSelection(
+      entries,
+      new Set(['pending', 'accepted', 'partial', 'stale-row']),
+    );
+    expect(mixed.selectedIds).toEqual(['pending', 'accepted', 'partial']);
+    expect(mixed.replayableIds).toEqual(['partial']);
+    expect(mixed.purgeableIds).toEqual(['accepted', 'partial']);
+    expect(mixed.allSelected).toBe(false);
+    expect(mixed.someSelected).toBe(true);
+
+    const none = summarizeOutboxSelection(entries, new Set());
+    expect(none.allSelected).toBe(false);
+    expect(none.someSelected).toBe(false);
+    expect(none.replayableIds).toEqual([]);
+
+    expect(hubStatusTone('dispatched')).toBe('success');
+    expect(hubStatusTone('partial')).toBe('warning');
+    expect(hubStatusTone('failed')).toBe('danger');
+    expect(hubStatusTone('suppressed')).toBe('neutral');
+    expect(hubStatusTone('processing')).toBe('neutral');
+    expect(hubStatusTone(null)).toBe('neutral');
   });
 });

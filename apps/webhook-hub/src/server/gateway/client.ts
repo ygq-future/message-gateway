@@ -6,13 +6,11 @@ import {
   type PushDispatchRequest,
   type PushDispatchResponse,
 } from '@mg/shared';
+import { DEFAULT_GATEWAY_TIMEOUT_MS, GATEWAY_CHANNELS_CACHE_TTL_MS } from '../../defaults';
 import type { FetchLike } from '../ai/types';
 import { describeError, ERROR_DETAIL_MAX_CHARS } from '../errors';
 import type { WebhookHubDbHandle } from '../db';
 import { resolveGatewayBaseUrl } from '../settings';
-
-export const DEFAULT_GATEWAY_TIMEOUT_MS = 5000;
-export const GATEWAY_CHANNELS_CACHE_TTL_MS = 30_000;
 
 export class GatewayRequestError extends Error {
   readonly status: number | undefined;

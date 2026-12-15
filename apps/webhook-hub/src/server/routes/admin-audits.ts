@@ -1,5 +1,6 @@
 import type { Hono } from 'hono';
 import { z } from 'zod';
+import { DEFAULT_PAGE_SIZE, MAX_PAGE_OFFSET, MAX_PAGE_SIZE } from '../../defaults';
 import { AI_PIPELINE_STATUSES } from '../ai/pipeline';
 import { findEventAudit, listEventAudits } from '../audit/store';
 import { AUDIT_STATUSES } from '../audit/types';
@@ -13,8 +14,8 @@ const auditQuerySchema = z.object({
   eventId: z.string().trim().min(1).max(128).optional(),
   from: z.coerce.number().int().nonnegative().optional(),
   to: z.coerce.number().int().nonnegative().optional(),
-  limit: z.coerce.number().int().min(1).max(100).default(20),
-  offset: z.coerce.number().int().min(0).max(1_000_000).default(0),
+  limit: z.coerce.number().int().min(1).max(MAX_PAGE_SIZE).default(DEFAULT_PAGE_SIZE),
+  offset: z.coerce.number().int().min(0).max(MAX_PAGE_OFFSET).default(0),
 });
 
 export function registerAdminAuditRoutes(app: Hono, runtime: WebhookHubRuntime): void {

@@ -14,11 +14,6 @@ export const AUDIT_STATUSES = [
 ] as const;
 export type AuditStatus = (typeof AUDIT_STATUSES)[number];
 
-export const RAW_PAYLOAD_BODY_CAP_BYTES = 64 * 1024;
-export const AUDIT_TEXT_MAX_CHARS = 64 * 1024;
-export const AUDIT_HEADER_MAX_ENTRIES = 64;
-export const AUDIT_HEADER_VALUE_MAX_CHARS = 512;
-
 export interface AuditIngressStage {
   origin: 'hook' | 'internal';
   sourceKey: string;
@@ -136,4 +131,11 @@ export interface EventAuditListItem {
   receivedAt: string;
   createdAt: number;
   hasRawPayload: boolean;
+  /** Placeholder-safe message subject from the redacted normalized snapshot. */
+  subject: string;
+  senderName: string | null;
+  senderAddress: string | null;
+  /** Source mailbox/folder metadata from the redacted normalized snapshot. */
+  sourceMailbox: string | null;
+  sourceFolder: string | null;
 }

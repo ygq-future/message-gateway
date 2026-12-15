@@ -25,6 +25,7 @@ import {
   type DeliveryJobStatus,
   type DeliveryListResponse,
 } from '../api';
+import { PAGINATION_DEFAULTS } from '../../../defaults';
 import { DeliveryDetailDrawer } from '../components/DeliveryDetailDrawer';
 
 type DeliveryTabKey = 'all' | 'retrying' | 'dead_letter' | 'delivered';
@@ -78,7 +79,7 @@ export function DeliveriesPage({ onDeadLetterCountChange }: DeliveriesPageProps)
         const res = await gatewayApi.listDeliveries({
           status: activeTab === 'all' ? undefined : activeTab,
           channelAlias: aliasFilter === '__all__' ? undefined : aliasFilter,
-          limit: 100,
+          limit: PAGINATION_DEFAULTS.uiDeliveriesPageSize,
         });
         setData(res);
         setSelectedIds(new Set());
@@ -118,7 +119,7 @@ export function DeliveriesPage({ onDeadLetterCountChange }: DeliveriesPageProps)
       .listDeliveries({
         status: tab === 'all' ? undefined : tab,
         channelAlias: channelFilter === '__all__' ? undefined : channelFilter,
-        limit: 100,
+        limit: PAGINATION_DEFAULTS.uiDeliveriesPageSize,
       })
       .then((res) => {
         if (!active) return;

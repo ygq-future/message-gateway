@@ -1,3 +1,5 @@
+import { DEFAULT_PORTS } from '@mg/shared/defaults';
+import { DEFAULT_OVERVIEW_HOURS } from '../../../defaults';
 import { useCallback, useEffect, useState } from 'react';
 import {
   Badge,
@@ -35,8 +37,8 @@ export function OverviewPage({ onNavigate }: OverviewPageProps) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [switching, setSwitching] = useState(false);
-  const [publicPort, setPublicPort] = useState(3000);
-  const [adminPort, setAdminPort] = useState(3001);
+  const [publicPort, setPublicPort] = useState<number>(DEFAULT_PORTS.webhookHubPublic);
+  const [adminPort, setAdminPort] = useState<number>(DEFAULT_PORTS.webhookHubAdmin);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -168,7 +170,8 @@ export function OverviewPage({ onNavigate }: OverviewPageProps) {
 
   const audits = data?.audits;
   const counts = data?.counts;
-  const hours = data?.hours ?? 24;
+  const mailQueueFailed = data?.mailQueue.failed ?? 0;
+  const hours = data?.hours ?? DEFAULT_OVERVIEW_HOURS;
 
   return (
     <div className="flex flex-col gap-4">
@@ -298,6 +301,37 @@ export function OverviewPage({ onNavigate }: OverviewPageProps) {
               {data?.settings.gatewayBaseUrl ?? '—'}
             </code>
           </div>
+        </section>
+
+        <section className="flex flex-col gap-3 rounded-lg border border-border bg-surface p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-sm font-semibold text-fg">{t('hub.overview.mailQueueTitle')}</h2>
+            <Badge tone={mailQueueFailed > 0 ? 'danger' : 'neutral'} dot>
+              {t('hub.overview.mailQueueFailed')} {mailQueueFailed}
+            </Badge>
+          </div>
+          <div className="grid grid-cols-3 gap-2">
+            <div className="flex flex-col gap-1 rounded-md border border-border bg-canvas/40 px-3 py-2">
+              <span className="text-xs text-fg-muted">{t('hub.overview.mailQueueQueued')}</span>
+              <span className="font-mono text-sm font-semibold text-fg tabular-nums">
+                {data?.mailQueue.queued ?? 0}
+              </span>
+            </div>
+            <div className="flex flex-col gap-1 rounded-md border border-border bg-canvas/40 px-3 py-2">
+              <span className="text-xs text-fg-muted">{t('hub.overview.mailQueueProcessing')}</span>
+              <span className="font-mono text-sm font-semibold text-fg tabular-nums">
+                {data?.mailQueue.processing ?? 0}
+              </span>
+            </div>
+            <div className="flex flex-col gap-1 rounded-md border border-border bg-canvas/40 px-3 py-2">
+              <span className="text-xs text-fg-muted">{t('hub.overview.mailQueueCallbacks')}</span>
+              <span className="font-mono text-sm font-semibold text-fg tabular-nums">
+                {data?.mailQueue.callbacksPending ?? 0}
+              </span>
+            </div>
+          </div>
+          <p className="text-xs text-fg-muted">{t('hub.overview.mailQueueDesc')}</p>
+          <p className="text-xs text-fg-muted">{t('hub.overview.mailQueueFooter')}</p>
         </section>
 
         <section className="flex flex-col gap-3 rounded-lg border border-border bg-surface p-4">

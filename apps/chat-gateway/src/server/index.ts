@@ -1,3 +1,4 @@
+import { DEFAULT_LISTEN_HOST, DEFAULT_PORTS } from '@mg/shared/defaults';
 import {
   bindPeerScope,
   createHealthPayload,
@@ -121,8 +122,8 @@ export interface ChatGatewayServerHandle {
 export function startChatGatewayServer(
   options?: StartChatGatewayServerOptions,
 ): ChatGatewayServerHandle {
-  const host = options?.host ?? Bun.env.CHAT_GATEWAY_HOST ?? '127.0.0.1';
-  const port = options?.port ?? Number(Bun.env.CHAT_GATEWAY_PORT ?? 3200);
+  const host = options?.host ?? Bun.env.CHAT_GATEWAY_HOST ?? DEFAULT_LISTEN_HOST;
+  const port = options?.port ?? Number(Bun.env.CHAT_GATEWAY_PORT ?? DEFAULT_PORTS.chatGateway);
   const backend = createChatGatewayBackend(options);
 
   let server: Bun.Server<undefined>;

@@ -4,7 +4,13 @@ import redactionAiSql from './migrations/0001_redaction_ai.sql' with { type: 'te
 import routingAuditSql from './migrations/0002_routing_audit.sql' with { type: 'text' };
 import internalMailSourcesSql from './migrations/0003_internal_mail_sources.sql' with { type: 'text' };
 import mailBodyClaimsSql from './migrations/0004_mail_body_claims.sql' with { type: 'text' };
+import notificationPreferencesSql from './migrations/0005_notification_preferences.sql' with { type: 'text' };
+import mailJobsSql from './migrations/0006_mail_jobs.sql' with { type: 'text' };
+import redactionHistorySql from './migrations/0007_redaction_history.sql' with { type: 'text' };
+import responseTimeoutSql from './migrations/0008_response_timeout.sql' with { type: 'text' };
 import journal from './migrations/meta/_journal.json';
+import { redactionMappings } from './redaction-history';
+import { mailJobs } from './mail-jobs-schema';
 import {
   aiProviders,
   dedupKeys,
@@ -22,6 +28,10 @@ export const WEBHOOK_HUB_MIGRATIONS = buildEmbeddedMigrations(journal, {
   '0002_routing_audit': routingAuditSql,
   '0003_internal_mail_sources': internalMailSourcesSql,
   '0004_mail_body_claims': mailBodyClaimsSql,
+  '0005_notification_preferences': notificationPreferencesSql,
+  '0006_mail_jobs': mailJobsSql,
+  '0007_redaction_history': redactionHistorySql,
+  '0008_response_timeout': responseTimeoutSql,
 });
 
 export const webhookHubSchema = {
@@ -29,10 +39,12 @@ export const webhookHubSchema = {
   systemSettings,
   dedupKeys,
   mailBodyClaims,
+  redactionMappings,
   redactionRules,
   aiProviders,
   routingRules,
   eventAudits,
+  mailJobs,
 };
 
 export type WebhookHubSchema = typeof webhookHubSchema;

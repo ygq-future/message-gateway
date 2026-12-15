@@ -19,6 +19,7 @@ import {
   useToast,
 } from '@mg/ui';
 import { PlugZap, X } from 'lucide-react';
+import { MAIL_ACCOUNT_LIMITS } from '../../../defaults';
 import { collectorApi, type MailAccount, type MailProviderPreset, type ProbeFolder } from '../api';
 import {
   accountToForm,
@@ -168,7 +169,11 @@ export function AccountDrawer({
       return;
     }
     const port = Number(form.imapPort.trim());
-    if (!Number.isInteger(port) || port < 1 || port > 65_535) {
+    if (
+      !Number.isInteger(port) ||
+      port < MAIL_ACCOUNT_LIMITS.imapPortMin ||
+      port > MAIL_ACCOUNT_LIMITS.imapPortMax
+    ) {
       setProbeError(t('collector.accounts.form.invalidPort'));
       return;
     }
@@ -283,7 +288,6 @@ export function AccountDrawer({
         if (next) onOpenChange(true);
         else close();
       }}
-      dismissible={false}
       saving={saving}
       title={
         editingAccount ? t('collector.accounts.editTitle') : t('collector.accounts.createTitle')

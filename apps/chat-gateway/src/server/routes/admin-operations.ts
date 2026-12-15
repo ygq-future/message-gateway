@@ -1,4 +1,5 @@
 import { constantTimeEqual, pushProviderTypeSchema } from '@mg/shared';
+import { PAGINATION_DEFAULTS, QUOTA_DEFAULTS, TOKEN_DEFAULTS } from '../../defaults';
 import { and, asc, desc, eq, gte, sql } from 'drizzle-orm';
 import type { Hono } from 'hono';
 import { z } from 'zod';
@@ -16,11 +17,11 @@ import {
 import { translatePersistedDeliveryError } from '../diagnostics';
 import type { ChatGatewayRuntime } from '../runtime';
 const batchRedriveSchema = z.object({
-  ids: z.array(z.string().trim().min(1)).max(500).optional(),
+  ids: z.array(z.string().trim().min(1)).max(PAGINATION_DEFAULTS.redriveMaxIds).optional(),
   status: z.enum(['dead_letter', 'retrying']).optional(),
   providerAccountId: z.string().trim().min(1).optional(),
   channelAlias: z.string().trim().min(1).optional(),
-  limit: z.number().int().min(1).max(500).optional(),
+  limit: z.number().int().min(1).max(PAGINATION_DEFAULTS.redriveMaxLimit).optional(),
 });
 
 const deliveryStatusFilterSchema = z.enum([
@@ -41,11 +42,17 @@ function maskSecretToken(token: string): string {
   if (token.length <= 8) {
     return '••••••••';
   }
-  return `${token.slice(0, 4)}••••••••${token.slice(-4)}`;
+  const edge = TOKEN_DEFAULTS.previewEdgeChars;
+  return `${token.slice(0, edge)}${TOKEN_DEFAULTS.mask}${token.slice(-edge)}`;
 }
 
-function startOfChinaDayIso(quotaDate: string): string {
-  return new Date(`${quotaDate}T00:00:00.000+08:00`).toISOString();
+function startOfQuotaDayIso(quotaDate: string): string {
+  const offsetMinutes = QUOTA_DEFAULTS.resetOffsetMinutes;
+  const sign = offsetMinutes < 0 ? '-' : '+';
+  const absMinutes = Math.abs(offsetMinutes);
+  const hours = String(Math.floor(absMinutes / 60)).padStart(2, '0');
+  const minutes = String(absMinutes % 60).padStart(2, '0');
+  return new Date(`${quotaDate}T00:00:00.000${sign}${hours}:${minutes}`).toISOString();
 }
 
 function parseIntegerQuery(
@@ -67,7 +74,7 @@ export function registerAdminOperationRoutes(app: Hono, runtime: ChatGatewayRunt
   app.get('/api/overview', (c) => {
     const nowMs = runtime.now();
     const quotaDate = formatChinaQuotaDate(nowMs);
-    const todayStartIso = startOfChinaDayIso(quotaDate);
+    const todayStartIso = startOfQuotaDayIso(quotaDate);
     const settings = readGatewaySettings(runtime.db);
 
     const accountRows = runtime.db.db
@@ -231,8 +238,18 @@ export function registerAdminOperationRoutes(app: Hono, runtime: ChatGatewayRunt
     const providerAccountIdParam = c.req.query('providerAccountId');
     const providerTypeParam = c.req.query('providerType');
     const dispatchIdParam = c.req.query('dispatchId');
-    const limit = parseIntegerQuery(c.req.query('limit'), 50, 1, 200);
-    const offset = parseIntegerQuery(c.req.query('offset'), 0, 0, 100_000);
+    const limit = parseIntegerQuery(
+      c.req.query('limit'),
+      PAGINATION_DEFAULTS.deliveriesLimit,
+      1,
+      PAGINATION_DEFAULTS.deliveriesMaxLimit,
+    );
+    const offset = parseIntegerQuery(
+      c.req.query('offset'),
+      0,
+      0,
+      PAGINATION_DEFAULTS.deliveriesMaxOffset,
+    );
 
     const conditions = [];
     if (statusParam) {

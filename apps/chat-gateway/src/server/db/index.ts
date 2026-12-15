@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { buildEmbeddedMigrations, openSqliteDatabase, type SqliteDatabaseHandle } from '@mg/shared';
 import { and, eq } from 'drizzle-orm';
 import { z } from 'zod';
+import { HTTP_DEFAULTS, HTTP_LIMITS, QUOTA_DEFAULTS, QUOTA_LIMITS } from '../../defaults';
 import initSql from './migrations/0000_init.sql' with { type: 'text' };
 import journal from './migrations/meta/_journal.json';
 import { chatGatewaySchema, quotaCounters, systemSettings, type ChatGatewaySchema } from './schema';
@@ -11,10 +12,6 @@ export const CHAT_GATEWAY_MIGRATIONS = buildEmbeddedMigrations(journal, {
 });
 
 export type ChatGatewayDbHandle = SqliteDatabaseHandle<ChatGatewaySchema>;
-
-export const DEFAULT_QQ_DAILY_QUOTA_LIMIT = 1000;
-export const DEFAULT_QQ_DAILY_QUOTA_WARNING_THRESHOLD = 800;
-export const DEFAULT_HTTP_TIMEOUT_MS = 15_000;
 
 export const SETTING_KEYS = {
   defaultProxyUrl: 'default_proxy_url',
@@ -38,12 +35,24 @@ export const httpProxyUrlSchema = z
     { error: 'Proxy URL must be a valid http:// or https:// URL' },
   );
 
+export const quotaDailyLimitSchema = z
+  .number()
+  .int()
+  .min(QUOTA_LIMITS.minDailyLimit)
+  .max(QUOTA_LIMITS.maxDailyLimit);
+
+const httpTimeoutMsSchema = z
+  .number()
+  .int()
+  .min(HTTP_LIMITS.minTimeoutMs)
+  .max(HTTP_LIMITS.maxTimeoutMs);
+
 export const gatewaySettingsSchema = z
   .object({
     defaultProxyUrl: httpProxyUrlSchema.nullable(),
-    qqDailyQuotaLimit: z.number().int().min(1).max(1_000_000),
-    qqDailyQuotaWarningThreshold: z.number().int().min(1).max(1_000_000),
-    httpTimeoutMs: z.number().int().min(1000).max(120_000),
+    qqDailyQuotaLimit: quotaDailyLimitSchema,
+    qqDailyQuotaWarningThreshold: quotaDailyLimitSchema,
+    httpTimeoutMs: httpTimeoutMsSchema,
   })
   .refine((val) => val.qqDailyQuotaWarningThreshold <= val.qqDailyQuotaLimit, {
     error: 'qqDailyQuotaWarningThreshold must not exceed qqDailyQuotaLimit',
@@ -54,18 +63,18 @@ export type GatewaySettings = z.infer<typeof gatewaySettingsSchema>;
 
 export const gatewaySettingsPatchSchema = z.object({
   defaultProxyUrl: z.union([httpProxyUrlSchema, z.literal(''), z.null()]).optional(),
-  qqDailyQuotaLimit: z.number().int().min(1).max(1_000_000).optional(),
-  qqDailyQuotaWarningThreshold: z.number().int().min(1).max(1_000_000).optional(),
-  httpTimeoutMs: z.number().int().min(1000).max(120_000).optional(),
+  qqDailyQuotaLimit: quotaDailyLimitSchema.optional(),
+  qqDailyQuotaWarningThreshold: quotaDailyLimitSchema.optional(),
+  httpTimeoutMs: httpTimeoutMsSchema.optional(),
 });
 
 export type GatewaySettingsPatch = z.infer<typeof gatewaySettingsPatchSchema>;
 
 export const DEFAULT_GATEWAY_SETTINGS: GatewaySettings = {
   defaultProxyUrl: null,
-  qqDailyQuotaLimit: DEFAULT_QQ_DAILY_QUOTA_LIMIT,
-  qqDailyQuotaWarningThreshold: DEFAULT_QQ_DAILY_QUOTA_WARNING_THRESHOLD,
-  httpTimeoutMs: DEFAULT_HTTP_TIMEOUT_MS,
+  qqDailyQuotaLimit: QUOTA_DEFAULTS.qqDailyLimit,
+  qqDailyQuotaWarningThreshold: QUOTA_DEFAULTS.qqWarningThreshold,
+  httpTimeoutMs: HTTP_DEFAULTS.timeoutMs,
 };
 
 export function openChatGatewayDatabase(dbPath: string): ChatGatewayDbHandle {
@@ -102,17 +111,17 @@ export function readGatewaySettings(handle: ChatGatewayDbHandle): GatewaySetting
   );
   const qqDailyQuotaLimit = parseSettingJson(
     byKey.get(SETTING_KEYS.qqDailyQuotaLimit),
-    z.number().int().min(1).max(1_000_000),
+    quotaDailyLimitSchema,
     DEFAULT_GATEWAY_SETTINGS.qqDailyQuotaLimit,
   );
   const rawWarningThreshold = parseSettingJson(
     byKey.get(SETTING_KEYS.qqDailyQuotaWarningThreshold),
-    z.number().int().min(1).max(1_000_000),
+    quotaDailyLimitSchema,
     DEFAULT_GATEWAY_SETTINGS.qqDailyQuotaWarningThreshold,
   );
   const httpTimeoutMs = parseSettingJson(
     byKey.get(SETTING_KEYS.httpTimeoutMs),
-    z.number().int().min(1000).max(120_000),
+    httpTimeoutMsSchema,
     DEFAULT_GATEWAY_SETTINGS.httpTimeoutMs,
   );
 
@@ -177,14 +186,14 @@ export function updateGatewaySettings(
   return next;
 }
 
-const CHINA_STANDARD_TIME_OFFSET_MS = 8 * 60 * 60 * 1000;
+const QUOTA_RESET_OFFSET_MS = QUOTA_DEFAULTS.resetOffsetMinutes * 60 * 1000;
 
 /**
  * Formats a UTC millisecond timestamp as `YYYY-MM-DD` in UTC+8 (Asia/Shanghai),
  * matching Tencent QQ Open Platform's daily proactive message quota reset window.
  */
 export function formatChinaQuotaDate(nowMs: number): string {
-  return new Date(nowMs + CHINA_STANDARD_TIME_OFFSET_MS).toISOString().slice(0, 10);
+  return new Date(nowMs + QUOTA_RESET_OFFSET_MS).toISOString().slice(0, 10);
 }
 
 export interface QuotaRecordInput {

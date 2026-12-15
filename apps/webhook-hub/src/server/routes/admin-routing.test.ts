@@ -31,7 +31,9 @@ interface RuleEnvelope {
     id: string;
     name: string;
     priority: number;
+    mode: string;
     aiPolicy: string;
+    contentPreset: string;
     conditions: Record<string, unknown>;
     targetChannelAlias: string;
   };
@@ -205,6 +207,135 @@ describe('routing admin API', () => {
         body: JSON.stringify({ auditRetentionDays: 8 }),
       });
       expect(invalid.status).toBe(400);
+    } finally {
+      runtime.close();
+    }
+  });
+
+  it('upgrades only rules still on the default template', async () => {
+    const runtime = createTestRuntime({ now: () => NOW_MS });
+    try {
+      const app = createTestAdminApp(runtime);
+      const create = (body: Record<string, unknown>) =>
+        app.request('/api/routing/rules', {
+          method: 'POST',
+          headers: headers(),
+          body: JSON.stringify(body),
+        });
+
+      const legacy = (await (
+        await create({
+          name: 'Legacy default',
+          targetChannelAlias: 'alerts',
+          messageTemplate: '{{event.title}}\n\n{{event.content}}',
+        })
+      ).json()) as RuleEnvelope;
+      expect(legacy.rule.contentPreset).toBe('custom');
+      const custom = (await (
+        await create({
+          name: 'Custom',
+          targetChannelAlias: 'digest',
+          messageTemplate: '{{ai.summary}}',
+        })
+      ).json()) as RuleEnvelope;
+      const alreadySmart = (await (
+        await create({ name: 'Smart', targetChannelAlias: 'news' })
+      ).json()) as RuleEnvelope;
+      expect(alreadySmart.rule.contentPreset).toBe('smart');
+      expect(alreadySmart.rule.mode).toBe('ai_organize');
+
+      const upgrade = await app.request('/api/routing/rules/upgrade-defaults', {
+        method: 'POST',
+        headers: headers(),
+      });
+      expect(upgrade.status).toBe(200);
+      const upgraded = (await upgrade.json()) as {
+        upgraded: number;
+        rules: RuleEnvelope['rule'][];
+      };
+      expect(upgraded.upgraded).toBe(1);
+      const byId = new Map(upgraded.rules.map((rule) => [rule.id, rule]));
+      expect(byId.get(legacy.rule.id)?.contentPreset).toBe('smart');
+      expect(byId.get(custom.rule.id)?.contentPreset).toBe('custom');
+      expect(byId.get(alreadySmart.rule.id)?.contentPreset).toBe('smart');
+
+      const again = (await (
+        await app.request('/api/routing/rules/upgrade-defaults', {
+          method: 'POST',
+          headers: headers(),
+        })
+      ).json()) as { upgraded: number };
+      expect(again.upgraded).toBe(0);
+    } finally {
+      runtime.close();
+    }
+  });
+
+  it('persists the push locale and rejects unsupported values', async () => {
+    const runtime = createTestRuntime({ now: () => NOW_MS });
+    try {
+      const app = createTestAdminApp(runtime);
+      const initial = (await (
+        await app.request('/api/routing/push-locale', { headers: headers() })
+      ).json()) as { pushLocale: string };
+      expect(initial.pushLocale).toBe('zh-CN');
+
+      const updated = await app.request('/api/routing/push-locale', {
+        method: 'PUT',
+        headers: headers(),
+        body: JSON.stringify({ pushLocale: 'en-US' }),
+      });
+      expect(updated.status).toBe(200);
+      expect(((await updated.json()) as { pushLocale: string }).pushLocale).toBe('en-US');
+      expect(
+        (
+          (await (
+            await app.request('/api/routing/push-locale', { headers: headers() })
+          ).json()) as { pushLocale: string }
+        ).pushLocale,
+      ).toBe('en-US');
+
+      const invalid = await app.request('/api/routing/push-locale', {
+        method: 'PUT',
+        headers: headers(),
+        body: JSON.stringify({ pushLocale: 'fr-FR' }),
+      });
+      expect(invalid.status).toBe(400);
+    } finally {
+      runtime.close();
+    }
+  });
+
+  it('keeps mode and the stored template when only the preset is patched', async () => {
+    const runtime = createTestRuntime({ now: () => NOW_MS });
+    try {
+      const app = createTestAdminApp(runtime);
+      const created = (await (
+        await app.request('/api/routing/rules', {
+          method: 'POST',
+          headers: headers(),
+          body: JSON.stringify({
+            name: 'Custom first',
+            targetChannelAlias: 'alerts',
+            mode: 'ai_filter',
+            contentPreset: 'custom',
+            messageTemplate: '{{event.title}}: {{ai.summary}}',
+          }),
+        })
+      ).json()) as RuleEnvelope & { rule: { messageTemplate: string } };
+      expect(created.rule.mode).toBe('ai_filter');
+
+      const patched = (await (
+        await app.request(`/api/routing/rules/${created.rule.id}`, {
+          method: 'PATCH',
+          headers: headers(),
+          body: JSON.stringify({ contentPreset: 'smart' }),
+        })
+      ).json()) as RuleEnvelope & { rule: { messageTemplate: string } };
+
+      expect(patched.rule.contentPreset).toBe('smart');
+      expect(patched.rule.mode).toBe('ai_filter');
+      expect(patched.rule.messageTemplate).toBe('{{event.title}}: {{ai.summary}}');
     } finally {
       runtime.close();
     }

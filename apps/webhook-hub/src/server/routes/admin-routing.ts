@@ -1,5 +1,6 @@
 import type { Hono } from 'hono';
 import type { WebhookHubRuntime } from '../runtime';
+import { getPushLocale, PushLocaleError, setPushLocale } from '../routing/locale';
 import {
   createRoutingRule,
   deleteRoutingRule,
@@ -8,6 +9,7 @@ import {
   reorderRoutingRules,
   RoutingValidationError,
   updateRoutingRule,
+  upgradeDefaultTemplateRules,
 } from '../routing/store';
 import {
   routingRuleInputSchema,
@@ -19,6 +21,34 @@ import { formatZodIssues } from './validation';
 export function registerAdminRoutingRoutes(app: Hono, runtime: WebhookHubRuntime): void {
   app.get('/api/routing/rules', (c) => {
     return c.json({ ok: true, rules: listRoutingRules(runtime.db) });
+  });
+
+  app.post('/api/routing/rules/upgrade-defaults', (c) => {
+    const { rules, upgraded } = upgradeDefaultTemplateRules(runtime.db, runtime.now());
+    return c.json({ ok: true, rules, upgraded });
+  });
+
+  app.get('/api/routing/push-locale', (c) => {
+    return c.json({ ok: true, pushLocale: getPushLocale(runtime.db) });
+  });
+
+  app.put('/api/routing/push-locale', async (c) => {
+    let rawBody: unknown;
+    try {
+      rawBody = await c.req.json();
+    } catch {
+      return c.json({ ok: false, error: 'Invalid JSON request body' }, 400);
+    }
+    const locale =
+      typeof rawBody === 'object' && rawBody !== null
+        ? (rawBody as { pushLocale?: unknown }).pushLocale
+        : undefined;
+    try {
+      return c.json({ ok: true, pushLocale: setPushLocale(runtime.db, locale, runtime.now()) });
+    } catch (err) {
+      if (err instanceof PushLocaleError) return c.json({ ok: false, error: err.message }, 400);
+      throw err;
+    }
   });
 
   app.get('/api/gateway/channels', async (c) => {

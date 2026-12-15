@@ -1,10 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import { decryptSecret, type CanonicalEvent, type MailDedupMatch } from '@mg/shared';
-import { and, count, desc, eq, gte, lt, lte, type SQL } from 'drizzle-orm';
+import { and, count, desc, eq, gte, lt, lte, sql, type SQL } from 'drizzle-orm';
+import { AUDIT_PREVIEW_LIMITS } from '../../defaults';
 import type { WebhookHubDbHandle } from '../db';
 import { eventAudits, type EventAuditRow } from '../db/schema';
 import {
   type AuditAiStage,
+  type AuditEventSnapshot,
   type AuditIngressStage,
   type AuditNormalizedStage,
   type AuditRedactionStage,
@@ -56,7 +58,70 @@ function parseJsonColumn<T>(raw: string, column: string): T {
   }
 }
 
-function rowToListItem(row: EventAuditRow): EventAuditListItem {
+/**
+ * Collapses control characters and whitespace, then truncates untrusted display text so audit
+ * list metadata stays single-line and bounded regardless of the original payload.
+ */
+export function sanitizeAuditPreviewText(value: unknown, maxChars: number): string {
+  if (typeof value !== 'string') return '';
+  let cleaned = '';
+  for (const char of value) {
+    const code = char.codePointAt(0) ?? 0;
+    cleaned += code < 0x20 || code === 0x7f ? ' ' : char;
+  }
+  const normalized = cleaned.replace(/\s+/g, ' ').trim();
+  const chars = Array.from(normalized);
+  if (chars.length <= maxChars) return normalized;
+  return `${chars
+    .slice(0, maxChars - 1)
+    .join('')
+    .trimEnd()}…`;
+}
+
+function nullablePreviewText(value: unknown, maxChars: number): string | null {
+  const text = sanitizeAuditPreviewText(value, maxChars);
+  return text.length > 0 ? text : null;
+}
+
+interface AuditListPreview {
+  subject: string;
+  senderName: string | null;
+  senderAddress: string | null;
+  sourceMailbox: string | null;
+  sourceFolder: string | null;
+}
+
+function previewFromRaw(raw: {
+  subject: string | null;
+  senderName: string | null;
+  senderAddress: string | null;
+  sourceMailbox: string | null;
+  sourceFolder: string | null;
+}): AuditListPreview {
+  return {
+    subject: sanitizeAuditPreviewText(raw.subject, AUDIT_PREVIEW_LIMITS.subjectChars),
+    senderName: nullablePreviewText(raw.senderName, AUDIT_PREVIEW_LIMITS.senderNameChars),
+    senderAddress: nullablePreviewText(raw.senderAddress, AUDIT_PREVIEW_LIMITS.senderAddressChars),
+    sourceMailbox: nullablePreviewText(raw.sourceMailbox, AUDIT_PREVIEW_LIMITS.sourceMailboxChars),
+    sourceFolder: nullablePreviewText(raw.sourceFolder, AUDIT_PREVIEW_LIMITS.sourceFolderChars),
+  };
+}
+
+function previewFromEvent(event: Partial<AuditEventSnapshot> | undefined): AuditListPreview {
+  const metadata = event?.metadata;
+  const accountName =
+    metadata && typeof metadata.accountName === 'string' ? metadata.accountName : null;
+  const folder = metadata && typeof metadata.folder === 'string' ? metadata.folder : null;
+  return previewFromRaw({
+    subject: event?.title ?? null,
+    senderName: event?.sender?.name ?? null,
+    senderAddress: event?.sender?.address ?? null,
+    sourceMailbox: accountName,
+    sourceFolder: folder,
+  });
+}
+
+function rowToListItem(row: EventAuditRow): Omit<EventAuditListItem, keyof AuditListPreview> {
   return {
     id: row.id,
     eventId: row.eventId,
@@ -73,13 +138,15 @@ function rowToListItem(row: EventAuditRow): EventAuditListItem {
 }
 
 function rowToRecord(row: EventAuditRow): EventAuditRecord {
+  const normalized = parseJsonColumn<AuditNormalizedStage>(
+    row.stageNormalizedJson,
+    'stage_normalized_json',
+  );
   return {
     ...rowToListItem(row),
+    ...previewFromEvent(normalized.event),
     ingress: parseJsonColumn<AuditIngressStage>(row.stageIngressJson, 'stage_ingress_json'),
-    normalized: parseJsonColumn<AuditNormalizedStage>(
-      row.stageNormalizedJson,
-      'stage_normalized_json',
-    ),
+    normalized,
     redaction: parseJsonColumn<AuditRedactionStage>(row.stageRedactionJson, 'stage_redaction_json'),
     ai: parseJsonColumn<AuditAiStage>(row.stageAiJson, 'stage_ai_json'),
     routing: parseJsonColumn<AuditRoutingStage>(row.stageRoutingJson, 'stage_routing_json'),
@@ -230,14 +297,54 @@ export function listEventAudits(
 ): { items: EventAuditListItem[]; total: number } {
   const where = buildAuditFilter(filter);
   const items = handle.db
-    .select()
+    .select({
+      id: eventAudits.id,
+      eventId: eventAudits.eventId,
+      sourceKey: eventAudits.sourceKey,
+      sourceType: eventAudits.sourceType,
+      origin: eventAudits.origin,
+      status: eventAudits.status,
+      aiStatus: eventAudits.aiStatus,
+      occurredAt: eventAudits.occurredAt,
+      receivedAt: eventAudits.receivedAt,
+      createdAt: eventAudits.createdAt,
+      hasRawPayload: sql<number>`case when ${eventAudits.rawPayloadEnc} is null then 0 else 1 end`,
+      subject: sql<
+        string | null
+      >`json_extract(${eventAudits.stageNormalizedJson}, '$.event.title')`,
+      senderName: sql<
+        string | null
+      >`json_extract(${eventAudits.stageNormalizedJson}, '$.event.sender.name')`,
+      senderAddress: sql<
+        string | null
+      >`json_extract(${eventAudits.stageNormalizedJson}, '$.event.sender.address')`,
+      sourceMailbox: sql<
+        string | null
+      >`json_extract(${eventAudits.stageNormalizedJson}, '$.event.metadata.accountName')`,
+      sourceFolder: sql<
+        string | null
+      >`json_extract(${eventAudits.stageNormalizedJson}, '$.event.metadata.folder')`,
+    })
     .from(eventAudits)
     .where(where)
     .orderBy(desc(eventAudits.createdAt), desc(eventAudits.id))
     .limit(filter.limit)
     .offset(filter.offset)
     .all()
-    .map(rowToListItem);
+    .map((row) => ({
+      id: row.id,
+      eventId: row.eventId,
+      sourceKey: row.sourceKey,
+      sourceType: row.sourceType,
+      origin: row.origin === 'internal' ? ('internal' as const) : ('hook' as const),
+      status: row.status as AuditStatus,
+      aiStatus: row.aiStatus as AiPipelineStatus,
+      occurredAt: row.occurredAt,
+      receivedAt: row.receivedAt,
+      createdAt: row.createdAt,
+      hasRawPayload: row.hasRawPayload !== 0,
+      ...previewFromRaw(row),
+    }));
 
   const totalRow = handle.db.select({ value: count() }).from(eventAudits).where(where).get();
   return { items, total: Number(totalRow?.value ?? 0) };

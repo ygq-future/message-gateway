@@ -10,6 +10,7 @@ import {
   type BadgeTone,
 } from '@mg/ui';
 import { AlertTriangle, ArrowRight, Bot, Gauge, RefreshCw, Send, Sparkles } from 'lucide-react';
+import { QUOTA_DEFAULTS } from '../../../defaults';
 import { gatewayApi, type OverviewResponse, type ProviderAccount } from '../api';
 
 export interface OverviewPageProps {
@@ -312,8 +313,10 @@ export function OverviewPage({ onNavigate, onStartWizard, onSummaryChange }: Ove
         ) : (
           <div className="rounded-md border border-border/80 bg-canvas/50 px-3.5 py-4 text-xs text-fg-muted">
             {t('gateway.overview.quotaEmpty', {
-              limit: overview?.settings.qqDailyQuotaLimit ?? 1000,
-              threshold: overview?.settings.qqDailyQuotaWarningThreshold ?? 800,
+              limit: overview?.settings.qqDailyQuotaLimit ?? QUOTA_DEFAULTS.qqDailyLimit,
+              threshold:
+                overview?.settings.qqDailyQuotaWarningThreshold ??
+                QUOTA_DEFAULTS.qqWarningThreshold,
             })}
           </div>
         )}

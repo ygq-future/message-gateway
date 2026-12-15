@@ -1,6 +1,7 @@
 import { count, eq, gte } from 'drizzle-orm';
 import type { Hono } from 'hono';
 import { z } from 'zod';
+import { DEFAULT_OVERVIEW_HOURS, MAX_OVERVIEW_HOURS } from '../../defaults';
 import { getAiMasterSwitch } from '../ai/providers';
 import { aiProviders, eventAudits, redactionRules, routingRules, sources } from '../db/schema';
 import type { WebhookHubRuntime } from '../runtime';
@@ -8,7 +9,7 @@ import { getAuditRetentionDays, resolveGatewayBaseUrl } from '../settings';
 import { formatZodIssues } from './validation';
 
 const overviewQuerySchema = z.object({
-  hours: z.coerce.number().int().min(1).max(720).default(24),
+  hours: z.coerce.number().int().min(1).max(MAX_OVERVIEW_HOURS).default(DEFAULT_OVERVIEW_HOURS),
 });
 
 /**
@@ -62,6 +63,8 @@ export function registerAdminOverviewRoutes(app: Hono, runtime: WebhookHubRuntim
         unrouted: byStatus.unrouted ?? 0,
       },
       aiMasterEnabled: getAiMasterSwitch(runtime.db),
+      /** Durable internal-mail queue depth; `callbacksPending` means Mail has not confirmed yet. */
+      mailQueue: runtime.mailQueue.stats(),
       counts: {
         sources: Number(sourcesRow?.value ?? 0),
         sourcesEnabled: Number(enabledSourcesRow?.value ?? 0),

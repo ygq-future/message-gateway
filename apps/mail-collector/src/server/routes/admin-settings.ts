@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { Hono } from 'hono';
+import { MAIL_SETTINGS_DEFAULTS, MAIL_SETTINGS_LIMITS } from '../../defaults';
 import { getStoredGlobalMailProxyUrl, mailProxyUrlSchema, setGlobalMailProxyUrl } from '../proxy';
 import type { MailCollectorRuntime } from '../runtime';
 import {
@@ -11,11 +12,9 @@ import {
 } from '../settings';
 import { formatIssues, readJsonBody } from './http';
 
-const SETTINGS_TEST_TIMEOUT_MS = 5_000;
-
 const settingsPatchSchema = z.object({
-  hubBaseUrl: z.string().trim().min(1).max(500).optional(),
-  internalApiToken: z.string().max(500).optional(),
+  hubBaseUrl: z.string().trim().min(1).max(MAIL_SETTINGS_LIMITS.hubBaseUrlMaxLength).optional(),
+  internalApiToken: z.string().max(MAIL_SETTINGS_LIMITS.internalTokenMaxLength).optional(),
   clearInternalToken: z.boolean().optional(),
   proxyUrl: z.union([mailProxyUrlSchema, z.literal(''), z.null()]).optional(),
 });
@@ -77,7 +76,10 @@ export function registerAdminSettingsRoutes(app: Hono, runtime: MailCollectorRun
   app.post('/api/settings/test', async (c) => {
     const config = runtime.resolveHubConfig();
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), SETTINGS_TEST_TIMEOUT_MS);
+    const timer = setTimeout(
+      () => controller.abort(),
+      MAIL_SETTINGS_DEFAULTS.connectivityTestTimeoutMs,
+    );
     const startedMs = runtime.now();
     try {
       const response = await runtime.fetchImpl(`${config.baseUrl.replace(/\/+$/, '')}/api/health`, {

@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { encryptSecret } from '@mg/shared';
 import { eq } from 'drizzle-orm';
+import { DELIVERY_DEFAULTS } from '../../defaults';
 import {
   deliveryJobs,
   openChatGatewayDatabase,
@@ -12,7 +13,7 @@ import {
   providerAccountSecretAad,
   type FetchLike,
 } from '../providers';
-import { DELIVERY_BACKOFF_SCHEDULE_MS, DeliveryWorker } from './delivery-worker';
+import { DeliveryWorker } from './delivery-worker';
 
 const ENCRYPT_KEY = 'a'.repeat(64);
 const openHandles: ChatGatewayDbHandle[] = [];
@@ -112,7 +113,9 @@ describe('DeliveryWorker retry backoff, dead-letter queue, and redrive', () => {
     });
 
     const expectedDelays = [5_000, 30_000, 120_000, 600_000];
-    expect(DELIVERY_BACKOFF_SCHEDULE_MS).toEqual([5_000, 30_000, 120_000, 600_000, 1_800_000]);
+    expect(DELIVERY_DEFAULTS.backoffScheduleMs).toEqual([
+      5_000, 30_000, 120_000, 600_000, 1_800_000,
+    ]);
 
     for (let attempt = 1; attempt <= 4; attempt += 1) {
       const processed = await worker.processOnce();

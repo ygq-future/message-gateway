@@ -1,3 +1,4 @@
+import { DEFAULT_LISTEN_HOST, DEFAULT_PORTS } from '@mg/shared/defaults';
 import path from 'node:path';
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
@@ -7,8 +8,8 @@ export default defineConfig({
   root: path.resolve(import.meta.dirname, 'src/web'),
   plugins: [tailwindcss(), react()],
   server: {
-    port: 3001,
-    host: process.env.WEBHOOK_HUB_ADMIN_HOST ?? '127.0.0.1',
+    port: DEFAULT_PORTS.webhookHubAdmin,
+    host: process.env.WEBHOOK_HUB_ADMIN_HOST ?? DEFAULT_LISTEN_HOST,
     strictPort: true,
   },
   build: {

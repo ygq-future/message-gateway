@@ -1,3 +1,4 @@
+import { MIN_ADMIN_PASSWORD_LENGTH, DEFAULT_PORTS } from '../defaults';
 import { createHmac } from 'node:crypto';
 import {
   existsSync,
@@ -13,7 +14,6 @@ import { z } from 'zod';
 import {
   AdminSetupConflictError,
   InvalidCredentialsError,
-  MIN_ADMIN_PASSWORD_LENGTH,
   constantTimeEqual,
   generateRandomHex,
   hashPassword,
@@ -165,15 +165,15 @@ export function localConsolePeers(
   const consoles = {
     'mail-collector': {
       host: consolePeerHost(env.MAIL_COLLECTOR_HOST),
-      port: Number(env.MAIL_COLLECTOR_PORT ?? 3100),
+      port: Number(env.MAIL_COLLECTOR_PORT ?? DEFAULT_PORTS.mailCollector),
     },
     'webhook-hub': {
       host: consolePeerHost(env.WEBHOOK_HUB_ADMIN_HOST),
-      port: Number(env.WEBHOOK_HUB_ADMIN_PORT ?? 3001),
+      port: Number(env.WEBHOOK_HUB_ADMIN_PORT ?? DEFAULT_PORTS.webhookHubAdmin),
     },
     'chat-gateway': {
       host: consolePeerHost(env.CHAT_GATEWAY_HOST),
-      port: Number(env.CHAT_GATEWAY_PORT ?? 3200),
+      port: Number(env.CHAT_GATEWAY_PORT ?? DEFAULT_PORTS.chatGateway),
     },
   };
   return Object.fromEntries(

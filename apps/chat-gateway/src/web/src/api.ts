@@ -1,4 +1,5 @@
 import type { PushFormat, PushProviderType } from '@mg/shared/contracts';
+import { BINDING_DEFAULTS } from '../../defaults';
 
 export type ProviderTargetType = 'c2c' | 'group' | 'chat';
 export type DeliveryJobStatus = 'pending' | 'processing' | 'delivered' | 'retrying' | 'dead_letter';
@@ -429,7 +430,7 @@ export const gatewayApi = {
     }),
 
   // Temporary binding sessions
-  createBindingSession: (providerAccountId: string, ttlSeconds = 120) =>
+  createBindingSession: (providerAccountId: string, ttlSeconds = BINDING_DEFAULTS.ttlMs / 1000) =>
     requestJson<{ ok: true; session: BindingSession }>('/api/binding-sessions', {
       method: 'POST',
       body: JSON.stringify({ providerAccountId, ttlSeconds }),

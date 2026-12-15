@@ -1,5 +1,6 @@
 import type { Hono } from 'hono';
 import { mailDedupSettingsSchema } from '@mg/shared';
+import { INTERNAL_MAIL_RETENTION_DAYS_MAX } from '../../defaults';
 import { mailDedupSummary, saveMailDedup, clearMailDedup } from '../ingress/mail-dedup';
 import {
   getAuditRetentionDays,
@@ -19,7 +20,7 @@ import { formatZodIssues } from './validation';
 
 const internalMailRetentionSchema = z.object({
   retainRawPayload: z.boolean(),
-  rawRetentionDays: z.number().int().min(1).max(30),
+  rawRetentionDays: z.number().int().min(1).max(INTERNAL_MAIL_RETENTION_DAYS_MAX),
 });
 
 const updateSettingsSchema = z

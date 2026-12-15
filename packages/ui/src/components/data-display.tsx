@@ -179,6 +179,11 @@ export interface ResponsiveTableProps<T> {
   /** Column key rendered in the flush mobile footer beside the action cell. */
   mobileStatusKey?: string;
   renderMobileCard?: (row: T, index: number) => ReactNode;
+  /**
+   * Fill the parent's remaining height and scroll rows internally with a sticky desktop header.
+   * The parent must be a flex column with a bounded height.
+   */
+  fill?: boolean;
   className?: string;
 }
 
@@ -195,6 +200,7 @@ export function ResponsiveTable<T>({
   onRowClick,
   mobileStatusKey,
   renderMobileCard,
+  fill = false,
   className,
 }: ResponsiveTableProps<T>) {
   const { t } = useI18n();
@@ -204,6 +210,7 @@ export function ResponsiveTable<T>({
       <div
         className={cn(
           'flex flex-col gap-2 rounded-lg border border-border bg-surface p-3',
+          fill && 'min-h-0 flex-1 overflow-y-auto',
           className,
         )}
       >
@@ -220,7 +227,7 @@ export function ResponsiveTable<T>({
         title={emptyTitle ?? t('common.table.empty')}
         description={emptyDescription}
         action={emptyAction}
-        className={className}
+        className={cn(fill && 'min-h-0 flex-1', className)}
       />
     );
   }
@@ -241,17 +248,25 @@ export function ResponsiveTable<T>({
   );
 
   return (
-    <div className={cn('w-full min-w-0', className)}>
+    <div className={cn('w-full min-w-0', fill && 'flex min-h-0 flex-1 flex-col', className)}>
       {/* Desktop & tablet dense table */}
       <div
         role="region"
         aria-label={caption}
         tabIndex={0}
-        className="hidden max-w-full overflow-x-auto rounded-lg border border-border bg-surface md:block"
+        className={cn(
+          'hidden max-w-full overflow-x-auto rounded-lg border border-border bg-surface md:block',
+          fill && 'min-h-0 flex-1 overflow-auto',
+        )}
       >
         <table className="w-full border-collapse text-left text-[13px]">
           <caption className="sr-only">{caption}</caption>
-          <thead className="border-b border-border bg-subtle/70 text-[11px] font-medium tracking-wide text-fg-muted uppercase">
+          <thead
+            className={cn(
+              'border-b border-border text-[11px] font-medium tracking-wide text-fg-muted uppercase',
+              fill ? 'sticky top-0 z-10 bg-subtle' : 'bg-subtle/70',
+            )}
+          >
             <tr>
               {columns.map((col) => (
                 <th
@@ -298,7 +313,11 @@ export function ResponsiveTable<T>({
       </div>
 
       {/* Mobile high-density card list (< 768px) */}
-      <div className="flex flex-col gap-2 md:hidden" role="list" aria-label={caption}>
+      <div
+        className={cn('flex flex-col gap-2 md:hidden', fill && 'min-h-0 flex-1 overflow-y-auto')}
+        role="list"
+        aria-label={caption}
+      >
         {rows.map((row, idx) => {
           const key = getRowKey(row, idx);
           if (renderMobileCard) {
