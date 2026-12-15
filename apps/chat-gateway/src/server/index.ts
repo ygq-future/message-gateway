@@ -134,6 +134,8 @@ export function startChatGatewayServer(
       fetch: backend.fetch,
     });
   } catch (err) {
+    backend.runtime.logger.error('server', 'Failed to bind listener', { host, port, error: err });
+    backend.runtime.logger.flush();
     void backend.stop();
     throw err;
   }

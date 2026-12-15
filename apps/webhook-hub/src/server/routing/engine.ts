@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { CanonicalEvent } from '@mg/shared';
+import { FILTER_URGENCIES } from '../../defaults';
 import type { AiPatch } from '../ai/types';
 import { compileSafePattern, RedactionRuleError } from '../redaction/regex-safety';
 import {
@@ -13,7 +14,7 @@ import {
 } from './types';
 
 export { MESSAGE_CONTENT_MAX_CHARS, renderRulePush } from './render';
-export type { RenderedRulePush, RenderRulePushOptions } from './render';
+export type { RenderedRulePush } from './render';
 
 function matchesText(text: string | undefined, condition: RoutingTextCondition): boolean {
   if (text === undefined) return false;
@@ -103,32 +104,21 @@ export function resolveRoutingAiPolicy(candidates: readonly RoutingRule[]): Rout
   return 'inherit';
 }
 
-/**
- * True when the model's negative verdict removes this rule. A rule that explicitly conditions on
- * `aiShouldNotify: false` asked for exactly that verdict, so it stays.
- */
-function declinesNotification(rule: RoutingRule, patch: AiPatch | undefined): boolean {
-  return (
-    rule.mode === 'ai_filter' &&
-    patch?.shouldNotify === false &&
-    rule.conditions.aiShouldNotify !== false
-  );
-}
-
-/**
- * AI may only silence a message when every matching rule delegated that decision to it
- * (`ai_filter`). A single `ai_organize`/`direct` rule keeps the message flowing: organizing must
- * never lose mail.
- */
-export function isAiSuppression(
-  candidates: readonly RoutingRule[],
-  patch: AiPatch | undefined,
-): boolean {
-  return (
-    patch?.shouldNotify === false &&
-    candidates.length > 0 &&
-    candidates.every((rule) => declinesNotification(rule, patch))
-  );
+function filterReason(rule: RoutingRule, patch: AiPatch): string | undefined {
+  if (rule.mode !== 'ai_filter') return;
+  const { aiShouldNotify, aiUrgencies, aiExcludedCategories } = rule.conditions;
+  if (!patch.shouldNotify && aiShouldNotify !== false) return 'ai_should_notify_false';
+  const allowed = aiUrgencies ?? (aiShouldNotify === false ? undefined : FILTER_URGENCIES);
+  if (allowed && !allowed.some((value) => value === patch.urgency)) {
+    return 'ai_urgency_filtered';
+  }
+  if (aiExcludedCategories?.length) {
+    const category = patch.category.toLowerCase();
+    if (aiExcludedCategories.some((entry) => entry.toLowerCase() === category)) {
+      return 'ai_category_filtered';
+    }
+  }
+  return undefined;
 }
 
 /**
@@ -146,7 +136,7 @@ export function matchRoutingRules(
   const matched: RoutingRule[] = [];
   for (const rule of rules) {
     if (!rule.enabled) continue;
-    if (declinesNotification(rule, patch)) continue;
+    if (patch && filterReason(rule, patch)) continue;
     if (!matchesStaticConditions(event, rule.conditions, options)) continue;
     if (hasAiConditions(rule.conditions)) {
       if (!patch) continue;
@@ -179,7 +169,7 @@ export function deterministicDispatchId(idempotencyKey: string, channelAlias: st
 }
 
 export interface RouteSelection {
-  /** True only when the model's `shouldNotify: false` is allowed to silence the event. */
+  suppressionReason?: string;
   suppressed: boolean;
   matchedRules: RoutingRule[];
 }
@@ -195,19 +185,21 @@ export function selectRoutes(
   patch: AiPatch | undefined,
   options?: StaticMatchOptions,
 ): RouteSelection {
-  if (isAiSuppression(candidates, patch)) return { suppressed: true, matchedRules: [] };
   if (aiStatus === 'failed') {
     return { suppressed: false, matchedRules: matchRoutingRulesOnAiFailure(candidates) };
   }
-  return {
-    suppressed: false,
-    matchedRules: matchRoutingRules(
-      candidates,
-      event,
-      aiStatus === 'ok' ? patch : undefined,
-      options,
-    ),
-  };
+  const analysis = aiStatus === 'ok' ? patch : undefined;
+  const matchedRules = matchRoutingRules(candidates, event, analysis, options);
+  if (analysis && matchedRules.length === 0 && candidates.length > 0) {
+    let suppressionReason: string | undefined;
+    for (const rule of candidates) {
+      const reason = filterReason(rule, analysis);
+      if (!reason) return { suppressed: false, matchedRules };
+      suppressionReason ??= reason;
+    }
+    return { suppressed: true, suppressionReason, matchedRules };
+  }
+  return { suppressed: false, matchedRules };
 }
 
 export interface MatchedRuleSummary {
@@ -220,7 +212,6 @@ export interface MatchedRuleSummary {
   aiFailureFallback: 'forward_original' | 'drop';
   channelAlias: string;
   contentPreset: RoutingContentPreset;
-  maskPushContent: boolean;
 }
 
 export function describeMatchedRule(rule: RoutingRule): MatchedRuleSummary {
@@ -234,6 +225,5 @@ export function describeMatchedRule(rule: RoutingRule): MatchedRuleSummary {
     aiFailureFallback: rule.aiFailureFallback,
     channelAlias: rule.targetChannelAlias,
     contentPreset: rule.contentPreset,
-    maskPushContent: rule.maskPushContent,
   };
 }

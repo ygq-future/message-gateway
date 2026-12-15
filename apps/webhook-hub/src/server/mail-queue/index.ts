@@ -62,6 +62,7 @@ export interface CreateMailQueueOptions {
   encryptKey: string;
   now: () => number;
   logger: {
+    debug(category: string, message: string, fields?: Record<string, unknown>): void;
     info(category: string, message: string, fields?: Record<string, unknown>): void;
     warn(category: string, message: string, fields?: Record<string, unknown>): void;
     error(category: string, message: string, fields?: Record<string, unknown>): void;

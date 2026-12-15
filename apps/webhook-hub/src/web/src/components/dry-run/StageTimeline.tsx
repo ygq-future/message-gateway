@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import { Badge, CodeBlock, DiffHighlight, useI18n } from '@mg/ui';
 import type { AiSafeEventPayload, DryRunResult, FieldRedactionReport } from '../../api';
 import { placeholderSegments, restorationSegments } from '../../presentation';
+import { suppressionLabel } from '../routing/model';
 
 const AI_STATUS_TONE: Record<
   DryRunResult['stages']['ai']['status'],
@@ -243,12 +244,7 @@ export function StageTimeline({ result }: StageTimelineProps) {
       >
         {stages.routing.suppressed ? (
           <p className="rounded border border-warning/30 bg-warning-soft px-2 py-1 text-xs text-warning">
-            {t('hub.dryRun.routing.suppressed')}
-            {stages.routing.suppressionReason
-              ? ` · ${t('hub.dryRun.routing.suppressedReason', {
-                  reason: stages.routing.suppressionReason,
-                })}`
-              : ''}
+            {suppressionLabel(stages.routing.suppressionReason, t)}
           </p>
         ) : null}
         {stages.routing.matchedRules.length > 0 ? (

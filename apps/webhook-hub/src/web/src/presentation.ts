@@ -1,6 +1,6 @@
 import { DEFAULT_LISTEN_HOST, DEFAULT_PORTS } from '@mg/shared/defaults';
 import type { DiffSegment } from '@mg/ui';
-import { hubApi, type RestoredSpan } from './api';
+import { hubApi, type AiProviderStats, type RestoredSpan } from './api';
 
 const PLACEHOLDER_RE = /\{\{[A-Z_]+_[0-9a-f]+\}\}/g;
 const FALLBACK_PUBLIC_ORIGIN = `http://${DEFAULT_LISTEN_HOST}:${DEFAULT_PORTS.webhookHubPublic}`;
@@ -118,4 +118,36 @@ export async function copyText(text: string): Promise<boolean> {
   } catch {
     return false;
   }
+}
+
+/** Exact, locale-grouped counters; a lifetime total is never rounded away. */
+export function formatCounter(value: number, locale: string): string {
+  const safe = Number.isFinite(value) && value > 0 ? Math.trunc(value) : 0;
+  return new Intl.NumberFormat(locale, { maximumFractionDigits: 0 }).format(safe);
+}
+
+export interface ProviderStatsView {
+  analysisCount: string;
+  totalTokens: string;
+  successPercent: string | undefined;
+  successTone: 'success' | 'warning' | 'danger' | undefined;
+  /** True when the node has never received a counted request. */
+  empty: boolean;
+}
+
+/**
+ * Display projection for one node's counters. Attempts and tokens are independent totals: a failed
+ * request still consumes input tokens, so neither number is derived from the other.
+ */
+export function providerStatsView(stats: AiProviderStats, locale: string): ProviderStatsView {
+  const rate =
+    stats.analysisCount > 0 ? Math.round((stats.successCount / stats.analysisCount) * 100) : null;
+  return {
+    analysisCount: formatCounter(stats.analysisCount, locale),
+    totalTokens: formatCounter(stats.totalTokens, locale),
+    successPercent: rate === null ? undefined : `${rate}%`,
+    successTone:
+      rate === null ? undefined : rate >= 90 ? 'success' : rate >= 50 ? 'warning' : 'danger',
+    empty: stats.analysisCount === 0,
+  };
 }

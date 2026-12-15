@@ -282,7 +282,7 @@ export async function runDryRun(deps: DryRunDeps, input: DryRunRequest) {
     });
 
     const aiFailed = ai.status !== 'ok' && ai.status !== 'skipped';
-    const { suppressed, matchedRules } = selectRoutes(
+    const { suppressed, suppressionReason, matchedRules } = selectRoutes(
       candidates,
       event,
       ai.status === 'ok' ? 'ok' : ai.status === 'skipped' ? 'skipped' : 'failed',
@@ -312,10 +312,7 @@ export async function runDryRun(deps: DryRunDeps, input: DryRunRequest) {
         });
         continue;
       }
-      const rendered = renderRulePush(rule, event, renderPatch, {
-        detector: regexDetector,
-        ...renderContext,
-      });
+      const rendered = renderRulePush(rule, event, renderPatch, renderContext);
       previews.push({
         ...base,
         wouldDispatch: true,
@@ -356,7 +353,7 @@ export async function runDryRun(deps: DryRunDeps, input: DryRunRequest) {
         },
         routing: {
           suppressed,
-          suppressionReason: suppressed ? 'ai_should_notify_false' : null,
+          suppressionReason: suppressionReason ?? null,
           matchedRules: matchedRules.map(describeMatchedRule),
           previews,
         },

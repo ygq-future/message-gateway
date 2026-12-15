@@ -1,4 +1,10 @@
 import type { TranslationKey, TranslateFn } from '@mg/ui';
+import type {
+  ChannelAliasSummary,
+  ChannelTargetSummary,
+  PushProviderType,
+  PushTargetType,
+} from '@mg/shared/contracts';
 import { DEFAULT_MESSAGE_TEMPLATE, ROUTING_RULE_DEFAULTS } from '../../../../defaults';
 import type {
   AiFailureFallback,
@@ -12,6 +18,15 @@ import type {
   SourceType,
   TextCondition,
 } from '../../api';
+
+export function suppressionLabel(reason: string | null | undefined, t: TranslateFn): string {
+  if (reason === 'ai_urgency_filtered') return t('hub.dryRun.routing.urgencyFiltered');
+  if (reason === 'ai_category_filtered') return t('hub.dryRun.routing.categoryFiltered');
+  if (reason === 'ai_should_notify_false') return t('hub.dryRun.routing.suppressed');
+  return reason
+    ? t('hub.dryRun.routing.suppressedReason', { reason })
+    : t('hub.dryRun.routing.suppressed');
+}
 
 export const ROUTING_MODES = ['direct', 'ai_organize', 'ai_filter'] as const;
 export const ROUTING_CONTENT_PRESETS = ['smart', 'summary_original', 'original', 'custom'] as const;
@@ -62,6 +77,67 @@ export const TEXT_MODE_KEYS = {
   regex: 'hub.routing.mode.regex',
 } as const satisfies Record<TextCondition['mode'], TranslationKey>;
 
+export const TARGET_TYPE_KEYS = {
+  c2c: 'hub.routing.target.c2c',
+  group: 'hub.routing.target.group',
+  chat: 'hub.routing.target.chat',
+} as const satisfies Record<PushTargetType, TranslationKey>;
+
+export const PROVIDER_TYPE_KEYS = {
+  qq_official: 'hub.routing.provider.qq_official',
+  telegram: 'hub.routing.provider.telegram',
+  onebot_v11: 'hub.routing.provider.onebot_v11',
+} as const satisfies Record<PushProviderType, TranslationKey>;
+
+/**
+ * Readable destination of one binding: the operator's label wins, otherwise the target type and
+ * id identify where the push lands. Provider and account stay visible so fan-out is obvious.
+ */
+export function describeChannelTarget(target: ChannelTargetSummary, t: TranslateFn): string {
+  const where = target.label ?? `${t(TARGET_TYPE_KEYS[target.targetType])} ${target.targetId}`;
+  return t('hub.routing.target.summary', {
+    where,
+    provider: t(PROVIDER_TYPE_KEYS[target.providerType]),
+    account: target.accountName,
+  });
+}
+
+export interface ChannelSyncState {
+  channels: ReadonlyArray<ChannelAliasSummary>;
+  /** The live call failed; `channels` is the last snapshot, possibly empty. */
+  stale: boolean;
+  error?: string;
+}
+
+export interface ChannelSyncNotice {
+  tone: 'success' | 'warning' | 'danger';
+  message: string;
+  /** Show a retry affordance because the failure may be transient. */
+  retry: boolean;
+}
+
+/**
+ * One explicit statement about channel availability. A failed sync never masquerades as "no
+ * channels yet": it says the channels are unreachable and offers a retry.
+ */
+export function channelSyncNotice(sync: ChannelSyncState, t: TranslateFn): ChannelSyncNotice {
+  if (sync.stale && sync.channels.length === 0) {
+    return {
+      tone: 'danger',
+      message: t('hub.routing.syncUnavailable', { message: sync.error ?? '' }),
+      retry: true,
+    };
+  }
+  if (sync.stale) {
+    return { tone: 'warning', message: t('hub.routing.syncStale'), retry: true };
+  }
+  return {
+    tone: 'success',
+    message: t('hub.routing.syncOk', { count: sync.channels.length }),
+    retry: false,
+  };
+}
+
 /** Legacy rules keep `custom` + the stock template; the bulk upgrade moves them to `smart`. */
 export function isLegacyDefaultTemplate(rule: RoutingRule): boolean {
   return rule.contentPreset === 'custom' && rule.messageTemplate === DEFAULT_MESSAGE_TEMPLATE;
@@ -73,7 +149,11 @@ export function countUpgradableRules(rules: readonly RoutingRule[]): number {
 
 export interface RuleSummaryContext {
   t: TranslateFn;
-  channels?: ReadonlyArray<{ alias: string; displayName: string }>;
+  channels?: ReadonlyArray<
+    Pick<ChannelAliasSummary, 'alias' | 'displayName'> & {
+      targets?: ReadonlyArray<ChannelTargetSummary>;
+    }
+  >;
   mailboxes?: ReadonlyArray<{ id: string; name: string }>;
 }
 
@@ -84,9 +164,11 @@ export interface RuleSummary {
   mode: string;
   /** "Where" — resolved channel name. */
   destination: string;
+  /** Readable delivery targets of that channel; empty when the alias is unknown or empty. */
+  targets: string[];
   /** "Format" — content preset. */
   format: string;
-  /** Secondary facts such as stop-on-match or outbound masking. */
+  /** Secondary facts such as stop-on-match or continue-matching. */
   extras: string[];
   /** True when the rule still uses the stock template and can be bulk-upgraded. */
   upgradable: boolean;
@@ -132,6 +214,11 @@ function describeConditions(
       t('hub.routing.summary.aiCategories', { categories: conditions.aiCategories.join(', ') }),
     );
   }
+  if (conditions.aiExcludedCategories?.length) {
+    parts.push(
+      t('hub.routing.conditions.exclude') + ' ' + conditions.aiExcludedCategories.join(', '),
+    );
+  }
   if (conditions.aiUrgencies && conditions.aiUrgencies.length > 0) {
     parts.push(
       t('hub.routing.summary.aiUrgencies', {
@@ -159,7 +246,6 @@ export function summarizeRoutingRule(rule: RoutingRule, context: RuleSummaryCont
       ? t('hub.routing.summary.stopOnMatch')
       : t('hub.routing.summary.continueMatching'),
   ];
-  if (rule.maskPushContent) extras.push(t('hub.routing.summary.masked'));
   return {
     messages:
       parts.length > 0
@@ -167,6 +253,7 @@ export function summarizeRoutingRule(rule: RoutingRule, context: RuleSummaryCont
         : t('hub.routing.summary.allMessages'),
     mode: t(ROUTING_MODE_KEYS[rule.mode]),
     destination: channel ? `${channel.displayName} (${channel.alias})` : rule.targetChannelAlias,
+    targets: (channel?.targets ?? []).map((target) => describeChannelTarget(target, t)),
     format: t(ROUTING_PRESET_KEYS[rule.contentPreset]),
     extras,
     upgradable: isLegacyDefaultTemplate(rule),
@@ -178,11 +265,9 @@ export interface RoutingDraft {
   enabled: boolean;
   priority: string;
   stopOnMatch: boolean;
-  maskPushContent: boolean;
   mode: RoutingMode;
   contentPreset: RoutingContentPreset;
   channel: string;
-  manualChannel: string;
   aiPolicy: AiPipelinePolicy;
   fallback: AiFailureFallback;
   sourceKeys: string;
@@ -192,6 +277,7 @@ export interface RoutingDraft {
   title: TextConditionDraft;
   content: TextConditionDraft;
   aiCategories: string;
+  aiExcludedCategories: string;
   aiUrgencies: AiUrgency[];
   notify: 'any' | 'yes' | 'no';
   template: string;
@@ -229,11 +315,9 @@ export function toRoutingDraft(rule: RoutingRule | null): RoutingDraft {
     enabled: rule?.enabled ?? true,
     priority: String(rule?.priority ?? ROUTING_RULE_DEFAULTS.priority),
     stopOnMatch: rule?.stopOnMatch ?? ROUTING_RULE_DEFAULTS.stopOnMatch,
-    maskPushContent: rule?.maskPushContent ?? ROUTING_RULE_DEFAULTS.maskPushContent,
     mode: rule?.mode ?? ROUTING_RULE_DEFAULTS.mode,
     contentPreset: rule?.contentPreset ?? ROUTING_RULE_DEFAULTS.contentPreset,
     channel: rule?.targetChannelAlias ?? '',
-    manualChannel: '',
     aiPolicy: rule?.aiPolicy ?? ROUTING_RULE_DEFAULTS.aiPolicy,
     fallback: rule?.aiFailureFallback ?? ROUTING_RULE_DEFAULTS.aiFailureFallback,
     sourceKeys: conditions.sourceKeys?.join(', ') ?? '',
@@ -243,6 +327,7 @@ export function toRoutingDraft(rule: RoutingRule | null): RoutingDraft {
     title: textDraft(conditions.title),
     content: textDraft(conditions.content),
     aiCategories: conditions.aiCategories?.join(', ') ?? '',
+    aiExcludedCategories: conditions.aiExcludedCategories?.join(', ') ?? '',
     aiUrgencies: conditions.aiUrgencies ?? [],
     notify:
       conditions.aiShouldNotify === undefined ? 'any' : conditions.aiShouldNotify ? 'yes' : 'no',
@@ -265,6 +350,7 @@ function textCondition(draft: TextConditionDraft): TextCondition | undefined {
 export function buildConditions(draft: RoutingDraft): RoutingConditions {
   const sourceKeys = splitList(draft.sourceKeys);
   const aiCategories = splitList(draft.aiCategories);
+  const aiExcludedCategories = splitList(draft.aiExcludedCategories);
   const sender = textCondition(draft.sender);
   const title = textCondition(draft.title);
   const content = textCondition(draft.content);
@@ -276,6 +362,7 @@ export function buildConditions(draft: RoutingDraft): RoutingConditions {
     ...(title ? { title } : {}),
     ...(content ? { content } : {}),
     ...(aiCategories.length > 0 ? { aiCategories } : {}),
+    ...(draft.mode === 'ai_filter' && aiExcludedCategories.length ? { aiExcludedCategories } : {}),
     ...(draft.aiUrgencies.length > 0 ? { aiUrgencies: draft.aiUrgencies } : {}),
     ...(draft.notify === 'any' ? {} : { aiShouldNotify: draft.notify === 'yes' }),
   };
@@ -295,7 +382,7 @@ export function syncAiPolicy(mode: RoutingMode, aiPolicy: AiPipelinePolicy): AiP
  * Builds the save payload from the draft. `mode` is authoritative: it also derives the legacy
  * `aiPolicy` field so older engine paths keep behaving as the user chose.
  */
-export function buildRoutingPayload(draft: RoutingDraft, channelAlias: string): RoutingRuleInput {
+export function buildRoutingPayload(draft: RoutingDraft): RoutingRuleInput {
   const priority = Number(draft.priority);
   return {
     name: draft.name.trim(),
@@ -307,21 +394,17 @@ export function buildRoutingPayload(draft: RoutingDraft, channelAlias: string): 
     contentPreset: draft.contentPreset,
     aiPolicy: syncAiPolicy(draft.mode, draft.aiPolicy),
     aiFailureFallback: draft.fallback,
-    targetChannelAlias: channelAlias,
+    targetChannelAlias: draft.channel.trim(),
     messageTemplate: draft.template,
-    maskPushContent: draft.maskPushContent,
   };
 }
 
 export type RoutingDraftErrorKey = 'name' | 'channel' | 'priority' | 'template';
 
 /** Validates the draft and returns the offending field so the drawer can focus it. */
-export function validateRoutingDraft(
-  draft: RoutingDraft,
-  channelAlias: string,
-): RoutingDraftErrorKey | null {
+export function validateRoutingDraft(draft: RoutingDraft): RoutingDraftErrorKey | null {
   if (!draft.name.trim()) return 'name';
-  if (!channelAlias) return 'channel';
+  if (!draft.channel.trim()) return 'channel';
   const priority = Number(draft.priority);
   if (!Number.isInteger(priority) || priority < 0 || priority > 10_000) return 'priority';
   // The server rejects an empty template, and only `custom` renders one; other presets keep the
@@ -334,9 +417,4 @@ export function validateRoutingDraft(
 export function previewAiMode(draft: RoutingDraft, aiEnabled: boolean): 'live' | 'mock' | 'skip' {
   if (draft.mode === 'direct') return 'skip';
   return aiEnabled ? 'live' : 'skip';
-}
-
-/** Resolves the effective channel alias from the synced selector or the manual override. */
-export function draftChannelAlias(draft: RoutingDraft): string {
-  return draft.manualChannel.trim() || draft.channel.trim();
 }

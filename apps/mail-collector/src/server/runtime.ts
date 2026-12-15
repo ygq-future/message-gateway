@@ -48,6 +48,8 @@ export interface CreateMailCollectorRuntimeOptions {
   outboxBackoffScheduleMs?: readonly number[];
   /** Outbox HTTP request timeout in ms. */
   outboxRequestTimeoutMs?: number;
+  /** Automatic outbox delivery attempts before a row is parked as `failed`. */
+  outboxMaxAttemptCount?: number;
   /** Account scheduler tick interval in ms. */
   pollTickIntervalMs?: number;
   /** IMAP TCP connect/greeting timeout in ms. */
@@ -130,6 +132,9 @@ export function createMailCollectorRuntime(
     ...(options?.outboxRequestTimeoutMs !== undefined
       ? { requestTimeoutMs: options.outboxRequestTimeoutMs }
       : {}),
+    ...(options?.outboxMaxAttemptCount !== undefined
+      ? { maxAttemptCount: options.outboxMaxAttemptCount }
+      : {}),
   });
   const scheduler = new MailPollScheduler({
     db,
@@ -167,6 +172,7 @@ export function createMailCollectorRuntime(
       await scheduler.stop();
       await outbox.stop();
       db.close();
+      logger.flush();
     },
   };
 }

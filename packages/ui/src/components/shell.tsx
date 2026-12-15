@@ -139,13 +139,64 @@ export function ModuleSwitcher({
         : mod.portLabel;
 
   const handleSelect = (event: MouseEvent<HTMLAnchorElement>, mod: ModuleLink) => {
-    if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.shiftKey) return;
+    if (event.defaultPrevented) return;
+    const newWindow = event.metaKey || event.ctrlKey || event.shiftKey;
+    if (mod.id === currentModuleId && newWindow) return;
     event.preventDefault();
     setOpen(false);
     if (mod.id !== currentModuleId && mod.status !== 'offline') {
-      openModule(mod.id);
+      openModule(mod.id, '/', newWindow ? '_blank' : '_self');
     }
   };
+
+  const items = modules.map((mod) => {
+    const currentItem = mod.id === currentModuleId;
+    const offline = !currentItem && mod.status === 'offline';
+    const title = t('common.app.openWindow', { name: mod.label });
+    return (
+      <div
+        key={mod.id}
+        className={cn('flex items-center rounded-md', currentItem && 'bg-accent-soft text-accent')}
+      >
+        <a
+          href={mod.href}
+          onClick={(event) => handleSelect(event, mod)}
+          aria-current={currentItem ? 'page' : undefined}
+          aria-disabled={offline || undefined}
+          title={offline ? t('common.shell.openOfflineHint') : undefined}
+          className={cn(
+            'flex min-h-8 min-w-0 flex-1 items-center gap-2 rounded-md px-2 text-xs transition-colors focus-visible:ring-2 focus-visible:ring-accent',
+            offline ? 'cursor-not-allowed opacity-60' : 'hover:bg-subtle active:bg-accent-soft',
+            currentItem && 'font-medium',
+          )}
+        >
+          <span
+            aria-hidden="true"
+            className={cn('size-1.5 shrink-0 rounded-full', moduleStatusDotClass(mod.status))}
+          />
+          <span className="truncate">{mod.label}</span>
+          <span className="sr-only">{statusLabel(mod.status)}</span>
+          <span className="ml-auto shrink-0 font-mono text-[11px] text-fg-muted">
+            {locationLabel(mod)}
+          </span>
+        </a>
+        <button
+          type="button"
+          disabled={offline}
+          title={title}
+          aria-label={title}
+          className="inline-flex size-8 shrink-0 items-center justify-center rounded-md text-fg-muted hover:bg-subtle hover:text-accent focus-visible:ring-2 focus-visible:ring-accent active:bg-accent-soft disabled:cursor-not-allowed disabled:opacity-40"
+          onClick={() => {
+            setOpen(false);
+            if (currentItem) window.open(mod.href, '_blank', 'noopener');
+            else openModule(mod.id, '/', '_blank');
+          }}
+        >
+          <ArrowUpRight className="size-3.5" aria-hidden="true" />
+        </button>
+      </div>
+    );
+  });
 
   if (variant === 'list') {
     return (
@@ -153,41 +204,7 @@ export function ModuleSwitcher({
         <span className="px-2 text-[11px] font-medium text-fg-subtle">
           {t('common.app.switchModule')}
         </span>
-        {modules.map((mod) => {
-          const isCurrent = mod.id === currentModuleId;
-          const isOffline = !isCurrent && mod.status === 'offline';
-          return (
-            <a
-              key={mod.id}
-              href={mod.href}
-              onClick={(event) => handleSelect(event, mod)}
-              aria-current={isCurrent ? 'page' : undefined}
-              aria-disabled={isOffline ? true : undefined}
-              title={isOffline ? t('common.shell.openOfflineHint') : undefined}
-              className={cn(
-                'flex min-h-8 items-center justify-between gap-2 rounded-md px-2.5 text-[13px] transition-colors',
-                isCurrent
-                  ? 'bg-accent-soft font-medium text-accent'
-                  : isOffline
-                    ? 'cursor-not-allowed text-fg-muted opacity-60'
-                    : 'text-fg-muted hover:bg-subtle hover:text-fg',
-              )}
-            >
-              <span className="flex min-w-0 items-center gap-2">
-                <span
-                  aria-hidden="true"
-                  className={cn('size-1.5 shrink-0 rounded-full', moduleStatusDotClass(mod.status))}
-                />
-                <span className="truncate">{mod.label}</span>
-                <span className="sr-only">{statusLabel(mod.status)}</span>
-              </span>
-              <span className="flex shrink-0 items-center gap-1 font-mono text-[11px] text-fg-subtle">
-                {locationLabel(mod)}
-                {!isCurrent ? <ArrowUpRight className="size-3" aria-hidden="true" /> : null}
-              </span>
-            </a>
-          );
-        })}
+        {items}
         {manageButton ? (
           <div className="mt-0.5 border-t border-border pt-1">{manageButton}</div>
         ) : null}
@@ -218,45 +235,11 @@ export function ModuleSwitcher({
         </button>
       }
     >
-      <div className="flex w-56 flex-col gap-0.5">
+      <div className="flex w-64 flex-col gap-0.5">
         <div className="px-2 py-1 text-[11px] font-medium text-fg-subtle">
           {t('common.app.switchModule')}
         </div>
-        {modules.map((mod) => {
-          const isCurrent = mod.id === currentModuleId;
-          const isOffline = !isCurrent && mod.status === 'offline';
-          return (
-            <a
-              key={mod.id}
-              href={mod.href}
-              onClick={(event) => handleSelect(event, mod)}
-              aria-current={isCurrent ? 'page' : undefined}
-              aria-disabled={isOffline ? true : undefined}
-              title={isOffline ? t('common.shell.openOfflineHint') : undefined}
-              className={cn(
-                'flex min-h-8 items-center justify-between gap-2 rounded px-2 py-1.5 text-xs transition-colors',
-                isCurrent
-                  ? 'bg-accent-soft font-medium text-accent'
-                  : isOffline
-                    ? 'cursor-not-allowed text-fg-muted opacity-60'
-                    : 'text-fg hover:bg-subtle',
-              )}
-            >
-              <span className="flex min-w-0 items-center gap-2">
-                <span
-                  aria-hidden="true"
-                  className={cn('size-1.5 shrink-0 rounded-full', moduleStatusDotClass(mod.status))}
-                />
-                <span className="truncate">{mod.label}</span>
-                <span className="sr-only">{statusLabel(mod.status)}</span>
-              </span>
-              <span className="flex shrink-0 items-center gap-1 font-mono text-[11px] text-fg-muted">
-                {locationLabel(mod)}
-                {!isCurrent ? <ArrowUpRight className="size-3" aria-hidden="true" /> : null}
-              </span>
-            </a>
-          );
-        })}
+        {items}
         {manageButton ? (
           <div className="mt-0.5 border-t border-border pt-1">{manageButton}</div>
         ) : null}

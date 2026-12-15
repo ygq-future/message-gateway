@@ -1,7 +1,7 @@
 import { AI_DEFAULTS, AI_LIMITS } from '../../ai-config';
 import { randomUUID } from 'node:crypto';
 import { decryptSecret, encryptSecret, resolveOptionalUpdatedSecret } from '@mg/shared';
-import { asc, eq } from 'drizzle-orm';
+import { asc, eq, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import type { WebhookHubDbHandle } from '../db';
 import {
@@ -10,7 +10,7 @@ import {
   type AiProviderInsert,
   type AiProviderRow,
 } from '../db/schema';
-import { type AiProviderConfig } from './types';
+import { type AiProviderConfig, type AiTokenUsage } from './types';
 
 export const AI_MASTER_SWITCH_SETTING_KEY = 'ai.master.enabled';
 
@@ -55,6 +55,18 @@ export const updateAiProviderSchema = z.object({
 });
 export type UpdateAiProviderInput = z.infer<typeof updateAiProviderSchema>;
 
+/** Lifetime counters shown per node; they survive audit retention by living on the node row. */
+export interface AiProviderStats {
+  analysisCount: number;
+  successCount: number;
+  failureCount: number;
+  promptTokens: number;
+  completionTokens: number;
+  totalTokens: number;
+  /** ISO time of the last counted attempt (or the migration backfill marker). */
+  updatedAt: string | null;
+}
+
 export interface AiProviderAdminView {
   id: string;
   name: string;
@@ -67,6 +79,7 @@ export interface AiProviderAdminView {
   hasApiKey: boolean;
   createdAt: string;
   updatedAt: string;
+  stats: AiProviderStats;
 }
 
 function providerAad(id: string): string {
@@ -86,6 +99,15 @@ function rowToAdminView(row: AiProviderRow): AiProviderAdminView {
     hasApiKey: row.apiKeyEnc.length > 0,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
+    stats: {
+      analysisCount: row.analysisCount,
+      successCount: row.successCount,
+      failureCount: row.failureCount,
+      promptTokens: row.promptTokens,
+      completionTokens: row.completionTokens,
+      totalTokens: row.totalTokens,
+      updatedAt: row.statsUpdatedAt,
+    },
   };
 }
 
@@ -245,4 +267,58 @@ export function deleteAiProvider(handle: WebhookHubDbHandle, id: string): boolea
     .returning({ id: aiProviders.id })
     .all();
   return removed.length > 0;
+}
+
+/** Normalized, always-present token counters for one analysis call. */
+export interface AiTokenCounts {
+  promptTokens: number;
+  completionTokens: number;
+  totalTokens: number;
+}
+
+/**
+ * Provider usage is optional and providers disagree about `total_tokens`. Missing totals are
+ * derived from the prompt/completion split; missing parts count as zero and are never estimated.
+ */
+export function normalizeTokenUsage(usage: AiTokenUsage | undefined): AiTokenCounts {
+  const promptTokens = usage?.promptTokens ?? 0;
+  const completionTokens = usage?.completionTokens ?? 0;
+  return {
+    promptTokens,
+    completionTokens,
+    totalTokens: usage?.totalTokens ?? promptTokens + completionTokens,
+  };
+}
+
+/**
+ * Adds one analysis call to the node's lifetime counters. These columns live on the node row, so
+ * the totals survive audit retention. A storage failure never aborts a message.
+ */
+export function recordAiNodeUsage(
+  handle: WebhookHubDbHandle,
+  input: {
+    providerId: string;
+    /** Only a request that really left the host counts; local failures never inflate a node. */
+    externalRequestMade: boolean;
+    success: boolean;
+    tokenUsage?: AiTokenUsage;
+    nowMs: number;
+  },
+): void {
+  if (!input.externalRequestMade) return;
+  const tokens = normalizeTokenUsage(input.tokenUsage);
+  const success = input.success ? 1 : 0;
+  handle.db
+    .update(aiProviders)
+    .set({
+      analysisCount: sql`${aiProviders.analysisCount} + 1`,
+      successCount: sql`${aiProviders.successCount} + ${success}`,
+      failureCount: sql`${aiProviders.failureCount} + ${1 - success}`,
+      promptTokens: sql`${aiProviders.promptTokens} + ${tokens.promptTokens}`,
+      completionTokens: sql`${aiProviders.completionTokens} + ${tokens.completionTokens}`,
+      totalTokens: sql`${aiProviders.totalTokens} + ${tokens.totalTokens}`,
+      statsUpdatedAt: new Date(input.nowMs).toISOString(),
+    })
+    .where(eq(aiProviders.id, input.providerId))
+    .run();
 }

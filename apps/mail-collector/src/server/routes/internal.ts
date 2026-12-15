@@ -87,7 +87,7 @@ export function registerInternalRoutes(app: Hono, runtime: MailCollectorRuntime)
 
     const outcome = applyHubStatus(runtime.db, parsed.data, runtime.now());
     if (outcome === 'applied') {
-      runtime.logger.info('outbox', 'Applied Hub status callback', {
+      runtime.logger.debug('outbox', 'Applied Hub status callback', {
         eventId: parsed.data.eventId,
         attempt: parsed.data.attempt,
         status: parsed.data.status,

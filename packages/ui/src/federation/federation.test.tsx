@@ -261,6 +261,7 @@ describe('module URL resolution', () => {
     expect(html).toContain('Remote');
     expect(html).toContain('Manage module connections');
     expect(html).toContain('aria-disabled="true"');
+    expect(html).toContain('in a new window');
     expect(html).toContain('This module is offline and cannot be opened');
   });
 
@@ -373,6 +374,18 @@ describe('module navigation handoff failures', () => {
 
     expect(failures).toHaveLength(1);
     expect(failures[0]?.cause).toBeInstanceOf(UntrustedModuleHandoffError);
+  });
+
+  test('reports a blocked popup before requesting an SSO grant', () => {
+    installWindow('http://127.0.0.1:3001');
+    installRemotePeer();
+    Object.defineProperty(window, 'open', { value: () => null });
+    const failures: ModuleNavigationFailure[] = [];
+    setModuleNavigationErrorHandler((failure) => failures.push(failure));
+    const calls = stubFetch(() => jsonResponse({ ok: false }));
+    openModule('chat-gateway', '/', '_blank');
+    expect(failures[0]?.cause).toEqual(new Error('Popup blocked'));
+    expect(calls).toHaveLength(0);
   });
 
   test('navigates to a module reached through the shared hub', async () => {

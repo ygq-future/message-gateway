@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Badge, Button, CodeBlock, Drawer, Skeleton, useI18n } from '@mg/ui';
+import { suppressionLabel } from './routing/model';
 import {
   formatTimestamp,
   hubApi,
@@ -265,7 +266,7 @@ export function AuditDetailDrawer({
               <h3 className="text-sm font-semibold text-fg">{t('hub.dryRun.stage.routing')}</h3>
               {audit.routing.suppressed ? (
                 <Badge tone="warning" dot>
-                  {t('hub.dryRun.routing.suppressed')}
+                  {suppressionLabel(audit.routing.suppressionReason, t)}
                 </Badge>
               ) : null}
             </div>

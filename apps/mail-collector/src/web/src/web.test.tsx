@@ -19,6 +19,7 @@ import {
   buildCreatePayload,
   buildUpdatePayload,
   emptyAccountForm,
+  hubStatusReasonText,
   hubStatusTone,
   imapFailureText,
   inferPresetFromEmail,
@@ -325,6 +326,7 @@ describe('Mail Collector Slice 10 Web UI contracts', () => {
       sourceKey: 'mail-collector',
       status: 'delivered',
       attemptCount: 1,
+      maxAttemptCount: 10,
       nextAttemptAt: 0,
       lastError: null,
       lastStatusCode: 200,
@@ -335,7 +337,9 @@ describe('Mail Collector Slice 10 Web UI contracts', () => {
       hubStatusReason: null,
       hubUpdatedAt: '2026-12-12T08:00:02.000Z',
       hubAttempt: 1,
-      replayable: false,
+      retryable: false,
+      retryMode: null,
+      pendingPhase: null,
       purgeable: true,
       ...overrides,
     });
@@ -345,31 +349,42 @@ describe('Mail Collector Slice 10 Web UI contracts', () => {
         id: 'pending',
         status: 'pending',
         deliveredAt: null,
-        replayable: false,
-        purgeable: false,
+        retryable: true,
+        retryMode: 'immediate',
+        pendingPhase: 'retry',
+        purgeable: true,
       }),
-      entry({ id: 'accepted', replayable: false, purgeable: true }),
+      entry({ id: 'accepted', retryable: false, purgeable: true }),
       entry({
         id: 'partial',
         hubStatus: 'partial',
         hubStatusReason: 'one route failed',
-        replayable: true,
+        retryable: true,
+        retryMode: 'replay',
         purgeable: true,
       }),
       entry({
         id: 'failed',
         status: 'failed',
         hubStatus: 'failed',
-        replayable: true,
+        retryable: true,
+        retryMode: 'replay',
         purgeable: true,
+      }),
+      entry({
+        id: 'inflight',
+        status: 'processing',
+        deliveredAt: null,
+        retryable: false,
+        purgeable: false,
       }),
     ];
 
     const all = summarizeOutboxSelection(entries, new Set(entries.map((item) => item.id)));
     expect(all).toEqual({
-      selectedIds: ['pending', 'accepted', 'partial', 'failed'],
-      replayableIds: ['partial', 'failed'],
-      purgeableIds: ['accepted', 'partial', 'failed'],
+      selectedIds: ['pending', 'accepted', 'partial', 'failed', 'inflight'],
+      retryableIds: ['pending', 'partial', 'failed'],
+      purgeableIds: ['pending', 'accepted', 'partial', 'failed'],
       allSelected: true,
       someSelected: false,
     });
@@ -379,15 +394,15 @@ describe('Mail Collector Slice 10 Web UI contracts', () => {
       new Set(['pending', 'accepted', 'partial', 'stale-row']),
     );
     expect(mixed.selectedIds).toEqual(['pending', 'accepted', 'partial']);
-    expect(mixed.replayableIds).toEqual(['partial']);
-    expect(mixed.purgeableIds).toEqual(['accepted', 'partial']);
+    expect(mixed.retryableIds).toEqual(['pending', 'partial']);
+    expect(mixed.purgeableIds).toEqual(['pending', 'accepted', 'partial']);
     expect(mixed.allSelected).toBe(false);
     expect(mixed.someSelected).toBe(true);
 
     const none = summarizeOutboxSelection(entries, new Set());
     expect(none.allSelected).toBe(false);
     expect(none.someSelected).toBe(false);
-    expect(none.replayableIds).toEqual([]);
+    expect(none.retryableIds).toEqual([]);
 
     expect(hubStatusTone('dispatched')).toBe('success');
     expect(hubStatusTone('partial')).toBe('warning');
@@ -395,5 +410,24 @@ describe('Mail Collector Slice 10 Web UI contracts', () => {
     expect(hubStatusTone('suppressed')).toBe('neutral');
     expect(hubStatusTone('processing')).toBe('neutral');
     expect(hubStatusTone(null)).toBe('neutral');
+  });
+
+  it('localizes the Hub AI filter reasons and keeps any other reason verbatim', () => {
+    const tZh = createTranslator('zh-CN');
+    const tEn = createTranslator('en-US');
+    expect(hubStatusReasonText(tZh, 'ai_urgency_filtered')).toBe('AI 判断紧急程度未达门槛');
+    expect(hubStatusReasonText(tEn, 'ai_urgency_filtered')).toBe(
+      'AI judged the urgency below the threshold',
+    );
+    expect(hubStatusReasonText(tZh, 'ai_category_filtered')).toBe('AI 判断分类不在通知范围');
+    expect(hubStatusReasonText(tEn, 'ai_category_filtered')).toBe(
+      'AI judged the category out of notification scope',
+    );
+    expect(hubStatusReasonText(tZh, 'ai_should_notify_false')).toBe('AI 判断无需通知');
+    expect(hubStatusReasonText(tEn, 'ai_should_notify_false')).toBe(
+      'AI judged no notification was needed',
+    );
+    expect(hubStatusReasonText(tZh, 'gateway down')).toBe('gateway down');
+    expect(hubStatusReasonText(tZh, null)).toBeNull();
   });
 });

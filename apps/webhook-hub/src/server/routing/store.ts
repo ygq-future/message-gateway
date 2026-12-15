@@ -87,7 +87,6 @@ function rowToRoutingRule(row: RoutingRuleRow): RoutingRule {
     targetChannelAlias: row.targetChannelAlias,
     contentPreset: parseEnum(row.contentPreset, ROUTING_CONTENT_PRESETS, 'content_preset'),
     messageTemplate: row.messageTemplate,
-    maskPushContent: row.maskPushContent,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   };
@@ -141,7 +140,6 @@ export function createRoutingRule(
     targetChannelAlias: input.targetChannelAlias,
     contentPreset: input.contentPreset,
     messageTemplate: input.messageTemplate,
-    maskPushContent: input.maskPushContent,
     createdAt: nowIso,
     updatedAt: nowIso,
   };
@@ -185,7 +183,6 @@ export function updateRoutingRule(
       targetChannelAlias: patch.targetChannelAlias ?? existing.targetChannelAlias,
       contentPreset,
       messageTemplate,
-      maskPushContent: patch.maskPushContent ?? existing.maskPushContent,
       updatedAt: new Date(nowMs).toISOString(),
     })
     .where(eq(routingRules.id, id))

@@ -18,6 +18,15 @@ const PROVIDER: AiProviderAdmin = {
   priority: 10,
   enabled: true,
   hasApiKey: true,
+  stats: {
+    analysisCount: 0,
+    successCount: 0,
+    failureCount: 0,
+    promptTokens: 0,
+    completionTokens: 0,
+    totalTokens: 0,
+    updatedAt: null,
+  },
   createdAt: '2026-12-11T00:00:00.000Z',
   updatedAt: '2026-12-11T00:00:00.000Z',
 };

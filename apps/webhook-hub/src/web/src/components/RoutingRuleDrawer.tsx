@@ -17,7 +17,6 @@ import { RoutingRuleForm, type RoutingPreviewState } from './RoutingRuleForm';
 import {
   SOURCE_TYPE_KEYS,
   buildRoutingPayload,
-  draftChannelAlias,
   previewAiMode,
   toRoutingDraft,
   validateRoutingDraft,
@@ -176,11 +175,10 @@ export function RoutingRuleDrawer({
     setPreviewing(true);
     setPreview(null);
     try {
-      const alias = draftChannelAlias(draft);
-      const payload = buildRoutingPayload(
-        { ...draft, name: draft.name.trim() || t('hub.routing.preview.draftName') },
-        alias,
-      );
+      const payload = buildRoutingPayload({
+        ...draft,
+        name: draft.name.trim() || t('hub.routing.preview.draftName'),
+      });
       const result = await hubApi.runDryRun({
         auditId: previewAuditId,
         aiMode: previewAiMode(draft, aiEnabled),
@@ -215,8 +213,7 @@ export function RoutingRuleDrawer({
     event.preventDefault();
     if (saving) return;
     setError(null);
-    const alias = draftChannelAlias(draft);
-    const invalid = validateRoutingDraft(draft, alias);
+    const invalid = validateRoutingDraft(draft);
     if (invalid) {
       setError(
         t(
@@ -237,7 +234,7 @@ export function RoutingRuleDrawer({
 
     setSaving(true);
     try {
-      const payload = buildRoutingPayload(draft, alias);
+      const payload = buildRoutingPayload(draft);
       const saved = rule
         ? await hubApi.updateRoutingRule(rule.id, payload)
         : await hubApi.createRoutingRule(payload);

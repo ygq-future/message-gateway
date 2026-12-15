@@ -27,6 +27,7 @@ import {
 export interface MailJobOutcome {
   auditId: string | null;
   status: AuditStatus;
+  suppressionReason?: string;
   routes: MailHubRouteSummary[];
 }
 
@@ -34,6 +35,7 @@ export interface MailQueueWorkerDeps {
   db: WebhookHubDbHandle;
   now: () => number;
   logger: {
+    debug(category: string, message: string, fields?: Record<string, unknown>): void;
     info(category: string, message: string, fields?: Record<string, unknown>): void;
     warn(category: string, message: string, fields?: Record<string, unknown>): void;
     error(category: string, message: string, fields?: Record<string, unknown>): void;
@@ -59,9 +61,9 @@ export interface MailQueueWorkerOptions extends MailQueueWorkerDeps {
 export function resolveHubStatus(
   auditStatus: AuditStatus,
   routes: readonly MailHubRouteSummary[],
+  suppressionReason = 'ai_should_notify_false',
 ): { status: MailHubFinalStatus; reason: string | null } {
-  if (auditStatus === 'suppressed')
-    return { status: 'suppressed', reason: 'ai_should_notify_false' };
+  if (auditStatus === 'suppressed') return { status: 'suppressed', reason: suppressionReason };
   if (auditStatus === 'deduplicated')
     return { status: 'deduplicated', reason: 'duplicate_mail_body' };
   if (auditStatus === 'unrouted') return { status: 'unrouted', reason: 'no_routing_rule_matched' };
@@ -215,7 +217,7 @@ export class MailQueueWorker {
   private async processOne(job: MailJobRow): Promise<void> {
     try {
       const result = await this.deps.processJob(job);
-      const resolved = resolveHubStatus(result.status, result.routes);
+      const resolved = resolveHubStatus(result.status, result.routes, result.suppressionReason);
       const completion: MailJobCompletion = {
         hubStatus: resolved.status,
         hubStatusReason: resolved.reason,
@@ -223,7 +225,7 @@ export class MailQueueWorker {
         auditId: result.auditId,
       };
       completeMailJob(this.deps.db, job.id, completion, this.deps.now());
-      this.deps.logger.info('mail-queue', 'Internal mail job processed', {
+      this.deps.logger.debug('mail-queue', 'Internal mail job processed', {
         jobId: job.id,
         eventId: job.eventId,
         attempt: job.attempt,

@@ -4,6 +4,7 @@ import {
   healthPayloadSchema,
   loadRuntimeSecrets,
   pushDispatchResponseSchema,
+  type ChannelTargetSummary,
 } from '@mg/shared';
 import { z } from 'zod';
 import { createChatGatewayApp, createChatGatewayBackend } from './index';
@@ -325,16 +326,52 @@ describe('Chat Gateway HTTP API seams (multi-account, auth, idempotent dispatch 
     });
     expect(internalChannelsRes.status).toBe(200);
     const parsedChannels = channelAliasListResponseSchema.parse(await internalChannelsRes.json());
-    expect(parsedChannels.channels).toEqual([
+    const [channel] = parsedChannels.channels;
+    expect(parsedChannels.channels).toHaveLength(1);
+    expect(channel).toMatchObject({
+      alias: 'important_alert',
+      displayName: 'Important Alerts',
+      description: 'Fan-out across 2 QQ bots and 2 TG bots',
+      enabled: true,
+      bindingCount: 4,
+      providers: ['qq_official', 'telegram'],
+    });
+    // Bindings share one creation timestamp, so discovery order is id-based; compare as a set.
+    const byTargetId = (a: ChannelTargetSummary, b: ChannelTargetSummary) =>
+      a.targetId.localeCompare(b.targetId);
+    const expectedTargets: ChannelTargetSummary[] = [
       {
-        alias: 'important_alert',
-        displayName: 'Important Alerts',
-        description: 'Fan-out across 2 QQ bots and 2 TG bots',
-        enabled: true,
-        bindingCount: 4,
-        providers: ['qq_official', 'telegram'],
+        targetType: 'c2c',
+        targetId: 'OPENID_A',
+        label: 'Me',
+        providerType: 'qq_official',
+        accountName: 'Personal QQ Bot Renamed',
       },
-    ]);
+      {
+        targetType: 'group',
+        targetId: 'GROUP_B',
+        label: 'Family Group',
+        providerType: 'qq_official',
+        accountName: 'Group QQ Bot',
+      },
+      {
+        targetType: 'chat',
+        targetId: '10001',
+        label: 'TG Me',
+        providerType: 'telegram',
+        accountName: 'Personal TG Bot',
+      },
+      {
+        targetType: 'chat',
+        targetId: '-100200',
+        label: 'TG Ops',
+        providerType: 'telegram',
+        accountName: 'Ops TG Bot',
+      },
+    ];
+    expect([...(channel?.targets ?? [])].sort(byTargetId)).toEqual(
+      expectedTargets.sort(byTargetId),
+    );
 
     // 7. Dispatch once + duplicate dispatch with same dispatchId -> idempotent (no duplicate deliveries)
     const dispatchBody = JSON.stringify({

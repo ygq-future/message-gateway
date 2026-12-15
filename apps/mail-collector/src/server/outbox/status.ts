@@ -204,8 +204,53 @@ export function isReplayable(row: PushOutboxRow): boolean {
   return row.hubStatus !== null && REPLAYABLE_HUB_STATUSES[row.hubStatus] === true;
 }
 
-export function isPurgeable(row: PushOutboxRow): boolean {
-  return row.status === 'failed' || row.status === 'delivered';
+/**
+ * A queued row can be pulled forward immediately instead of waiting for its backoff.
+ *
+ * This is *not* a replay: the dispatch generation and idempotency key stay untouched, so the Hub
+ * deduplicates the duplicate delivery instead of treating it as a fresh dispatch.
+ */
+export function isPendingRetryable(row: { status: string }): boolean {
+  return row.status === 'pending';
+}
+
+/** How an operator retry acts on a row: pull a queued row forward, or replay a settled one. */
+export type OutboxRetryMode = 'immediate' | 'replay';
+
+/** Retry mode for a row, or `null` when the row cannot be retried right now. */
+export function retryModeFor(row: PushOutboxRow): OutboxRetryMode | null {
+  if (isPendingRetryable(row)) return 'immediate';
+  if (isReplayable(row)) return 'replay';
+  return null;
+}
+
+/** Every row an operator may retry right now: queued rows immediately, settled rows as a replay. */
+export function isRetryable(row: PushOutboxRow): boolean {
+  return retryModeFor(row) !== null;
+}
+
+/**
+ * Only an in-flight row is off limits for deletion: a queued row is safe to drop (the worker only
+ * claims `pending` rows), and every settled status is already finished with the Hub.
+ */
+export function isPurgeable(row: { status: string }): boolean {
+  return row.status !== 'processing';
+}
+
+/**
+ * Splits a queued row into "never sent yet" and "sent, waiting out the backoff".
+ *
+ * The console needs the difference: a first-time row has no error to show, while a waiting row is
+ * counting down to an automatic retry that the operator can also trigger right away.
+ */
+export type OutboxPendingPhase = 'first' | 'retry';
+
+export function pendingPhase(row: {
+  status: string;
+  attemptCount: number;
+}): OutboxPendingPhase | null {
+  if (row.status !== 'pending') return null;
+  return row.attemptCount > 0 ? 'retry' : 'first';
 }
 
 export interface HubRouteSummaryView {

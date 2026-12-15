@@ -9,10 +9,13 @@ import { MAIL_DIAGNOSTICS_LIMITS, MAIL_OUTBOX_DEFAULTS, MAIL_OUTBOX_LIMITS } fro
 import { pushOutbox, type MailCollectorDbHandle, type PushOutboxRow } from '../db';
 import {
   clearHubStatus,
-  isReplayable,
+  isPurgeable,
+  isRetryable,
   markHubLegacyAccepted,
   markHubProcessing,
   reserveDispatchAttempt,
+  retryModeFor,
+  type OutboxRetryMode,
 } from './status';
 
 export const OUTBOX_STATUSES = ['pending', 'processing', 'delivered', 'failed'] as const;
@@ -34,19 +37,24 @@ export interface PushOutboxWorkerOptions {
   batchSize?: number;
   backoffScheduleMs?: readonly number[];
   requestTimeoutMs?: number;
+  maxAttemptCount?: number;
   logger?: ServiceLogger;
 }
 
-export interface RedriveFilter {
+export interface RetryFilter {
   ids?: readonly string[];
   status?: OutboxStatus;
   limit?: number;
 }
 
-export interface RedriveBatchResult {
-  redrivenCount: number;
+export interface RetryBatchResult {
+  retriedCount: number;
   ids: string[];
-  /** Selected rows that were not eligible (still pending, or a successful Hub outcome). */
+  /** Rows pulled forward without a new dispatch generation, so the Hub deduplicates them. */
+  immediateIds: string[];
+  /** Rows replayed with a new dispatch generation. */
+  replayIds: string[];
+  /** Selected rows that were not eligible (in flight, or a successful Hub outcome). */
   skippedIds: string[];
 }
 
@@ -61,8 +69,8 @@ export interface PurgeResult {
   skippedIds: string[];
 }
 
-export type SingleRedriveOutcome =
-  | { ok: true; job: PushOutboxRow }
+export type SingleRetryOutcome =
+  | { ok: true; job: PushOutboxRow; mode: OutboxRetryMode }
   | { ok: false; reason: 'not_found' | 'invalid_status'; currentStatus?: string };
 
 const PERMANENT_FAILURE_STATUSES: Record<number, true> = {
@@ -91,8 +99,8 @@ function describeError(err: unknown): string {
 
 /**
  * Drains the local `push_outbox` into Webhook Hub `POST /internal/v1/events` with Bearer auth.
- * Network/5xx failures back off exponentially; permanent 4xx failures park the row as `failed`
- * until an operator fixes settings and redrives it.
+ * Network/5xx failures back off exponentially up to `maxAttemptCount`; permanent 4xx failures park
+ * the row as `failed` immediately. Either way an operator can retry the row from the console.
  */
 export class PushOutboxWorker {
   private readonly db: MailCollectorDbHandle;
@@ -103,6 +111,7 @@ export class PushOutboxWorker {
   private readonly batchSize: number;
   private readonly backoffScheduleMs: readonly number[];
   private readonly requestTimeoutMs: number;
+  readonly maxAttemptCount: number;
   private readonly logger: ServiceLogger;
   private timer: ReturnType<typeof setInterval> | null = null;
   private drainPromise: Promise<number> | null = null;
@@ -119,6 +128,7 @@ export class PushOutboxWorker {
     this.batchSize = options.batchSize ?? MAIL_OUTBOX_DEFAULTS.batchSize;
     this.backoffScheduleMs = options.backoffScheduleMs ?? MAIL_OUTBOX_DEFAULTS.backoffScheduleMs;
     this.requestTimeoutMs = options.requestTimeoutMs ?? MAIL_OUTBOX_DEFAULTS.requestTimeoutMs;
+    this.maxAttemptCount = options.maxAttemptCount ?? MAIL_OUTBOX_DEFAULTS.maxAttemptCount;
     this.logger = options.logger ?? createSilentLogger('mail-collector');
   }
 
@@ -213,61 +223,68 @@ export class PushOutboxWorker {
   }
 
   /**
-   * Replays one outbox row.
+   * Retries one outbox row now.
    *
-   * Replay bumps the dispatch generation and clears the Hub outcome, so the Hub treats it as a new
-   * dispatch and any callback from the previous generation is rejected as stale by Mail itself.
+   * A queued row is pulled forward: only its due time moves, so the dispatch generation and
+   * idempotency key stay untouched and the Hub deduplicates the extra delivery. A settled row is
+   * replayed instead, which bumps the generation and clears the Hub outcome so the Hub treats it
+   * as a new dispatch and any callback from the previous generation is rejected as stale.
    */
-  redriveJob(jobId: string): SingleRedriveOutcome {
+  retryJob(jobId: string): SingleRetryOutcome {
     const nowMs = this.now();
     const nowIso = new Date(nowMs).toISOString();
-    const outcome = this.db.client.transaction((): SingleRedriveOutcome => {
+    const outcome = this.db.client.transaction((): SingleRetryOutcome => {
       const existing = this.db.db.select().from(pushOutbox).where(eq(pushOutbox.id, jobId)).get();
       if (!existing) return { ok: false, reason: 'not_found' };
-      if (!isReplayable(existing)) {
+      const mode = retryModeFor(existing);
+      if (mode === null) {
         return { ok: false, reason: 'invalid_status', currentStatus: existing.status };
       }
       this.db.db
         .update(pushOutbox)
         .set({
           status: 'pending',
-          dispatchAttempt: existing.dispatchAttempt + 1,
-          attemptCount: 0,
+          ...(mode === 'replay'
+            ? {
+                dispatchAttempt: existing.dispatchAttempt + 1,
+                attemptCount: 0,
+                lastError: null,
+                lastStatusCode: null,
+                hubStatus: null,
+                hubStatusReason: null,
+                hubRoutesJson: null,
+                hubUpdatedAt: null,
+                hubAttempt: null,
+                deliveredAt: null,
+              }
+            : {}),
           nextAttemptAt: nowMs,
-          lastError: null,
-          lastStatusCode: null,
-          hubStatus: null,
-          hubStatusReason: null,
-          hubRoutesJson: null,
-          hubUpdatedAt: null,
-          hubAttempt: null,
-          deliveredAt: null,
           updatedAt: nowIso,
         })
         .where(eq(pushOutbox.id, jobId))
         .run();
       const updated = this.db.db.select().from(pushOutbox).where(eq(pushOutbox.id, jobId)).get();
-      return { ok: true, job: updated ?? existing };
+      return { ok: true, job: updated ?? existing, mode };
     })();
     if (outcome.ok) this.kick();
     return outcome;
   }
 
   /**
-   * Replays every eligible row in the filter. Ineligible selections are reported back instead of
-   * being silently redriven, so a "select all" action can span statuses safely.
+   * Retries every eligible row in the filter. Ineligible selections are reported back instead of
+   * being silently retried, so a "select all" action can span statuses safely.
    */
-  redriveBatch(filter?: RedriveFilter): RedriveBatchResult {
+  retryBatch(filter?: RetryFilter): RetryBatchResult {
     const nowMs = this.now();
     const nowIso = new Date(nowMs).toISOString();
     const limit = Math.max(
       1,
       Math.min(
-        filter?.limit ?? MAIL_OUTBOX_DEFAULTS.redriveBatchLimit,
-        MAIL_OUTBOX_LIMITS.redriveBatchLimitMax,
+        filter?.limit ?? MAIL_OUTBOX_DEFAULTS.retryBatchLimit,
+        MAIL_OUTBOX_LIMITS.retryBatchLimitMax,
       ),
     );
-    const result = this.db.client.transaction((): RedriveBatchResult => {
+    const result = this.db.client.transaction((): RetryBatchResult => {
       const conditions = [];
       if (filter?.status) conditions.push(eq(pushOutbox.status, filter.status));
       if (filter?.ids && filter.ids.length > 0) {
@@ -280,58 +297,83 @@ export class PushOutboxWorker {
         .orderBy(asc(pushOutbox.createdAt))
         .limit(limit)
         .all();
-      const eligible = rows.filter(isReplayable);
-      const skippedIds = rows.filter((row) => !isReplayable(row)).map((row) => row.id);
-      if (eligible.length === 0) return { redrivenCount: 0, ids: [], skippedIds };
-      const ids = eligible.map((row) => row.id);
+      const eligible = rows.filter(isRetryable);
+      const skippedIds = rows.filter((row) => !isRetryable(row)).map((row) => row.id);
+      if (eligible.length === 0) {
+        return {
+          retriedCount: 0,
+          ids: [],
+          immediateIds: [],
+          replayIds: [],
+          skippedIds,
+        };
+      }
+      const immediateIds: string[] = [];
+      const replayIds: string[] = [];
       for (const row of eligible) {
+        const replay = retryModeFor(row) === 'replay';
+        (replay ? replayIds : immediateIds).push(row.id);
         this.db.db
           .update(pushOutbox)
           .set({
             status: 'pending',
-            dispatchAttempt: row.dispatchAttempt + 1,
-            attemptCount: 0,
+            ...(replay
+              ? {
+                  dispatchAttempt: row.dispatchAttempt + 1,
+                  attemptCount: 0,
+                  lastError: null,
+                  lastStatusCode: null,
+                  hubStatus: null,
+                  hubStatusReason: null,
+                  hubRoutesJson: null,
+                  hubUpdatedAt: null,
+                  hubAttempt: null,
+                  deliveredAt: null,
+                }
+              : {}),
             nextAttemptAt: nowMs,
-            lastError: null,
-            lastStatusCode: null,
-            hubStatus: null,
-            hubStatusReason: null,
-            hubRoutesJson: null,
-            hubUpdatedAt: null,
-            hubAttempt: null,
-            deliveredAt: null,
             updatedAt: nowIso,
           })
           .where(eq(pushOutbox.id, row.id))
           .run();
       }
-      return { redrivenCount: ids.length, ids, skippedIds };
+      return {
+        retriedCount: eligible.length,
+        ids: eligible.map((row) => row.id),
+        immediateIds,
+        replayIds,
+        skippedIds,
+      };
     })();
-    if (result.redrivenCount > 0) this.kick();
+    if (result.retriedCount > 0) this.kick();
     return result;
   }
 
-  /** Deletes only rows whose transport finished; in-flight rows are reported as skipped. */
+  /** Explicitly selected pending jobs can be cancelled. General cleanup keeps queued mail. */
   purge(filter?: PurgeFilter): PurgeResult {
-    const status = filter?.status;
-    const conditions = status
-      ? [eq(pushOutbox.status, status)]
-      : [inArray(pushOutbox.status, ['delivered', 'failed'])];
-    if (filter?.ids && filter.ids.length > 0) {
+    const conditions = [];
+    if (filter?.status) conditions.push(eq(pushOutbox.status, filter.status));
+    else if (!filter?.ids) {
+      conditions.push(inArray(pushOutbox.status, ['delivered', 'failed']));
+    }
+    if (filter?.ids) {
       conditions.push(inArray(pushOutbox.id, [...filter.ids]));
     }
-    const rows = this.db.db
-      .select({ id: pushOutbox.id, status: pushOutbox.status })
-      .from(pushOutbox)
-      .where(and(...conditions))
-      .all();
-    const ids = rows
-      .filter((row) => row.status === 'delivered' || row.status === 'failed')
-      .map((row) => row.id);
-    const skippedIds = rows.filter((row) => !ids.includes(row.id)).map((row) => row.id);
-    if (ids.length === 0) return { purgedCount: 0, ids: [], skippedIds };
-    this.db.db.delete(pushOutbox).where(inArray(pushOutbox.id, ids)).run();
-    return { purgedCount: ids.length, ids, skippedIds };
+    const selection = and(...conditions);
+    return this.db.client
+      .transaction(() => {
+        const rows = this.db.db
+          .select({ id: pushOutbox.id, status: pushOutbox.status })
+          .from(pushOutbox)
+          .where(selection)
+          .all();
+        const ids = rows.filter(isPurgeable).map((row) => row.id);
+        const skippedIds = rows.filter((row) => !isPurgeable(row)).map((row) => row.id);
+        if (ids.length === 0) return { purgedCount: 0, ids: [], skippedIds };
+        this.db.db.delete(pushOutbox).where(inArray(pushOutbox.id, ids)).run();
+        return { purgedCount: ids.length, ids, skippedIds };
+      })
+      .immediate();
   }
 
   private claimDueBatch(): PushOutboxRow[] {
@@ -476,6 +518,19 @@ export class PushOutboxWorker {
   private markRetry(job: PushOutboxRow, message: string, statusCode: number | null): void {
     const nowMs = this.now();
     const attemptCount = job.attemptCount + 1;
+    // The cap is judged on the attempt that just failed, never before trying: a row that already
+    // exceeded the cap (an older build, a lowered setting) still gets this attempt.
+    if (attemptCount >= this.maxAttemptCount) {
+      this.markFailed(job, message, statusCode);
+      this.logger.error('outbox', 'Hub delivery attempts exhausted', {
+        outboxId: job.id,
+        attemptCount,
+        maxAttemptCount: this.maxAttemptCount,
+        statusCode,
+        error: message,
+      });
+      return;
+    }
     const delay =
       this.backoffScheduleMs[
         Math.min(job.attemptCount, Math.max(0, this.backoffScheduleMs.length - 1))

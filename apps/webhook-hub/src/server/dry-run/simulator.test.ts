@@ -89,6 +89,7 @@ interface DryRunResponse {
     };
     routing: {
       suppressed: boolean;
+      suppressionReason: string | null;
       previews: Array<{
         wouldDispatch: boolean;
         content?: string;
@@ -536,6 +537,16 @@ describe('Dry-Run simulator', () => {
       });
       expect(filtered.stages.routing.suppressed).toBe(true);
       expect(filtered.stages.routing.previews).toHaveLength(0);
+
+      const excluded = await requestDryRun(app, {
+        sourceKey: 'android-sms',
+        body: { text: 'Social activity' },
+        aiMode: 'mock',
+        mockPatch: { shouldNotify: true, urgency: 'normal', category: 'SOCIAL' },
+        draftRule: { ...draft, conditions: { aiExcludedCategories: ['social'] } },
+      });
+      expect(excluded.stages.routing.suppressionReason).toBe('ai_category_filtered');
+      expect(excluded.stages.routing.previews).toHaveLength(0);
 
       const unrelated = await requestDryRun(app, {
         sourceKey: 'android-sms',

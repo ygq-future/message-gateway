@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import { canonicalEventSchema, type CanonicalEvent } from '@mg/shared';
-import { createAiProvider, setAiMasterSwitch } from '../ai/providers';
+import { createAiProvider, listAiProviders, setAiMasterSwitch } from '../ai/providers';
 import type { FetchLike } from '../ai/types';
 import { runAuditRetentionPass } from '../audit/retention';
 import { findEventAudit, listEventAudits, readAuditRawPayload } from '../audit/store';
@@ -247,6 +247,24 @@ describe('hub event processor', () => {
     }
   });
 
+  it('suppresses a low urgency notification even when the model recommends delivery', async () => {
+    const harness = createHarness({ aiContent: () => '{"shouldNotify":true,"urgency":"low"}' });
+    const runtime = createTestRuntime({ now: () => NOW_MS, fetchImpl: harness.fetchImpl });
+    try {
+      seedSourceWith(runtime);
+      seedRule(runtime, { mode: 'ai_filter' });
+      seedAi(runtime);
+      const result = await process(runtime, makeEvent());
+      expect(result.status).toBe('suppressed');
+      expect(harness.dispatchCalls).toHaveLength(0);
+      expect(findEventAudit(runtime.db, result.auditId)?.routing.suppressionReason).toBe(
+        'ai_urgency_filtered',
+      );
+    } finally {
+      runtime.close();
+    }
+  });
+
   it('records AI suppression and never calls the Chat Gateway', async () => {
     const harness = createHarness({
       aiContent: () =>
@@ -275,6 +293,22 @@ describe('hub event processor', () => {
       expect(audit?.routing.suppressed).toBe(true);
       expect(audit?.routing.suppressionReason).toBe('ai_should_notify_false');
       expect(audit?.ai.tokenUsage?.totalTokens).toBe(20);
+      // Lifetime node counters live on the node row, so pruning audits never resets them.
+      expect(listAiProviders(runtime.db)[0]?.stats).toMatchObject({
+        analysisCount: 1,
+        successCount: 1,
+        failureCount: 0,
+        promptTokens: 12,
+        completionTokens: 8,
+        totalTokens: 20,
+      });
+      setAuditRetentionDays(runtime.db, 7, NOW_MS);
+      expect(runAuditRetentionPass(runtime.db, NOW_MS + 8 * DAY_MS).deleted).toBe(1);
+      expect(findEventAudit(runtime.db, result.auditId)).toBeUndefined();
+      expect(listAiProviders(runtime.db)[0]?.stats).toMatchObject({
+        analysisCount: 1,
+        totalTokens: 20,
+      });
     } finally {
       runtime.close();
     }

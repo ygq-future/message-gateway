@@ -14,6 +14,7 @@ import {
 } from '@mg/ui';
 import { Bot, Pencil, Plus, RefreshCw, Trash2 } from 'lucide-react';
 import { hubApi, type AiProviderAdmin, type AiProviderTestResult } from '../api';
+import { providerStatsView } from '../presentation';
 import { AiProviderDrawer } from '../components/AiProviderDrawer';
 
 const EXPECTED_JSON = `{
@@ -49,7 +50,7 @@ function languageLabel(responseLanguage: string, t: ReturnType<typeof useI18n>['
 }
 
 export function AiPage() {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const toast = useToast();
   const [providers, setProviders] = useState<AiProviderAdmin[]>([]);
   const [masterEnabled, setMasterEnabled] = useState(false);
@@ -206,6 +207,27 @@ export function AiPage() {
       cell: (provider) => <span className="truncate text-xs">{provider.timeoutMs / 1000}s</span>,
     },
     {
+      key: 'usage',
+      header: t('hub.ai.col.usage'),
+      mono: true,
+      cell: (provider) => {
+        const view = providerStatsView(provider.stats, locale);
+        return (
+          <div className="flex min-w-0 flex-col gap-0.5">
+            <span className="truncate text-[13px] font-medium text-fg tabular-nums">
+              {t('hub.ai.usage.analyses', { count: view.analysisCount })}
+            </span>
+            <span className="truncate text-[11px] text-fg-muted tabular-nums">
+              {t('hub.ai.usage.tokens', { count: view.totalTokens })}
+              {view.successPercent
+                ? ` · ${t('hub.ai.usage.rate', { rate: view.successPercent })}`
+                : ''}
+            </span>
+          </div>
+        );
+      },
+    },
+    {
       key: 'priority',
       header: t('hub.ai.col.priority'),
       mono: true,
@@ -357,6 +379,10 @@ export function AiPage() {
           mobileStatusKey="status"
         />
       )}
+
+      {!loading && providers.length > 0 ? (
+        <p className="text-xs text-fg-muted">{t('hub.ai.usage.hint')}</p>
+      ) : null}
 
       {diagnostic ? (
         <section className="flex flex-col gap-3 rounded-lg border border-border bg-surface p-3.5">

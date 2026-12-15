@@ -1,6 +1,7 @@
 import {
   decryptSecret,
   pushProviderTypeSchema,
+  pushTargetTypeSchema,
   type PushFormat,
   type PushProviderType,
   type PushUrgency,
@@ -8,7 +9,8 @@ import {
 import { z } from 'zod';
 import { httpProxyUrlSchema, type GatewaySettings, type ProviderAccountRow } from '../db';
 
-export const providerTargetTypeSchema = z.enum(['c2c', 'group', 'chat']);
+/** Provider-side name for the shared delivery target kind (`c2c` | `group` | `chat`). */
+export const providerTargetTypeSchema = pushTargetTypeSchema;
 export type ProviderTargetType = z.infer<typeof providerTargetTypeSchema>;
 
 export const httpUrlSchema = z

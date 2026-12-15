@@ -26,6 +26,7 @@ export {
   type SqlitePragmaState,
 } from './sqlite';
 export {
+  createLogFileSink,
   createRequestLoggerMiddleware,
   createServiceLogger,
   createSilentLogger,
@@ -33,7 +34,19 @@ export {
   parseLogLevel,
   type CreateServiceLoggerOptions,
   type LogFields,
+  type LogFilePersistOptions,
+  type LogFileSink,
+  type LogFileSinkOptions,
   type LogLevel,
   type RequestLoggerOptions,
   type ServiceLogger,
 } from './logger';
+export {
+  DEFAULT_LOG_MAX_BYTES,
+  DEFAULT_LOG_MAX_FILES,
+  appendLogChunk,
+  resolveLogRotationFromEnv,
+  rotateLogFileIfNeeded,
+  type LogRotationOptions,
+  type ResolvedLogRotation,
+} from './log-files';

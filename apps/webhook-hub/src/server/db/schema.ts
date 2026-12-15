@@ -119,6 +119,15 @@ export const aiProviders = sqliteTable(
     enabled: integer('enabled', { mode: 'boolean' }).notNull().default(AI_DEFAULTS.enabled),
     createdAt: text('created_at').notNull(),
     updatedAt: text('updated_at').notNull(),
+    /** Lifetime counters of external analysis attempts; independent of audit retention. */
+    analysisCount: integer('analysis_count').notNull().default(0),
+    successCount: integer('success_count').notNull().default(0),
+    failureCount: integer('failure_count').notNull().default(0),
+    promptTokens: integer('prompt_tokens').notNull().default(0),
+    completionTokens: integer('completion_tokens').notNull().default(0),
+    totalTokens: integer('total_tokens').notNull().default(0),
+    /** ISO timestamp of the last recorded attempt, or the migration backfill marker. */
+    statsUpdatedAt: text('stats_updated_at'),
   },
   (table) => [
     index('idx_ai_providers_enabled').on(table.enabled),
@@ -149,9 +158,6 @@ export const routingRules = sqliteTable(
       .default(ROUTING_RULE_DEFAULTS.storedContentPreset),
     targetChannelAlias: text('target_channel_alias').notNull(),
     messageTemplate: text('message_template').notNull(),
-    maskPushContent: integer('mask_push_content', { mode: 'boolean' })
-      .notNull()
-      .default(ROUTING_RULE_DEFAULTS.maskPushContent),
     createdAt: text('created_at').notNull(),
     updatedAt: text('updated_at').notNull(),
   },

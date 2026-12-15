@@ -111,13 +111,14 @@ export const GUARD_IDLE_POLL_MS = 5_000;
 
 export const DEFAULT_MESSAGE_TEMPLATE = '{{event.title}}\n\n{{event.content}}';
 
+export const FILTER_URGENCIES = ['normal', 'high', 'critical'] as const;
+
 export const ROUTING_RULE_DEFAULTS = {
   enabled: true,
   priority: 100,
   /** Reordering rewrites priorities in steps so single rules stay insertable. */
   priorityStep: 10,
   stopOnMatch: true,
-  maskPushContent: false,
   mode: 'ai_organize',
   aiPolicy: 'inherit',
   /** A `direct` rule never consumes AI output. */

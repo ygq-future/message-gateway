@@ -24,6 +24,15 @@ const channel = {
   enabled: true,
   bindingCount: 1,
   providers: ['telegram'],
+  targets: [
+    {
+      targetType: 'chat',
+      targetId: '-100200',
+      label: '运维群',
+      providerType: 'telegram',
+      accountName: 'Ops TG Bot',
+    },
+  ],
 };
 
 interface RuleEnvelope {
@@ -94,7 +103,7 @@ describe('routing admin API', () => {
       const patchRes = await app.request(`/api/routing/rules/${first.rule.id}`, {
         method: 'PATCH',
         headers: headers(),
-        body: JSON.stringify({ name: 'Renamed', maskPushContent: true }),
+        body: JSON.stringify({ name: 'Renamed' }),
       });
       expect(patchRes.status).toBe(200);
       const patched = (await patchRes.json()) as RuleEnvelope;
@@ -156,6 +165,15 @@ describe('routing admin API', () => {
       ).json()) as ChannelsEnvelope;
       expect(first.channels).toHaveLength(1);
       expect(first.stale).toBe(false);
+      expect(first.channels[0]?.targets).toEqual([
+        {
+          targetType: 'chat',
+          targetId: '-100200',
+          label: '运维群',
+          providerType: 'telegram',
+          accountName: 'Ops TG Bot',
+        },
+      ]);
 
       healthy = false;
       const cached = (await (

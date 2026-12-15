@@ -424,32 +424,57 @@ describe('@mg/shared ServiceLogger & HTTP request logging middleware', () => {
     expect(lines[1]).not.toContain('raw-bearer-token');
   });
 
-  it('logs API mutations/errors at info/warn/error and quiet GET polling endpoints at debug', async () => {
+  it('logs every normal HTTP request at debug, samples probe noise, and keeps 4xx/5xx at warn/error', async () => {
     const events: Array<{ level: string; line: string }> = [];
     const logger = createServiceLogger({
       service: 'chat-gateway',
-      level: 'info',
+      level: 'debug',
       now: () => Date.parse('2026-12-10T08:00:00.000Z'),
       write: (line, level) => events.push({ level, line }),
+      repeatWindowMs: 0,
     });
 
     const app = new Hono();
-    app.use('*', createRequestLoggerMiddleware({ logger, now: () => 1000 }));
+    let clock = 1000;
+    app.use('*', createRequestLoggerMiddleware({ logger, now: () => clock }));
     app.get('/api/health', (c) => c.json({ ok: true }));
     app.get('/api/binding-sessions/:id', (c) => c.json({ ok: true, id: c.req.param('id') }));
+    app.get('/api/providers', (c) => c.json({ ok: true }));
     app.post('/api/binding-sessions', (c) => c.json({ ok: true }, 201));
     app.get('/api/fail', (c) => c.json({ ok: false }, 401));
     app.get('/api/boom', (c) => c.json({ ok: false }, 500));
 
     await app.request('/api/health');
+    await app.request('/api/health');
     await app.request('/api/binding-sessions/abc-123');
+    await app.request('/api/providers');
+    await app.request('/api/providers');
     await app.request('/api/binding-sessions', { method: 'POST' });
     await app.request('/api/fail');
     await app.request('/api/boom');
 
-    expect(events.map((e) => e.level)).toEqual(['info', 'warn', 'error']);
-    expect(events[0]?.line).toContain('POST /api/binding-sessions status=201');
-    expect(events[1]?.line).toContain('GET /api/fail status=401');
-    expect(events[2]?.line).toContain('GET /api/boom status=500');
+    expect(events.map((e) => e.level)).toEqual([
+      'debug',
+      'debug',
+      'debug',
+      'debug',
+      'warn',
+      'error',
+    ]);
+    expect(events[0]?.line).toContain('GET /api/health status=200');
+    expect(events[1]?.line).toContain('GET /api/binding-sessions/abc-123 status=200');
+    expect(events[2]?.line).toContain('GET /api/providers status=200');
+    expect(events[3]?.line).toContain('POST /api/binding-sessions status=201');
+    expect(events[4]?.line).toContain('GET /api/fail status=401');
+    expect(events[5]?.line).toContain('GET /api/boom status=500');
+
+    clock += 60_000;
+    await app.request('/api/health');
+    expect(events).toHaveLength(7);
+    expect(events[6]?.line).toContain('suppressed=1');
+    await app.request('/favicon.ico');
+    await app.request('/.well-known/appspecific/com.chrome.devtools.json');
+    await app.request('/api/unknown');
+    expect(events.slice(7).map((event) => event.level)).toEqual(['debug', 'debug', 'warn']);
   });
 });

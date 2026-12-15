@@ -324,7 +324,7 @@ export async function runQqGatewayBindingListener(
       const matched = matchBindCommand(content, ctx.code);
       const author = asRecord(eventData.author);
       const targetId = readNonEmptyString(author?.user_openid) ?? readNonEmptyString(author?.id);
-      ctx.logger.info('binding:qq', 'Received C2C_MESSAGE_CREATE event', {
+      ctx.logger.debug('binding:qq', 'Received C2C_MESSAGE_CREATE event', {
         sessionId: ctx.sessionId,
         matched,
         hasOpenId: Boolean(targetId),
@@ -352,7 +352,7 @@ export async function runQqGatewayBindingListener(
       const content = readNonEmptyString(eventData.content) ?? '';
       const matched = matchBindCommand(content, ctx.code);
       const targetId = readNonEmptyString(eventData.group_openid);
-      ctx.logger.info('binding:qq', `Received ${eventType} event`, {
+      ctx.logger.debug('binding:qq', `Received ${eventType} event`, {
         sessionId: ctx.sessionId,
         matched,
         hasGroupOpenId: Boolean(targetId),

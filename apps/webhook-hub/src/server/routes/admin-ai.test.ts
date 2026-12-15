@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'bun:test';
+import { canonicalEventSchema } from '@mg/shared';
 import { eq } from 'drizzle-orm';
-import { loadAiProviderConfig } from '../ai/providers';
+import { loadAiProviderConfig, setAiMasterSwitch } from '../ai/providers';
 import { aiProviders } from '../db';
 import {
   adminCookieHeader,
@@ -492,6 +493,139 @@ describe('AI provider language and timeout contract', () => {
       // The node's own 900s budget never delays an interactive probe.
       expect(Date.now() - startedAt).toBeLessThan(5000);
       expect(abortedWith).toBeDefined();
+    } finally {
+      runtime.close();
+    }
+  });
+});
+
+describe('AI node lifetime stats API', () => {
+  interface StatsEnvelope {
+    providers: Array<{
+      id: string;
+      name: string;
+      stats: {
+        analysisCount: number;
+        successCount: number;
+        failureCount: number;
+        promptTokens: number;
+        completionTokens: number;
+        totalTokens: number;
+        updatedAt: string | null;
+      };
+    }>;
+  }
+
+  it('exposes per-node analysis counts and token totals after a real pipeline call', async () => {
+    const fetchImpl: FetchLike = () =>
+      Promise.resolve(
+        new Response(
+          JSON.stringify({
+            choices: [{ message: { content: '{"shouldNotify":true,"summary":"ok"}' } }],
+            usage: { prompt_tokens: 40, completion_tokens: 10, total_tokens: 50 },
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        ),
+      );
+    const runtime = createTestRuntime({ now: () => NOW_MS, fetchImpl });
+    try {
+      const app = createTestAdminApp(runtime);
+      const headers = adminHeaders();
+      const created = (await (
+        await app.request('/api/ai/providers', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            name: 'Primary',
+            baseUrl: 'https://ai.test/v1',
+            model: 'mock-1',
+            apiKey: 'primary-key',
+            priority: 10,
+          }),
+        })
+      ).json()) as ProviderEnvelope;
+      setAiMasterSwitch(runtime.db, true, NOW_MS);
+
+      const result = await runtime.analyzeEvent(
+        canonicalEventSchema.parse({
+          schemaVersion: 1,
+          eventId: 'evt-stats-1',
+          idempotencyKey: 'idem-stats-1',
+          sourceType: 'sms',
+          sourceKey: 'android-sms',
+          occurredAt: '2026-12-11T01:00:00.000Z',
+          receivedAt: '2026-12-11T01:00:01.000Z',
+          sender: {},
+          title: 'Login',
+          content: '验证码 482913',
+          tags: [],
+          metadata: {},
+        }),
+      );
+      expect(result.status).toBe('ok');
+
+      const list = (await (
+        await app.request('/api/ai/providers', { headers })
+      ).json()) as StatsEnvelope;
+      expect(list.providers[0]?.id).toBe(created.provider.id);
+      expect(list.providers[0]?.stats).toEqual({
+        analysisCount: 1,
+        successCount: 1,
+        failureCount: 0,
+        promptTokens: 40,
+        completionTokens: 10,
+        totalTokens: 50,
+        updatedAt: new Date(NOW_MS).toISOString(),
+      });
+    } finally {
+      runtime.close();
+    }
+  });
+
+  it('counts a failed node request as an attempt without inventing tokens', async () => {
+    const fetchImpl: FetchLike = () => Promise.resolve(new Response('down', { status: 503 }));
+    const runtime = createTestRuntime({ now: () => NOW_MS, fetchImpl });
+    try {
+      const app = createTestAdminApp(runtime);
+      const headers = adminHeaders();
+      await app.request('/api/ai/providers', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          name: 'Broken',
+          baseUrl: 'https://ai.test/v1',
+          model: 'mock-1',
+          apiKey: 'key',
+        }),
+      });
+      setAiMasterSwitch(runtime.db, true, NOW_MS);
+      const result = await runtime.analyzeEvent(
+        canonicalEventSchema.parse({
+          schemaVersion: 1,
+          eventId: 'evt-stats-2',
+          idempotencyKey: 'idem-stats-2',
+          sourceType: 'sms',
+          sourceKey: 'android-sms',
+          occurredAt: '2026-12-11T01:00:00.000Z',
+          receivedAt: '2026-12-11T01:00:01.000Z',
+          sender: {},
+          title: 'Login',
+          content: '验证码 482913',
+          tags: [],
+          metadata: {},
+        }),
+      );
+      expect(result.status).toBe('http_error');
+
+      const list = (await (
+        await app.request('/api/ai/providers', { headers })
+      ).json()) as StatsEnvelope;
+      expect(list.providers[0]?.stats).toMatchObject({
+        analysisCount: 1,
+        successCount: 0,
+        failureCount: 1,
+        totalTokens: 0,
+      });
     } finally {
       runtime.close();
     }

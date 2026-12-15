@@ -3,7 +3,9 @@ import {
   Badge,
   Button,
   Checkbox,
+  CodeBlock,
   ConfirmDialog,
+  Dialog,
   PageHeader,
   ResponsiveTable,
   Select,
@@ -13,7 +15,7 @@ import {
   type TableColumn,
   type TabItem,
 } from '@mg/ui';
-import { PlayCircle, RefreshCw, Trash2 } from 'lucide-react';
+import { FileWarning, PlayCircle, RefreshCw, Trash2 } from 'lucide-react';
 import { MAIL_CONSOLE_DEFAULTS } from '../../../defaults';
 import {
   collectorApi,
@@ -26,6 +28,7 @@ import {
   type PollLogStatus,
 } from '../api';
 import {
+  hubStatusReasonText,
   hubStatusTone,
   localizedImapError,
   outboxStatusTone,
@@ -74,6 +77,7 @@ export function LogsPage() {
   const [batchRetrying, setBatchRetrying] = useState(false);
   const [purgeIds, setPurgeIds] = useState<string[] | null>(null);
   const [purging, setPurging] = useState(false);
+  const [errorEntry, setErrorEntry] = useState<OutboxEntry | null>(null);
   const [pollRefreshToken, setPollRefreshToken] = useState(0);
   const [outboxRefreshToken, setOutboxRefreshToken] = useState(0);
 
@@ -167,7 +171,7 @@ export function LogsPage() {
 
   const selection = summarizeOutboxSelection(outbox, selectedIds);
   const selectedCount = selection.selectedIds.length;
-  const replayableCount = selection.replayableIds.length;
+  const retryableCount = selection.retryableIds.length;
   const purgeableCount = selection.purgeableIds.length;
 
   const toggleSelectAll = (checked: boolean) => {
@@ -180,17 +184,17 @@ export function LogsPage() {
   };
 
   const handleRetrySelected = async () => {
-    const ids = selection.replayableIds;
+    const ids = selection.retryableIds;
     if (ids.length === 0) {
       toast.notify({ tone: 'warning', title: t('collector.logs.outbox.retryNotAllowed') });
       return;
     }
     setBatchRetrying(true);
     try {
-      const result = await collectorApi.redriveOutbox({ ids });
+      const result = await collectorApi.retryOutbox({ ids });
       toast.notify({
         tone: 'success',
-        title: t('collector.logs.outbox.retried', { count: result.redrivenCount }),
+        title: t('collector.logs.outbox.retried', { count: result.retriedCount }),
       });
       clearSelection();
       refreshOutbox();
@@ -207,10 +211,10 @@ export function LogsPage() {
   };
 
   const handleRetryOne = async (entry: OutboxEntry) => {
-    if (!entry.replayable) return;
+    if (!entry.retryable) return;
     setBusyId(entry.id);
     try {
-      await collectorApi.replayOutbox(entry.id);
+      await collectorApi.retryOutboxEntry(entry.id);
       toast.notify({ tone: 'success', title: t('collector.logs.outbox.retried', { count: 1 }) });
       refreshOutbox();
     } catch (err) {
@@ -361,21 +365,31 @@ export function LogsPage() {
       header: t('collector.logs.outbox.column.status'),
       mobileBadge: true,
       cell: (entry) => (
-        <Badge tone={outboxStatusTone(entry.status)} dot>
-          {t(`collector.logs.status.${entry.status}`)}
-        </Badge>
+        <div className="flex flex-wrap items-center gap-1">
+          <Badge tone={outboxStatusTone(entry.status)} dot>
+            {t(`collector.logs.status.${entry.status}`)}
+          </Badge>
+          {entry.pendingPhase ? (
+            <Badge tone={entry.pendingPhase === 'first' ? 'neutral' : 'warning'}>
+              {t(`collector.logs.outbox.phase.${entry.pendingPhase}`)}
+            </Badge>
+          ) : null}
+        </div>
       ),
     },
     {
       key: 'hubStatus',
       header: t('collector.logs.outbox.column.hubStatus'),
-      cell: (entry) => (
-        <span title={entry.hubStatusReason ?? undefined}>
-          <Badge tone={hubStatusTone(entry.hubStatus)} dot>
-            {t(`collector.logs.outbox.hub.${entry.hubStatus ?? 'awaiting'}`)}
-          </Badge>
-        </span>
-      ),
+      cell: (entry) => {
+        const reason = hubStatusReasonText(t, entry.hubStatusReason);
+        return (
+          <span title={reason ?? undefined}>
+            <Badge tone={hubStatusTone(entry.hubStatus)} dot>
+              {t(`collector.logs.outbox.hub.${entry.hubStatus ?? 'notSent'}`)}
+            </Badge>
+          </span>
+        );
+      },
     },
     {
       key: 'attempts',
@@ -383,7 +397,7 @@ export function LogsPage() {
       align: 'right',
       mono: true,
       hideOnMobile: true,
-      cell: (entry) => entry.attemptCount,
+      cell: (entry) => `${entry.attemptCount} / ${entry.maxAttemptCount}`,
     },
     {
       key: 'nextAttempt',
@@ -401,9 +415,14 @@ export function LogsPage() {
       hideOnMobile: true,
       cell: (entry) =>
         entry.lastError ? (
-          <span className="block max-w-56 truncate text-xs text-danger" title={entry.lastError}>
+          <button
+            type="button"
+            className="block max-w-56 cursor-pointer truncate text-left text-xs text-danger hover:underline"
+            title={entry.lastError}
+            onClick={() => setErrorEntry(entry)}
+          >
             {entry.lastError}
-          </span>
+          </button>
         ) : (
           <span className="text-xs text-fg-muted">—</span>
         ),
@@ -418,8 +437,12 @@ export function LogsPage() {
             size="icon"
             variant="ghost"
             aria-label={t('collector.logs.outbox.retry')}
-            title={t('collector.logs.outbox.retry')}
-            disabled={!entry.replayable}
+            title={
+              entry.retryMode === 'immediate'
+                ? t('collector.logs.outbox.retryNow')
+                : t('collector.logs.outbox.retry')
+            }
+            disabled={!entry.retryable}
             loading={busyId === entry.id}
             onClick={() => {
               void handleRetryOne(entry);
@@ -427,6 +450,17 @@ export function LogsPage() {
           >
             <PlayCircle className="size-3.5" aria-hidden="true" />
           </Button>
+          {entry.lastError ? (
+            <Button
+              size="icon"
+              variant="ghost"
+              aria-label={t('collector.logs.outbox.detail')}
+              title={t('collector.logs.outbox.detail')}
+              onClick={() => setErrorEntry(entry)}
+            >
+              <FileWarning className="size-3.5" aria-hidden="true" />
+            </Button>
+          ) : null}
           <Button
             size="icon"
             variant="ghost"
@@ -541,12 +575,12 @@ export function LogsPage() {
               variant="outline"
               leadingIcon={<PlayCircle className="size-3.5" />}
               loading={batchRetrying}
-              disabled={replayableCount === 0}
+              disabled={retryableCount === 0}
               onClick={() => {
                 void handleRetrySelected();
               }}
             >
-              {t('collector.logs.outbox.retrySelectedCount', { count: replayableCount })}
+              {t('collector.logs.outbox.retrySelectedCount', { count: retryableCount })}
             </Button>
             <Button
               size="sm"
@@ -612,6 +646,85 @@ export function LogsPage() {
       ) : null}
 
       <Tabs items={tabs} defaultValue="poll" />
+
+      <Dialog
+        open={errorEntry !== null}
+        onOpenChange={(open) => {
+          if (!open) setErrorEntry(null);
+        }}
+        title={t('collector.logs.outbox.detailTitle')}
+        description={
+          errorEntry?.title ??
+          errorEntry?.idempotencyKey ??
+          t('collector.logs.outbox.titleFallback')
+        }
+        size="lg"
+        footer={
+          <Button variant="outline" onClick={() => setErrorEntry(null)}>
+            {t('common.action.close')}
+          </Button>
+        }
+      >
+        {errorEntry ? (
+          <div className="flex flex-col gap-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <Badge tone={outboxStatusTone(errorEntry.status)} dot>
+                {t(`collector.logs.status.${errorEntry.status}`)}
+              </Badge>
+              <Badge tone="neutral" mono>
+                {t('collector.logs.outbox.detailAttempts', {
+                  count: errorEntry.attemptCount,
+                  max: errorEntry.maxAttemptCount,
+                })}
+              </Badge>
+              {errorEntry.lastStatusCode !== null ? (
+                <Badge tone="neutral" mono>
+                  HTTP {errorEntry.lastStatusCode}
+                </Badge>
+              ) : null}
+            </div>
+            {errorEntry.lastError ? (
+              <CodeBlock
+                label={t('collector.logs.outbox.column.error')}
+                code={errorEntry.lastError}
+              />
+            ) : (
+              <p className="text-xs text-fg-muted">{t('collector.logs.outbox.detailNoError')}</p>
+            )}
+            {errorEntry.hubStatusReason ? (
+              <p className="text-xs text-fg-muted">
+                {t('collector.logs.outbox.detailHubReason', {
+                  reason: hubStatusReasonText(t, errorEntry.hubStatusReason) ?? '',
+                })}
+              </p>
+            ) : null}
+            <dl className="grid grid-cols-1 gap-2 rounded-lg border border-border bg-canvas/50 p-3 text-xs sm:grid-cols-2">
+              <div>
+                <dt className="text-fg-subtle">{t('collector.logs.outbox.detailEventId')}</dt>
+                <dd className="font-mono break-all text-fg">{errorEntry.eventId}</dd>
+              </div>
+              <div>
+                <dt className="text-fg-subtle">
+                  {t('collector.logs.outbox.detailIdempotencyKey')}
+                </dt>
+                <dd className="font-mono break-all text-fg">{errorEntry.idempotencyKey}</dd>
+              </div>
+              <div>
+                <dt className="text-fg-subtle">{t('collector.logs.outbox.detailUpdatedAt')}</dt>
+                <dd className="font-mono text-fg tabular-nums">
+                  {formatTimestamp(errorEntry.updatedAt, locale)}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-fg-subtle">{t('collector.logs.outbox.column.nextAttempt')}</dt>
+                <dd className="font-mono text-fg tabular-nums">
+                  {formatEpochMs(errorEntry.nextAttemptAt, locale)}
+                </dd>
+              </div>
+            </dl>
+          </div>
+        ) : null}
+      </Dialog>
 
       <ConfirmDialog
         open={purgeIds !== null}

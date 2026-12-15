@@ -179,5 +179,51 @@ describe('@mg/shared HTTP contracts (Zod v4)', () => {
       expect(paths).toContain('bindingCount');
       expect(paths).toContain('providers.0');
     });
+
+    it('describes readable delivery targets and defaults them to an empty list', () => {
+      const legacy = channelAliasSummarySchema.parse({
+        alias: 'alerts',
+        displayName: 'Alerts',
+        enabled: true,
+        bindingCount: 0,
+      });
+      expect(legacy.targets).toEqual([]);
+
+      const summary = channelAliasSummarySchema.parse({
+        alias: 'alerts',
+        displayName: 'Alerts',
+        enabled: true,
+        bindingCount: 1,
+        providers: ['telegram'],
+        targets: [
+          {
+            targetType: 'chat',
+            targetId: '-100200',
+            label: null,
+            providerType: 'telegram',
+            accountName: 'Ops TG Bot',
+          },
+        ],
+      });
+      expect(summary.targets[0]).toEqual({
+        targetType: 'chat',
+        targetId: '-100200',
+        label: null,
+        providerType: 'telegram',
+        accountName: 'Ops TG Bot',
+      });
+
+      // An unknown target kind or provider cannot enter the discovery payload.
+      const invalid = channelAliasSummarySchema.safeParse({
+        alias: 'alerts',
+        displayName: 'Alerts',
+        enabled: true,
+        bindingCount: 1,
+        targets: [
+          { targetType: 'channel', targetId: 'x', providerType: 'slack', accountName: 'a' },
+        ],
+      });
+      expect(invalid.success).toBe(false);
+    });
   });
 });

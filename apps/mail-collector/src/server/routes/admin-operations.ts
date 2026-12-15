@@ -1,10 +1,16 @@
 import { canonicalEventSchema } from '@mg/shared';
 import { and, desc, eq, gte, sql } from 'drizzle-orm';
-import type { Context, Handler, Hono } from 'hono';
+import type { Context, Hono } from 'hono';
 import { z } from 'zod';
 import { MAIL_CONSOLE_DEFAULTS, MAIL_OUTBOX_LIMITS } from '../../defaults';
 import { mailAccounts, pollLogs, pushOutbox, type PushOutboxRow } from '../db';
-import { isPurgeable, isReplayable, parseHubRoutes } from '../outbox/status';
+import {
+  isPurgeable,
+  isRetryable,
+  parseHubRoutes,
+  pendingPhase,
+  retryModeFor,
+} from '../outbox/status';
 import { OUTBOX_STATUSES } from '../outbox/worker';
 import type { MailCollectorRuntime } from '../runtime';
 import { formatIssues, readJsonBody } from './http';
@@ -30,15 +36,18 @@ const outboxQuerySchema = z.object({
     .default(MAIL_CONSOLE_DEFAULTS.outboxLimit),
 });
 
-const redriveSchema = z.object({
-  ids: z.array(z.string().trim().min(1)).max(MAIL_OUTBOX_LIMITS.idFilterMaxCount).optional(),
-  status: z.enum(OUTBOX_STATUSES).optional(),
-});
-
-const purgeSchema = z.object({
-  ids: z.array(z.string().trim().min(1)).max(MAIL_OUTBOX_LIMITS.idFilterMaxCount).optional(),
-  status: z.enum(OUTBOX_STATUSES).optional(),
-});
+const batchFilterSchema = z
+  .object({
+    ids: z
+      .array(z.string().trim().min(1))
+      .min(1)
+      .max(MAIL_OUTBOX_LIMITS.idFilterMaxCount)
+      .optional(),
+    status: z.enum(OUTBOX_STATUSES).optional(),
+  })
+  .refine((filter) => filter.ids !== undefined || filter.status !== undefined, {
+    error: 'Select outbox entries or a status',
+  });
 
 interface OutboxSummary {
   title?: string;
@@ -60,7 +69,7 @@ function summarizeOutboxPayload(raw: string): OutboxSummary {
   }
 }
 
-function serializeOutboxRow(row: PushOutboxRow) {
+function serializeOutboxRow(row: PushOutboxRow, attemptLimit: number) {
   const summary = summarizeOutboxPayload(row.payloadJson);
   return {
     id: row.id,
@@ -69,6 +78,8 @@ function serializeOutboxRow(row: PushOutboxRow) {
     sourceKey: row.sourceKey,
     status: row.status,
     attemptCount: row.attemptCount,
+    /** Automatic attempts allowed before the row parks as `failed`; drives the N/M display. */
+    maxAttemptCount: attemptLimit,
     nextAttemptAt: row.nextAttemptAt,
     lastError: row.lastError,
     lastStatusCode: row.lastStatusCode,
@@ -83,8 +94,14 @@ function serializeOutboxRow(row: PushOutboxRow) {
     hubRoutes: parseHubRoutes(row.hubRoutesJson),
     hubUpdatedAt: row.hubUpdatedAt,
     hubAttempt: row.hubAttempt,
-    /** Server-decided eligibility so the UI never re-derives retry/purge rules. */
-    replayable: isReplayable(row),
+    /**
+     * Server-decided eligibility so the UI never re-derives retry/purge rules.
+     * `retryable` covers both a queued row pulled forward and a settled row replayed.
+     */
+    retryable: isRetryable(row),
+    retryMode: retryModeFor(row),
+    /** For a queued row: never sent yet vs waiting out a backoff. `null` for other statuses. */
+    pendingPhase: pendingPhase(row),
     purgeable: isPurgeable(row),
     ...summary,
   };
@@ -189,44 +206,50 @@ export function registerAdminOperationRoutes(app: Hono, runtime: MailCollectorRu
       .orderBy(desc(pushOutbox.createdAt))
       .limit(parsed.data.limit)
       .all();
-    return c.json({ ok: true, entries: rows.map(serializeOutboxRow) });
+    return c.json({
+      ok: true,
+      entries: rows.map((row) => serializeOutboxRow(row, runtime.outbox.maxAttemptCount)),
+    });
   });
 
-  app.post('/api/outbox/redrive', async (c) => {
+  app.post('/api/outbox/retry', async (c) => {
     const raw = await readJsonBody(c);
-    const parsed = redriveSchema.safeParse(raw ?? {});
+    const parsed = batchFilterSchema.safeParse(raw);
     if (!parsed.success) {
       return c.json(
-        { ok: false, error: 'Invalid redrive payload', issues: formatIssues(parsed.error) },
+        { ok: false, error: 'Invalid retry payload', issues: formatIssues(parsed.error) },
         400,
       );
     }
-    const result = runtime.outbox.redriveBatch({
+    const result = runtime.outbox.retryBatch({
       ...(parsed.data.ids ? { ids: parsed.data.ids } : {}),
       ...(parsed.data.status ? { status: parsed.data.status } : {}),
     });
     return c.json({ ok: true, ...result });
   });
 
-  const replayHandler: Handler = (c: Context) => {
-    const outcome = runtime.outbox.redriveJob(c.req.param('id') ?? '');
+  app.post('/api/outbox/:id/retry', (c: Context) => {
+    const outcome = runtime.outbox.retryJob(c.req.param('id') ?? '');
     if (!outcome.ok) {
       return c.json(
-        { ok: false, error: `Cannot replay outbox entry (${outcome.reason})` },
+        {
+          ok: false,
+          error: `Cannot retry outbox entry (${outcome.reason})`,
+          ...(outcome.currentStatus ? { currentStatus: outcome.currentStatus } : {}),
+        },
         outcome.reason === 'not_found' ? 404 : 409,
       );
     }
-    return c.json({ ok: true, entry: serializeOutboxRow(outcome.job) });
-  };
-
-  // `retry` predates the Hub callback; `replay` covers the same rows plus delivered events whose
-  // Hub outcome failed or was partial. Both share one implementation so eligibility stays in one place.
-  app.post('/api/outbox/:id/retry', replayHandler);
-  app.post('/api/outbox/:id/replay', replayHandler);
+    return c.json({
+      ok: true,
+      mode: outcome.mode,
+      entry: serializeOutboxRow(outcome.job, runtime.outbox.maxAttemptCount),
+    });
+  });
 
   app.post('/api/outbox/purge', async (c) => {
     const raw = await readJsonBody(c);
-    const parsed = purgeSchema.safeParse(raw ?? {});
+    const parsed = batchFilterSchema.safeParse(raw);
     if (!parsed.success) {
       return c.json(
         { ok: false, error: 'Invalid purge payload', issues: formatIssues(parsed.error) },

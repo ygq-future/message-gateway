@@ -164,9 +164,10 @@ function isSsoHandoffUrlSafe(url: string): boolean {
  * Append the grant only when the browser serializes the POST. It stays out of inputs,
  * navigation URLs, history and server access logs.
  */
-function submitSsoHandoff(url: string, code: string): void {
+function submitSsoHandoff(url: string, code: string, destination?: Window): void {
   if (!isSsoHandoffUrlSafe(url) || typeof document === 'undefined') return;
-  const form = document.createElement('form');
+  const owner = destination?.document ?? document;
+  const form = owner.createElement('form');
   form.method = 'POST';
   form.action = url;
   form.style.display = 'none';
@@ -175,28 +176,41 @@ function submitSsoHandoff(url: string, code: string): void {
   form.dataset.lpignore = 'true';
   form.setAttribute('data-1p-ignore', 'true');
   form.addEventListener('formdata', (event) => event.formData.set('code', code), { once: true });
-  document.body.appendChild(form);
+  owner.body.appendChild(form);
   form.submit();
 }
 
-async function handOffToModule(peer: ModulePeer, path: string): Promise<void> {
+async function handOffToModule(
+  peer: ModulePeer,
+  path: string,
+  target: '_self' | '_blank',
+): Promise<void> {
   if (pendingNavigation) return;
   pendingNavigation = true;
   try {
-    if (navigationGuard) {
+    if (target === '_self' && navigationGuard) {
       const allowed = await navigationGuard();
       if (!allowed) return;
     }
 
+    let destination: Window | undefined;
     try {
+      if (target === '_blank') {
+        const popup = window.open('about:blank', '_blank');
+        if (!popup) throw new Error('Popup blocked');
+        destination = popup;
+        popup.opener = null;
+      }
       const { url, code } = await requestSsoHandoff(peer.id, path);
       const trustedAdminUrl = navigationAdminUrl(peer);
       const targetUrl = alignLoopbackUrl(url);
       if (!isTrustedHandoffUrl(targetUrl, trustedAdminUrl)) {
         throw new UntrustedModuleHandoffError();
       }
-      submitSsoHandoff(targetUrl, code);
+      if (destination?.closed) return;
+      submitSsoHandoff(targetUrl, code, destination);
     } catch (cause) {
+      destination?.close();
       // Keep the user on this page and surface the failure; never silently fall back to a login page.
       navigationErrorHandler?.({ peer, path, cause });
     }
@@ -209,8 +223,8 @@ async function handOffToModule(peer: ModulePeer, path: string): Promise<void> {
  * Switches to another trusted module. The browser asks this module for a one-time
  * SSO handoff (after the dirty-form guard) and posts the code to the target module.
  */
-export function openModule(id: string, path?: string): void {
+export function openModule(id: string, path = '/', target: '_self' | '_blank' = '_self'): void {
   const peer = findModulePeer(id);
   if (!peer) return;
-  void handOffToModule(peer, path ?? '/');
+  void handOffToModule(peer, path, target);
 }

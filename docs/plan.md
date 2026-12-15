@@ -82,8 +82,8 @@
 
 - `sources`：接入源、入站验签、IP 限流、Adapter 预设/dot-path 映射、`pipeline`/`reply` 模式、去重窗口、可选加密保留原文开关（7 天过期）。
 - `redaction_rules`：本地脱敏规则（Gitleaks 精选密钥 / 中文个人隐私 / 自定义正则）、启用开关、占位符类型前缀、校验器标识。
-- `ai_providers`：OpenAI 兼容多节点配置（`baseUrl`、`apiKey_enc`、`model`、`timeoutMs`、`maxInputChars`、系统提示词、默认节点标记）。
-- `routing_rules`：优先级顺序、匹配条件、AI 策略（`inherit` / `force_on` / `skip_fast_path`）、降级策略、目标频道别名、推送模板、可选共享群聊二次脱敏开关。
+- `ai_providers`：OpenAI 兼容多节点配置（`baseUrl`、`apiKey_enc`、`model`、`timeoutMs`、`maxInputChars`、系统提示词、默认节点标记），并保存节点累计用量（`analysis_count`、`success_count`、`failure_count`、`prompt_tokens`、`completion_tokens`、`total_tokens`、`stats_updated_at`）：只统计真实流水线中实际发出的分析请求，Token 取供应商返回值（缺失时输入 + 输出相加），累计数不随审计日志清理而丢失。
+- `routing_rules`：优先级顺序、匹配条件、AI 策略（`inherit` / `force_on` / `skip_fast_path`）、降级策略、目标频道别名、推送模板。
 - `event_audits`：5 段全链路审计日志（默认仅保存占位符脱敏态文本，不含内存还原映射表；按接入源可选 `raw_payload_enc` 密文留存 7 天；总体默认 30 天自动滚动清理，单条正文截断 64KB）。
 - `system_settings`：全局 AI 总开关、审计保留天数、AstrLink Guard 检测开关、置信度阈值及空闲卸载策略等。
 
@@ -107,8 +107,8 @@ flowchart LR
   DEC -->|"关闭 / Fast-Path 直通<br/>(如短信验证码)"| PUSH["渲染并推送到 QQ/TG<br/>(完整原文)"]
   DEC -->|"开启 AI 分析"| RED["本地脱敏引擎 (Detector[])<br/>内存 PlaceholderVault → aiSafeEvent"]
   RED -->|"仅脱敏副本 + 4000字截断出网"| AI["可插拔 AiModule 管线<br/>MVP: triage (过滤/评级/摘要)<br/>Phase2+: 多封聚合 / 链接核实 / 自定义WebSearch"]
-  AI -->|"shouldNotify=false"| DROP["静默归档 (记审计，不打扰)"]
-  AI -->|"shouldNotify=true"| RESTORE["本地内存还原占位符<br/>{{OTP_xxx}} → 真实值 (销毁 Vault)"]
+  AI -->|"所有候选筛选规则均拒绝通知"| DROP["静默归档并记录筛选原因"]
+  AI -->|"存在匹配的派发规则"| RESTORE["本地内存还原占位符<br/>{{OTP_xxx}} → 真实值 (销毁 Vault)"]
   AI -->|"超时 / 异常降级"| FALLBACK["标记 aiStatus 并按策略直发原文"]
   RESTORE --> PUSH
   FALLBACK --> PUSH

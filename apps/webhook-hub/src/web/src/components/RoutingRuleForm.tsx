@@ -16,6 +16,7 @@ import {
 } from '@mg/ui';
 import type { ChannelAliasSummary } from '@mg/shared/contracts';
 import { ChevronDown, Sparkles } from 'lucide-react';
+import { FILTER_URGENCIES } from '../../../defaults';
 import type {
   AiFailureFallback,
   AiPipelinePolicy,
@@ -34,6 +35,7 @@ import {
   ROUTING_PRESET_KEYS,
   SOURCE_TYPE_KEYS,
   URGENCY_KEYS,
+  describeChannelTarget,
   syncAiPolicy,
   type RoutingDraft,
   type TextConditionDraft,
@@ -160,7 +162,15 @@ export function RoutingRuleForm({
   const channelOptions: SelectOption[] = channels.map((channel) => ({
     value: channel.alias,
     label: `${channel.displayName} (${channel.alias})`,
+    description: (channel.targets ?? [])
+      .map((target) => describeChannelTarget(target, t))
+      .join(t('hub.routing.summary.separator')),
   }));
+  const selectedChannel = channels.find((channel) => channel.alias === draft.channel.trim());
+  const selectedTargets = (selectedChannel?.targets ?? []).map((target) =>
+    describeChannelTarget(target, t),
+  );
+  const channelUnavailable = draft.channel.trim().length > 0 && !selectedChannel;
   const sourceTypeOptions = (['email', 'sms', 'webhook', 'custom'] as const).map((type) => ({
     value: type satisfies SourceType,
     label: t(SOURCE_TYPE_KEYS[type]),
@@ -204,11 +214,21 @@ export function RoutingRuleForm({
     }),
   );
 
+  const levels: readonly AiUrgency[] =
+    draft.aiUrgencies.length || draft.mode !== 'ai_filter' || draft.notify === 'no'
+      ? draft.aiUrgencies
+      : FILTER_URGENCIES;
+  const minimum =
+    levels.length === 0
+      ? 'low'
+      : urgencyOptions.find(
+          (_, index) =>
+            levels.length === urgencyOptions.length - index &&
+            urgencyOptions.slice(index).every(({ value }) => levels.includes(value)),
+        )?.value;
   const toggleUrgency = (value: AiUrgency, checked: boolean) =>
     patch({
-      aiUrgencies: checked
-        ? [...draft.aiUrgencies, value]
-        : draft.aiUrgencies.filter((entry) => entry !== value),
+      aiUrgencies: checked ? [...levels, value] : levels.filter((entry) => entry !== value),
     });
   const toggleSourceType = (value: SourceType, checked: boolean) =>
     patch({
@@ -354,7 +374,7 @@ export function RoutingRuleForm({
                 {urgencyOptions.map((option) => (
                   <Checkbox
                     key={option.value}
-                    checked={draft.aiUrgencies.includes(option.value)}
+                    checked={levels.includes(option.value)}
                     onCheckedChange={(checked) => toggleUrgency(option.value, checked)}
                     label={option.label}
                   />
@@ -390,6 +410,45 @@ export function RoutingRuleForm({
           aria-label={t('hub.routing.field.mode')}
           className="flex-col items-stretch sm:flex-row"
         />
+        {draft.mode === 'ai_filter' && (
+          <div className="grid gap-3 sm:grid-cols-2">
+            <FormField label={t('hub.routing.conditions.minimum')}>
+              {({ id }) => (
+                <Select<AiUrgency | 'custom'>
+                  id={id}
+                  value={minimum ?? 'custom'}
+                  options={
+                    minimum
+                      ? urgencyOptions
+                      : [
+                          ...urgencyOptions,
+                          { value: 'custom', label: t('hub.routing.conditions.custom') },
+                        ]
+                  }
+                  onValueChange={(value) => {
+                    if (value === 'custom') return;
+                    const start = urgencyOptions.findIndex((option) => option.value === value);
+                    patch({
+                      aiUrgencies: urgencyOptions.slice(start).map((option) => option.value),
+                    });
+                  }}
+                />
+              )}
+            </FormField>
+            <FormField
+              label={t('hub.routing.conditions.exclude')}
+              hint={t('hub.routing.conditions.excludeHint')}
+            >
+              {({ id }) => (
+                <Input
+                  id={id}
+                  value={draft.aiExcludedCategories}
+                  onChange={(event) => patch({ aiExcludedCategories: event.target.value })}
+                />
+              )}
+            </FormField>
+          </div>
+        )}
         {draft.mode === 'direct' ? (
           <p className="text-[11px] leading-snug text-fg-muted">
             {t('hub.routing.field.directNoAi')}
@@ -399,12 +458,17 @@ export function RoutingRuleForm({
 
       <section className="flex flex-col gap-3 rounded-lg border border-border bg-surface p-3">
         <SectionHeading title={t('hub.routing.section.destination')} />
-        <FormField label={t('hub.routing.field.channel')} htmlFor="routing-channel">
+        <FormField
+          label={t('hub.routing.field.channel')}
+          htmlFor="routing-channel"
+          hint={t('hub.routing.field.channelHint')}
+        >
           {({ id }) => (
             <Select
               id={id}
               value={draft.channel || null}
               options={channelOptions}
+              invalid={channelUnavailable}
               emptyText={
                 gatewayPaired
                   ? t('hub.routing.field.channelEmptyPaired')
@@ -422,20 +486,41 @@ export function RoutingRuleForm({
             />
           )}
         </FormField>
-        <FormField
-          label={t('hub.routing.field.channelManual')}
-          htmlFor="routing-channel-manual"
-          hint={t('hub.routing.field.channelManualHint')}
-        >
-          {({ id }) => (
-            <Input
-              id={id}
-              value={draft.manualChannel}
-              onChange={(event) => patch({ manualChannel: event.target.value })}
-              className="font-mono"
-            />
-          )}
-        </FormField>
+        {channelUnavailable ? (
+          <p role="alert" className="text-[11px] leading-snug text-warning">
+            {t('hub.routing.field.channelUnavailable')}
+          </p>
+        ) : null}
+        {draft.channel ? (
+          <div className="flex flex-col gap-1">
+            <span className="text-xs font-medium text-fg">
+              {t('hub.routing.field.channelTargets')}
+            </span>
+            {selectedTargets.length > 0 ? (
+              <ul
+                className="flex flex-col gap-1"
+                aria-label={t('hub.routing.field.channelTargets')}
+              >
+                {selectedTargets.map((target) => (
+                  <li
+                    key={target}
+                    className="flex min-w-0 items-center gap-1.5 text-[11px] text-fg-muted"
+                  >
+                    <span
+                      className="size-1 shrink-0 rounded-full bg-fg-subtle"
+                      aria-hidden="true"
+                    />
+                    <span className="truncate">{target}</span>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="text-[11px] text-fg-muted">
+                {t('hub.routing.field.channelTargetsEmpty')}
+              </p>
+            )}
+          </div>
+        ) : null}
       </section>
 
       <section className="flex flex-col gap-3 rounded-lg border border-border bg-surface p-3">
@@ -487,11 +572,6 @@ export function RoutingRuleForm({
             </div>
           </div>
         ) : null}
-        <Switch
-          checked={draft.maskPushContent}
-          onCheckedChange={(checked) => patch({ maskPushContent: checked })}
-          label={t('hub.routing.field.maskPushContent')}
-        />
       </section>
 
       <details className="group rounded-md border border-border bg-subtle/40">

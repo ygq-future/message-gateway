@@ -1,8 +1,6 @@
 import { DEFAULT_PUSH, renderTemplate, type CanonicalEvent } from '@mg/shared';
 import { DEFAULT_MESSAGE_TEMPLATE } from '../../defaults';
 import type { AiPatch, AiUrgency } from '../ai/types';
-import { PlaceholderVault } from '../redaction/placeholder-vault';
-import type { SyncRedactionDetector } from '../redaction/types';
 import type { RoutingRule } from './types';
 
 export const MESSAGE_CONTENT_MAX_CHARS = 64 * 1024;
@@ -276,11 +274,6 @@ export function renderPresetContent(
   };
 }
 
-export interface RenderRulePushOptions extends PushRenderContext {
-  /** Push masking happens inline before dispatch, so only synchronous detectors are accepted. */
-  detector: SyncRedactionDetector;
-}
-
 export interface RenderedRulePush {
   content: string;
   urgency: AiUrgency;
@@ -293,30 +286,19 @@ function clipContent(content: string): string {
 }
 
 /**
- * Renders the rule's configured preset with locally restored AI values, then optionally masks the
- * outbound push text for shared group chats. Masking uses a throwaway vault: placeholders are
- * intentionally not restorable by the gateway.
+ * Renders the rule's configured preset with locally restored AI values. The outbound push is the
+ * user's own copy, so it is never masked again: only text leaving for an external AI provider is
+ * redacted upstream.
  */
 export function renderRulePush(
   rule: RoutingRule,
   event: CanonicalEvent,
   patch: AiPatch | undefined,
-  options: RenderRulePushOptions,
+  options: PushRenderContext,
 ): RenderedRulePush {
   const rendered = renderPresetContent(rule, event, patch, options);
-  let content = rendered.content;
-
-  if (rule.maskPushContent) {
-    const vault = new PlaceholderVault();
-    try {
-      content = vault.protect(content, options.detector.detect(content)).text;
-    } finally {
-      vault.destroy();
-    }
-  }
-
   return {
-    content: clipContent(content),
+    content: clipContent(rendered.content),
     urgency: patch?.urgency ?? DEFAULT_PUSH.urgency,
     fallbackApplied: rendered.fallbackApplied,
   };

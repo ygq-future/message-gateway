@@ -44,7 +44,9 @@ import type { RedactionMappingItem } from './api';
 import {
   auditSenderLabel,
   auditSourceDetail,
+  formatCounter,
   placeholderSegments,
+  providerStatsView,
   restorationSegments,
 } from './presentation';
 
@@ -153,7 +155,6 @@ const SAMPLE_RESULT: DryRunResult = {
           aiPolicy: 'inherit',
           aiFailureFallback: 'forward_original',
           channelAlias: 'alerts',
-          maskPushContent: false,
         },
       ],
       previews: [
@@ -165,7 +166,6 @@ const SAMPLE_RESULT: DryRunResult = {
           aiPolicy: 'inherit',
           aiFailureFallback: 'forward_original',
           channelAlias: 'alerts',
-          maskPushContent: false,
           wouldDispatch: true,
           dispatchId: 'dispatch-1',
           content: 'Code 654321',
@@ -369,6 +369,51 @@ describe('Webhook Hub Slice 08 Web UI contracts', () => {
     expect(html).toContain('Code 654321');
     expect(html).toContain('8');
     expect(html).toContain('{{OTP_abc123}}');
+  });
+
+  it('projects per-node counters and their success rate for the AI node table', () => {
+    expect(formatCounter(1_234_567, 'en-US')).toBe('1,234,567');
+    expect(formatCounter(-3, 'en-US')).toBe('0');
+    expect(formatCounter(Number.NaN, 'en-US')).toBe('0');
+
+    const unused = providerStatsView(
+      {
+        analysisCount: 0,
+        successCount: 0,
+        failureCount: 0,
+        promptTokens: 0,
+        completionTokens: 0,
+        totalTokens: 0,
+        updatedAt: null,
+      },
+      'en-US',
+    );
+    expect(unused).toEqual({
+      analysisCount: '0',
+      totalTokens: '0',
+      successPercent: undefined,
+      successTone: undefined,
+      empty: true,
+    });
+
+    // A failed attempt still consumed input tokens, so tokens never follow the attempt count.
+    const used = providerStatsView(
+      {
+        analysisCount: 2,
+        successCount: 1,
+        failureCount: 1,
+        promptTokens: 900,
+        completionTokens: 100,
+        totalTokens: 1000,
+        updatedAt: '2026-12-11T00:00:00.000Z',
+      },
+      'en-US',
+    );
+    expect(used.analysisCount).toBe('2');
+    expect(used.totalTokens).toBe('1,000');
+    expect(used.successPercent).toBe('50%');
+    expect(used.successTone).toBe('warning');
+    expect(used.empty).toBe(false);
   });
 
   it('splits protected and restored text at placeholder boundaries', () => {

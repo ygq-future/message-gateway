@@ -186,7 +186,7 @@ export async function processEvent(
   const patch = aiResult.status === 'ok' ? aiResult.patch : undefined;
   const aiFailed = aiResult.status !== 'ok' && aiResult.status !== 'skipped';
   // Only `ai_filter` rules delegate the notify decision; organizing never suppresses mail.
-  const { suppressed, matchedRules } = selectRoutes(
+  const { suppressed, suppressionReason, matchedRules } = selectRoutes(
     candidates,
     event,
     aiResult.status === 'ok' ? 'ok' : aiResult.status === 'skipped' ? 'skipped' : 'failed',
@@ -211,7 +211,7 @@ export async function processEvent(
       continue;
     }
 
-    const rendered = renderRulePush(rule, event, patch, { detector, ...renderContext });
+    const rendered = renderRulePush(rule, event, patch, renderContext);
     const dispatchId = deterministicDispatchId(event.idempotencyKey, rule.targetChannelAlias);
     const request = pushDispatchRequestSchema.parse({
       dispatchId,
@@ -299,7 +299,7 @@ export async function processEvent(
     ai: buildAiStage(aiResult, aiFailed),
     routing: {
       suppressed,
-      ...(suppressed ? { suppressionReason: 'ai_should_notify_false' } : {}),
+      ...(suppressionReason ? { suppressionReason } : {}),
       matchedRules: matchedRules.map(describeMatchedRule),
       routes: outcomes,
     },

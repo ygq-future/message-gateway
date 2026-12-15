@@ -59,6 +59,7 @@ export function createMailJobProcessor(deps: MailJobProcessorDeps) {
     return {
       auditId: result.auditId,
       status: audit?.status ?? result.status,
+      suppressionReason: audit?.routing.suppressionReason,
       routes: toRouteSummaries(audit?.routing.routes ?? []),
     };
   };

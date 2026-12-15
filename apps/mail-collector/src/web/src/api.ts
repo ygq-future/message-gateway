@@ -141,6 +141,12 @@ export interface PollLogEntry {
   finishedAt: string;
 }
 
+/** How an operator retry acts: pull a queued row forward, or replay a settled one. */
+export type OutboxRetryMode = 'immediate' | 'replay';
+
+/** For a queued row: never sent yet vs waiting out a backoff before the next automatic attempt. */
+export type OutboxPendingPhase = 'first' | 'retry';
+
 export interface OutboxEntry {
   id: string;
   eventId: string;
@@ -148,6 +154,8 @@ export interface OutboxEntry {
   sourceKey: string;
   status: OutboxStatus;
   attemptCount: number;
+  /** Automatic attempts allowed before the row parks as `failed`. */
+  maxAttemptCount: number;
   nextAttemptAt: number;
   lastError: string | null;
   lastStatusCode: number | null;
@@ -159,8 +167,10 @@ export interface OutboxEntry {
   hubStatusReason: string | null;
   hubUpdatedAt: string | null;
   hubAttempt: number | null;
-  /** Server-computed eligibility for batch/single replay and purge actions. */
-  replayable: boolean;
+  /** Server-computed eligibility for batch/single retry and delete actions. */
+  retryable: boolean;
+  retryMode: OutboxRetryMode | null;
+  pendingPhase: OutboxPendingPhase | null;
   purgeable: boolean;
   title?: string;
   senderAddress?: string;
@@ -207,10 +217,14 @@ export interface SettingsTestResult {
   error?: string;
 }
 
-export interface RedriveBatchResult {
+export interface RetryBatchResult {
   ok: true;
-  redrivenCount: number;
+  retriedCount: number;
   ids: string[];
+  /** Rows pulled forward without a new dispatch generation, so the Hub deduplicates them. */
+  immediateIds: string[];
+  /** Rows replayed with a new dispatch generation. */
+  replayIds: string[];
   skippedIds: string[];
 }
 
@@ -388,15 +402,16 @@ export const collectorApi = {
     requestJson<{ ok: true; logs: PollLogEntry[] }>(`/api/poll-logs${queryString(params)}`),
   listOutbox: (params: { status?: OutboxStatus; limit?: number }) =>
     requestJson<{ ok: true; entries: OutboxEntry[] }>(`/api/outbox${queryString(params)}`),
-  redriveOutbox: (payload: { ids?: string[]; status?: OutboxStatus }) =>
-    requestJson<RedriveBatchResult>('/api/outbox/redrive', {
+  retryOutbox: (payload: { ids?: string[]; status?: OutboxStatus }) =>
+    requestJson<RetryBatchResult>('/api/outbox/retry', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
-  replayOutbox: (id: string) =>
-    requestJson<{ ok: true; entry: OutboxEntry }>(`/api/outbox/${encodeURIComponent(id)}/replay`, {
-      method: 'POST',
-    }),
+  retryOutboxEntry: (id: string) =>
+    requestJson<{ ok: true; mode: OutboxRetryMode; entry: OutboxEntry }>(
+      `/api/outbox/${encodeURIComponent(id)}/retry`,
+      { method: 'POST' },
+    ),
   purgeOutbox: (payload: { ids?: string[]; status?: OutboxStatus }) =>
     requestJson<PurgeResult>('/api/outbox/purge', {
       method: 'POST',

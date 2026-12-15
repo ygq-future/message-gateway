@@ -1,4 +1,4 @@
-import type { TranslateFn } from '@mg/ui';
+import type { TranslateFn, TranslationKey } from '@mg/ui';
 import { MAIL_ACCOUNT_DEFAULTS, MAIL_ACCOUNT_LIMITS } from '../../defaults';
 import {
   CollectorApiError,
@@ -380,9 +380,9 @@ export function outboxStatusTone(status: OutboxStatus): 'success' | 'warning' | 
 export interface OutboxSelectionSummary {
   /** Selected rows that are visible on the current filtered page. */
   selectedIds: string[];
-  /** Selected rows the server currently allows replaying. */
-  replayableIds: string[];
-  /** Selected rows the server currently allows purging. */
+  /** Selected rows the server currently allows retrying, immediately or as a replay. */
+  retryableIds: string[];
+  /** Selected rows the server currently allows deleting. */
   purgeableIds: string[];
   allSelected: boolean;
   someSelected: boolean;
@@ -390,29 +390,48 @@ export interface OutboxSelectionSummary {
 
 /**
  * Summarizes row selection for the current filtered page. Eligibility comes only from the
- * server-provided `replayable` / `purgeable` flags so batch counts and requests never act on
- * pending, processing or otherwise ineligible rows.
+ * server-provided `retryable` / `purgeable` flags so batch counts and requests never act on
+ * in-flight or otherwise ineligible rows.
  */
 export function summarizeOutboxSelection(
   entries: ReadonlyArray<OutboxEntry>,
   selectedIds: ReadonlySet<string>,
 ): OutboxSelectionSummary {
   const selected: OutboxEntry[] = [];
-  const replayableIds: string[] = [];
+  const retryableIds: string[] = [];
   const purgeableIds: string[] = [];
   for (const entry of entries) {
     if (!selectedIds.has(entry.id)) continue;
     selected.push(entry);
-    if (entry.replayable) replayableIds.push(entry.id);
+    if (entry.retryable) retryableIds.push(entry.id);
     if (entry.purgeable) purgeableIds.push(entry.id);
   }
   return {
     selectedIds: selected.map((entry) => entry.id),
-    replayableIds,
+    retryableIds,
     purgeableIds,
     allSelected: entries.length > 0 && selected.length === entries.length,
     someSelected: selected.length > 0 && selected.length < entries.length,
   };
+}
+
+/**
+ * Hub filter reasons are stable codes, not prose: localize the ones an operator sees most often
+ * and leave every other reason in its original form so no diagnostic detail is hidden.
+ */
+const HUB_REASON_KEYS = {
+  ai_urgency_filtered: 'collector.logs.outbox.reason.aiUrgencyFiltered',
+  ai_category_filtered: 'collector.logs.outbox.reason.aiCategoryFiltered',
+  ai_should_notify_false: 'collector.logs.outbox.reason.aiShouldNotifyFalse',
+} as const satisfies Record<string, TranslationKey>;
+
+export function hubStatusReasonText(
+  t: TranslateFn,
+  reason: string | null | undefined,
+): string | null {
+  if (!reason) return null;
+  if (!Object.hasOwn(HUB_REASON_KEYS, reason)) return reason;
+  return t(HUB_REASON_KEYS[reason as keyof typeof HUB_REASON_KEYS]);
 }
 
 export function hubStatusTone(

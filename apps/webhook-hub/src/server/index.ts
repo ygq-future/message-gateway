@@ -197,6 +197,14 @@ function launchWebhookHubServers(
       });
     }
   } catch (err) {
+    runtime.logger.error('server', 'Failed to start listeners', {
+      publicHost,
+      publicPort,
+      adminHost,
+      adminPort,
+      error: err,
+    });
+    runtime.logger.flush();
     if (publicServer) void publicServer.stop(true);
     if (adminServer) void adminServer.stop(true);
     runtime.close();

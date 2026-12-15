@@ -33,7 +33,7 @@ flowchart LR
    - 前端构建产物：`out/dist/<service>/`
    - 编译二进制产物：`out/bin/`
    - 守护进程状态锁：`out/run/<service>.json`
-   - 后台守护日志：`out/logs/<service>.log`
+   - 服务日志：`out/logs/<service>.log`（全量）、`out/logs/<service>.error.log`（WARN/ERROR 独立文件）、`out/logs/<service>.console.log`（daemon 原始输出），均按大小滚动保留（`MG_LOG_MAX_BYTES` / `MG_LOG_MAX_FILES`）
 7. **版本单一真相源（SSOT）**：根目录 `package.json` 的 `version` 字段为应用版本唯一权威来源，所有子包 `package.json` 与 `@mg/shared` 的 `APP_VERSION` 必须保持一致并由质量门禁强制校验。
 
 ## 2. Core File Map
@@ -66,14 +66,15 @@ flowchart LR
 | Mail Collector IMAP           | `apps/mail-collector/src/server/imap/`                        | IMAP 连接与代理、邮件解析、文件夹探测、UID/UIDVALIDITY 游标轮询及调度                                          |
 | Mail Body Fingerprints        | `apps/mail-collector/src/server/imap/body-hashes.ts`          | 截断前对解码正文计算精确、标准化和可选去转发头的 SHA-256                                                       |
 | Mail Collector Proxy          | `apps/mail-collector/src/server/proxy.ts`                     | 全局代理、邮箱代理选择、校验和诊断脱敏                                                                         |
-| Mail Collector Outbox         | `apps/mail-collector/src/server/outbox/worker.ts`             | 本地出站队列、Hub 入队确认、等待处理回写、指数退避与失败补推                                                   |
-| Mail Collector Receipts       | `apps/mail-collector/src/server/outbox/status.ts`             | 处理 Hub 回写、区分传输与处理状态、隔离不同补推批次                                                            |
+| Mail Collector Outbox         | `apps/mail-collector/src/server/outbox/worker.ts`             | 本地出站队列、Hub 入队确认、指数退避、10 次尝试上限、立即重试（保留幂等）与删除                                |
+| Mail Collector Receipts       | `apps/mail-collector/src/server/outbox/status.ts`             | 处理 Hub 回写、区分传输与处理状态、重试/删除资格与初次/等待重试阶段                                            |
 | Mail Collector Routes         | `apps/mail-collector/src/server/routes/`                      | 会话鉴权管理 API（账号 CRUD、连接探测、手动轮询、游标重置、日志/总览、Outbox 补推与 Hub 设置）                 |
 | Mail Collector Web            | `apps/mail-collector/src/web/src/App.tsx`                     | 邮箱采集 4 页响应式管理后台（登录/首次设密、总览、邮箱账号、轮询与 Outbox 日志、系统设置）                     |
 | Webhook Hub Entry             | `apps/webhook-hub/src/server/index.ts`                        | 中枢层双端口物理隔离 HTTP 入口（公网 `:3000` / 管理 `:3001`）与运行时装配                                      |
 | Webhook Ingress Network       | `apps/webhook-hub/src/server/network.ts`                      | Webhook 监听范围、网卡与接入地址管理                                                                           |
 | Webhook Hub Runtime           | `apps/webhook-hub/src/server/runtime.ts`                      | 中枢运行时装配（DB、双模式密钥、结构化日志、网关客户端、路由/审计/派发流水线与保留期 Worker）                  |
 | Webhook Hub DB                | `apps/webhook-hub/src/server/db/`                             | `webhook-hub.db` Drizzle Schema、内嵌 SQL 迁移、接入源、脱敏规则、AI 节点、路由规则与 5 段审计表               |
+| Hub Queue Upgrade             | `apps/webhook-hub/src/server/db/mail-jobs-upgrade.ts`         | 旧邮件队列表结构检查、在途邮件加密与事务迁移                                                                   |
 | Webhook Hub Ingress           | `apps/webhook-hub/src/server/ingress/`                        | 公网入站链路：按源 IP 固定窗口限流、Bearer/Header/Query/HMAC 验签、`pipeline`/`reply` 分支与持久化去重         |
 | Mail Content Dedup            | `apps/webhook-hub/src/server/ingress/mail-dedup.ts`           | 内部邮件的正文去重范围、固定窗口、并发等待与按日计数                                                           |
 | Webhook Hub Adapters          | `apps/webhook-hub/src/server/adapters/`                       | Android SMS、mail-collector CanonicalEvent 直通与通用 JSON/Form/Plain-Text 点路径 Adapter                      |

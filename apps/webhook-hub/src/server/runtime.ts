@@ -186,7 +186,7 @@ export function createWebhookHubRuntime(
   const logger = options?.logger ?? createServiceLogger({ service: 'webhook-hub', now });
   const secrets = options?.secrets ?? loadRuntimeSecrets(options?.secretsOptions);
   const dbPath = options?.dbPath ?? path.join(secrets.dataDir, 'webhook-hub.db');
-  const db = openWebhookHubDatabase(dbPath);
+  const db = openWebhookHubDatabase(dbPath, { encryptKey: secrets.encryptKey });
   ensureBuiltInRedactionRules(db, now());
   const adminPort =
     options?.adminPort ?? Number(Bun.env.WEBHOOK_HUB_ADMIN_PORT ?? DEFAULT_PORTS.webhookHubAdmin);
@@ -361,6 +361,7 @@ export function createWebhookHubRuntime(
         logger.warn('redaction', 'AstrLink Guard shutdown failed', { code: 'guard_shutdown' });
       });
       db.close();
+      logger.flush();
     },
   };
   return runtime;

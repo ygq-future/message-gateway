@@ -458,6 +458,12 @@ describe('bypass AI pipeline', () => {
       expect(result.status).toBe('provider_error');
       expect(result.patch).toBeUndefined();
       expect(result.externalRequestMade).toBe(false);
+      // A node that never received a request keeps its counters at zero.
+      expect(listAiProviders(runtime.db)[0]?.stats).toMatchObject({
+        analysisCount: 0,
+        totalTokens: 0,
+        updatedAt: null,
+      });
     } finally {
       runtime.close();
     }

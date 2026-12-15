@@ -41,6 +41,7 @@ export const routingConditionsSchema = z.object({
   title: routingTextConditionSchema.optional(),
   content: routingTextConditionSchema.optional(),
   aiCategories: z.array(z.string().trim().min(1).max(64)).max(50).optional(),
+  aiExcludedCategories: z.array(z.string().trim().min(1).max(64)).max(50).optional(),
   aiUrgencies: z.array(pushUrgencySchema).max(4).optional(),
   aiShouldNotify: z.boolean().optional(),
 });
@@ -61,7 +62,6 @@ const routingRuleFields = {
   targetChannelAlias: z.string().trim().min(1).max(120),
   contentPreset: z.enum(ROUTING_CONTENT_PRESETS).optional(),
   messageTemplate: z.string().min(1).max(8000).optional(),
-  maskPushContent: z.boolean().default(ROUTING_RULE_DEFAULTS.maskPushContent),
 };
 
 interface RulePolicyFields {
@@ -131,7 +131,6 @@ export const routingRulePatchSchema = z.object({
   targetChannelAlias: z.string().trim().min(1).max(120).optional(),
   contentPreset: z.enum(ROUTING_CONTENT_PRESETS).optional(),
   messageTemplate: z.string().min(1).max(8000).optional(),
-  maskPushContent: z.boolean().optional(),
 });
 export type RoutingRulePatch = z.infer<typeof routingRulePatchSchema>;
 
@@ -153,7 +152,6 @@ export interface RoutingRule {
   targetChannelAlias: string;
   contentPreset: RoutingContentPreset;
   messageTemplate: string;
-  maskPushContent: boolean;
   createdAt: string;
   updatedAt: string;
 }

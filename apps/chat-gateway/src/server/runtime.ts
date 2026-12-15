@@ -131,6 +131,7 @@ export function createChatGatewayRuntime(
       bindingSessions.closeAll();
       await worker.stop();
       db.close();
+      logger.flush();
     },
   };
 }

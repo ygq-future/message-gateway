@@ -10,7 +10,7 @@ import {
   recordRedactionMappings,
 } from '../audit/redaction-mappings';
 import { describeError } from '../errors';
-import { getAiMasterSwitch, resolveActiveAiProvider } from './providers';
+import { getAiMasterSwitch, recordAiNodeUsage, resolveActiveAiProvider } from './providers';
 import { restoreAiPatch } from './restore';
 import { triageModule } from './triage';
 import {
@@ -130,22 +130,45 @@ export async function runAiPipeline(
     options.onUsage?.(usage);
   };
 
+  // Lifetime counters are attributed to the node that actually ran, whichever priority slot it
+  // holds. A node only counts when a request left the host.
+  const recordUsage = (success: boolean): void => {
+    try {
+      recordAiNodeUsage(handle, {
+        providerId: provider.id,
+        externalRequestMade,
+        success,
+        ...(tokenUsage ? { tokenUsage } : {}),
+        nowMs: now(),
+      });
+    } catch (error) {
+      console.warn(
+        'Unable to record AI node usage',
+        provider.id,
+        error instanceof Error ? error.name : 'storage error',
+      );
+    }
+  };
+
   const failure = (
     status: AiPipelineStatus,
     latencyMs: number,
     error: string,
-  ): AiPipelineResult => ({
-    ...base,
-    status,
-    aiEnabled,
-    externalRequestMade,
-    latencyMs,
-    aiSafeEvent,
-    reports,
-    providerId: provider.id,
-    tokenUsage,
-    error,
-  });
+  ): AiPipelineResult => {
+    recordUsage(false);
+    return {
+      ...base,
+      status,
+      aiEnabled,
+      externalRequestMade,
+      latencyMs,
+      aiSafeEvent,
+      reports,
+      providerId: provider.id,
+      tokenUsage,
+      error,
+    };
+  };
 
   try {
     const detector = options.detector ?? new RegexDetector(listEnabledRedactionRules(handle));
@@ -214,6 +237,7 @@ export async function runAiPipeline(
       );
     }
 
+    recordUsage(true);
     return {
       ...base,
       status: 'ok',

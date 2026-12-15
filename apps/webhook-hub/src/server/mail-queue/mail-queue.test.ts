@@ -358,6 +358,10 @@ describe('hub status resolution', () => {
       status: 'suppressed',
       reason: 'ai_should_notify_false',
     });
+    expect(resolveHubStatus('suppressed', [], 'ai_urgency_filtered')).toEqual({
+      status: 'suppressed',
+      reason: 'ai_urgency_filtered',
+    });
     expect(resolveHubStatus('deduplicated', [])).toEqual({
       status: 'deduplicated',
       reason: 'duplicate_mail_body',

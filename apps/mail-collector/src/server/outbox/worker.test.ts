@@ -26,7 +26,12 @@ function buildEvent(idempotencyKey: string) {
   });
 }
 
-function insertOutbox(db: MailCollectorDbHandle, idempotencyKey: string, nowMs: number): string {
+function insertOutbox(
+  db: MailCollectorDbHandle,
+  idempotencyKey: string,
+  nowMs: number,
+  options: { attemptCount?: number; nextAttemptAt?: number } = {},
+): string {
   const event = buildEvent(idempotencyKey);
   const id = randomUUID();
   const nowIso = new Date(nowMs).toISOString();
@@ -39,8 +44,8 @@ function insertOutbox(db: MailCollectorDbHandle, idempotencyKey: string, nowMs: 
       sourceKey: event.sourceKey,
       payloadJson: JSON.stringify(event),
       status: 'pending',
-      attemptCount: 0,
-      nextAttemptAt: nowMs,
+      attemptCount: options.attemptCount ?? 0,
+      nextAttemptAt: options.nextAttemptAt ?? nowMs,
       lastError: null,
       lastStatusCode: null,
       createdAt: nowIso,
@@ -114,7 +119,7 @@ describe('PushOutboxWorker retry seam', () => {
     expect(await runtime.outbox.processOnce()).toBe(0);
   });
 
-  it('parks permanent 4xx failures until an operator redrives them', async () => {
+  it('parks permanent 4xx failures until an operator retries them', async () => {
     const nowMs = NOW_MS;
     let status = 400;
     const fetchImpl: FetchLike = () =>
@@ -131,13 +136,91 @@ describe('PushOutboxWorker retry seam', () => {
     expect(row?.lastStatusCode).toBe(400);
 
     status = 202;
-    const outcome = runtime.outbox.redriveJob(id);
+    const outcome = runtime.outbox.retryJob(id);
     expect(outcome.ok).toBe(true);
 
     await runtime.outbox.flush();
     row = runtime.db.db.select().from(pushOutbox).where(eq(pushOutbox.id, id)).get();
     expect(row?.status).toBe('delivered');
     expect(row?.attemptCount).toBe(0);
+  });
+
+  it('parks a row as failed once the automatic attempt cap is reached', async () => {
+    let nowMs = NOW_MS;
+    const fetchImpl: FetchLike = () => Promise.reject(new Error('ECONNREFUSED'));
+    const runtime = createTestRuntime({
+      now: () => nowMs,
+      fetchImpl,
+      hubBaseUrl: 'http://hub.test:3001',
+      outboxMaxAttemptCount: 3,
+    });
+    runtimes.push(runtime);
+    const id = insertOutbox(runtime.db, 'mail:account:INBOX:100:6', NOW_MS);
+
+    for (let attempt = 1; attempt <= 2; attempt += 1) {
+      await runtime.outbox.processOnce();
+      const row = runtime.db.db.select().from(pushOutbox).where(eq(pushOutbox.id, id)).get();
+      expect(row).toMatchObject({ status: 'pending', attemptCount: attempt });
+      nowMs = row?.nextAttemptAt ?? nowMs;
+    }
+
+    await runtime.outbox.processOnce();
+    const parked = runtime.db.db.select().from(pushOutbox).where(eq(pushOutbox.id, id)).get();
+    expect(parked).toMatchObject({ status: 'failed', attemptCount: 3 });
+    expect(parked?.lastError).toContain('ECONNREFUSED');
+
+    // Parked rows stop being claimed automatically but stay retryable by an operator.
+    expect(await runtime.outbox.processOnce()).toBe(0);
+    expect(runtime.outbox.retryJob(id).ok).toBe(true);
+  });
+
+  it('still tries a row whose stored attempt count already exceeds the cap', async () => {
+    // Upgrade path: rows written by an older build may carry attempt counts past the new cap.
+    // They must get one real attempt and only park if that attempt fails.
+    let nowMs = NOW_MS;
+    let reachable = false;
+    const fetchImpl: FetchLike = () => {
+      if (!reachable) return Promise.reject(new Error('ECONNREFUSED'));
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            ok: true,
+            eventId: 'evt-over-cap',
+            idempotencyKey: 'mail:account:INBOX:100:7',
+            status: 'accepted',
+            callbackPending: true,
+          }),
+          { status: 202, headers: { 'content-type': 'application/json' } },
+        ),
+      );
+    };
+    const runtime = createTestRuntime({
+      now: () => nowMs,
+      fetchImpl,
+      hubBaseUrl: 'http://hub.test:3001',
+      outboxMaxAttemptCount: 10,
+    });
+    runtimes.push(runtime);
+    const id = insertOutbox(runtime.db, 'mail:account:INBOX:100:7', NOW_MS, { attemptCount: 11 });
+
+    reachable = true;
+    expect(await runtime.outbox.processOnce()).toBe(1);
+    const delivered = runtime.db.db.select().from(pushOutbox).where(eq(pushOutbox.id, id)).get();
+    expect(delivered?.status).toBe('delivered');
+    expect(delivered?.deliveredAt).not.toBeNull();
+
+    const failingId = insertOutbox(runtime.db, 'mail:account:INBOX:100:8', NOW_MS, {
+      attemptCount: 11,
+    });
+    reachable = false;
+    nowMs += 1;
+    expect(await runtime.outbox.processOnce()).toBe(1);
+    const parked = runtime.db.db
+      .select()
+      .from(pushOutbox)
+      .where(eq(pushOutbox.id, failingId))
+      .get();
+    expect(parked).toMatchObject({ status: 'failed', attemptCount: 12 });
   });
 
   it('requeues rows left processing by an unclean shutdown', () => {

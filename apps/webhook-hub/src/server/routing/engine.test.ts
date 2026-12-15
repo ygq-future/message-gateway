@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'bun:test';
 import { canonicalEventSchema, type CanonicalEvent } from '@mg/shared';
-import { RegexDetector } from '../redaction/regex-detector';
 import {
   deterministicDispatchId,
   matchRoutingRules,
@@ -188,6 +187,7 @@ describe('route selection', () => {
 
     expect(selectRoutes([filter], makeEvent(), 'ok', notNoteworthy)).toEqual({
       suppressed: true,
+      suppressionReason: 'ai_should_notify_false',
       matchedRules: [],
     });
     expect(selectRoutes([organize], makeEvent(), 'ok', notNoteworthy).suppressed).toBe(false);
@@ -195,6 +195,26 @@ describe('route selection', () => {
     expect(selectRoutes([organize, filter], makeEvent(), 'ok', notNoteworthy).suppressed).toBe(
       false,
     );
+  });
+
+  it('filters low urgency and excluded categories while honoring explicit urgency choices', () => {
+    const filter = makeRule({
+      mode: 'ai_filter',
+      conditions: { aiExcludedCategories: ['Social'] },
+    });
+    const low = { ...aiPatch, urgency: 'low' as const };
+    expect(selectRoutes([filter], makeEvent(), 'ok', low).suppressionReason).toBe(
+      'ai_urgency_filtered',
+    );
+    expect(
+      selectRoutes([filter], makeEvent(), 'ok', { ...aiPatch, category: 'social' })
+        .suppressionReason,
+    ).toBe('ai_category_filtered');
+    const allow = makeRule({ mode: 'ai_filter', conditions: { aiUrgencies: ['low'] } });
+    expect(selectRoutes([filter, allow], makeEvent(), 'ok', low).matchedRules).toEqual([allow]);
+    expect(
+      selectRoutes([filter], makeEvent(), 'ok', { ...aiPatch, urgency: 'normal' }).matchedRules,
+    ).toEqual([filter]);
   });
 
   it('still delivers through a lower-priority organizing rule when the filter declines', () => {
@@ -220,49 +240,14 @@ describe('route selection', () => {
 });
 
 describe('routing template renderer', () => {
-  it('renders restored AI values and masks push content when requested', () => {
+  it('renders restored AI values verbatim into the outbound push', () => {
     const event = makeEvent();
     const rule = makeRule({
       messageTemplate: '{{event.title}}: {{ai.summary}}',
     });
-    const rendered = renderRulePush(
-      rule,
-      event,
-      { ...aiPatch, summary: 'OTP 654321' },
-      {
-        detector: new RegexDetector([]),
-      },
-    );
+    const rendered = renderRulePush(rule, event, { ...aiPatch, summary: 'OTP 654321' }, {});
     expect(rendered.content).toBe('Login alert: OTP 654321');
     expect(rendered.urgency).toBe('high');
-
-    const detector = new RegexDetector([
-      {
-        id: 'otp-rule',
-        key: 'otp-rule',
-        name: 'OTP',
-        description: '',
-        category: 'custom',
-        placeholderType: 'OTP',
-        pattern: '\\d{6}',
-        flags: 'g',
-        validator: 'none',
-        captureGroup: 0,
-        enabled: true,
-        builtIn: false,
-        sortOrder: 0,
-        createdAt: '2026-12-11T00:00:00.000Z',
-        updatedAt: '2026-12-11T00:00:00.000Z',
-      },
-    ]);
-    const masked = renderRulePush(
-      { ...rule, maskPushContent: true },
-      event,
-      { ...aiPatch, summary: 'OTP 654321' },
-      { detector },
-    );
-    expect(masked.content).not.toContain('654321');
-    expect(masked.content).toContain('{{OTP_');
   });
 
   it('derives stable dispatch ids per event and channel', () => {

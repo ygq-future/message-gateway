@@ -1,9 +1,12 @@
 #!/usr/bin/env bun
 import { DEFAULT_LISTEN_HOST, DEFAULT_PORTS } from '../packages/shared/src/defaults.ts';
+import {
+  resolveLogRotationFromEnv,
+  rotateLogFileIfNeeded,
+} from '../packages/shared/src/runtime/log-files.ts';
 import { spawn, spawnSync } from 'node:child_process';
 import {
   closeSync,
-  createWriteStream,
   existsSync,
   mkdirSync,
   openSync,
@@ -20,6 +23,7 @@ const OUT_DIR = path.join(ROOT_DIR, 'out');
 const RUN_DIR = path.join(OUT_DIR, 'run');
 const LOG_DIR = path.join(OUT_DIR, 'logs');
 const DIST_DIR = path.join(OUT_DIR, 'dist');
+const LOG_ROTATION = resolveLogRotationFromEnv(process.env);
 
 const IS_WINDOWS = process.platform === 'win32';
 const ALLOWED_ROOT_MD = /^README(?:_[A-Za-z0-9-]+)?\.md$|^AGENTS\.md$/;
@@ -81,7 +85,11 @@ const WEB_APPS = ['mail-collector', 'webhook-hub', 'chat-gateway'];
 async function serviceEnvironment(targets, dev) {
   const { loadRuntimeSecrets, localConsolePeers } =
     await import('../packages/shared/src/runtime/bootstrap.ts');
-  const env = dev ? { ...process.env, MG_LOCAL_MODE: '1' } : process.env;
+  const env = {
+    ...process.env,
+    ...(dev ? { MG_LOCAL_MODE: '1' } : {}),
+    MG_LOG_DIR: LOG_DIR,
+  };
   const secrets = loadRuntimeSecrets({ env, argv: [] });
   if (targets.length < 2) return env;
   const peers = localConsolePeers(secrets, env);
@@ -189,6 +197,14 @@ function logFile(name) {
   return path.join(LOG_DIR, `${name}.log`);
 }
 
+function errorLogFile(name) {
+  return path.join(LOG_DIR, `${name}.error.log`);
+}
+
+function consoleLogFile(name) {
+  return path.join(LOG_DIR, `${name}.console.log`);
+}
+
 function readState(name) {
   const file = stateFile(name);
   if (!existsSync(file)) return null;
@@ -229,12 +245,7 @@ async function startServices(args) {
 
   if (!daemon) {
     const children = [];
-    const logStreams = [];
     for (const svc of targets) {
-      const logPath = logFile(svc.name);
-      const logStream = createWriteStream(logPath, { flags: 'a' });
-      logStreams.push(logStream);
-
       const child = spawn('bun', ['run', svc.entry], {
         env,
         cwd: ROOT_DIR,
@@ -242,23 +253,15 @@ async function startServices(args) {
       });
       child.stdout?.on('data', (chunk) => {
         process.stdout.write(chunk);
-        logStream.write(chunk);
       });
       child.stderr?.on('data', (chunk) => {
         process.stderr.write(chunk);
-        logStream.write(chunk);
-      });
-      child.once('exit', () => {
-        logStream.end();
       });
       children.push(child);
     }
     const shutdown = () => {
       for (const child of children) {
         if (!child.killed) child.kill('SIGTERM');
-      }
-      for (const stream of logStreams) {
-        stream.end();
       }
       process.exit(0);
     };
@@ -289,9 +292,13 @@ async function startServices(args) {
     }
 
     const logPath = logFile(svc.name);
-    const outFd = openSync(logPath, 'a');
+    const rawLogPath = consoleLogFile(svc.name);
+    rotateLogFileIfNeeded(logPath, LOG_ROTATION);
+    rotateLogFileIfNeeded(errorLogFile(svc.name), LOG_ROTATION);
+    rotateLogFileIfNeeded(rawLogPath, LOG_ROTATION);
+    const outFd = openSync(rawLogPath, 'a');
     const child = spawn('bun', ['run', svc.entry], {
-      env,
+      env: { ...env, MG_LOG_CONSOLE: '0' },
       cwd: ROOT_DIR,
       detached: true,
       stdio: ['ignore', outFd, outFd],
@@ -313,8 +320,11 @@ async function startServices(args) {
     const ready = await waitForHealth(healthUrl, 15_000);
     if (!ready) {
       await stopOne(svc);
-      const logTail = existsSync(logPath) ? readFileSync(logPath, 'utf8').slice(-2000) : '';
-      throw new Error(`${svc.name} failed readiness probe (${healthUrl}).\n${logTail}`);
+      const tails = [logPath, rawLogPath]
+        .filter((file) => existsSync(file))
+        .map((file) => readFileSync(file, 'utf8').slice(-2000))
+        .filter((tail) => tail.length > 0);
+      throw new Error(`${svc.name} failed readiness probe (${healthUrl}).\n${tails.join('\n')}`);
     }
     console.log(
       `[start] ${svc.name} ready | pid=${record.pid} | port=${svc.port} | log=${path.relative(ROOT_DIR, logPath)}`,

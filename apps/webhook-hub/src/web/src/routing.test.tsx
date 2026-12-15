@@ -1,14 +1,16 @@
 import { describe, expect, it } from 'bun:test';
 import { MgUiProvider, createTranslator } from '@mg/ui';
 import { renderToStaticMarkup } from 'react-dom/server';
+import type { ChannelAliasSummary } from '@mg/shared/contracts';
 import type { RoutingRule } from './api';
 import { RoutingRuleForm } from './components/RoutingRuleForm';
 import { DEFAULT_MESSAGE_TEMPLATE } from '../../defaults';
 import {
   buildConditions,
   buildRoutingPayload,
+  channelSyncNotice,
   countUpgradableRules,
-  draftChannelAlias,
+  describeChannelTarget,
   isLegacyDefaultTemplate,
   previewAiMode,
   summarizeRoutingRule,
@@ -31,7 +33,6 @@ const BASE_RULE: RoutingRule = {
   aiFailureFallback: 'forward_original',
   targetChannelAlias: 'qq-work',
   messageTemplate: DEFAULT_MESSAGE_TEMPLATE,
-  maskPushContent: false,
   createdAt: '2026-12-15T00:00:00.000Z',
   updatedAt: '2026-12-15T00:00:00.000Z',
 };
@@ -42,7 +43,6 @@ describe('Routing rule plain-language summary', () => {
       ...BASE_RULE,
       mode: 'ai_filter',
       contentPreset: 'summary_original',
-      maskPushContent: true,
       conditions: {
         sourceTypes: ['email'],
         mailboxIds: ['mbx-1'],
@@ -62,8 +62,7 @@ describe('Routing rule plain-language summary', () => {
     expect(summary.mode).toBe('AI 智能筛选');
     expect(summary.destination).toBe('QQ 工作群 (qq-work)');
     expect(summary.format).toBe('摘要与原文');
-    expect(summary.extras).toContain('命中后停止');
-    expect(summary.extras).toContain('推送脱敏');
+    expect(summary.extras).toEqual(['命中后停止']);
     expect(summary.upgradable).toBe(false);
   });
 
@@ -90,16 +89,27 @@ describe('Routing rule plain-language summary', () => {
 });
 
 describe('Routing drawer draft handling', () => {
+  it('keeps filter exclusions scoped to AI screening', () => {
+    const draft = toRoutingDraft({
+      ...BASE_RULE,
+      mode: 'ai_filter',
+      conditions: { aiExcludedCategories: ['social', 'promo'] },
+    });
+    expect(buildConditions(draft)).toEqual({ aiExcludedCategories: ['social', 'promo'] });
+    expect(buildConditions({ ...draft, mode: 'direct' })).toEqual({});
+  });
   it('round-trips a legacy rule into the new four-section draft defaults', () => {
     const draft = toRoutingDraft(null);
     expect(draft.mode).toBe('ai_organize');
     expect(draft.contentPreset).toBe('smart');
     expect(draft.template).toBe(DEFAULT_MESSAGE_TEMPLATE);
 
-    const payload = buildRoutingPayload(
-      { ...draft, name: '  OTP  ', channel: 'tg', priority: '5' },
-      'tg',
-    );
+    const payload = buildRoutingPayload({
+      ...draft,
+      name: '  OTP  ',
+      channel: 'tg',
+      priority: '5',
+    });
     expect(payload).toMatchObject({
       name: 'OTP',
       mode: 'ai_organize',
@@ -110,29 +120,29 @@ describe('Routing drawer draft handling', () => {
     });
   });
 
-  it('prefers the manual alias and reports the first invalid field', () => {
-    const draft = { ...toRoutingDraft(BASE_RULE), manualChannel: ' tg-manual ' };
-    expect(draftChannelAlias(draft)).toBe('tg-manual');
+  it('takes the alias from the channel picker and reports the first invalid field', () => {
+    const draft = toRoutingDraft(BASE_RULE);
+    expect(draft.channel).toBe('qq-work');
+    expect(buildRoutingPayload({ ...draft, channel: '  tg  ' }).targetChannelAlias).toBe('tg');
 
-    expect(validateRoutingDraft({ ...draft, name: '  ' }, 'tg')).toBe('name');
-    expect(validateRoutingDraft({ ...draft, channel: '', manualChannel: '' }, '')).toBe('channel');
-    expect(validateRoutingDraft({ ...draft, priority: '-1' }, 'tg')).toBe('priority');
-    expect(validateRoutingDraft(draft, 'tg')).toBeNull();
+    expect(validateRoutingDraft({ ...draft, name: '  ' })).toBe('name');
+    expect(validateRoutingDraft({ ...draft, channel: '   ' })).toBe('channel');
+    expect(validateRoutingDraft({ ...draft, priority: '-1' })).toBe('priority');
+    expect(validateRoutingDraft(draft)).toBeNull();
   });
 
   it('persists the template verbatim and requires text only for the custom preset', () => {
     const custom = { ...toRoutingDraft(BASE_RULE), contentPreset: 'custom' as const };
-    expect(validateRoutingDraft({ ...custom, template: '   ' }, 'qq-work')).toBe('template');
-    expect(validateRoutingDraft({ ...custom, template: '{{ai.summary}}' }, 'qq-work')).toBeNull();
+    expect(validateRoutingDraft({ ...custom, template: '   ' })).toBe('template');
+    expect(validateRoutingDraft({ ...custom, template: '{{ai.summary}}' })).toBeNull();
     // A non-custom preset keeps the stored template so switching back restores it.
+    expect(validateRoutingDraft({ ...custom, contentPreset: 'smart', template: '' })).toBeNull();
     expect(
-      validateRoutingDraft({ ...custom, contentPreset: 'smart', template: '' }, 'q'),
-    ).toBeNull();
-    expect(
-      buildRoutingPayload(
-        { ...custom, contentPreset: 'smart', template: '  {{event.title}}  ' },
-        'q',
-      ).messageTemplate,
+      buildRoutingPayload({
+        ...custom,
+        contentPreset: 'smart',
+        template: '  {{event.title}}  ',
+      }).messageTemplate,
     ).toBe('  {{event.title}}  ');
   });
 
@@ -143,10 +153,11 @@ describe('Routing drawer draft handling', () => {
     expect(syncAiPolicy('ai_organize', 'inherit')).toBe('inherit');
     expect(syncAiPolicy('ai_filter', 'force_on')).toBe('force_on');
 
-    const direct = buildRoutingPayload(
-      { ...toRoutingDraft(BASE_RULE), mode: 'direct', aiPolicy: 'force_on' },
-      'qq-work',
-    );
+    const direct = buildRoutingPayload({
+      ...toRoutingDraft(BASE_RULE),
+      mode: 'direct',
+      aiPolicy: 'force_on',
+    });
     expect(direct.mode).toBe('direct');
     expect(direct.aiPolicy).toBe('skip_fast_path');
   });
@@ -171,6 +182,79 @@ describe('Routing drawer draft handling', () => {
       notify: 'no' as const,
     };
     expect(buildConditions(draft)).toEqual({ aiShouldNotify: false });
+  });
+});
+
+describe('Routing channel discovery', () => {
+  const t = createTranslator('zh-CN');
+  const CHANNEL: ChannelAliasSummary = {
+    alias: 'qq-work',
+    displayName: 'QQ 工作群',
+    enabled: true,
+    bindingCount: 2,
+    providers: ['qq_official', 'telegram'],
+    targets: [
+      {
+        targetType: 'group',
+        targetId: 'GROUP_1',
+        label: '研发群',
+        providerType: 'qq_official',
+        accountName: '主用 QQ Bot',
+      },
+      {
+        targetType: 'chat',
+        targetId: '-100200',
+        label: null,
+        providerType: 'telegram',
+        accountName: '运维 TG Bot',
+      },
+    ],
+  };
+
+  it('describes each target by label or target kind and keeps the account visible', () => {
+    expect(describeChannelTarget(CHANNEL.targets[0]!, t)).toBe(
+      '研发群 · QQ 官方 Bot（主用 QQ Bot）',
+    );
+    expect(describeChannelTarget(CHANNEL.targets[1]!, t)).toBe(
+      'Telegram 会话 -100200 · Telegram Bot（运维 TG Bot）',
+    );
+  });
+
+  it('surfaces the channel targets inside the rule summary', () => {
+    const summary = summarizeRoutingRule(BASE_RULE, {
+      t,
+      channels: [CHANNEL],
+    });
+    expect(summary.destination).toBe('QQ 工作群 (qq-work)');
+    expect(summary.targets).toEqual([
+      '研发群 · QQ 官方 Bot（主用 QQ Bot）',
+      'Telegram 会话 -100200 · Telegram Bot（运维 TG Bot）',
+    ]);
+
+    // An unknown alias keeps the raw alias and reports no targets.
+    const unknown = summarizeRoutingRule(BASE_RULE, { t, channels: [] });
+    expect(unknown.destination).toBe('qq-work');
+    expect(unknown.targets).toEqual([]);
+  });
+
+  it('reports an unreachable gateway as retryable instead of "no channels"', () => {
+    expect(channelSyncNotice({ channels: [], stale: false }, t)).toEqual({
+      tone: 'success',
+      message: '已同步 0 个频道',
+      retry: false,
+    });
+    expect(channelSyncNotice({ channels: [CHANNEL], stale: true }, t)).toEqual({
+      tone: 'warning',
+      message: '推送频道暂不可用，展示上次同步结果',
+      retry: true,
+    });
+    expect(
+      channelSyncNotice({ channels: [], stale: true, error: 'Gateway request timed out' }, t),
+    ).toEqual({
+      tone: 'danger',
+      message: '无法获取推送频道：Gateway request timed out',
+      retry: true,
+    });
   });
 });
 
@@ -205,6 +289,15 @@ describe('Routing UI surfaces', () => {
               enabled: true,
               bindingCount: 1,
               providers: ['telegram'],
+              targets: [
+                {
+                  targetType: 'chat',
+                  targetId: '-100200',
+                  label: '运维群',
+                  providerType: 'telegram',
+                  accountName: '运维 TG Bot',
+                },
+              ],
             },
           ]}
           mailboxes={[
@@ -238,6 +331,7 @@ describe('Routing UI surfaces', () => {
     expect(html).toContain('AI 智能筛选');
     expect(html).toContain('摘要与原文');
     expect(html).toContain('QQ 工作群 (qq-work)');
+    expect(html).toContain('运维群 · Telegram Bot（运维 TG Bot）');
     expect(html).toContain('命中后停止');
     // Disabled move-up is reflected in the first card's ordering controls.
     expect(html).toContain('aria-label="上移"');
@@ -276,6 +370,59 @@ describe('Routing UI surfaces', () => {
     expect(html).not.toMatch(/<details[^>]*\bopen\b/);
     // A smart preset hides the raw template editor.
     expect(html).not.toContain('消息模板');
+    // The alias is picked from discovered channels only; there is no free-text alias field.
+    expect(html).not.toContain('手动填写别名');
+  });
+
+  it('lists the selected channel targets and warns when the channel is gone', () => {
+    const channels: ChannelAliasSummary[] = [
+      {
+        alias: 'qq-work',
+        displayName: 'QQ 工作群',
+        enabled: true,
+        bindingCount: 1,
+        providers: ['qq_official'],
+        targets: [
+          {
+            targetType: 'group',
+            targetId: 'GROUP_1',
+            label: '研发群',
+            providerType: 'qq_official',
+            accountName: '主用 QQ Bot',
+          },
+        ],
+      },
+    ];
+    const render = (draft: Parameters<typeof toRoutingDraft>[0], list = channels) =>
+      renderToStaticMarkup(
+        <MgUiProvider defaultLocale="zh-CN" defaultTheme="light">
+          <RoutingRuleForm
+            draft={toRoutingDraft(draft)}
+            patch={() => {}}
+            channels={list}
+            filtersOpen={false}
+            onFiltersOpenChange={() => {}}
+            previewOptions={[]}
+            previewAuditId=""
+            onPreviewAuditChange={() => {}}
+            onRunPreview={() => {}}
+            previewing={false}
+            preview={null}
+            saving={false}
+            error={null}
+            onSubmit={() => {}}
+            onClose={() => {}}
+          />
+        </MgUiProvider>,
+      );
+
+    const available = render(BASE_RULE);
+    expect(available).toContain('推送目标');
+    expect(available).toContain('研发群 · QQ 官方 Bot（主用 QQ Bot）');
+    expect(available).not.toContain('当前频道不可用');
+
+    const missing = render({ ...BASE_RULE, targetChannelAlias: 'deleted' });
+    expect(missing).toContain('当前频道不可用');
   });
 
   it('warns that direct forwarding ignores AI settings and degrades smart presets', () => {

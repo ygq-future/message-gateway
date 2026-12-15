@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import { canonicalEventSchema, type CanonicalEvent } from '@mg/shared';
 import type { AiPatch } from '../ai/types';
-import { RegexDetector } from '../redaction/regex-detector';
 import { escapeMarkdown, formatPushTimestamp, renderRulePush } from './render';
 import { DEFAULT_MESSAGE_TEMPLATE } from '../../defaults';
 import { routingRuleInputSchema, type RoutingRule } from './types';
@@ -52,7 +51,7 @@ const patch: AiPatch = {
   tags: ['安全'],
 };
 
-const renderOptions = { detector: new RegexDetector([]), locale: 'zh-CN' as const };
+const renderOptions = { locale: 'zh-CN' as const };
 const sourceSuffix = `· ${formatPushTimestamp(NOW_ISO)}`;
 
 describe('routing preset renderer', () => {
@@ -200,34 +199,12 @@ describe('routing preset renderer', () => {
     expect(escapeMarkdown('[x](https://a.b)')).toBe('\\[x\\](https:​//a.b)');
   });
 
-  it('masks outbound push content with throwaway placeholders when the rule asks for it', () => {
-    const detector = new RegexDetector([
-      {
-        id: 'otp-rule',
-        key: 'otp-rule',
-        name: 'OTP',
-        description: '',
-        category: 'custom',
-        placeholderType: 'OTP',
-        pattern: '\\d{6}',
-        flags: 'g',
-        validator: 'none',
-        captureGroup: 0,
-        enabled: true,
-        builtIn: false,
-        sortOrder: 0,
-        createdAt: '2026-12-15T00:00:00.000Z',
-        updatedAt: '2026-12-15T00:00:00.000Z',
-      },
-    ]);
-    const rendered = renderRulePush(
-      makeRule({ maskPushContent: true, contentPreset: 'original' }),
-      makeEvent(),
-      patch,
-      { detector, locale: 'zh-CN' },
-    );
-    expect(rendered.content).not.toContain('654321');
-    expect(rendered.content).toContain('{{OTP_');
+  it('delivers the outbound push verbatim without a second masking pass', () => {
+    const rendered = renderRulePush(makeRule({ contentPreset: 'original' }), makeEvent(), patch, {
+      locale: 'zh-CN',
+    });
+    expect(rendered.content).toContain('Your verification code is 654321');
+    expect(rendered.content).not.toContain('{{OTP_');
   });
 
   it('formats push timestamps in the operator timezone', () => {

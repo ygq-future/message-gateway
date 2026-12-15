@@ -59,12 +59,14 @@ export const MAIL_OUTBOX_DEFAULTS = {
   backoffScheduleMs: [5_000, 15_000, 60_000, 300_000, 900_000],
   /** Delay used when the backoff schedule is exhausted or empty. */
   retryFallbackDelayMs: 5_000,
-  redriveBatchLimit: 100,
+  /** Automatic delivery attempts before a row is parked as `failed` for an operator retry. */
+  maxAttemptCount: 10,
+  retryBatchLimit: 100,
 } as const;
 
 /** Batch/selection ceilings for operator replay and purge actions. */
 export const MAIL_OUTBOX_LIMITS = {
-  redriveBatchLimitMax: 500,
+  retryBatchLimitMax: 500,
   idFilterMaxCount: 500,
 } as const;
 

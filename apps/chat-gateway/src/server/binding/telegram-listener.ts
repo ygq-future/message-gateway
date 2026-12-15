@@ -242,7 +242,7 @@ export async function runTelegramBindingPoller(
         const text = readNonEmptyString(msg.text) ?? readNonEmptyString(msg.caption) ?? '';
         const matched = matchBindCommand(text, ctx.code);
         const rawChatId = msg.chat?.id;
-        ctx.logger.info('binding:tg', 'Inspecting Telegram message update', {
+        ctx.logger.debug('binding:tg', 'Inspecting Telegram message update', {
           sessionId: ctx.sessionId,
           matched,
           chatType: readNonEmptyString(msg.chat?.type) ?? undefined,

@@ -258,7 +258,7 @@ flowchart LR
 - Implement Priority Routing Engine:
   - Ordered rules with stop-on-match vs continue-matching behavior
   - Condition matcher (sourceKey, sourceType, sender, title, content contains/regex, AI `category`, AI `urgency`, AI `shouldNotify`)
-  - Actions: AI policy (`inherit | force_on | skip_fast_path`), AI failure fallback (`forward_original | drop`), target `channelAlias`, push message template rendering (`{{ai.summary}}`, `{{ai.urgency}}`, `{{event.title}}`, `{{event.content}}` with locally restored values), optional `maskPushContent` (default `false`, for shared group chats)
+  - Actions: AI policy (`inherit | force_on | skip_fast_path`), AI failure fallback (`forward_original | drop`), target `channelAlias`, push message template rendering (`{{ai.summary}}`, `{{ai.urgency}}`, `{{event.title}}`, `{{event.content}}` with locally restored values)
 - Implement Chat Gateway HTTP Client:
   - Syncs `GET /internal/v1/channels` (cached + graceful fallback to manual alias input when Gateway is offline)
   - Dispatches `POST /internal/v1/dispatch` with deterministic `dispatchId` & `X-Request-Id`

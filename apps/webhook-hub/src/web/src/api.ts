@@ -295,6 +295,16 @@ export interface RedactionMappingSettingsResponse {
   options: readonly number[];
 }
 
+export interface AiProviderStats {
+  analysisCount: number;
+  successCount: number;
+  failureCount: number;
+  promptTokens: number;
+  completionTokens: number;
+  totalTokens: number;
+  updatedAt: string | null;
+}
+
 export interface AiProviderAdmin {
   id: string;
   name: string;
@@ -308,6 +318,8 @@ export interface AiProviderAdmin {
   hasApiKey: boolean;
   createdAt: string;
   updatedAt: string;
+  /** Lifetime counters recorded by the hub, independent of audit retention. */
+  stats: AiProviderStats;
 }
 
 export interface AiProviderInput {
@@ -352,6 +364,7 @@ export interface RoutingConditions {
   title?: TextCondition;
   content?: TextCondition;
   aiCategories?: string[];
+  aiExcludedCategories?: string[];
   aiUrgencies?: AiUrgency[];
   aiShouldNotify?: boolean;
 }
@@ -369,7 +382,6 @@ export interface RoutingRule {
   aiFailureFallback: AiFailureFallback;
   targetChannelAlias: string;
   messageTemplate: string;
-  maskPushContent: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -386,7 +398,6 @@ export interface RoutingRuleInput {
   aiFailureFallback?: AiFailureFallback;
   targetChannelAlias: string;
   messageTemplate?: string;
-  maskPushContent: boolean;
 }
 
 export interface ChannelSync {
@@ -516,7 +527,6 @@ export interface MatchedRuleSummary {
   aiFailureFallback: AiFailureFallback;
   channelAlias: string;
   contentPreset?: RoutingContentPreset;
-  maskPushContent: boolean;
 }
 
 export interface AiPatch {

@@ -27,7 +27,7 @@ afterAll(() => {
 });
 
 function insertSource(
-  handle: SqliteDatabaseHandle,
+  handle: Pick<SqliteDatabaseHandle, 'client'>,
   input: { id: string; key: string; adapterType: string; retain: boolean; days: number },
 ): void {
   handle.client
@@ -149,5 +149,124 @@ it('keeps the notification policy and template of pre-existing routes', () => {
     ]);
   } finally {
     hub.close();
+  }
+});
+
+it('drops the retired push-masking column while keeping existing routes', () => {
+  const dbPath = createTempDbPath();
+  const legacy = openSqliteDatabase({
+    path: dbPath,
+    migrations: { migrations: WEBHOOK_HUB_MIGRATIONS.slice(0, 3) },
+  });
+  try {
+    legacy.client.run(`INSERT INTO routing_rules
+      (id, name, priority, target_channel_alias, message_template, mask_push_content,
+       created_at, updated_at)
+      VALUES ('masked', 'Masked', 1, 'alerts', '{{event.content}}', 1, '2026-12-13', '2026-12-13')`);
+  } finally {
+    legacy.close();
+  }
+  const hub = openWebhookHubDatabase(dbPath);
+  try {
+    const columns = hub.client
+      .query<{ name: string }, []>("SELECT name FROM pragma_table_info('routing_rules')")
+      .all();
+    expect(columns.map((column) => column.name)).not.toContain('mask_push_content');
+    expect(listRoutingRules(hub)).toMatchObject([
+      { id: 'masked', name: 'Masked', messageTemplate: '{{event.content}}' },
+    ]);
+  } finally {
+    hub.close();
+  }
+});
+
+it('repairs recorded audit migrations while preserving existing encrypted mappings', () => {
+  const dbPath = createTempDbPath();
+  const legacy = openWebhookHubDatabase(dbPath);
+  try {
+    legacy.client.run('DROP TABLE archived_mail_sources');
+    insertSource(legacy, {
+      id: 'archived',
+      key: 'legacy-mail',
+      adapterType: 'mail_collector',
+      retain: true,
+      days: 14,
+    });
+    legacy.client.run('ALTER TABLE redaction_mappings DROP COLUMN span_start');
+    legacy.client.run('ALTER TABLE redaction_mappings DROP COLUMN span_end');
+    legacy.client.run(`INSERT INTO redaction_mappings
+        (id,event_id,source_key,field,placeholder,placeholder_type,value_enc,created_at,expires_at)
+      VALUES ('m','e','mail','title','{{OTP}}','OTP','sealed',1,2);`);
+  } finally {
+    legacy.close();
+  }
+  const hub = openWebhookHubDatabase(dbPath);
+  try {
+    expect(
+      hub.client.query('SELECT value_enc,span_start,span_end FROM redaction_mappings').get(),
+    ).toEqual({ value_enc: 'sealed', span_start: -1, span_end: -1 });
+    expect(hub.client.query('SELECT id FROM archived_mail_sources').all()).toEqual([
+      { id: 'archived' },
+    ]);
+    expect(hub.db.select().from(sources).all()).toEqual([]);
+    expect(getInternalMailRetention(hub, 'legacy-mail').rawRetentionDays).toBe(14);
+  } finally {
+    hub.close();
+  }
+});
+
+it('attributes retained AI requests once and keeps counters after audit cleanup', () => {
+  const dbPath = createTempDbPath();
+  const legacy = openSqliteDatabase({
+    path: dbPath,
+    migrations: { migrations: WEBHOOK_HUB_MIGRATIONS.slice(0, 10) },
+  });
+  try {
+    legacy.client.run(`INSERT INTO ai_providers
+      (id, name, base_url, api_key_enc, model, created_at, updated_at)
+      VALUES ('a', 'First', 'https://example.org', 'sealed', 'a', '2026-12-13', '2026-12-13'),
+             ('b', 'Second', 'https://example.org', 'sealed', 'b', '2026-12-13', '2026-12-13')`);
+    const insert = legacy.client.query(`INSERT INTO event_audits
+      (id, event_id, source_key, origin, status, ai_status, occurred_at, received_at,
+       stage_ingress_json, stage_normalized_json, stage_redaction_json, stage_ai_json,
+       stage_routing_json, created_at)
+      VALUES (?, 'event', 'mail', 'internal', 'dispatched', 'ok', '2026-12-13', '2026-12-13',
+              '{}', '{}', '{}', ?, '{}', 1797120000000)`);
+    const first = {
+      providerId: 'a',
+      externalRequestMade: true,
+      status: 'ok',
+      tokenUsage: { totalTokens: 15 },
+    };
+    insert.run('one', JSON.stringify(first));
+    insert.run(
+      'two',
+      JSON.stringify({ providerId: 'b', externalRequestMade: true, status: 'timeout' }),
+    );
+    insert.run(
+      'split',
+      JSON.stringify({ ...first, tokenUsage: { promptTokens: 2, completionTokens: 3 } }),
+    );
+    insert.run('three', JSON.stringify({ ...first, externalRequestMade: false }));
+  } finally {
+    legacy.close();
+  }
+  for (let open = 0; open < 2; open++) {
+    const hub = openWebhookHubDatabase(dbPath);
+    try {
+      expect(
+        hub.client
+          .query(
+            'SELECT id, analysis_count, success_count, failure_count, total_tokens FROM ai_providers ORDER BY id',
+          )
+          .all(),
+      ).toEqual([
+        { id: 'a', analysis_count: 2, success_count: 2, failure_count: 0, total_tokens: 20 },
+        { id: 'b', analysis_count: 1, success_count: 0, failure_count: 1, total_tokens: 0 },
+      ]);
+      hub.client.run('DELETE FROM event_audits');
+    } finally {
+      hub.close();
+    }
   }
 });

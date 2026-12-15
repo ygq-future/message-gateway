@@ -8,7 +8,10 @@ import notificationPreferencesSql from './migrations/0005_notification_preferenc
 import mailJobsSql from './migrations/0006_mail_jobs.sql' with { type: 'text' };
 import redactionHistorySql from './migrations/0007_redaction_history.sql' with { type: 'text' };
 import responseTimeoutSql from './migrations/0008_response_timeout.sql' with { type: 'text' };
+import dropPushMaskingSql from './migrations/0009_drop_push_masking.sql' with { type: 'text' };
+import aiProviderUsageSql from './migrations/0010_ai_provider_usage.sql' with { type: 'text' };
 import journal from './migrations/meta/_journal.json';
+import { reconcileLegacyMailJobs } from './mail-jobs-upgrade';
 import { redactionMappings } from './redaction-history';
 import { mailJobs } from './mail-jobs-schema';
 import {
@@ -32,6 +35,8 @@ export const WEBHOOK_HUB_MIGRATIONS = buildEmbeddedMigrations(journal, {
   '0006_mail_jobs': mailJobsSql,
   '0007_redaction_history': redactionHistorySql,
   '0008_response_timeout': responseTimeoutSql,
+  '0009_drop_push_masking': dropPushMaskingSql,
+  '0010_ai_provider_usage': aiProviderUsageSql,
 });
 
 export const webhookHubSchema = {
@@ -50,14 +55,57 @@ export const webhookHubSchema = {
 export type WebhookHubSchema = typeof webhookHubSchema;
 export type WebhookHubDbHandle = SqliteDatabaseHandle<WebhookHubSchema>;
 
-export function openWebhookHubDatabase(dbPath: string): WebhookHubDbHandle {
-  return openSqliteDatabase({
+export interface OpenWebhookHubDatabaseOptions {
+  /**
+   * Runtime master key used to seal legacy plaintext `mail_jobs` payloads while repairing an
+   * older table shape. Required only when drifted rows still hold plaintext data.
+   */
+  encryptKey?: string;
+}
+
+/** Some installs recorded the migration before the audit span columns were added. */
+function reconcileAuditSchema({ client }: WebhookHubDbHandle): void {
+  const columns = client.query<{ name: string }, []>('PRAGMA table_info(redaction_mappings)').all();
+  const missing = ['span_start', 'span_end'].filter(
+    (name) => !columns.some((column) => column.name === name),
+  );
+  const archive = client
+    .query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='archived_mail_sources'")
+    .get();
+  if (!missing.length && archive) return;
+  client
+    .transaction(() => {
+      for (const name of missing) {
+        client.run(`ALTER TABLE redaction_mappings ADD COLUMN ${name} INTEGER NOT NULL DEFAULT -1`);
+      }
+      if (!archive) {
+        for (const statement of internalMailSourcesSql.split('--> statement-breakpoint')) {
+          client.run(statement);
+        }
+      }
+    })
+    .immediate();
+}
+
+export function openWebhookHubDatabase(
+  dbPath: string,
+  options?: OpenWebhookHubDatabaseOptions,
+): WebhookHubDbHandle {
+  const handle = openSqliteDatabase({
     path: dbPath,
     schema: webhookHubSchema,
     migrations: {
       migrations: WEBHOOK_HUB_MIGRATIONS,
     },
   });
+  try {
+    reconcileLegacyMailJobs(handle.client, options);
+    reconcileAuditSchema(handle);
+  } catch (err) {
+    handle.close();
+    throw err;
+  }
+  return handle;
 }
 
 export * from './schema';

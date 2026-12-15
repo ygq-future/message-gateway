@@ -126,6 +126,10 @@ export type EventIngestAcceptedResponse = z.infer<typeof eventIngestAcceptedResp
 export const pushProviderTypeSchema = z.enum(['qq_official', 'telegram', 'onebot_v11']);
 export type PushProviderType = z.infer<typeof pushProviderTypeSchema>;
 
+/** Delivery target kind of one channel binding: QQ direct chat, QQ group, Telegram chat. */
+export const pushTargetTypeSchema = z.enum(['c2c', 'group', 'chat']);
+export type PushTargetType = z.infer<typeof pushTargetTypeSchema>;
+
 export const pushFormatSchema = z.enum(['markdown', 'text']);
 export type PushFormat = z.infer<typeof pushFormatSchema>;
 
@@ -165,6 +169,19 @@ export const pushDispatchResponseSchema = z.object({
 export type PushDispatchResponse = z.infer<typeof pushDispatchResponseSchema>;
 export type PushDispatchResponseInput = z.input<typeof pushDispatchResponseSchema>;
 
+/** One active delivery target of a channel alias, so Hub can show where a push really lands. */
+export const channelTargetSummarySchema = z.object({
+  targetType: pushTargetTypeSchema,
+  targetId: z.string().min(1),
+  /** Operator-authored binding label; null when the binding has none. */
+  label: z.string().min(1).nullable().default(null),
+  providerType: pushProviderTypeSchema,
+  /** Push account that delivers to this target. */
+  accountName: z.string().min(1),
+});
+export type ChannelTargetSummary = z.infer<typeof channelTargetSummarySchema>;
+export type ChannelTargetSummaryInput = z.input<typeof channelTargetSummarySchema>;
+
 export const channelAliasSummarySchema = z.object({
   alias: z.string().min(1),
   displayName: z.string().min(1),
@@ -172,6 +189,8 @@ export const channelAliasSummarySchema = z.object({
   enabled: z.boolean(),
   bindingCount: z.number().int().nonnegative(),
   providers: z.array(pushProviderTypeSchema).default([]),
+  /** Active bindings; empty when the alias has no reachable target yet. */
+  targets: z.array(channelTargetSummarySchema).default([]),
 });
 export type ChannelAliasSummary = z.infer<typeof channelAliasSummarySchema>;
 export type ChannelAliasSummaryInput = z.input<typeof channelAliasSummarySchema>;

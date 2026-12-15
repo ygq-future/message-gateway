@@ -1,4 +1,6 @@
 import type { MiddlewareHandler } from 'hono';
+import path from 'node:path';
+import { appendLogChunk, resolveLogRotationFromEnv, type LogRotationOptions } from './log-files';
 
 export type LogLevel = 'debug' | 'info' | 'warn' | 'error' | 'silent';
 
@@ -13,6 +15,24 @@ const LOG_LEVEL_WEIGHT: Record<LogLevel, number> = {
 const SENSITIVE_KEY_RE =
   /secret|token|password|authorization|cookie|encrypt.?key|api.?key|private.?key/i;
 
+const DEFAULT_REPEAT_WINDOW_MS = 60_000;
+const DEFAULT_PROBE_LOG_INTERVAL_MS = 60_000;
+
+export interface LogFilePersistOptions extends LogRotationOptions {
+  /** Directory receiving `<service>.error.log` (WARN/ERROR mirror). */
+  dir: string;
+}
+
+export interface LogFileSinkOptions extends LogFilePersistOptions {
+  service: string;
+}
+
+export interface LogFileSink {
+  readonly mainFile: string;
+  readonly errorFile: string;
+  write(line: string, level: Exclude<LogLevel, 'silent'>): void;
+}
+
 export interface LogFields {
   [key: string]: unknown;
 }
@@ -24,6 +44,8 @@ export interface ServiceLogger {
   info(scope: string, message: string, fields?: LogFields): void;
   warn(scope: string, message: string, fields?: LogFields): void;
   error(scope: string, message: string, fields?: LogFields): void;
+  /** Emits any pending aggregated repeat summaries; call on shutdown. */
+  flush(): void;
 }
 
 export interface CreateServiceLoggerOptions {
@@ -31,6 +53,47 @@ export interface CreateServiceLoggerOptions {
   level?: LogLevel;
   now?: () => number;
   write?: (line: string, level: Exclude<LogLevel, 'silent'>) => void;
+  /**
+   * Persists lines to rotating `<service>.log` plus a `<service>.error.log` WARN/ERROR mirror.
+   * Defaults to the `MG_LOG_DIR` environment variable when set; pass `false` to disable.
+   */
+  persist?: boolean | LogFilePersistOptions;
+  /** Window for collapsing repeated WARN/ERROR lines; `0` disables aggregation. */
+  repeatWindowMs?: number;
+}
+
+function resolvePersistOptions(
+  service: string,
+  persist: boolean | LogFilePersistOptions | undefined,
+): LogFileSinkOptions | null {
+  if (persist === false) return null;
+  if (persist && typeof persist === 'object') return { service, ...persist };
+  const dir = Bun.env.MG_LOG_DIR?.trim();
+  if (!dir) return null;
+  return { service, dir };
+}
+
+export function createLogFileSink(options: LogFileSinkOptions): LogFileSink {
+  const rotation = resolveLogRotationFromEnv();
+  const maxBytes = options.maxBytes ?? rotation.maxBytes;
+  const maxFiles = options.maxFiles ?? rotation.maxFiles;
+  const mainFile = path.join(options.dir, `${options.service}.log`);
+  const errorFile = path.join(options.dir, `${options.service}.error.log`);
+  const limits = { maxBytes, maxFiles };
+  return {
+    mainFile,
+    errorFile,
+    write(line, level) {
+      const chunk = `${line}\n`;
+      try {
+        appendLogChunk(mainFile, chunk, limits);
+        if (level === 'warn' || level === 'error') appendLogChunk(errorFile, chunk, limits);
+      } catch (error) {
+        console.error('Failed to persist service log', error);
+        if (Bun.env.MG_LOG_CONSOLE === '0') console.error(line);
+      }
+    },
+  };
 }
 
 export function parseLogLevel(raw: string | undefined, fallback: LogLevel = 'info'): LogLevel {
@@ -114,9 +177,19 @@ export function createServiceLogger(options: CreateServiceLoggerOptions): Servic
   const level = options.level ?? defaultLevel;
   const minWeight = LOG_LEVEL_WEIGHT[level];
   const now = options.now ?? (() => Date.now());
+  const repeatWindowMs = Math.max(0, options.repeatWindowMs ?? DEFAULT_REPEAT_WINDOW_MS);
+  const persistOptions = resolvePersistOptions(options.service, options.persist);
+  const consoleEnabled = Bun.env.MG_LOG_CONSOLE !== '0';
+  let sink: LogFileSink | null | undefined;
+  const getSink = (): LogFileSink | null => {
+    if (!persistOptions) return null;
+    if (sink === undefined) sink = createLogFileSink(persistOptions);
+    return sink;
+  };
   const write =
     options.write ??
-    ((line, lvl) => {
+    ((line: string, lvl: Exclude<LogLevel, 'silent'>): void => {
+      if (!consoleEnabled) return;
       if (lvl === 'error') {
         console.error(line);
       } else if (lvl === 'warn') {
@@ -126,6 +199,44 @@ export function createServiceLogger(options: CreateServiceLoggerOptions): Servic
       }
     });
 
+  interface RepeatEntry {
+    level: Exclude<LogLevel, 'silent'>;
+    scope: string;
+    message: string;
+    fields?: LogFields;
+    repeats: number;
+    windowStartedAt: number;
+    timer: NodeJS.Timeout;
+  }
+  const repeats = new Map<string, RepeatEntry>();
+
+  const writeLine = (
+    lvl: Exclude<LogLevel, 'silent'>,
+    scope: string,
+    message: string,
+    fields?: LogFields,
+    repeatCount = 0,
+  ): void => {
+    const merged = repeatCount > 0 ? { ...fields, repeated: repeatCount } : fields;
+    const line = formatLogLine(
+      new Date(now()).toISOString(),
+      lvl,
+      options.service,
+      scope,
+      message,
+      merged,
+    );
+    write(line, lvl);
+    getSink()?.write(line, lvl);
+  };
+
+  const finish = (key: string, entry: RepeatEntry): void => {
+    clearTimeout(entry.timer);
+    repeats.delete(key);
+    if (entry.repeats)
+      writeLine(entry.level, entry.scope, entry.message, entry.fields, entry.repeats);
+  };
+
   const emit = (
     lvl: Exclude<LogLevel, 'silent'>,
     scope: string,
@@ -133,15 +244,41 @@ export function createServiceLogger(options: CreateServiceLoggerOptions): Servic
     fields?: LogFields,
   ): void => {
     if (LOG_LEVEL_WEIGHT[lvl] < minWeight) return;
-    const line = formatLogLine(
-      new Date(now()).toISOString(),
-      lvl,
-      options.service,
-      scope,
-      message,
-      fields,
-    );
-    write(line, lvl);
+    if (repeatWindowMs > 0 && (lvl === 'warn' || lvl === 'error')) {
+      const detail = fields?.error ?? fields?.code ?? fields?.status ?? fields?.statusCode;
+      const key = `${lvl}\u0000${scope}\u0000${message}\u0000${formatFieldValue('detail', detail)}`;
+      const at = now();
+      const pending = repeats.get(key);
+      if (pending) {
+        if (at - pending.windowStartedAt <= repeatWindowMs) {
+          pending.repeats += 1;
+          return;
+        }
+        finish(key, pending);
+      }
+      // Bound cardinality even when request paths or error messages vary per request.
+      if (repeats.size >= 256) {
+        const oldest = repeats.entries().next().value;
+        if (oldest) finish(...oldest);
+      }
+      writeLine(lvl, scope, message, fields);
+      const timer = setTimeout(() => {
+        const entry = repeats.get(key);
+        if (entry) finish(key, entry);
+      }, repeatWindowMs);
+      timer.unref();
+      repeats.set(key, {
+        level: lvl,
+        scope,
+        message,
+        fields,
+        repeats: 0,
+        windowStartedAt: at,
+        timer,
+      });
+      return;
+    }
+    writeLine(lvl, scope, message, fields);
   };
 
   return {
@@ -151,6 +288,9 @@ export function createServiceLogger(options: CreateServiceLoggerOptions): Servic
     info: (scope, message, fields) => emit('info', scope, message, fields),
     warn: (scope, message, fields) => emit('warn', scope, message, fields),
     error: (scope, message, fields) => emit('error', scope, message, fields),
+    flush() {
+      for (const [key, entry] of repeats) finish(key, entry);
+    },
   };
 }
 
@@ -161,33 +301,45 @@ export function createSilentLogger(service: string): ServiceLogger {
 export interface RequestLoggerOptions {
   logger: ServiceLogger;
   now?: () => number;
-  /** Paths whose successful 2xx GET requests are logged at `debug` instead of `info`. */
-  quietGetPathPatterns?: readonly RegExp[];
+  /**
+   * Successful GET probes matching these patterns collapse into one sampled `debug` line per
+   * interval instead of one line per hit. Defaults cover health checks, console polling and
+   * browser probes.
+   */
+  probePathPatterns?: readonly RegExp[];
+  /** Minimum gap between sampled probe debug lines per path; defaults to one minute. */
+  probeLogIntervalMs?: number;
 }
 
-const DEFAULT_QUIET_GET_PATTERNS: readonly RegExp[] = [
+const DEFAULT_PROBE_PATH_PATTERNS: readonly RegExp[] = [
   /^\/api\/health$/,
   /^\/health$/,
+  /^\/api\/auth\/status$/,
+  /^\/api\/providers$/,
+  /^\/api\/channels$/,
+  /^\/api\/overview$/,
+  /^\/api\/deliveries$/,
+  /^\/api\/settings$/,
   /^\/api\/binding-sessions\/[^/]+$/,
+  /^\/favicon\.ico$/,
+  /^\/\.well-known\/appspecific\/com\.chrome\.devtools\.json$/,
 ];
 
 /**
- * Hono middleware that logs API / internal HTTP requests with method, path, status, and latency.
- * Static SPA asset hits are logged only at `debug` or when returning HTTP >= 400.
+ * Hono middleware that logs every HTTP request by outcome:
+ * - normal responses (2xx/3xx) at `debug`; probe/polling GETs are sampled to one line per interval
+ * - 4xx at `warn`, 5xx and unhandled errors at `error` (kept intact and aggregated by the logger)
  */
 export function createRequestLoggerMiddleware(options: RequestLoggerOptions): MiddlewareHandler {
   const now = options.now ?? (() => Date.now());
-  const quietPatterns = options.quietGetPathPatterns ?? DEFAULT_QUIET_GET_PATTERNS;
+  const probePatterns = options.probePathPatterns ?? DEFAULT_PROBE_PATH_PATTERNS;
+  const probeIntervalMs = Math.max(0, options.probeLogIntervalMs ?? DEFAULT_PROBE_LOG_INTERVAL_MS);
+  const probes = new Map<RegExp, { suppressed: number; lastLoggedAt: number | null }>();
 
   return async (c, next) => {
     const startedAt = now();
     const method = c.req.method;
     const urlPath = c.req.path;
-    const isApiLike =
-      urlPath.startsWith('/api/') ||
-      urlPath.startsWith('/internal/') ||
-      urlPath.startsWith('/hooks/') ||
-      urlPath === '/health';
 
     try {
       await next();
@@ -207,18 +359,35 @@ export function createRequestLoggerMiddleware(options: RequestLoggerOptions): Mi
       options.logger.error('http', `${method} ${urlPath}`, { status, durationMs });
       return;
     }
-    if (status >= 400) {
+    const browserProbe =
+      status === 404 &&
+      method === 'GET' &&
+      (urlPath === '/favicon.ico' ||
+        urlPath === '/.well-known/appspecific/com.chrome.devtools.json');
+    if (status >= 400 && !browserProbe) {
       options.logger.warn('http', `${method} ${urlPath}`, { status, durationMs });
       return;
     }
-    if (!isApiLike) {
+
+    if (options.logger.level !== 'debug') return;
+    const pattern = method === 'GET' && probePatterns.find((re) => re.test(urlPath));
+    if (!pattern) {
       options.logger.debug('http', `${method} ${urlPath}`, { status, durationMs });
       return;
     }
-    if (method === 'GET' && quietPatterns.some((re) => re.test(urlPath))) {
-      options.logger.debug('http', `${method} ${urlPath}`, { status, durationMs });
+
+    const at = now();
+    const probe = probes.get(pattern) ?? { suppressed: 0, lastLoggedAt: null };
+    if (probe.lastLoggedAt !== null && at - probe.lastLoggedAt < probeIntervalMs) {
+      probe.suppressed += 1;
+      probes.set(pattern, probe);
       return;
     }
-    options.logger.info('http', `${method} ${urlPath}`, { status, durationMs });
+    options.logger.debug('http', `${method} ${urlPath}`, {
+      status,
+      durationMs,
+      ...(probe.suppressed > 0 ? { suppressed: probe.suppressed } : {}),
+    });
+    probes.set(pattern, { suppressed: 0, lastLoggedAt: at });
   };
 }

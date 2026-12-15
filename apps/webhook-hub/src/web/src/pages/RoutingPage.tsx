@@ -25,7 +25,11 @@ import {
 } from 'lucide-react';
 import { hubApi, type InternalMailbox, type RoutingPushLocale, type RoutingRule } from '../api';
 import { RoutingRuleDrawer } from '../components/RoutingRuleDrawer';
-import { countUpgradableRules, summarizeRoutingRule } from '../components/routing/model';
+import {
+  channelSyncNotice,
+  countUpgradableRules,
+  summarizeRoutingRule,
+} from '../components/routing/model';
 
 const PUSH_LOCALE_OPTIONS: ReadonlyArray<{ value: RoutingPushLocale; label: string }> = [
   { value: 'zh-CN', label: '简体中文' },
@@ -111,12 +115,26 @@ export function RuleCard({
           <dt className="text-[10px] font-medium tracking-wide text-fg-subtle uppercase">
             {t('hub.routing.card.destination')}
           </dt>
-          <dd className="flex flex-wrap items-center gap-1.5">
-            <Badge tone="accent" mono>
-              {summary.destination}
-            </Badge>
-            {summary.upgradable ? (
-              <Badge tone="warning">{t('hub.routing.card.legacyTemplate')}</Badge>
+          <dd className="flex flex-col gap-1">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <Badge tone="accent" mono>
+                {summary.destination}
+              </Badge>
+              {summary.upgradable ? (
+                <Badge tone="warning">{t('hub.routing.card.legacyTemplate')}</Badge>
+              ) : null}
+            </div>
+            {summary.targets.length > 0 ? (
+              <ul
+                className="flex flex-col gap-0.5 text-[11px] text-fg-muted"
+                aria-label={t('hub.routing.card.targets')}
+              >
+                {summary.targets.map((target) => (
+                  <li key={target} className="truncate">
+                    {target}
+                  </li>
+                ))}
+              </ul>
             ) : null}
           </dd>
         </div>
@@ -177,6 +195,7 @@ export function RoutingPage() {
   const [mailboxes, setMailboxes] = useState<InternalMailbox[]>([]);
   const [gatewayPaired, setGatewayPaired] = useState(false);
   const [stale, setStale] = useState(false);
+  const [syncError, setSyncError] = useState<string | undefined>(undefined);
   const [loading, setLoading] = useState(true);
   const [syncing, setSyncing] = useState(false);
   const [upgrading, setUpgrading] = useState(false);
@@ -193,7 +212,14 @@ export function RoutingPage() {
     let active = true;
     Promise.all([
       hubApi.listRoutingRules(),
-      hubApi.listGatewayChannels(),
+      // A channel sync failure must not blank the page: it becomes an explicit, retryable notice.
+      hubApi.listGatewayChannels().catch((err: unknown) => ({
+        ok: true as const,
+        channels: [],
+        fetchedAt: null,
+        stale: true,
+        error: err instanceof Error ? err.message : String(err),
+      })),
       hubApi.listMailboxes(),
       hubApi.getSettings().catch(() => null),
       hubApi.getRoutingPushLocale().catch(() => null),
@@ -203,6 +229,7 @@ export function RoutingPage() {
         setRules(list.rules);
         setChannels(sync.channels);
         setStale(sync.stale);
+        setSyncError(sync.stale ? sync.error : undefined);
         setMailboxes(mailboxDiscovery.mailboxes);
         setGatewayPaired(settings?.gatewayPaired ?? false);
         if (pushCopy) setPushLocale(pushCopy.pushLocale);
@@ -230,20 +257,19 @@ export function RoutingPage() {
       const sync = await hubApi.listGatewayChannels(true);
       setChannels(sync.channels);
       setStale(sync.stale);
-      if (sync.stale) {
-        toast.notify({ tone: 'warning', title: t('hub.routing.syncStale') });
-      } else {
-        toast.notify({
-          tone: 'success',
-          title: t('hub.routing.syncOk', { count: sync.channels.length }),
-        });
-      }
+      setSyncError(sync.stale ? sync.error : undefined);
+      const notice = channelSyncNotice(sync, t);
+      toast.notify({
+        tone: notice.tone === 'danger' ? 'error' : notice.tone,
+        title: notice.message,
+      });
     } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      setStale(true);
+      setSyncError(message);
       toast.notify({
         tone: 'error',
-        title: t('hub.routing.syncError', {
-          message: err instanceof Error ? err.message : String(err),
-        }),
+        title: t('hub.routing.syncError', { message }),
       });
     } finally {
       setSyncing(false);
@@ -347,6 +373,7 @@ export function RoutingPage() {
   };
 
   const upgradable = countUpgradableRules(rules);
+  const channelNotice = channelSyncNotice({ channels, stale, error: syncError }, t);
 
   return (
     <div className="flex flex-col gap-4">
@@ -357,10 +384,8 @@ export function RoutingPage() {
             <Badge tone="neutral" mono>
               {t('hub.routing.ruleCount', { count: rules.length })}
             </Badge>
-            <Badge tone={stale ? 'warning' : 'success'} dot>
-              {stale
-                ? t('hub.routing.syncStale')
-                : t('hub.routing.syncOk', { count: channels.length })}
+            <Badge tone={channelNotice.tone} dot>
+              {channelNotice.message}
             </Badge>
           </>
         }
@@ -408,6 +433,29 @@ export function RoutingPage() {
         <Route className="size-3.5 shrink-0" aria-hidden="true" />
         {t('hub.routing.subtitle')}
       </p>
+
+      {channelNotice.retry ? (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-warning/30 bg-warning-soft px-3 py-2 text-xs text-warning"
+        >
+          <span className="min-w-0 flex-1">{channelNotice.message}</span>
+          <span className="flex items-center gap-2">
+            <span className="text-[11px] text-fg-muted">{t('hub.routing.syncRetryHint')}</span>
+            <Button
+              size="sm"
+              variant="outline"
+              loading={syncing}
+              leadingIcon={<RefreshCw className="size-3.5" />}
+              onClick={() => {
+                void syncChannels();
+              }}
+            >
+              {t('hub.routing.syncRetry')}
+            </Button>
+          </span>
+        </div>
+      ) : null}
 
       {error ? (
         <p role="alert" className="text-xs text-danger">

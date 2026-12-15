@@ -6,7 +6,9 @@ import {
   pushDispatchRequestSchema,
   pushDispatchResponseSchema,
   pushProviderTypeSchema,
+  pushTargetTypeSchema,
   type ChannelAliasSummary,
+  type ChannelTargetSummary,
   type PushDispatchDeliveryReceipt,
   type PushProviderType,
 } from '@mg/shared';
@@ -35,24 +37,42 @@ export function registerInternalRoutes(app: Hono, runtime: ChatGatewayRuntime): 
     const activeBindings = runtime.db.db
       .select({
         channelAliasId: channelBindings.channelAliasId,
+        targetType: channelBindings.targetType,
+        targetId: channelBindings.targetId,
+        targetLabel: channelBindings.targetLabel,
         providerType: providerAccounts.providerType,
+        accountName: providerAccounts.name,
       })
       .from(channelBindings)
       .innerJoin(providerAccounts, eq(channelBindings.providerAccountId, providerAccounts.id))
       .where(and(eq(channelBindings.enabled, true), eq(providerAccounts.enabled, true)))
+      .orderBy(asc(channelBindings.createdAt), asc(channelBindings.id))
       .all();
 
-    const bindingsByAlias = new Map<string, { count: number; providers: Set<PushProviderType> }>();
+    const bindingsByAlias = new Map<
+      string,
+      { count: number; providers: Set<PushProviderType>; targets: ChannelTargetSummary[] }
+    >();
     for (const row of activeBindings) {
       const parsedType = pushProviderTypeSchema.safeParse(row.providerType);
       if (!parsedType.success) continue;
+      const targetType = pushTargetTypeSchema.safeParse(row.targetType);
+      if (!targetType.success) continue;
       let bucket = bindingsByAlias.get(row.channelAliasId);
       if (!bucket) {
-        bucket = { count: 0, providers: new Set<PushProviderType>() };
+        bucket = { count: 0, providers: new Set<PushProviderType>(), targets: [] };
         bindingsByAlias.set(row.channelAliasId, bucket);
       }
       bucket.count += 1;
       bucket.providers.add(parsedType.data);
+      const label = row.targetLabel?.trim();
+      bucket.targets.push({
+        targetType: targetType.data,
+        targetId: row.targetId,
+        label: label && label.length > 0 ? label : null,
+        providerType: parsedType.data,
+        accountName: row.accountName,
+      });
     }
 
     const channels: ChannelAliasSummary[] = enabledAliases.map((aliasRow) => {
@@ -64,6 +84,7 @@ export function registerInternalRoutes(app: Hono, runtime: ChatGatewayRuntime): 
         enabled: aliasRow.enabled,
         bindingCount: bucket?.count ?? 0,
         providers: bucket ? Array.from(bucket.providers).sort() : [],
+        targets: bucket?.targets ?? [],
       };
     });
 
@@ -210,7 +231,7 @@ export function registerInternalRoutes(app: Hono, runtime: ChatGatewayRuntime): 
       };
     })();
 
-    runtime.logger.info('dispatch', 'Accepted internal dispatch', {
+    runtime.logger.debug('dispatch', 'Accepted internal dispatch', {
       dispatchId: req.dispatchId,
       channel: aliasRow.alias,
       accepted: acceptedCount,
