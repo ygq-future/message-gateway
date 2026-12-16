@@ -402,6 +402,7 @@ flowchart LR
 ### What to build
 
 - **Docker Track**:
+  - Minimize each service image by shipping only its runtime dependencies and assets. Load optional models on demand. Measure each service under the same startup and idle conditions.
   - Author independent multi-stage `Dockerfile` for `apps/mail-collector`, `apps/webhook-hub`, and `apps/chat-gateway` (`oven/bun:1` builder → `oven/bun:1-slim` runtime, non-root user, `bun -e "fetch(...)"` healthcheck, static web bundles copied from `out/dist/<service>/`)
   - Author root `docker-compose.yml` with private bridge network `mg-internal`, strict host bindings (`0.0.0.0:3000` only for Webhook Hub ingress; `127.0.0.1` for `:3001`, `:3100`, `:3200`), and per-service `/app/data` volume mounts
 - **Single-Binary Track**:
@@ -416,4 +417,5 @@ flowchart LR
 - [ ] `scripts/build-binary.ts` builds a standalone executable for the host platform into `out/bin/`; running it from an isolated temp directory with `--mode=all --local` starts all 3 services, serves all 3 Web UIs, and passes `/health` & `/api/health` probes without referencing source tree files.
 - [ ] Automated 3-service E2E integration test passes end-to-end across Collector → Hub → Gateway, proving raw OTPs/secrets never reach the mock AI endpoint while arriving intact at the mock QQ/TG receiver.
 - [ ] All 3 `Dockerfile`s and `docker-compose.yml` pass static path/port/isolation checks (with live `docker compose build` explicitly noted for Docker-enabled hosts if Docker is absent locally).
+- [ ] Record image size, cold start time, idle memory and CPU for each container on a Docker-enabled host. Record executable size and runtime measurements for each tested desktop platform. Verify startup, upgrade, data retention, restart and AI readiness across both delivery tracks.
 - [ ] `bun run quality` passes (`exit 0`) and all build/binary outputs stay strictly within `out/`.
