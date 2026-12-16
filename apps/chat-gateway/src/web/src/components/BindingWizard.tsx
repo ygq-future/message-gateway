@@ -4,6 +4,7 @@ import { Badge, Button, StepWizard, useI18n, useToast, type WizardStep } from '@
 import { ArrowLeft } from 'lucide-react';
 import {
   BINDING_DEFAULTS,
+  PROVIDER_ACCOUNT_DEFAULTS,
   PROVIDER_SELECTION,
   RECORD_DEFAULTS,
   TEST_PUSH_DEFAULTS,
@@ -15,10 +16,12 @@ import {
   type BindingSession,
   type ChannelAlias,
   type ProviderAccount,
+  type ProviderProxyMode,
   type ProviderTargetType,
   type TestPushResponse,
   type VerifyCredentialsResponse,
 } from '../api';
+import { buildProviderProxyPayload, isValidProviderProxyUrl } from '../proxy';
 import { Step3BindAliasPanel, Step4TestPushPanel } from './wizard/BindAndTestSteps';
 import { Step1CredentialsPanel, Step2CapturePanel } from './wizard/CredentialsAndCaptureSteps';
 
@@ -27,6 +30,7 @@ export interface BindingWizardProps {
   channels: ChannelAlias[];
   initialProviderType?: PushProviderType;
   initialAccount?: ProviderAccount;
+  globalProxyUrl?: string | null;
   onAccountsChanged: () => Promise<void>;
   onChannelsChanged: () => Promise<void>;
   onClose: () => void;
@@ -37,6 +41,7 @@ export function BindingWizard({
   channels,
   initialProviderType = PROVIDER_SELECTION.providerType,
   initialAccount,
+  globalProxyUrl = null,
   onAccountsChanged,
   onChannelsChanged,
   onClose,
@@ -61,6 +66,9 @@ export function BindingWizard({
   const [draftAppSecret, setDraftAppSecret] = useState('');
   const [draftSandbox, setDraftSandbox] = useState(false);
   const [draftBotToken, setDraftBotToken] = useState('');
+  const [draftProxyMode, setDraftProxyMode] = useState<ProviderProxyMode>(
+    PROVIDER_ACCOUNT_DEFAULTS.proxyMode,
+  );
   const [draftProxyUrl, setDraftProxyUrl] = useState('');
   const [verifying, setVerifying] = useState(false);
   const [verifyResp, setVerifyResp] = useState<VerifyCredentialsResponse | null>(null);
@@ -249,13 +257,17 @@ export function BindingWizard({
         draftType === 'qq_official'
           ? { appSecret: draftAppSecret.trim() }
           : { botToken: draftBotToken.trim() };
-      const proxyUrl = draftProxyUrl.trim() || null;
+      if (draftProxyMode === 'custom' && !isValidProviderProxyUrl(draftProxyUrl)) {
+        setStep1Error(t('gateway.providers.proxyUrlInvalid'));
+        return;
+      }
+      const proxy = buildProviderProxyPayload(draftProxyMode, draftProxyUrl);
 
       const verify = await gatewayApi.verifyDraftProvider({
         providerType: draftType,
         config,
         secret,
-        proxyUrl,
+        ...proxy,
       });
       setVerifyResp(verify);
       if (!verify.ok) return;
@@ -266,7 +278,7 @@ export function BindingWizard({
         enabled: RECORD_DEFAULTS.enabled,
         config,
         secret,
-        proxyUrl,
+        ...proxy,
       });
       setActiveAccount(created.account);
       setSelectedAccountId(created.account.id);
@@ -407,7 +419,9 @@ export function BindingWizard({
           draftAppSecret={draftAppSecret}
           draftSandbox={draftSandbox}
           draftBotToken={draftBotToken}
+          draftProxyMode={draftProxyMode}
           draftProxyUrl={draftProxyUrl}
+          globalProxyUrl={globalProxyUrl}
           verifying={verifying}
           verifyResp={verifyResp}
           error={step1Error}
@@ -444,6 +458,7 @@ export function BindingWizard({
           onDraftAppSecretChange={setDraftAppSecret}
           onDraftSandboxChange={setDraftSandbox}
           onDraftBotTokenChange={setDraftBotToken}
+          onDraftProxyModeChange={setDraftProxyMode}
           onDraftProxyUrlChange={setDraftProxyUrl}
           onVerify={() => {
             void handleVerifyStep1();

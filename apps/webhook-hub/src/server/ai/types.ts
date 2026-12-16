@@ -85,6 +85,7 @@ const actionsSchema = listSchema(8, 200);
 
 export const aiPatchSchema = z.object({
   shouldNotify: booleanishSchema.catch(true).default(true),
+  ignoredTopic: booleanishSchema.optional().catch(undefined),
   urgency: urgencySchema.catch(DEFAULT_PUSH.urgency).default(DEFAULT_PUSH.urgency),
   category: z
     .string()
@@ -158,7 +159,13 @@ export class AiParseError extends AiError {
   }
 }
 
-export type AiFailureStatus = 'timeout' | 'http_error' | 'request_error' | 'parse_error';
+export const AI_REQUEST_FAILURES = [
+  'timeout',
+  'http_error',
+  'request_error',
+  'parse_error',
+] as const;
+export type AiFailureStatus = (typeof AI_REQUEST_FAILURES)[number];
 
 export interface AiTokenUsage {
   promptTokens?: number;
@@ -195,6 +202,26 @@ export interface ChatMessage {
   content: string;
 }
 
+/** Provider reply exactly as it arrived, kept whole for the failure history. */
+export interface RawProviderResponse {
+  status: number;
+  body: string;
+}
+
+/**
+ * Mutable slot the pipeline hands to a module so a failed exchange can be stored verbatim. It is
+ * present only when the failure history is enabled; modules must treat it as optional and never
+ * put secrets in it.
+ */
+export interface AiExchangeRecorder {
+  /** Complete system prompt exactly as sent. */
+  systemPrompt: string;
+  /** Placeholder-safe user message exactly as sent. */
+  userMessage: string;
+  /** Complete response body when the provider replied. */
+  rawResponse?: RawProviderResponse;
+}
+
 export interface AiModuleContext {
   policy?: AiPolicy;
   provider: AiProviderConfig;
@@ -202,6 +229,8 @@ export interface AiModuleContext {
   now: () => number;
   /** Receives provider-reported token usage when the response exposes it. */
   onUsage?: (usage: AiTokenUsage) => void;
+  /** Filled by the module so a failed exchange can be recorded for diagnosis. */
+  capture?: AiExchangeRecorder;
 }
 
 /** Modular AI extension seam. Only a branded `AiSafeEvent` may cross this boundary. */

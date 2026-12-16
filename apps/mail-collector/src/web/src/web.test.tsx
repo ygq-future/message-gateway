@@ -8,7 +8,7 @@ import {
   type OutboxEntry,
 } from './api';
 import { App } from './App';
-import { AccountsPage } from './pages/AccountsPage';
+import { AccountsPage, MonitoringBadge } from './pages/AccountsPage';
 import { LogsPage } from './pages/LogsPage';
 import { OverviewPage } from './pages/OverviewPage';
 import { SettingsPage } from './pages/SettingsPage';
@@ -85,6 +85,32 @@ const SURFACES = [
 ];
 
 describe('Mail Collector Slice 10 Web UI contracts', () => {
+  it('shows active folder coverage and localized non-IDLE states as text', () => {
+    const zh = renderToStaticMarkup(
+      <MgUiProvider defaultLocale="zh-CN" defaultTheme="light">
+        <MonitoringBadge status={{ mode: 'idle', folders: ['INBOX'], total: 1 }} />
+        <MonitoringBadge status={{ mode: 'idle', folders: ['INBOX', 'Work'], total: 4 }} />
+        <MonitoringBadge status={{ mode: 'reconnecting' }} />
+        <MonitoringBadge status={{ mode: 'polling' }} />
+      </MgUiProvider>,
+    );
+    expect(zh).toContain('IDLE 监听中');
+    expect(zh).toContain('IDLE 2/4');
+    expect(zh).toContain('INBOX, Work');
+    expect(zh).toContain('等待重连');
+    expect(zh).toContain('定时轮询');
+    const en = renderToStaticMarkup(
+      <MgUiProvider defaultLocale="en-US" defaultTheme="dark">
+        <MonitoringBadge status="disabled" />
+        <MonitoringBadge status="unavailable" />
+        <MonitoringBadge status={{ mode: 'connecting' }} />
+      </MgUiProvider>,
+    );
+    expect(en).toContain('Disabled');
+    expect(en).toContain('Status unavailable');
+    expect(en).toContain('Connecting');
+    expect(en).not.toContain('IDLE');
+  });
   it('renders every console page without raw native controls', () => {
     for (const surface of SURFACES) {
       const html = renderToStaticMarkup(
@@ -424,6 +450,7 @@ describe('Mail Collector Slice 10 Web UI contracts', () => {
       'AI judged the category out of notification scope',
     );
     expect(hubStatusReasonText(tZh, 'ai_should_notify_false')).toBe('AI 判断无需通知');
+    expect(hubStatusReasonText(tZh, 'ignored_topic')).toBe('命中忽略词或相关主题');
     expect(hubStatusReasonText(tEn, 'ai_should_notify_false')).toBe(
       'AI judged no notification was needed',
     );

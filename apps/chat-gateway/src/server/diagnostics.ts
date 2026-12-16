@@ -68,11 +68,23 @@ function extractNumericCodeFromCodeString(code: string | undefined): number | un
   return Number.isFinite(parsed) ? parsed : undefined;
 }
 
+const PROXY_CONFIG_DIAGNOSTIC: DiagnosticCopy = {
+  category: 'network',
+  titleZh: '代理配置不可用',
+  titleEn: 'Proxy configuration is unusable',
+  hintZh:
+    '该账号选择了自定义代理但未填写地址，或地址不是有效的 http:// / https:// URL；请在此账号的代理设置中修正后重试。',
+  hintEn:
+    'This account selects a custom proxy without a URL, or the URL is not a valid http:// or https:// address. Fix the account proxy settings and retry.',
+};
+
 function diagnoseQqError(input: ErrorDiagnosticInput): DiagnosticCopy {
   const code = input.code ?? '';
   const message = input.message;
   const providerCode = input.providerCode ?? extractNumericCodeFromCodeString(code);
   const httpStatus = input.httpStatus;
+
+  if (code === 'PROXY_CONFIG_ERROR') return PROXY_CONFIG_DIAGNOSTIC;
 
   if (
     code === 'QQ_TOKEN_TIMEOUT' ||
@@ -279,6 +291,8 @@ function diagnoseTelegramError(input: ErrorDiagnosticInput): DiagnosticCopy {
   const message = input.message;
   const providerCode = input.providerCode ?? extractNumericCodeFromCodeString(code);
   const httpStatus = input.httpStatus;
+
+  if (code === 'PROXY_CONFIG_ERROR') return PROXY_CONFIG_DIAGNOSTIC;
 
   if (
     code === 'TELEGRAM_SEND_TIMEOUT' ||

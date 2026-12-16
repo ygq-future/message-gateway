@@ -32,6 +32,7 @@ import {
 import { BindingWizard } from '../components/BindingWizard';
 import { DiagnosticBanner } from '../components/DiagnosticBanner';
 import { ProviderAccountDrawer } from '../components/ProviderAccountDrawer';
+import { providerProxyModeOf } from '../proxy';
 
 export interface ProvidersPageProps {
   initialWizardRequest?: { account?: ProviderAccount; nonce: number } | null;
@@ -43,6 +44,7 @@ export function ProvidersPage({ initialWizardRequest }: ProvidersPageProps) {
 
   const [accounts, setAccounts] = useState<ProviderAccount[]>([]);
   const [channels, setChannels] = useState<ChannelAlias[]>([]);
+  const [globalProxyUrl, setGlobalProxyUrl] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
   const [wizardOpen, setWizardOpen] = useState(false);
@@ -72,11 +74,12 @@ export function ProvidersPage({ initialWizardRequest }: ProvidersPageProps) {
 
   useEffect(() => {
     let active = true;
-    Promise.all([gatewayApi.listProviders(), gatewayApi.listChannels()])
-      .then(([pRes, cRes]) => {
+    Promise.all([gatewayApi.listProviders(), gatewayApi.listChannels(), gatewayApi.getSettings()])
+      .then(([pRes, cRes, sRes]) => {
         if (!active) return;
         setAccounts(pRes.accounts);
         setChannels(cRes.channels);
+        setGlobalProxyUrl(sRes.settings.defaultProxyUrl);
       })
       .catch((err: unknown) => {
         if (!active) return;
@@ -181,6 +184,7 @@ export function ProvidersPage({ initialWizardRequest }: ProvidersPageProps) {
         channels={channels}
         initialProviderType={wizardType}
         initialAccount={wizardAccount}
+        globalProxyUrl={globalProxyUrl}
         onAccountsChanged={loadAccounts}
         onChannelsChanged={loadChannels}
         onClose={() => {
@@ -229,14 +233,22 @@ export function ProvidersPage({ initialWizardRequest }: ProvidersPageProps) {
       key: 'endpoint',
       header: t('gateway.providers.col.endpoint'),
       hideOnMobile: true,
-      cell: (row) =>
-        row.proxyUrl ? (
-          <Badge tone="info" mono>
-            {row.proxyUrl}
-          </Badge>
-        ) : (
-          <span className="text-xs text-fg-subtle">—</span>
-        ),
+      cell: (row) => {
+        const mode = providerProxyModeOf(row);
+        if (mode === 'direct') {
+          return <Badge tone="warning">{t('gateway.providers.proxyDirect')}</Badge>;
+        }
+        if (mode === 'custom') {
+          return (
+            <Badge tone="info" mono>
+              {row.proxyUrl ?? t('gateway.providers.proxyCustom')}
+            </Badge>
+          );
+        }
+        return (
+          <span className="text-xs text-fg-subtle">{t('gateway.providers.proxyInherit')}</span>
+        );
+      },
     },
     {
       key: 'bindings',
@@ -467,6 +479,7 @@ export function ProvidersPage({ initialWizardRequest }: ProvidersPageProps) {
         onOpenChange={setDrawerOpen}
         editingAccount={editingAccount}
         defaultType={drawerDefaultType}
+        globalProxyUrl={globalProxyUrl}
         onSaved={async () => {
           await loadAccounts();
           toast.notify({ tone: 'success', title: t('gateway.providers.savedToast') });

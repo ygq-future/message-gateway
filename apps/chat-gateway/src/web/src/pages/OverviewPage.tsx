@@ -12,6 +12,7 @@ import {
 import { AlertTriangle, ArrowRight, Bot, Gauge, RefreshCw, Send, Sparkles } from 'lucide-react';
 import { QUOTA_DEFAULTS } from '../../../defaults';
 import { gatewayApi, type OverviewResponse, type ProviderAccount } from '../api';
+import { providerProxyModeOf } from '../proxy';
 
 export interface OverviewPageProps {
   onNavigate: (section: 'providers' | 'channels' | 'deliveries' | 'settings') => void;
@@ -361,8 +362,10 @@ export function OverviewPage({ onNavigate, onStartWizard, onSummaryChange }: Ove
                     <span className="font-mono tabular-nums">
                       {t('gateway.providers.col.bindings')}: {acc.bindingCount ?? 0}
                     </span>
-                    {acc.proxyUrl ? (
+                    {providerProxyModeOf(acc) === 'custom' ? (
                       <Badge tone="info">{t('gateway.providers.badge.proxy')}</Badge>
+                    ) : providerProxyModeOf(acc) === 'direct' ? (
+                      <Badge tone="warning">{t('gateway.providers.badge.direct')}</Badge>
                     ) : null}
                   </div>
                 </div>

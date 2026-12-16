@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import { buildGuardWindows, loadModel } from './inference';
+import { importInference } from './defaults';
 
 async function expectRejection(promise: Promise<unknown>, expected: string): Promise<void> {
   let caught: unknown;
@@ -55,6 +56,18 @@ describe('AstrLink Guard windowing', () => {
 });
 
 describe('AstrLink Guard model loading', () => {
+  it('reports tokenizer failures from the background model loader', async () => {
+    const inference = await importInference();
+    await expectRejection(
+      inference.loadModel({
+        tokenizer: new TextEncoder().encode('{}'),
+        model: new Uint8Array([1]),
+        data: new Uint8Array([1]),
+      }),
+      'Failed to parse AstrLink Guard tokenizer',
+    );
+  });
+
   it('rejects empty model buffers before touching ONNX Runtime', async () => {
     await expectRejection(
       loadModel({ tokenizer: new Uint8Array(), model: new Uint8Array(), data: new Uint8Array() }),

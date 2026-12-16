@@ -9,7 +9,8 @@ import {
 } from '@mg/shared';
 import { openMailCollectorDatabase, type MailCollectorDbHandle } from './db';
 import { createImapConnectionFactory } from './imap/client';
-import { MailPoller, MailPollScheduler } from './imap/poller';
+import { MailPoller } from './imap/poller';
+import { MailPollScheduler } from './imap/scheduler';
 import type { MailConnectionFactory } from './imap/types';
 import { PushOutboxWorker, type FetchLike, type HubDeliveryConfig } from './outbox/worker';
 import { MAIL_SETTINGS_DEFAULTS } from '../defaults';

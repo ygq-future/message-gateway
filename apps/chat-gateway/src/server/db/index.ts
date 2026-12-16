@@ -2,13 +2,21 @@ import { randomUUID } from 'node:crypto';
 import { buildEmbeddedMigrations, openSqliteDatabase, type SqliteDatabaseHandle } from '@mg/shared';
 import { and, eq } from 'drizzle-orm';
 import { z } from 'zod';
-import { HTTP_DEFAULTS, HTTP_LIMITS, QUOTA_DEFAULTS, QUOTA_LIMITS } from '../../defaults';
+import {
+  HTTP_DEFAULTS,
+  HTTP_LIMITS,
+  PROXY_DEFAULTS,
+  QUOTA_DEFAULTS,
+  QUOTA_LIMITS,
+} from '../../defaults';
 import initSql from './migrations/0000_init.sql' with { type: 'text' };
+import providerProxySql from './migrations/0001_provider_proxy.sql' with { type: 'text' };
 import journal from './migrations/meta/_journal.json';
 import { chatGatewaySchema, quotaCounters, systemSettings, type ChatGatewaySchema } from './schema';
 
 export const CHAT_GATEWAY_MIGRATIONS = buildEmbeddedMigrations(journal, {
   '0000_init': initSql,
+  '0001_provider_proxy': providerProxySql,
 });
 
 export type ChatGatewayDbHandle = SqliteDatabaseHandle<ChatGatewaySchema>;
@@ -23,6 +31,8 @@ export const SETTING_KEYS = {
 export const httpProxyUrlSchema = z
   .string()
   .trim()
+  .min(1)
+  .max(PROXY_DEFAULTS.maxUrlLength)
   .refine(
     (value) => {
       try {

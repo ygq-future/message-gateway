@@ -68,6 +68,7 @@ describe('Chat Gateway Slice 04 Web UI contracts', () => {
             name: 'QQ Ops',
             enabled: true,
             config: { appId: '1020001' },
+            proxyMode: 'inherit',
             proxyUrl: null,
             hasSecret: true,
             createdAt: '2026-12-10T00:00:00.000Z',
@@ -103,7 +104,9 @@ describe('Chat Gateway Slice 04 Web UI contracts', () => {
         draftAppSecret=""
         draftSandbox={false}
         draftBotToken=""
+        draftProxyMode="inherit"
         draftProxyUrl=""
+        globalProxyUrl="http://127.0.0.1:7890"
         verifying={false}
         verifyResp={null}
         error={null}
@@ -115,6 +118,7 @@ describe('Chat Gateway Slice 04 Web UI contracts', () => {
         onDraftAppSecretChange={() => {}}
         onDraftSandboxChange={() => {}}
         onDraftBotTokenChange={() => {}}
+        onDraftProxyModeChange={() => {}}
         onDraftProxyUrlChange={() => {}}
         onVerify={() => {}}
       />,

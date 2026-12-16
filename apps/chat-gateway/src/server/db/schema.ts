@@ -1,6 +1,11 @@
 import { DEFAULT_PUSH } from '@mg/shared/defaults';
 import { index, integer, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core';
-import { DELIVERY_DEFAULTS, QUOTA_DEFAULTS, RECORD_DEFAULTS } from '../../defaults';
+import {
+  DELIVERY_DEFAULTS,
+  PROVIDER_ACCOUNT_DEFAULTS,
+  QUOTA_DEFAULTS,
+  RECORD_DEFAULTS,
+} from '../../defaults';
 
 export const providerAccounts = sqliteTable(
   'provider_accounts',
@@ -11,6 +16,8 @@ export const providerAccounts = sqliteTable(
     enabled: integer('enabled', { mode: 'boolean' }).notNull().default(RECORD_DEFAULTS.enabled),
     configJson: text('config_json').notNull().default('{}'),
     secretEnc: text('secret_enc').notNull(),
+    /** `inherit` follows the global proxy, `direct` bypasses it, `custom` pins `proxyUrl`. */
+    proxyMode: text('proxy_mode').notNull().default(PROVIDER_ACCOUNT_DEFAULTS.proxyMode),
     proxyUrl: text('proxy_url'),
     createdAt: text('created_at').notNull(),
     updatedAt: text('updated_at').notNull(),

@@ -1,7 +1,24 @@
 import { AI_DEFAULTS } from '../../ai-config';
 import { AI_POLICY_DEFAULTS } from '../../ai-policy';
+import {
+  AI_FAILURE_RETENTION_OPTIONS,
+  DEFAULT_PAGE_SIZE,
+  MAX_PAGE_OFFSET,
+  MAX_PAGE_SIZE,
+} from '../../defaults';
 import type { Hono } from 'hono';
 import { z } from 'zod';
+import {
+  AI_FAILURE_KINDS,
+  AI_FAILURE_STATUSES,
+  clearAiFailures,
+  deleteAiFailure,
+  getAiFailureRetentionDays,
+  listAiFailures,
+  readAiFailure,
+  recordAiFailure,
+  setAiFailureRetentionDays,
+} from '../audit/ai-failures';
 import { probeAiModels, probeAiProvider } from '../ai/probe';
 import {
   BASE_URL_RE,
@@ -33,6 +50,20 @@ const modelListSchema = z.object({
     .optional(),
   apiKey: z.string().trim().max(4096).optional(),
 });
+
+const failureQuerySchema = z.object({
+  query: z.string().trim().max(256).optional(),
+  providerId: z.string().trim().min(1).max(128).optional(),
+  kind: z.enum(AI_FAILURE_KINDS).optional(),
+  status: z.enum(AI_FAILURE_STATUSES).optional(),
+  eventId: z.string().trim().min(1).max(128).optional(),
+  from: z.coerce.number().int().nonnegative().optional(),
+  to: z.coerce.number().int().nonnegative().optional(),
+  limit: z.coerce.number().int().min(1).max(MAX_PAGE_SIZE).default(DEFAULT_PAGE_SIZE),
+  offset: z.coerce.number().int().min(0).max(MAX_PAGE_OFFSET).default(0),
+});
+
+const failureRetentionSchema = z.object({ retentionDays: z.number().int() });
 
 function formatIssues(error: z.ZodError) {
   return error.issues.map((issue) => ({
@@ -209,7 +240,107 @@ export function registerAdminAiRoutes(app: Hono, runtime: WebhookHubRuntime): vo
     const result = await probeAiProvider(provider, {
       fetchImpl: runtime.outboundFetch,
       now: runtime.now,
+      onFailure: (failure) => {
+        try {
+          recordAiFailure(runtime.db, {
+            kind: 'probe',
+            status: failure.status,
+            provider: { id: provider.id, name: provider.name, model: provider.model },
+            ...(failure.rawResponse ? { httpStatus: failure.rawResponse.status } : {}),
+            latencyMs: failure.latencyMs,
+            error: failure.error,
+            systemPrompt: failure.systemPrompt,
+            userMessage: failure.userMessage,
+            ...(failure.rawResponse ? { rawResponse: failure.rawResponse.body } : {}),
+            providerApiKey: provider.apiKey,
+            encryptKey: runtime.secrets.encryptKey,
+            nowMs: runtime.now(),
+          });
+        } catch (err) {
+          runtime.logger.warn('ai', 'Unable to store AI probe failure', {
+            providerId: provider.id,
+            code: err instanceof Error ? err.name : 'storage error',
+          });
+        }
+      },
     });
     return c.json(result);
+  });
+
+  app.get('/api/ai/failures/settings', (c) => {
+    return c.json({
+      ok: true,
+      retentionDays: getAiFailureRetentionDays(runtime.db),
+      options: AI_FAILURE_RETENTION_OPTIONS,
+    });
+  });
+
+  app.put('/api/ai/failures/settings', async (c) => {
+    let rawBody: unknown;
+    try {
+      rawBody = await c.req.json();
+    } catch {
+      return c.json({ ok: false, error: 'Invalid JSON request body' }, 400);
+    }
+    const parsed = failureRetentionSchema.safeParse(rawBody);
+    if (!parsed.success) {
+      return c.json(
+        {
+          ok: false,
+          error: 'Invalid AI failure history payload',
+          issues: formatIssues(parsed.error),
+        },
+        400,
+      );
+    }
+    try {
+      const retentionDays = setAiFailureRetentionDays(
+        runtime.db,
+        parsed.data.retentionDays,
+        runtime.now(),
+      );
+      return c.json({ ok: true, retentionDays, options: AI_FAILURE_RETENTION_OPTIONS });
+    } catch (err) {
+      return c.json({ ok: false, error: (err as Error).message }, 400);
+    }
+  });
+
+  app.get('/api/ai/failures', (c) => {
+    const parsed = failureQuerySchema.safeParse(c.req.query());
+    if (!parsed.success) {
+      return c.json(
+        {
+          ok: false,
+          error: 'Invalid AI failure history query',
+          issues: formatIssues(parsed.error),
+        },
+        400,
+      );
+    }
+    const { limit, offset, ...filter } = parsed.data;
+    const { items, total } = listAiFailures(runtime.db, { ...filter, limit, offset });
+    return c.json({ ok: true, items, total, limit, offset });
+  });
+
+  app.get('/api/ai/failures/:id', (c) => {
+    let failure;
+    try {
+      failure = readAiFailure(runtime.db, c.req.param('id'), runtime.secrets.encryptKey);
+    } catch {
+      return c.json({ ok: false, error: 'AI failure record could not be decrypted' }, 500);
+    }
+    if (!failure) return c.json({ ok: false, error: 'AI failure record not found' }, 404);
+    return c.json({ ok: true, failure });
+  });
+
+  app.delete('/api/ai/failures/:id', (c) => {
+    const deleted = deleteAiFailure(runtime.db, c.req.param('id'));
+    if (deleted === 0) return c.json({ ok: false, error: 'AI failure record not found' }, 404);
+    return c.json({ ok: true, deleted });
+  });
+
+  app.delete('/api/ai/failures', (c) => {
+    const deleted = clearAiFailures(runtime.db);
+    return c.json({ ok: true, deleted });
   });
 }

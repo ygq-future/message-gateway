@@ -10,8 +10,10 @@ import redactionHistorySql from './migrations/0007_redaction_history.sql' with {
 import responseTimeoutSql from './migrations/0008_response_timeout.sql' with { type: 'text' };
 import dropPushMaskingSql from './migrations/0009_drop_push_masking.sql' with { type: 'text' };
 import aiProviderUsageSql from './migrations/0010_ai_provider_usage.sql' with { type: 'text' };
+import aiFailureHistorySql from './migrations/0011_ai_failure_history.sql' with { type: 'text' };
 import journal from './migrations/meta/_journal.json';
 import { reconcileLegacyMailJobs } from './mail-jobs-upgrade';
+import { aiFailures } from './ai-failures-schema';
 import { redactionMappings } from './redaction-history';
 import { mailJobs } from './mail-jobs-schema';
 import {
@@ -37,6 +39,7 @@ export const WEBHOOK_HUB_MIGRATIONS = buildEmbeddedMigrations(journal, {
   '0008_response_timeout': responseTimeoutSql,
   '0009_drop_push_masking': dropPushMaskingSql,
   '0010_ai_provider_usage': aiProviderUsageSql,
+  '0011_ai_failure_history': aiFailureHistorySql,
 });
 
 export const webhookHubSchema = {
@@ -45,6 +48,7 @@ export const webhookHubSchema = {
   dedupKeys,
   mailBodyClaims,
   redactionMappings,
+  aiFailures,
   redactionRules,
   aiProviders,
   routingRules,
@@ -109,3 +113,4 @@ export function openWebhookHubDatabase(
 }
 
 export * from './schema';
+export * from './ai-failures-schema';

@@ -43,7 +43,10 @@ describe('AI policy draft model', () => {
     const draft = { ...toPolicyDraft(AI_POLICY_DEFAULTS), extra: '  优先处理发票  ' };
     expect(customizedPolicySections(draft, AI_POLICY_DEFAULTS)).toEqual(['extra']);
     expect(toPolicyPayload(draft).extra).toBe('优先处理发票');
-    expect(AI_POLICY_SECTIONS).toHaveLength(5);
+    expect(AI_POLICY_SECTIONS).toContain('ignoreWords');
+    expect(toPolicyPayload({ ...draft, ignoreWords: '  优惠券\n团购  ' }).ignoreWords).toBe(
+      '优惠券\n团购',
+    );
   });
 
   it('flags a whitespace-only urgency policy before saving', () => {

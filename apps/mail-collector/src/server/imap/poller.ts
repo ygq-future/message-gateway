@@ -7,7 +7,8 @@ import {
   type ServiceLogger,
 } from '@mg/shared';
 import { and, eq } from 'drizzle-orm';
-import { MAIL_DIAGNOSTICS_LIMITS, MAIL_POLLER_DEFAULTS } from '../../defaults';
+import { MAIL_DIAGNOSTICS_LIMITS } from '../../defaults';
+import type { AccountWatch } from './scheduler';
 import { type FIRST_SYNC_POLICY_VALUES, parseFoldersJson } from '../accounts';
 import {
   mailAccounts,
@@ -17,8 +18,8 @@ import {
   type MailAccountRow,
   type MailCollectorDbHandle,
 } from '../db';
-import { computeMailBodyHashes } from './body-hashes';
-import { parseMailSource } from './parser';
+import { TaskError, TaskWorker } from '@mg/shared/task-worker';
+import type { ParseRequest, ParsedMailSummary } from './parser';
 import { readAccountSecret } from './probe';
 import { getStoredGlobalMailProxyUrl, resolveMailProxyUrl } from '../proxy';
 import {
@@ -44,24 +45,6 @@ function buildMailIdempotencyKey(
     .update(emailId || messageId || message.source)
     .digest('hex');
   return `mail:${accountId}:${kind}:${digest}`;
-}
-
-export interface TruncatedBody {
-  content: string;
-  truncated: boolean;
-  originalLength: number;
-}
-
-export function truncateMailBody(text: string, maxChars: number): TruncatedBody {
-  const normalized = text.trim();
-  if (normalized.length <= maxChars) {
-    return { content: normalized, truncated: false, originalLength: normalized.length };
-  }
-  return {
-    content: normalized.slice(0, maxChars),
-    truncated: true,
-    originalLength: normalized.length,
-  };
 }
 
 export class AccountNotFoundError extends Error {
@@ -135,6 +118,7 @@ export class MailPoller {
   private readonly imapFactory: MailConnectionFactory;
   private readonly now: () => number;
   private readonly logger: ServiceLogger;
+  private readonly active = new Map<string, Promise<void>>();
 
   constructor(options: MailPollerOptions) {
     this.db = options.db;
@@ -146,7 +130,26 @@ export class MailPoller {
 
   async pollAccount(
     accountId: string,
-    options?: { folders?: readonly string[] },
+    options?: { folders?: readonly string[]; watch?: AccountWatch },
+  ): Promise<PollAccountResult> {
+    // Manual requests and EXISTS notifications must never race the same UID cursor.
+    const previous = this.active.get(accountId);
+    const done = Promise.withResolvers<void>();
+    this.active.set(accountId, done.promise);
+    try {
+      if (previous) await previous;
+      options?.watch?.signal.throwIfAborted();
+      return await this.collect(accountId, options?.folders, options?.watch);
+    } finally {
+      if (this.active.get(accountId) === done.promise) this.active.delete(accountId);
+      done.resolve();
+    }
+  }
+
+  private async collect(
+    accountId: string,
+    folders?: readonly string[],
+    watch?: AccountWatch,
   ): Promise<PollAccountResult> {
     const account = this.db.db
       .select()
@@ -162,45 +165,34 @@ export class MailPoller {
       );
     }
 
-    const selectedFolders = options?.folders?.length
-      ? [...new Set(options.folders)]
-      : parseFoldersJson(account.foldersJson);
-    const password = readAccountSecret(
-      account.secretEnc,
-      account.id,
-      this.encryptKey,
-      account.providerPreset,
+    const selectedFolders = new Set(
+      folders?.length ? folders : parseFoldersJson(account.foldersJson),
     );
+    if (watch) await watch.prepare(selectedFolders);
     const startedAtMs = this.now();
-
-    let connection: MailConnection;
-    try {
-      const proxyUrl = resolveMailProxyUrl(
-        account.proxyMode,
-        account.proxyUrl,
-        getStoredGlobalMailProxyUrl(this.db),
-      );
-      connection = await this.imapFactory.connect({
-        host: account.imapHost,
-        port: account.imapPort,
-        secure: account.imapSecure,
-        username: account.username,
-        password: password,
-        proxyUrl,
-      });
-    } catch (err) {
-      this.recordAccountFailure(account, err);
-      throw err;
-    }
-
     const results: FolderPollResult[] = [];
+    let transient: MailConnection | undefined;
     try {
       for (const folder of selectedFolders) {
-        results.push(await this.pollFolder(connection, account, folder));
+        watch?.signal.throwIfAborted();
+        const existing = watch?.get(folder);
+        const connection = existing ?? (transient ??= await this.connect(account));
+        watch?.signal.throwIfAborted();
+        const result = await this.pollFolder(connection, account, folder, watch?.signal);
+        results.push(result);
+        if (result.status === 'error') {
+          if (existing) await watch?.discard(folder, existing);
+        } else if (!existing && watch?.retain(folder, connection)) {
+          transient = undefined;
+        }
       }
+    } catch (err) {
+      if (!watch?.signal.aborted) this.recordAccountFailure(account, err);
+      throw err;
     } finally {
-      await connection.close();
+      await transient?.close();
     }
+    watch?.signal.throwIfAborted();
 
     const failed = results.filter((result) => result.status === 'error');
     this.db.db
@@ -221,6 +213,26 @@ export class MailPoller {
       fetchedCount: results.reduce((sum, result) => sum + result.fetchedCount, 0),
       emittedCount: results.reduce((sum, result) => sum + result.emittedCount, 0),
     };
+  }
+
+  private connect(account: MailAccountRow): Promise<MailConnection> {
+    return this.imapFactory.connect({
+      host: account.imapHost,
+      port: account.imapPort,
+      secure: account.imapSecure,
+      username: account.username,
+      password: readAccountSecret(
+        account.secretEnc,
+        account.id,
+        this.encryptKey,
+        account.providerPreset,
+      ),
+      proxyUrl: resolveMailProxyUrl(
+        account.proxyMode,
+        account.proxyUrl,
+        getStoredGlobalMailProxyUrl(this.db),
+      ),
+    });
   }
 
   private recordAccountFailure(account: MailAccountRow, err: unknown): void {
@@ -246,10 +258,12 @@ export class MailPoller {
     connection: MailConnection,
     account: MailAccountRow,
     folder: string,
+    signal?: AbortSignal,
   ): Promise<FolderPollResult> {
     const startedMs = this.now();
     try {
       const state = await connection.openFolder(folder);
+      signal?.throwIfAborted();
       const cursor = this.db.db
         .select()
         .from(mailboxCursors)
@@ -264,6 +278,7 @@ export class MailPoller {
           state.uidNext,
           state.uidValidity,
           startedMs,
+          signal,
         );
       }
 
@@ -307,6 +322,7 @@ export class MailPoller {
         { account, folder, uidValidity: state.uidValidity, nowMs },
         messages,
       );
+      signal?.throwIfAborted();
       const emittedCount = this.persistMessages(
         account.id,
         folder,
@@ -333,6 +349,7 @@ export class MailPoller {
         durationMs,
       };
     } catch (err) {
+      signal?.throwIfAborted();
       const durationMs = Math.max(0, this.now() - startedMs);
       const message = errorMessage(err);
       const code = failureCode(err);
@@ -369,6 +386,7 @@ export class MailPoller {
     uidNext: number,
     uidValidity: number,
     startedMs: number,
+    signal?: AbortSignal,
   ): Promise<FolderPollResult> {
     const baselineUid = Math.max(0, uidNext - 1);
     let messages: RawMailMessage[] = [];
@@ -378,6 +396,7 @@ export class MailPoller {
     }
     const nowMs = this.now();
     const events = await this.buildEvents({ account, folder, uidValidity, nowMs }, messages);
+    signal?.throwIfAborted();
     const emittedCount = this.persistMessages(
       account.id,
       folder,
@@ -416,19 +435,28 @@ export class MailPoller {
     context: IngestContext,
     messages: readonly RawMailMessage[],
   ): Promise<CanonicalEvent[]> {
+    if (!messages.length) return [];
     const events: CanonicalEvent[] = [];
-    for (const message of messages) {
-      events.push(await this.buildEvent(context, message));
+    const parser = new TaskWorker<ParseRequest, ParsedMailSummary>(
+      new URL('./parser.ts', import.meta.url),
+    );
+    try {
+      for (const message of messages) {
+        events.push(await this.buildEvent(context, message, parser));
+      }
+      return events;
+    } finally {
+      await parser.close();
     }
-    return events;
   }
 
   private async buildEvent(
     context: IngestContext,
     message: RawMailMessage,
+    parser: TaskWorker<ParseRequest, ParsedMailSummary>,
   ): Promise<CanonicalEvent> {
     let subject = '';
-    let text = '';
+    let body = { content: '', truncated: false, originalLength: 0 };
     let fromName: string | null = null;
     let fromAddress: string | null = null;
     let parsedDate: Date | null = null;
@@ -438,16 +466,21 @@ export class MailPoller {
     let bodyHashes: MailBodyHashes | null = null;
 
     try {
-      const parsed = await parseMailSource(message.source);
+      const parsed = await parser.run({
+        source: message.source,
+        maxChars: context.account.bodyMaxChars,
+      });
       subject = parsed.subject;
-      text = parsed.text;
+      body = parsed.body;
       fromName = parsed.fromName;
       fromAddress = parsed.fromAddress;
       parsedDate = parsed.date;
       messageId = parsed.messageId;
       attachmentCount = parsed.attachmentCount;
-      bodyHashes = computeMailBodyHashes(parsed.text);
+      bodyHashes = parsed.bodyHashes;
     } catch (err) {
+      // Infrastructure failures leave the cursor in place so the next poll retries the batch.
+      if (!(err instanceof TaskError)) throw err;
       parseError = errorMessage(err);
       this.logger.warn('poller', 'Mail body parse failed; enqueueing metadata-only event', {
         accountId: context.account.id,
@@ -457,7 +490,6 @@ export class MailPoller {
       });
     }
 
-    const body = truncateMailBody(text, context.account.bodyMaxChars);
     const sender: { name?: string; address?: string } = {};
     if (fromName) sender.name = fromName;
     if (fromAddress) sender.address = fromAddress;
@@ -584,99 +616,5 @@ export class MailPoller {
         finishedAt: new Date(this.now()).toISOString(),
       })
       .run();
-  }
-}
-
-export interface MailPollSchedulerOptions {
-  db: MailCollectorDbHandle;
-  poller: MailPoller;
-  now?: () => number;
-  tickIntervalMs?: number;
-  logger?: ServiceLogger;
-}
-
-/**
- * Periodically polls enabled accounts whose per-account interval has elapsed. Polls are
- * sequential and never overlap, so a slow mailbox cannot stack duplicate runs.
- */
-export class MailPollScheduler {
-  private readonly db: MailCollectorDbHandle;
-  private readonly poller: MailPoller;
-  private readonly now: () => number;
-  private readonly tickIntervalMs: number;
-  private readonly logger: ServiceLogger;
-  private timer: ReturnType<typeof setInterval> | null = null;
-  private running: Promise<void> | null = null;
-  private stopped = false;
-
-  constructor(options: MailPollSchedulerOptions) {
-    this.db = options.db;
-    this.poller = options.poller;
-    this.now = options.now ?? (() => Date.now());
-    this.tickIntervalMs = options.tickIntervalMs ?? MAIL_POLLER_DEFAULTS.tickIntervalMs;
-    this.logger = options.logger ?? createSilentLogger('mail-collector');
-  }
-
-  start(): void {
-    if (this.timer) return;
-    this.stopped = false;
-    this.timer = setInterval(() => {
-      void this.tick();
-    }, this.tickIntervalMs);
-    void this.tick();
-  }
-
-  async stop(): Promise<void> {
-    this.stopped = true;
-    if (this.timer) {
-      clearInterval(this.timer);
-      this.timer = null;
-    }
-    if (this.running) {
-      await this.running;
-    }
-  }
-
-  tick(): Promise<void> {
-    if (this.stopped) return Promise.resolve();
-    if (this.running) return this.running;
-    this.running = this.runDueAccounts()
-      .catch((err: unknown) => {
-        this.logger.error('scheduler', 'Poll scheduler tick failed', { error: err });
-      })
-      .finally(() => {
-        this.running = null;
-      });
-    return this.running;
-  }
-
-  private async runDueAccounts(): Promise<void> {
-    const nowMs = this.now();
-    const accounts = this.db.db
-      .select()
-      .from(mailAccounts)
-      .where(eq(mailAccounts.enabled, true))
-      .all();
-
-    for (const account of accounts) {
-      if (this.stopped) return;
-      if (!this.isDue(account.lastPolledAt, account.pollIntervalSeconds, nowMs)) continue;
-      try {
-        await this.poller.pollAccount(account.id);
-      } catch (err) {
-        if (err instanceof AccountNotFoundError || err instanceof AccountDisabledError) continue;
-        this.logger.error('scheduler', 'Scheduled mailbox poll failed', {
-          accountId: account.id,
-          error: err,
-        });
-      }
-    }
-  }
-
-  private isDue(lastPolledAt: string | null, intervalSeconds: number, nowMs: number): boolean {
-    if (!lastPolledAt) return true;
-    const lastMs = Date.parse(lastPolledAt);
-    if (Number.isNaN(lastMs)) return true;
-    return lastMs + intervalSeconds * 1000 <= nowMs;
   }
 }

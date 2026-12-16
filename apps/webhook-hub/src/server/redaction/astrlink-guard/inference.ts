@@ -7,6 +7,7 @@
  * the build embedded (`--asset`) and points `env.wasm.wasmPaths` at them.
  */
 
+import { serveTasks } from '@mg/shared/task-worker';
 import { rmSync } from 'node:fs';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -312,3 +313,22 @@ export async function loadModel(files: GuardModelBuffers): Promise<GuardModel> {
   }
   return new GuardModelImpl(session, tokenizer, ort);
 }
+
+export type GuardTask =
+  | { operation: 'load'; files: GuardModelBuffers }
+  | { operation: 'detect'; text: string; threshold: number }
+  | { operation: 'release' };
+
+let model: GuardModel | undefined;
+serveTasks<GuardTask, GuardDetectedSpan[]>(async (task) => {
+  if (task.operation === 'load') {
+    model = await loadModel(task.files);
+    return [];
+  }
+  if (!model) throw new Error('Guard model is unavailable');
+  if (task.operation === 'detect') return model.detect(task.text, task.threshold);
+  await model.release();
+  model = undefined;
+  removeTemporaryOrtDirs();
+  return [];
+});

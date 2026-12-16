@@ -5,7 +5,15 @@ import type {
   MailDedupSettings,
   PushUrgency,
 } from '@mg/shared/contracts';
+import type { AiPolicy } from '../../ai-policy';
 import type { GuardInstallation, GuardSettings, GuardStatus, GuardTestResult } from '../../guard';
+import type {
+  AiFailureDetail,
+  AiFailureFilter,
+  AiFailureKind,
+  AiFailureListItem as AiFailureItem,
+  AiFailureStatus,
+} from '../../server/audit/ai-failures';
 import type { PlaceholderType } from '../../server/redaction/types';
 
 export type { MailDedupMatch, PlaceholderType };
@@ -342,6 +350,28 @@ export interface AiProviderTestResult {
   error?: string;
 }
 
+export type { AiFailureDetail, AiFailureItem, AiFailureKind, AiFailureStatus };
+export type AiFailureQuery = Partial<AiFailureFilter>;
+
+export interface AiFailureListResponse {
+  ok: true;
+  items: AiFailureItem[];
+  total: number;
+  limit: number;
+  offset: number;
+}
+
+export interface AiFailureDetailResponse {
+  ok: true;
+  failure: AiFailureDetail;
+}
+
+export interface AiFailureSettingsResponse {
+  ok: true;
+  retentionDays: number;
+  options: readonly number[];
+}
+
 export interface AiModelListResult {
   ok: boolean;
   models: string[];
@@ -350,16 +380,7 @@ export interface AiModelListResult {
   error?: string;
 }
 
-/** Operator-editable prompt sections; `extra` may be empty. */
-export interface AiPolicyInput {
-  urgency: string;
-  notification: string;
-  classification: string;
-  summary: string;
-  extra: string;
-}
-
-export type AiPolicy = AiPolicyInput;
+export type { AiPolicy };
 
 export interface AiPolicyResponse {
   ok: true;
@@ -924,7 +945,7 @@ export const hubApi = {
       body: JSON.stringify({ enabled }),
     }),
   getAiPolicy: () => requestJson<AiPolicyResponse>('/api/ai/policy'),
-  updateAiPolicy: (policy: Partial<AiPolicyInput>) =>
+  updateAiPolicy: (policy: Partial<AiPolicy>) =>
     requestJson<AiPolicyResponse>('/api/ai/policy', {
       method: 'PUT',
       body: JSON.stringify(policy),
@@ -953,6 +974,24 @@ export const hubApi = {
   testAiProvider: (id: string) =>
     requestJson<AiProviderTestResult>(`/api/ai/providers/${encodeURIComponent(id)}/test`, {
       method: 'POST',
+    }),
+
+  // AI failure history (failed exchanges only; successes are never stored)
+  listAiFailures: (params: AiFailureQuery) =>
+    requestJson<AiFailureListResponse>(`/api/ai/failures${queryString({ ...params })}`),
+  getAiFailure: (id: string) =>
+    requestJson<AiFailureDetailResponse>(`/api/ai/failures/${encodeURIComponent(id)}`),
+  deleteAiFailure: (id: string) =>
+    requestJson<{ ok: true; deleted: number }>(`/api/ai/failures/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+  clearAiFailures: () =>
+    requestJson<{ ok: true; deleted: number }>('/api/ai/failures', { method: 'DELETE' }),
+  getAiFailureSettings: () => requestJson<AiFailureSettingsResponse>('/api/ai/failures/settings'),
+  updateAiFailureSettings: (retentionDays: number) =>
+    requestJson<AiFailureSettingsResponse>('/api/ai/failures/settings', {
+      method: 'PUT',
+      body: JSON.stringify({ retentionDays }),
     }),
 
   // Routing

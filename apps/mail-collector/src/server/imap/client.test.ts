@@ -300,11 +300,18 @@ function readCommandPath(rest: string): string {
  * Minimal Gmail-shaped IMAP server: `[Gmail]` is listed as a `\Noselect` virtual parent
  * whose STATUS/SELECT is rejected exactly like Gmail's `Unknown Mailbox: [Gmail] (Failure)`.
  */
-function startGmailLikeImapServer(options?: { failStatusFor?: string }): FakeGmailImapServer {
+function startGmailLikeImapServer(options?: {
+  failStatusFor?: string;
+  idle?: 'accept' | 'refuse' | 'early';
+  onIdleCommand?: () => void;
+}): FakeGmailImapServer {
   const commands: string[] = [];
+  const capabilities = options?.idle ? 'IMAP4rev1 IDLE' : 'IMAP4rev1';
   const server = net.createServer((socket) => {
+    let idleTag = '';
+    let count = 0;
     socket.setEncoding('utf8');
-    socket.write('* OK [CAPABILITY IMAP4rev1] fake Gmail IMAP ready\r\n');
+    socket.write(`* OK [CAPABILITY ${capabilities}] fake Gmail IMAP ready\r\n`);
     let buffer = '';
     socket.on('data', (chunk: string) => {
       buffer += chunk;
@@ -313,13 +320,32 @@ function startGmailLikeImapServer(options?: { failStatusFor?: string }): FakeGma
         const line = buffer.slice(0, end);
         buffer = buffer.slice(end + 2);
         commands.push(line);
+        if (line === 'DONE' && idleTag) {
+          socket.write(`${idleTag} OK IDLE completed\r\n`);
+          idleTag = '';
+        }
         const match = /^(\S+)\s+(\S+)(?:\s+(.*))?$/.exec(line);
         const tag = match?.[1];
         const verb = match?.[2]?.toUpperCase();
         const rest = match?.[3] ?? '';
         if (tag && verb) {
           if (verb === 'CAPABILITY') {
-            socket.write(`* CAPABILITY IMAP4rev1\r\n${tag} OK CAPABILITY completed\r\n`);
+            socket.write(`* CAPABILITY ${capabilities}\r\n${tag} OK CAPABILITY completed\r\n`);
+          } else if (verb === 'UID' && options?.idle === 'accept') {
+            socket.write(`${tag} OK FETCH completed\r\n`);
+          } else if (verb === 'UID' && options?.idle === 'early') {
+            socket.write(`* ${++count} EXISTS\r\n${tag} OK FETCH completed\r\n`);
+          } else if (verb === 'IDLE') {
+            options?.onIdleCommand?.();
+            if (options?.idle === 'early') {
+              idleTag = tag;
+              socket.write('+ idling\r\n');
+            } else if (options?.idle === 'accept') {
+              idleTag = tag;
+              socket.write(`+ idling\r\n* ${++count} EXISTS\r\n`);
+            } else {
+              socket.write(`${tag} NO IDLE unavailable\r\n`);
+            }
           } else if (verb === 'LOGIN') {
             socket.write(`${tag} OK LOGIN completed\r\n`);
           } else if (verb === 'LIST') {
@@ -357,7 +383,7 @@ function startGmailLikeImapServer(options?: { failStatusFor?: string }): FakeGma
               socket.write(`${tag} NO [SERVERBUG] Mailbox is locked (Failure)\r\n`);
             } else {
               socket.write(
-                `* 0 EXISTS\r\n* OK [UIDNEXT 1] next\r\n* OK [UIDVALIDITY 7] valid\r\n${tag} OK SELECT completed\r\n`,
+                `* ${count} EXISTS\r\n* OK [UIDNEXT ${count + 1}] next\r\n* OK [UIDVALIDITY 7] valid\r\n${tag} OK SELECT completed\r\n`,
               );
             }
           } else if (verb === 'LOGOUT') {
@@ -373,6 +399,70 @@ function startGmailLikeImapServer(options?: { failStatusFor?: string }): FakeGma
   });
   return { server, commands };
 }
+
+describe('IMAP IDLE transport', () => {
+  for (const idle of ['accept', 'refuse', 'early', undefined] as const) {
+    it(`handles ${idle ?? 'missing'} IDLE capability on a selected mailbox`, async () => {
+      const onWire = Promise.withResolvers<void>();
+      const { server, commands } = startGmailLikeImapServer({
+        idle,
+        onIdleCommand: onWire.resolve,
+      });
+      const sockets = trackSockets(server);
+      const port = await listen(server);
+      try {
+        const connection = await createImapConnectionFactory({ socketTimeoutMs: 2000 }).connect({
+          host: '127.0.0.1',
+          port,
+          secure: false,
+          username: 'user',
+          password: 'pass',
+          proxyUrl: null,
+        });
+        try {
+          expect((await connection.openFolder('INBOX')).uidNext).toBe(1);
+          if (idle === 'early') await connection.fetchRange('INBOX', 1, 1);
+          let change = Promise.withResolvers<void>();
+          const ended = Promise.withResolvers<ImapConnectionError>();
+          const watching = connection.watch?.(() => change.resolve(), ended.resolve);
+          expect(watching).toBe(Boolean(idle));
+          if (idle) await onWire.promise;
+          expect(connection.idling).toBe(false);
+          if (idle === 'accept') {
+            await change.promise;
+            expect(connection.idling).toBe(true);
+            change = Promise.withResolvers<void>();
+            expect((await connection.openFolder('INBOX')).uidNext).toBe(2);
+            await change.promise;
+            expect(connection.idling).toBe(true);
+            expect(commands.filter((line) => line.endsWith(' IDLE'))).toHaveLength(2);
+            change = Promise.withResolvers<void>();
+            await connection.fetchRange('INBOX', 1, 1);
+            await change.promise;
+            expect(connection.idling).toBe(true);
+            expect(commands).toContain('DONE');
+            for (const socket of sockets) socket.destroy();
+            expect((await ended.promise).code).toBe('connection_failed');
+            expect(connection.idling).toBe(false);
+          } else if (idle === 'early') {
+            await change.promise;
+            expect((await connection.openFolder('INBOX')).uidNext).toBe(2);
+          } else if (idle === 'refuse') {
+            expect((await ended.promise).code).toBe('protocol_error');
+            expect(connection.idling).toBe(false);
+          } else {
+            expect(commands.some((line) => line.endsWith(' IDLE'))).toBe(false);
+          }
+        } finally {
+          await connection.close();
+        }
+      } finally {
+        for (const socket of sockets) socket.destroy();
+        await closeServer(server);
+      }
+    });
+  }
+});
 
 describe('IMAP folder listing selectability', () => {
   it('skips the nonselectable Gmail virtual parent and keeps its selectable children', async () => {

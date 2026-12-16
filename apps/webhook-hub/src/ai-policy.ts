@@ -75,6 +75,14 @@ low：可以延后阅读，如常规社交互动、版本发布、资讯摘要�
   summary: `按手机通知阅读习惯撰写。标题尽量不超过 20 个汉字，摘要尽量在 100 个汉字内，其他语言保持相近的简洁程度。先写最重要的变化、结果或风险。短消息可直接保留有效原文。
 摘要保留有效验证码、交易金额及币种、有效期、操作截止时间和时区；需要查询或处理时保留订单号、运单号等关键编号。不要为压缩字数截断这些信息。省略无关邮箱、跟踪参数、邮件页脚、免责声明及营销话术。
 标题、摘要和要点各有侧重，不重复堆砌。要点只补充关键事实；行动建议只列原文支持且确有必要的操作，无需操作时返回空数组。标签用简短去重的主题词。`,
+  ignoreWords: '',
   extra: '',
 };
 export type AiPolicy = Record<keyof typeof AI_POLICY_DEFAULTS, string>;
+
+export function ignoreTerms(value: string): string[] {
+  return value
+    .split(/[\r\n,，]+/)
+    .map((term) => term.trim())
+    .filter(Boolean);
+}

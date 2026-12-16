@@ -7,7 +7,7 @@ import {
   type PushUrgency,
 } from '@mg/shared';
 import { z } from 'zod';
-import { httpProxyUrlSchema, type GatewaySettings, type ProviderAccountRow } from '../db';
+import type { GatewaySettings, ProviderAccountRow } from '../db';
 
 /** Provider-side name for the shared delivery target kind (`c2c` | `group` | `chat`). */
 export const providerTargetTypeSchema = pushTargetTypeSchema;
@@ -39,6 +39,8 @@ export interface ProviderAccountRuntime<
   providerType: PushProviderType;
   name: string;
   enabled: boolean;
+  /** Persisted policy; the effective URL is resolved per call against the global proxy. */
+  proxyMode: string;
   proxyUrl: string | null;
   config: TConfig;
   secret: TSecret;
@@ -50,6 +52,7 @@ export interface PublicProviderAccount {
   name: string;
   enabled: boolean;
   config: ProviderConfigObject;
+  proxyMode: string;
   proxyUrl: string | null;
   hasSecret: true;
   bindingCount?: number;
@@ -182,16 +185,6 @@ export function providerAccountSecretAad(accountId: string): string {
   return `chat-gateway:provider-account:${accountId}`;
 }
 
-export function normalizeOptionalProxyUrl(
-  raw: string | null | undefined,
-): string | null | undefined {
-  if (raw === undefined) return undefined;
-  if (raw === null) return null;
-  const trimmed = raw.trim();
-  if (trimmed.length === 0) return null;
-  return httpProxyUrlSchema.parse(trimmed);
-}
-
 /**
  * Type-level provider registry managing protocol drivers (`qq_official`, `telegram`, ...).
  * Individual bot accounts live in `provider_accounts`, allowing unlimited accounts per type.
@@ -245,6 +238,7 @@ export class PushProviderRegistry {
       name: row.name,
       enabled: row.enabled,
       config,
+      proxyMode: row.proxyMode,
       proxyUrl: row.proxyUrl ?? null,
       hasSecret: true,
       ...(bindingCount !== undefined ? { bindingCount } : {}),
@@ -285,6 +279,7 @@ export class PushProviderRegistry {
       providerType,
       name: row.name,
       enabled: row.enabled,
+      proxyMode: row.proxyMode,
       proxyUrl: row.proxyUrl ?? null,
       config,
       secret,

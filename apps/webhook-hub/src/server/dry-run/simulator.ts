@@ -5,6 +5,7 @@ import { z } from 'zod';
 import type { AiPipelinePolicy, AiPipelineStatus } from '../ai/pipeline';
 import { DEFAULT_DRY_RUN_AI_MODE, DRY_RUN_RAW_BODY_MAX_CHARS } from '../../defaults';
 import { getAiMasterSwitch, getAiPolicy, resolveActiveAiProvider } from '../ai/providers';
+import { ignoreTerms, type AiPolicy } from '../../ai-policy';
 import { triageModule } from '../ai/triage';
 import { includeVerificationCode } from '../ai/restore';
 import {
@@ -31,6 +32,7 @@ import {
   deterministicDispatchId,
   matchesStaticConditions,
   renderRulePush,
+  matchesIgnoreTerms,
   selectRoutes,
   type MatchedRuleSummary,
 } from '../routing/engine';
@@ -266,7 +268,10 @@ export async function runDryRun(deps: DryRunDeps, input: DryRunRequest) {
     (rule) => rule.enabled && matchesStaticConditions(event, rule.conditions, matchOptions),
   );
   const skipDraft = draftRule && (draftRule.mode === 'direct' || candidates.length === 0);
-  const aiPlan = planAiSimulation(deps, skipDraft ? 'skip' : input.aiMode);
+  const promptPolicy = getAiPolicy(deps.db);
+  const terms = candidates.length ? ignoreTerms(promptPolicy.ignoreWords) : [];
+  const literalMatch = matchesIgnoreTerms(event, terms);
+  const aiPlan = planAiSimulation(deps, literalMatch || skipDraft ? 'skip' : input.aiMode);
   const aiDetector =
     aiPlan.kind === 'mock' || aiPlan.kind === 'live'
       ? (deps.detector ?? regexDetector)
@@ -277,6 +282,7 @@ export async function runDryRun(deps: DryRunDeps, input: DryRunRequest) {
     const aiSafeEvent: AiSafeEvent = built.aiSafeEvent;
     const ai = await simulateAi(deps, {
       plan: aiPlan,
+      promptPolicy,
       aiSafeEvent,
       reports: built.reports,
       vault,
@@ -288,8 +294,8 @@ export async function runDryRun(deps: DryRunDeps, input: DryRunRequest) {
       candidates,
       event,
       ai.status === 'ok' ? 'ok' : ai.status === 'skipped' ? 'skipped' : 'failed',
-      ai.output,
-      matchOptions,
+      ai.output ?? ai.rawOutput,
+      { ...matchOptions, literalMatch, hasIgnoreTerms: terms.length > 0 },
     );
 
     const renderContext = {
@@ -401,6 +407,7 @@ function planAiSimulation(deps: DryRunDeps, mode: DryRunRequest['aiMode']): AiSi
 
 /** The model only runs when the AI stage will actually consume an AI-bound payload. */
 interface SimulateAiInput {
+  promptPolicy: AiPolicy;
   plan: AiSimulationPlan;
   aiSafeEvent: AiSafeEvent;
   reports: Awaited<ReturnType<typeof buildAiSafeEvent>>['reports'];
@@ -475,7 +482,7 @@ async function simulateAi(deps: DryRunDeps, input: SimulateAiInput): Promise<AiS
   try {
     const rawPatch = await triageModule.run(input.aiSafeEvent, {
       provider,
-      policy: getAiPolicy(deps.db),
+      policy: input.promptPolicy,
       fetchImpl: deps.fetchImpl,
       now: deps.now,
       onUsage: (usage) => {

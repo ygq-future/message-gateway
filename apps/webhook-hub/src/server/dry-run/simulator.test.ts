@@ -194,6 +194,26 @@ describe('Dry-Run simulator', () => {
     }
   });
 
+  it('previews no delivery for an ignored topic with a corrupted summary', async () => {
+    const runtime = createTestRuntime({ now: () => NOW_MS });
+    try {
+      seedSourceWith(runtime);
+      seedRule(runtime, { mode: 'ai_organize' });
+      setAiPolicy(runtime.db, { ignoreWords: '促销' }, NOW_MS);
+      const result = await requestDryRun(createTestAdminApp(runtime), {
+        sourceKey: 'android-sms',
+        body: { text: 'Flash sale' },
+        aiMode: 'mock',
+        mockPatch: { ignoredTopic: true, summary: 'Sale {{OTP_ffffffffffff}}' },
+      });
+      expect(result.stages.ai.status).toBe('corrupted_placeholder');
+      expect(result.stages.routing.suppressionReason).toBe('ignored_topic');
+      expect(result.stages.routing.previews).toEqual([]);
+    } finally {
+      runtime.close();
+    }
+  });
+
   it('runs live AI and reports the placeholder-safe payload plus restoration spans', async () => {
     const aiCalls: string[] = [];
     const fetchImpl: FetchLike = (input, init) => {
@@ -274,6 +294,25 @@ describe('Dry-Run simulator', () => {
       expect(after).toBe(before);
       // Dry-Run is a simulation: it never persists redaction history either.
       expect(countRedactionMappings(runtime.db)).toBe(0);
+    } finally {
+      runtime.close();
+    }
+  });
+
+  it('previews local ignore terms with no outgoing request or dispatch preview', async () => {
+    const runtime = createTestRuntime({ now: () => NOW_MS });
+    try {
+      seedSourceWith(runtime);
+      seedRule(runtime, { mode: 'direct' });
+      setAiPolicy(runtime.db, { ignoreWords: '团购' }, NOW_MS);
+      const result = await requestDryRun(createTestAdminApp(runtime), {
+        sourceKey: 'android-sms',
+        rawBody: JSON.stringify({ text: '团购优惠' }),
+        aiMode: 'live',
+      });
+      expect(result.stages.ai.externalRequestMade).toBe(false);
+      expect(result.stages.routing.suppressionReason).toBe('ignored_topic');
+      expect(result.stages.routing.previews).toEqual([]);
     } finally {
       runtime.close();
     }

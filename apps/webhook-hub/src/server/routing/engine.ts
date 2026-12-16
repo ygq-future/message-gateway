@@ -181,6 +181,21 @@ export function deterministicDispatchId(idempotencyKey: string, channelAlias: st
     .slice(0, 32);
 }
 
+export function matchesIgnoreTerms(event: CanonicalEvent, terms: readonly string[]): boolean {
+  if (!terms.length) return false;
+  const text = [
+    event.sender.name,
+    event.sender.address,
+    event.sender.platformId,
+    event.title,
+    event.content,
+  ]
+    .join('\n')
+    .normalize('NFKC')
+    .toLowerCase();
+  return terms.some((term) => text.includes(term.normalize('NFKC').toLowerCase()));
+}
+
 export interface RouteSelection {
   suppressionReason?: string;
   suppressed: boolean;
@@ -196,8 +211,12 @@ export function selectRoutes(
   event: CanonicalEvent,
   aiStatus: 'ok' | 'skipped' | 'failed',
   patch: AiPatch | undefined,
-  options?: StaticMatchOptions,
+  options?: StaticMatchOptions & { literalMatch?: boolean; hasIgnoreTerms?: boolean },
 ): RouteSelection {
+  // A validated topic flag is independent of placeholder restoration in generated text.
+  if (options?.literalMatch || (options?.hasIgnoreTerms && patch?.ignoredTopic)) {
+    return { suppressed: true, suppressionReason: 'ignored_topic', matchedRules: [] };
+  }
   if (aiStatus === 'failed') {
     return { suppressed: false, matchedRules: matchRoutingRulesOnAiFailure(candidates) };
   }

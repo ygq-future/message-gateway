@@ -182,9 +182,68 @@ function readStatusError(status: unknown): unknown {
 class ImapFlowConnection implements MailConnection {
   private readonly client: ImapFlow;
   private currentFolder: string | null = null;
+  private onChange?: () => void;
+  private pendingChange = false;
+  private idleConfirmed = false;
+
+  get idling(): boolean {
+    return this.idleConfirmed && this.client.idling && this.client.usable && !!this.onChange;
+  }
 
   constructor(client: ImapFlow) {
     this.client = client;
+    client.on('exists', ({ count, prevCount }) => {
+      if (count <= prevCount) return;
+      // EXISTS can arrive during the initial FETCH, before the cursor has been committed.
+      if (this.onChange) this.onChange();
+      else this.pendingChange = true;
+    });
+  }
+
+  watch(onChange: () => void, onEnd: (error: ImapConnectionError) => void): boolean {
+    const capabilities = this.client.capabilities;
+    if (!capabilities.has('IDLE') && !capabilities.has('IMAP4REV2')) return false;
+    this.onChange = onChange;
+    // ImapFlow marks idling before the server accepts the command. Its response event omits
+    // continuations, so observe the wire '+' in memory only until acknowledgement (logger off).
+    this.client.on('log', ({ src, msg }) => {
+      if (src === 'c' && !this.client.idling) {
+        // Stop before non-IDLE commands reach the wire so FETCH bodies are never serialized.
+        this.client.emitLogs = false;
+      } else if (
+        this.client.idling &&
+        src === 's' &&
+        typeof msg === 'string' &&
+        msg.startsWith('+')
+      ) {
+        this.idleConfirmed = true;
+        this.client.emitLogs = false;
+      }
+    });
+    this.client.on('response', () => {
+      // A tagged completion also ends the session during ImapFlow's internal IDLE renewal.
+      this.idleConfirmed = false;
+      this.client.emitLogs = !!this.onChange;
+    });
+    this.client.emitLogs = true;
+    if (this.pendingChange) queueMicrotask(onChange);
+    void this.listen().catch((error: unknown) => {
+      if (this.onChange) onEnd(toImapConnectionError(error));
+    });
+    return true;
+  }
+
+  private async listen(): Promise<void> {
+    // ImapFlow sends DONE before a command. Re-enter after FETCH or a watchdog NOOP.
+    while (this.onChange && this.client.usable) {
+      const result = await this.client.idle({ whenFree: true });
+      this.idleConfirmed = false;
+      if (result === false && this.client.usable) {
+        throw new ImapConnectionError('IMAP server refused IDLE', 'protocol_error');
+      }
+    }
+    if (this.onChange)
+      throw new ImapConnectionError('IMAP listener disconnected', 'connection_failed');
   }
 
   async listFolders(): Promise<MailFolderSummary[]> {
@@ -231,6 +290,7 @@ class ImapFlowConnection implements MailConnection {
 
   async openFolder(path: string): Promise<MailboxState> {
     try {
+      this.pendingChange = false;
       const mailbox = await this.client.mailboxOpen(path, { readOnly: true });
       this.currentFolder = path;
       let uidNext = mailbox.uidNext;
@@ -298,6 +358,11 @@ class ImapFlowConnection implements MailConnection {
   }
 
   async close(): Promise<void> {
+    this.onChange = undefined;
+    if (!this.client.usable) {
+      this.client.close();
+      return;
+    }
     try {
       await this.client.logout();
     } catch {
@@ -332,15 +397,16 @@ export function createImapConnectionFactory(
         // A configured proxy is passed through as-is; ImapFlow rejects the connection when it
         // fails instead of ever opening a direct socket.
         ...(config.proxyUrl ? { proxy: config.proxyUrl } : {}),
+        // Only the scheduler owns long-lived subscriptions. Probes and manual polls are finite.
         disableAutoIdle: true,
+        maxIdleTime: MAIL_IMAP_DEFAULTS.maxIdleTimeMs,
         logger: false,
         connectionTimeout: connectionTimeoutMs,
         greetingTimeout: connectionTimeoutMs,
         socketTimeout: socketTimeoutMs,
       });
-      // ImapFlow rejects awaited commands on failure; this listener only prevents an
-      // unhandled EventEmitter `error` from terminating the service on connection loss.
-      client.on('error', () => {});
+      // Closing releases pending commands and IDLE waiters on asynchronous transport errors.
+      client.on('error', () => client.close());
       try {
         await client.connect();
       } catch (err) {

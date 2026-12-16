@@ -9,6 +9,7 @@ import {
   type AiTokenUsage,
   type ChatMessage,
   type FetchLike,
+  type RawProviderResponse,
 } from './types';
 
 const usageSchema = z
@@ -47,6 +48,8 @@ export interface ChatCompletionOptions {
    * Optional deadline override for interactive probes.
    */
   timeoutMs?: number;
+  /** Receives the full response before parsing, including HTTP errors. */
+  onRawResponse?: (response: RawProviderResponse) => void;
 }
 
 export interface ChatCompletionResult {
@@ -104,13 +107,18 @@ export async function requestChatCompletionDetailed(
       signal: controller.signal,
     });
 
-    // Never read the error body: providers may echo the request, the key or personal data, and
-    // this text would end up in audit rows and the admin UI. The status code is enough.
+    // Reuse the same body for diagnostics and parsing.
+    let rawText: string | undefined;
+    if (options.onRawResponse) {
+      rawText = await response.text();
+      options.onRawResponse({ status: response.status, body: rawText });
+    }
+
     if (!response.ok) throw new AiHttpError(response.status);
 
     let payload: unknown;
     try {
-      payload = await response.json();
+      payload = rawText !== undefined ? (JSON.parse(rawText) as unknown) : await response.json();
     } catch (err) {
       if (timedOut) throw new AiTimeoutError(responseBudgetMs);
       throw new AiParseError('AI provider returned a non-JSON HTTP body', { cause: err });

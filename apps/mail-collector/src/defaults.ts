@@ -40,15 +40,18 @@ export const MAIL_ACCOUNT_LIMITS = {
   bodyMaxCharsMax: 200_000,
 } as const;
 
-/** Scheduler cadence for accounts whose per-account interval has elapsed. */
+/** Local scheduling cadence, reconnect backoff and per-account IDLE connection budget. */
 export const MAIL_POLLER_DEFAULTS = {
-  tickIntervalMs: 30_000,
+  tickIntervalMs: 5_000,
+  maxReconnectDelayMs: 300_000,
+  maxIdleFolders: 3,
 } as const;
 
 /** IMAP transport timeouts applied by the `imapflow` connection factory. */
 export const MAIL_IMAP_DEFAULTS = {
   connectionTimeoutMs: 15_000,
   socketTimeoutMs: 60_000,
+  maxIdleTimeMs: 25 * 60_000,
 } as const;
 
 /** Outbox drain cadence, batching and retry pacing. */
@@ -89,6 +92,7 @@ export const MAIL_PROXY_DEFAULTS = {
 
 /** Admin console list pagination and overview window. */
 export const MAIL_CONSOLE_DEFAULTS = {
+  monitoringRefreshMs: 5_000,
   pollLogLimit: 50,
   pollLogLimitMax: 200,
   outboxLimit: 50,

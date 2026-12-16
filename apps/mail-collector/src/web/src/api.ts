@@ -1,3 +1,5 @@
+import type { MailMonitoring } from '../../server/imap/scheduler';
+
 export type MailProviderPresetId = 'qq' | 'mail_163' | 'gmail' | 'icloud' | 'outlook' | 'custom';
 export type FirstSyncPolicy = 'future_only' | 'latest_n';
 export type MailProxyMode = 'inherit' | 'direct' | 'custom';
@@ -54,6 +56,11 @@ export interface MailAccount {
   lastErrorCode: string | null;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface MailAccountSnapshot {
+  accounts: MailAccount[];
+  monitoring: Record<string, MailMonitoring>;
 }
 
 export interface MailAccountInput {
@@ -350,7 +357,8 @@ export const collectorApi = {
 
   // Mail accounts
   listPresets: () => requestJson<{ ok: true; presets: MailProviderPreset[] }>('/api/presets'),
-  listAccounts: () => requestJson<{ ok: true; accounts: MailAccount[] }>('/api/accounts'),
+  listAccounts: (signal?: AbortSignal) =>
+    requestJson<MailAccountSnapshot & { ok: true }>('/api/accounts', { signal }),
   createAccount: (payload: MailAccountInput) =>
     requestJson<{ ok: true; account: MailAccount }>('/api/accounts', {
       method: 'POST',

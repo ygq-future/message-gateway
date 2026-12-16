@@ -50,6 +50,10 @@ export interface MailConnection {
     fromUidInclusive: number,
     toUidInclusive: number,
   ): Promise<RawMailMessage[]>;
+  /** True only while the server has acknowledged IDLE for the selected folder. */
+  readonly idling?: boolean;
+  /** Watch the selected folder until close. False means this server requires polling. */
+  watch?(onChange: () => void, onEnd: (error: ImapConnectionError) => void): boolean;
   close(): Promise<void>;
 }
 

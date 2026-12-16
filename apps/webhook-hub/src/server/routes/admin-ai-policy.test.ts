@@ -63,13 +63,21 @@ describe('AI policy admin API', () => {
       const second = await app.request('/api/ai/policy', {
         method: 'PUT',
         headers: adminHeaders(),
-        body: JSON.stringify({ extra: '  优先处理发票  ' }),
+        body: JSON.stringify({ extra: '  优先处理发票  ', ignoreWords: '  优惠券\n团购  ' }),
       });
       expect(second.status).toBe(200);
       const secondBody = (await second.json()) as PolicyEnvelope;
       expect(secondBody.policy.summary).toBe('两句话以内，先给结论。');
       expect(secondBody.policy.extra).toBe('优先处理发票');
       expect(getAiPolicy(runtime.db).extra).toBe('优先处理发票');
+      expect(getAiPolicy(runtime.db).ignoreWords).toBe('优惠券\n团购');
+      const clear = await app.request('/api/ai/policy', {
+        method: 'PUT',
+        headers: adminHeaders(),
+        body: JSON.stringify({ ignoreWords: '' }),
+      });
+      expect(clear.status).toBe(200);
+      expect(getAiPolicy(runtime.db).ignoreWords).toBe('');
     } finally {
       runtime.close();
     }

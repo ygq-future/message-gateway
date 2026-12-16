@@ -49,6 +49,7 @@ flowchart LR
 | Module Trust                  | `packages/shared/src/federation/`                             | 模块地址、健康状态、一次性邀请、配对与解除信任                                                                 |
 | Console Login                 | `packages/shared/src/security/sso.ts`                         | 各后台独立会话、短时单次登录授权与全局退出                                                                     |
 | Shared Runtime & DB           | `packages/shared/src/runtime/`                                | 双模式密钥加载器、结构化脱敏日志与 HTTP 请求日志中间件（`logger.ts`）、`bun:sqlite` WAL 初始化与 Drizzle 迁移  |
+| Shared Background Tasks       | `packages/shared/src/runtime/task-worker.ts`                  | 独立线程的请求响应、异常传递和关闭，Mail 用于邮件解析和指纹计算，Hub 用于 Guard 加载和推理                     |
 | Shared Expression             | `packages/shared/src/expr/index.ts`                           | 零依赖 `getByPath`（点路径/数组下标安全读取）与单趟 `{{ path }}` 模板渲染器                                    |
 | Shared UI Tokens              | `packages/ui/src/tokens.css`                                  | OKLCH 明暗双色设计令牌、Tailwind v4 `@theme` 映射与动效/滚动条基线                                             |
 | Shared UI Theme               | `packages/ui/src/theme.tsx`                                   | `light`/`dark`/`system` 三态主题管理、`mg-theme` 持久化、`<meta name="color-scheme">` 同步与防 FOUC 脚本       |
@@ -64,7 +65,8 @@ flowchart LR
 | Mail Collector Entry          | `apps/mail-collector/src/server/index.ts`                     | 邮箱采集 HTTP 入口（`:3100`）、会话鉴权、管理 API 装配与静态托管                                               |
 | Mail Collector Runtime        | `apps/mail-collector/src/server/runtime.ts`                   | 采集运行时装配（DB、双模式密钥、IMAP 工厂、轮询调度器与 Outbox Worker）                                        |
 | Mail Collector DB             | `apps/mail-collector/src/server/db/`                          | `mail-collector.db` Drizzle Schema、内嵌 SQL 迁移、账号/游标/Outbox/轮询日志与系统设置表                       |
-| Mail Collector IMAP           | `apps/mail-collector/src/server/imap/`                        | IMAP 连接与代理、邮件解析、文件夹探测、UID/UIDVALIDITY 游标轮询及调度                                          |
+| Mail Collector IMAP           | `apps/mail-collector/src/server/imap/`                        | IMAP 连接与代理、邮件解析、文件夹探测、UID/UIDVALIDITY 游标同步及 Outbox 入队                                  |
+| Mail Sync Scheduler           | `apps/mail-collector/src/server/imap/scheduler.ts`            | 按账号管理 IDLE 监听、断线重连、定时补拉与配置变更                                                             |
 | Mail Body Fingerprints        | `apps/mail-collector/src/server/imap/body-hashes.ts`          | 截断前对解码正文计算精确、标准化和可选去转发头的 SHA-256                                                       |
 | Mail Collector Proxy          | `apps/mail-collector/src/server/proxy.ts`                     | 全局代理、邮箱代理选择、校验和诊断脱敏                                                                         |
 | Mail Collector Outbox         | `apps/mail-collector/src/server/outbox/worker.ts`             | 本地出站队列、Hub 入队确认、指数退避、10 次尝试上限、立即重试（保留幂等）与删除                                |
@@ -87,6 +89,8 @@ flowchart LR
 | Webhook Hub Mail Queue        | `apps/webhook-hub/src/server/mail-queue/`                     | 内部邮件持久化接收、任务恢复、网关派发结果与 Mail 回写重试                                                     |
 | Webhook Hub Privacy Records   | `apps/webhook-hub/src/server/audit/redaction-mappings.ts`     | 事件级脱敏映射、加密原文核对、审计关联与定期删除                                                               |
 | Webhook Hub AI                | `apps/webhook-hub/src/server/ai/`                             | 加密节点配置、独立探测与非流式分析时限、目标语言、结构化摘要、Token 用量与异常降级                             |
+| AI Failure History            | `apps/webhook-hub/src/server/audit/ai-failures.ts`            | 业务分析与连通性探测失败的加密请求详情、列表查询与过期清理                                                     |
+| Chat Account Proxy            | `apps/chat-gateway/src/server/providers/proxy.ts`             | 账号代理的跟随全局、直连、自定义选择与校验                                                                     |
 | Webhook Hub Routing           | `apps/webhook-hub/src/server/routing/`                        | 按优先级匹配、直接转发、智能整理与筛选、分级消息渲染、出站脱敏与确定性 dispatchId                              |
 | Webhook Hub Message Rendering | `apps/webhook-hub/src/server/routing/render.ts`               | 消息展示预设、紧急程度、发件人和邮箱来源                                                                       |
 | Webhook Hub Rule Editor       | `apps/webhook-hub/src/web/src/components/RoutingRuleForm.tsx` | 路由条件、处理方式、目标和通知内容表单                                                                         |

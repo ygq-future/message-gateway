@@ -8,6 +8,7 @@ import {
   ResponsiveTable,
   Skeleton,
   Switch,
+  Tabs,
   useI18n,
   useToast,
   type TableColumn,
@@ -17,6 +18,7 @@ import { hubApi, type AiPolicy, type AiProviderAdmin, type AiProviderTestResult 
 import { providerStatsView } from '../presentation';
 import { AiProviderDrawer } from '../components/AiProviderDrawer';
 import { AiPolicyDrawer } from '../components/AiPolicyDrawer';
+import { AiFailureHistoryPanel } from '../components/AiFailureHistory';
 import { customizedPolicySections } from '../ai-policy-model';
 
 const EXPECTED_JSON = `{
@@ -54,6 +56,7 @@ function languageLabel(responseLanguage: string, t: ReturnType<typeof useI18n>['
 export function AiPage() {
   const { t, locale } = useI18n();
   const toast = useToast();
+  const [activeTab, setActiveTab] = useState<string>('nodes');
   const [providers, setProviders] = useState<AiProviderAdmin[]>([]);
   const [masterEnabled, setMasterEnabled] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -393,59 +396,87 @@ export function AiPage() {
         </Button>
       </section>
 
-      {loading ? (
-        <Skeleton className="h-40 w-full" />
-      ) : (
-        <ResponsiveTable
-          columns={columns}
-          rows={providers}
-          getRowKey={(provider) => provider.id}
-          caption={t('hub.ai.title')}
-          emptyTitle={t('hub.ai.emptyTitle')}
-          emptyDescription={t('hub.ai.emptyDesc')}
-          emptyAction={
-            <Button
-              variant="primary"
-              leadingIcon={<Plus className="size-3.5" />}
-              onClick={() => {
-                setEditing(null);
-                setDrawerOpen(true);
-              }}
-            >
-              {t('hub.ai.add')}
-            </Button>
-          }
-          mobileStatusKey="status"
-        />
-      )}
+      <Tabs
+        value={activeTab}
+        onValueChange={setActiveTab}
+        items={[
+          {
+            value: 'nodes',
+            label: t('hub.ai.tabs.nodes'),
+            badge: providers.length,
+            content: (
+              <div className="flex flex-col gap-4">
+                {loading ? (
+                  <Skeleton className="h-40 w-full" />
+                ) : (
+                  <ResponsiveTable
+                    columns={columns}
+                    rows={providers}
+                    getRowKey={(provider) => provider.id}
+                    caption={t('hub.ai.title')}
+                    emptyTitle={t('hub.ai.emptyTitle')}
+                    emptyDescription={t('hub.ai.emptyDesc')}
+                    emptyAction={
+                      <Button
+                        variant="primary"
+                        leadingIcon={<Plus className="size-3.5" />}
+                        onClick={() => {
+                          setEditing(null);
+                          setDrawerOpen(true);
+                        }}
+                      >
+                        {t('hub.ai.add')}
+                      </Button>
+                    }
+                    mobileStatusKey="status"
+                  />
+                )}
 
-      {!loading && providers.length > 0 ? (
-        <p className="text-xs text-fg-muted">{t('hub.ai.usage.hint')}</p>
-      ) : null}
+                {!loading && providers.length > 0 ? (
+                  <p className="text-xs text-fg-muted">{t('hub.ai.usage.hint')}</p>
+                ) : null}
 
-      {diagnostic ? (
-        <section className="flex flex-col gap-3 rounded-lg border border-border bg-surface p-3.5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h2 className="text-sm font-semibold text-fg">{t('hub.ai.testDiagnosticTitle')}</h2>
-              <p className="mt-0.5 text-xs text-fg-muted">{t('hub.ai.testDiagnosticHint')}</p>
-            </div>
-            <div className="flex flex-wrap items-center gap-1.5">
-              <Badge tone="accent" mono>
-                {diagnostic.provider.name}
-              </Badge>
-              <Badge tone={diagnostic.result.ok ? 'success' : 'danger'} dot>
-                {diagnostic.result.ok
-                  ? t('hub.ai.testOk', { latencyMs: diagnostic.result.latencyMs })
-                  : t('hub.ai.testFailed', {
-                      message: diagnostic.result.error ?? diagnostic.result.status,
-                    })}
-              </Badge>
-            </div>
-          </div>
-          <CodeBlock label={t('hub.ai.schemaTitle')} code={EXPECTED_JSON} language="json" />
-        </section>
-      ) : null}
+                {diagnostic ? (
+                  <section className="flex flex-col gap-3 rounded-lg border border-border bg-surface p-3.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <h2 className="text-sm font-semibold text-fg">
+                          {t('hub.ai.testDiagnosticTitle')}
+                        </h2>
+                        <p className="mt-0.5 text-xs text-fg-muted">
+                          {t('hub.ai.testDiagnosticHint')}
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <Badge tone="accent" mono>
+                          {diagnostic.provider.name}
+                        </Badge>
+                        <Badge tone={diagnostic.result.ok ? 'success' : 'danger'} dot>
+                          {diagnostic.result.ok
+                            ? t('hub.ai.testOk', { latencyMs: diagnostic.result.latencyMs })
+                            : t('hub.ai.testFailed', {
+                                message: diagnostic.result.error ?? diagnostic.result.status,
+                              })}
+                        </Badge>
+                      </div>
+                    </div>
+                    <CodeBlock
+                      label={t('hub.ai.schemaTitle')}
+                      code={EXPECTED_JSON}
+                      language="json"
+                    />
+                  </section>
+                ) : null}
+              </div>
+            ),
+          },
+          {
+            value: 'failures',
+            label: t('hub.ai.tabs.failures'),
+            content: <AiFailureHistoryPanel />,
+          },
+        ]}
+      />
 
       {drawerOpen ? (
         <AiProviderDrawer

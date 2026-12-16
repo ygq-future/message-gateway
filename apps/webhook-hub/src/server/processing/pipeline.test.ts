@@ -338,6 +338,86 @@ describe('hub event processor', () => {
     }
   });
 
+  it('ignores literal sender, title and body matches before AI or direct delivery', async () => {
+    const harness = createHarness();
+    const runtime = createTestRuntime({ now: () => NOW_MS, fetchImpl: harness.fetchImpl });
+    try {
+      seedSourceWith(runtime);
+      seedRule(runtime, { mode: 'direct' });
+      seedAi(runtime);
+      setAiPolicy(runtime.db, { ignoreWords: '团购，\n  promo ,优惠券' }, NOW_MS);
+      for (const [index, fields] of [
+        { sender: { name: 'PROMO Team' } },
+        { title: '限时团购' },
+        { content: '新优惠券' },
+      ].entries()) {
+        const result = await process(runtime, makeEvent({ ...fields, eventId: `ignore-${index}` }));
+        expect(result.status).toBe('suppressed');
+        expect(findEventAudit(runtime.db, result.auditId)?.routing.suppressionReason).toBe(
+          'ignored_topic',
+        );
+      }
+      expect(harness.aiCalls).toHaveLength(0);
+      expect(harness.dispatchCalls).toHaveLength(0);
+    } finally {
+      runtime.close();
+    }
+  });
+
+  it('blocks related topics even on organizing routes and respects an empty ignore list', async () => {
+    const harness = createHarness({
+      aiContent: () =>
+        JSON.stringify({
+          shouldNotify: false,
+          ignoredTopic: true,
+          summary: 'Discounts',
+        }),
+    });
+    const runtime = createTestRuntime({ now: () => NOW_MS, fetchImpl: harness.fetchImpl });
+    try {
+      seedSourceWith(runtime);
+      seedRule(runtime, { mode: 'ai_organize' });
+      seedAi(runtime);
+      setAiPolicy(runtime.db, { ignoreWords: '促销' }, NOW_MS);
+      const event = makeEvent({ content: 'Flash sale' });
+      expect((await process(runtime, event)).status).toBe('suppressed');
+      expect(JSON.stringify(harness.aiCalls[0])).toContain('促销');
+      expect(JSON.stringify(harness.aiCalls[0])).toContain('ignoredTopic');
+      expect(harness.dispatchCalls).toHaveLength(0);
+      setAiPolicy(runtime.db, { ignoreWords: '' }, NOW_MS);
+      expect((await process(runtime, { ...event, eventId: 'allowed' })).status).toBe('dispatched');
+      expect(harness.dispatchCalls).toHaveLength(1);
+    } finally {
+      runtime.close();
+    }
+  });
+
+  it('honours an ignored topic when a corrupted summary would trigger original delivery', async () => {
+    const harness = createHarness({
+      aiContent: () =>
+        JSON.stringify({
+          ignoredTopic: true,
+          shouldNotify: false,
+          summary: 'Sale {{OTP_ffffffffffff}}',
+        }),
+    });
+    const runtime = createTestRuntime({ now: () => NOW_MS, fetchImpl: harness.fetchImpl });
+    try {
+      seedSourceWith(runtime);
+      seedRule(runtime, { mode: 'ai_organize' });
+      seedAi(runtime);
+      setAiPolicy(runtime.db, { ignoreWords: '促销' }, NOW_MS);
+      const result = await process(runtime, makeEvent({ content: 'Flash sale' }));
+      expect(result).toMatchObject({ aiStatus: 'corrupted_placeholder', status: 'suppressed' });
+      expect(findEventAudit(runtime.db, result.auditId)?.routing.suppressionReason).toBe(
+        'ignored_topic',
+      );
+      expect(harness.dispatchCalls).toHaveLength(0);
+    } finally {
+      runtime.close();
+    }
+  });
+
   it('retains a missing OTP for summary-only delivery while preserving the raw analysis', async () => {
     const harness = createHarness({
       aiContent: () => JSON.stringify({ category: '验证码', summary: '登录验证，5 分钟内有效' }),

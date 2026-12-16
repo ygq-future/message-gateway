@@ -21,6 +21,7 @@ import type {
 } from '../../api';
 
 export function suppressionLabel(reason: string | null | undefined, t: TranslateFn): string {
+  if (reason === 'ignored_topic') return t('hub.dryRun.routing.ignoredTopic');
   if (reason === 'ai_urgency_filtered') return t('hub.dryRun.routing.urgencyFiltered');
   if (reason === 'ai_category_filtered') return t('hub.dryRun.routing.categoryFiltered');
   if (reason === 'ai_should_notify_false') return t('hub.dryRun.routing.suppressed');

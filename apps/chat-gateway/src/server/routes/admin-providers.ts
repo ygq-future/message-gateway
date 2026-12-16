@@ -9,18 +9,35 @@ import { and, asc, eq, sql } from 'drizzle-orm';
 import type { Hono } from 'hono';
 import { z } from 'zod';
 import { PAYLOAD_LIMITS, RECORD_DEFAULTS } from '../../defaults';
-import { channelBindings, httpProxyUrlSchema, providerAccounts } from '../db';
-import { normalizeOptionalProxyUrl, providerAccountSecretAad } from '../providers';
+import { channelBindings, providerAccounts } from '../db';
+import {
+  providerAccountSecretAad,
+  providerProxyModeSchema,
+  providerProxyUrlFieldSchema,
+  resolveCreateProviderProxy,
+  resolveProviderProxyPatch,
+} from '../providers';
 import type { ChatGatewayRuntime } from '../runtime';
 
-const createProviderAccountSchema = z.object({
-  providerType: pushProviderTypeSchema,
-  name: z.string().trim().min(1, 'Account name is required').max(PAYLOAD_LIMITS.accountNameChars),
-  enabled: z.boolean().default(RECORD_DEFAULTS.enabled),
-  config: z.record(z.string(), z.unknown()).default({}),
-  secret: z.record(z.string(), z.unknown()),
-  proxyUrl: z.union([httpProxyUrlSchema, z.literal(''), z.null()]).optional(),
-});
+const createProviderAccountSchema = z
+  .object({
+    providerType: pushProviderTypeSchema,
+    name: z.string().trim().min(1, 'Account name is required').max(PAYLOAD_LIMITS.accountNameChars),
+    enabled: z.boolean().default(RECORD_DEFAULTS.enabled),
+    config: z.record(z.string(), z.unknown()).default({}),
+    secret: z.record(z.string(), z.unknown()),
+    proxyMode: providerProxyModeSchema.optional(),
+    proxyUrl: providerProxyUrlFieldSchema.optional(),
+  })
+  .superRefine((value, ctx) => {
+    if (value.proxyMode === 'custom' && !value.proxyUrl) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['proxyUrl'],
+        message: 'Proxy URL is required when a custom proxy is selected',
+      });
+    }
+  });
 
 const updateProviderAccountSchema = z.object({
   providerType: pushProviderTypeSchema.optional(),
@@ -28,7 +45,8 @@ const updateProviderAccountSchema = z.object({
   enabled: z.boolean().optional(),
   config: z.record(z.string(), z.unknown()).optional(),
   secret: z.record(z.string(), z.unknown()).optional(),
-  proxyUrl: z.union([httpProxyUrlSchema, z.literal(''), z.null()]).optional(),
+  proxyMode: providerProxyModeSchema.optional(),
+  proxyUrl: providerProxyUrlFieldSchema.optional(),
 });
 
 function formatIssues(err: z.ZodError) {
@@ -171,9 +189,16 @@ export function registerAdminProviderRoutes(app: Hono, runtime: ChatGatewayRunti
       throw err;
     }
 
+    const proxy = resolveCreateProviderProxy(input.proxyMode, input.proxyUrl);
+    if (!proxy.ok) {
+      return c.json(
+        { ok: false, error: proxy.error, issues: [{ path: 'proxyUrl', message: proxy.error }] },
+        400,
+      );
+    }
+
     const id = randomUUID();
     const nowIso = new Date(runtime.now()).toISOString();
-    const proxyUrl = normalizeOptionalProxyUrl(input.proxyUrl) ?? null;
     const secretEnc = encryptSecret(
       JSON.stringify(validatedSecret),
       runtime.secrets.encryptKey,
@@ -187,7 +212,8 @@ export function registerAdminProviderRoutes(app: Hono, runtime: ChatGatewayRunti
       enabled: input.enabled,
       configJson: JSON.stringify(validatedConfig),
       secretEnc,
-      proxyUrl,
+      proxyMode: proxy.proxyMode,
+      proxyUrl: proxy.proxyUrl,
       createdAt: nowIso,
       updatedAt: nowIso,
     };
@@ -278,10 +304,13 @@ export function registerAdminProviderRoutes(app: Hono, runtime: ChatGatewayRunti
       throw err;
     }
 
-    const nextProxyUrl =
-      patch.proxyUrl === undefined
-        ? existing.proxyUrl
-        : (normalizeOptionalProxyUrl(patch.proxyUrl) ?? null);
+    const proxy = resolveProviderProxyPatch(existing, patch);
+    if (!proxy.ok) {
+      return c.json(
+        { ok: false, error: proxy.error, issues: [{ path: 'proxyUrl', message: proxy.error }] },
+        400,
+      );
+    }
     const nowIso = new Date(runtime.now()).toISOString();
 
     const updated = {
@@ -290,7 +319,8 @@ export function registerAdminProviderRoutes(app: Hono, runtime: ChatGatewayRunti
       enabled: patch.enabled ?? existing.enabled,
       configJson: JSON.stringify(validatedConfig),
       secretEnc: nextSecretEnc,
-      proxyUrl: nextProxyUrl,
+      proxyMode: proxy.proxyMode,
+      proxyUrl: proxy.proxyUrl,
       updatedAt: nowIso,
     };
 
@@ -301,6 +331,7 @@ export function registerAdminProviderRoutes(app: Hono, runtime: ChatGatewayRunti
         enabled: updated.enabled,
         configJson: updated.configJson,
         secretEnc: updated.secretEnc,
+        proxyMode: updated.proxyMode,
         proxyUrl: updated.proxyUrl,
         updatedAt: updated.updatedAt,
       })

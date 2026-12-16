@@ -423,6 +423,7 @@ const HUB_REASON_KEYS = {
   ai_urgency_filtered: 'collector.logs.outbox.reason.aiUrgencyFiltered',
   ai_category_filtered: 'collector.logs.outbox.reason.aiCategoryFiltered',
   ai_should_notify_false: 'collector.logs.outbox.reason.aiShouldNotifyFalse',
+  ignored_topic: 'collector.logs.outbox.reason.ignoredTopic',
 } as const satisfies Record<string, TranslationKey>;
 
 export function hubStatusReasonText(

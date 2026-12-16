@@ -9,6 +9,7 @@ import {
   type RuntimeSecrets,
   type ServiceLogger,
 } from '@mg/shared';
+import type { AiPolicy } from '../ai-policy';
 import type { GuardInstallation, GuardSettings, GuardStatus, GuardTestResult } from '../guard';
 import { openWebhookHubDatabase, type WebhookHubDbHandle } from './db';
 import { runAiPipeline, type AiPipelinePolicy, type AiPipelineResult } from './ai/pipeline';
@@ -135,6 +136,7 @@ export interface CreateWebhookHubRuntimeOptions {
 }
 
 export interface AnalyzeEventOptions {
+  promptPolicy?: AiPolicy;
   policy?: AiPipelinePolicy;
   module?: AiModule;
   fetchImpl?: FetchLike;
@@ -277,6 +279,7 @@ export function createWebhookHubRuntime(
       event,
       encryptKey: secrets.encryptKey,
       policy: analyzeOptions?.policy,
+      promptPolicy: analyzeOptions?.promptPolicy,
       module: analyzeOptions?.module,
       fetchImpl: analyzeOptions?.fetchImpl ?? outboundFetch,
       detector: analyzeOptions?.detector ?? resolveAiDetector(),

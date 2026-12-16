@@ -13,7 +13,8 @@ import {
   type MailCollectorDbHandle,
 } from '../db';
 import { mailAccountSecretAad } from './probe';
-import { MailPoller, truncateMailBody } from './poller';
+import { MailPoller } from './poller';
+import { truncateMailBody } from './parser';
 import {
   ImapConnectionError,
   type ImapConnectConfig,

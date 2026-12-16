@@ -445,6 +445,37 @@ describe('mail-collector admin HTTP seams', () => {
     expect(((await tlsFailure.json()) as { code: string }).code).toBe('tls_error');
   });
 
+  it('serves the console during parsing and commits the poll after the caller disconnects', async () => {
+    const controller = new AbortController();
+    const connected = Promise.withResolvers<void>();
+    const { app, cookie } = await createHarness({
+      onConnect: () => {
+        controller.abort();
+        connected.resolve();
+      },
+    });
+    const created = await app.request('/api/accounts', {
+      method: 'POST',
+      headers: jsonHeaders(cookie),
+      body: JSON.stringify({ ...accountPayload, firstSyncPolicy: 'latest_n' }),
+    });
+    const { account } = (await created.json()) as { account: { id: string } };
+    const poll = app.request(`/api/accounts/${account.id}/poll`, {
+      method: 'POST',
+      headers: jsonHeaders(cookie),
+      body: '{}',
+      signal: controller.signal,
+    });
+    await connected.promise;
+    expect(controller.signal.aborted).toBe(true);
+    const overview = await app.request('/api/overview', { headers: { cookie } });
+    expect(overview.status).toBe(200);
+    expect(await overview.json()).toMatchObject({ overview: { outbox: { pending: 0 } } });
+    expect((await poll).status).toBe(200);
+    const outbox = await app.request('/api/outbox?status=pending', { headers: { cookie } });
+    expect(await outbox.json()).toMatchObject({ entries: [{ title: 'Existing' }] });
+  });
+
   it('polls new UIDs into the outbox, exposes logs/overview and resets cursors', async () => {
     const { app, cookie, folders } = await createHarness();
     const createdRes = await app.request('/api/accounts', {

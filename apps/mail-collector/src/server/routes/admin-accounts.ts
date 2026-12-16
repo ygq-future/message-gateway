@@ -115,7 +115,12 @@ export function registerAdminAccountRoutes(app: Hono, runtime: MailCollectorRunt
       .from(mailAccounts)
       .orderBy(asc(mailAccounts.createdAt), asc(mailAccounts.id))
       .all();
-    return c.json({ ok: true, accounts: rows.map(sanitizeMailAccount) });
+    c.header('Cache-Control', 'no-store');
+    return c.json({
+      ok: true,
+      accounts: rows.map(sanitizeMailAccount),
+      monitoring: runtime.scheduler.monitoring(),
+    });
   });
 
   app.get('/api/accounts/:id', (c) => {
@@ -182,6 +187,7 @@ export function registerAdminAccountRoutes(app: Hono, runtime: MailCollectorRunt
       updatedAt: nowIso,
     };
     runtime.db.db.insert(mailAccounts).values(row).run();
+    runtime.scheduler.refresh(row.id);
     return c.json({ ok: true, account: sanitizeMailAccount(row) }, 201);
   });
 
@@ -275,6 +281,7 @@ export function registerAdminAccountRoutes(app: Hono, runtime: MailCollectorRunt
       .where(eq(mailAccounts.id, id))
       .run();
 
+    runtime.scheduler.refresh(id);
     return c.json({ ok: true, account: sanitizeMailAccount(updated) });
   });
 
@@ -286,6 +293,7 @@ export function registerAdminAccountRoutes(app: Hono, runtime: MailCollectorRunt
       .returning({ id: mailAccounts.id })
       .all();
     if (deleted.length === 0) return c.json({ ok: false, error: 'Mail account not found' }, 404);
+    runtime.scheduler.refresh(id);
     return c.json({ ok: true, deletedId: id });
   });
 
@@ -446,6 +454,7 @@ export function registerAdminAccountRoutes(app: Hono, runtime: MailCollectorRunt
       .where(condition)
       .returning({ id: mailboxCursors.id })
       .all();
+    runtime.scheduler.refresh(id);
     return c.json({ ok: true, deletedCount: deleted.length });
   });
 
@@ -460,10 +469,7 @@ export function registerAdminAccountRoutes(app: Hono, runtime: MailCollectorRunt
       );
     }
     try {
-      const result = await runtime.poller.pollAccount(
-        id,
-        parsed.data.folder ? { folders: [parsed.data.folder] } : undefined,
-      );
+      const result = await runtime.scheduler.syncNow(id, parsed.data.folder);
       return c.json({ ok: true, result });
     } catch (err) {
       if (err instanceof AccountNotFoundError) {

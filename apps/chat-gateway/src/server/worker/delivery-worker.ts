@@ -13,6 +13,7 @@ import {
   PushDeliveryError,
   isAbortOrTimeoutError,
   providerTargetTypeSchema,
+  resolveProviderProxyUrl,
   type PushDeliveryResult,
   type PushMessagePayload,
   type PushProviderRegistry,
@@ -424,7 +425,11 @@ export class DeliveryWorker {
 
       const account = this.providers.decodeAccountRow(accountRow, this.encryptKey);
       const targetType = providerTargetTypeSchema.parse(job.targetType);
-      const proxyUrl = account.proxyUrl ?? settings.defaultProxyUrl;
+      const proxyUrl = resolveProviderProxyUrl(
+        account.proxyMode,
+        account.proxyUrl,
+        settings.defaultProxyUrl,
+      );
 
       const message: PushMessagePayload = {
         dispatchId: job.dispatchId,

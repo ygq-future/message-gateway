@@ -1,10 +1,17 @@
 import type { CanonicalEvent } from '@mg/shared';
+import type { AiPolicy } from '../../ai-policy';
 import type { WebhookHubDbHandle } from '../db';
 import { buildAiSafeEvent, type AiSafeEvent } from '../redaction/ai-safe-event';
 import { PlaceholderVault } from '../redaction/placeholder-vault';
 import { RegexDetector, RedactionInputTooLargeError } from '../redaction/regex-detector';
 import { listEnabledRedactionRules } from '../redaction/rules';
 import type { FieldRedactionReport, RedactionDetector, SafeEventField } from '../redaction/types';
+import {
+  AI_FAILURE_STATUSES,
+  getAiFailureRetentionDays,
+  recordAiFailure,
+  type AiFailureStatus,
+} from '../audit/ai-failures';
 import {
   markRedactionMappingsRestored,
   recordRedactionMappings,
@@ -20,6 +27,7 @@ import { includeVerificationCode, restoreAiPatch } from './restore';
 import { triageModule } from './triage';
 import {
   classifyAiError,
+  type AiExchangeRecorder,
   type AiModule,
   type AiPatch,
   type AiTokenUsage,
@@ -32,15 +40,15 @@ export const AI_PIPELINE_STATUSES = [
   'ok',
   'skipped',
   'no_provider',
-  'timeout',
-  'http_error',
-  'request_error',
-  'parse_error',
+  ...AI_FAILURE_STATUSES,
   'redaction_error',
   'provider_error',
-  'corrupted_placeholder',
 ] as const;
 export type AiPipelineStatus = (typeof AI_PIPELINE_STATUSES)[number];
+
+function isRecordableFailure(status: AiPipelineStatus): status is AiFailureStatus {
+  return (AI_FAILURE_STATUSES as readonly AiPipelineStatus[]).includes(status);
+}
 
 export interface AiPipelineResult {
   status: AiPipelineStatus;
@@ -60,6 +68,7 @@ export interface AiPipelineResult {
 }
 
 export interface RunAiPipelineOptions {
+  promptPolicy?: AiPolicy;
   event: CanonicalEvent;
   encryptKey: string;
   policy?: AiPipelinePolicy;
@@ -130,6 +139,8 @@ export async function runAiPipeline(
   let aiSafeEvent: AiSafeEvent | undefined;
   let reports: FieldRedactionReport[] | undefined;
   let tokenUsage: AiTokenUsage | undefined;
+  const capture: AiExchangeRecorder | undefined =
+    getAiFailureRetentionDays(handle) > 0 ? { systemPrompt: '', userMessage: '' } : undefined;
   const captureUsage = (usage: AiTokenUsage): void => {
     tokenUsage = usage;
     options.onUsage?.(usage);
@@ -159,7 +170,36 @@ export async function runAiPipeline(
     status: AiPipelineStatus,
     latencyMs: number,
     error: string,
+    rawPatch?: AiPatch,
   ): AiPipelineResult => {
+    // Local failures (`provider_error`, `redaction_error`) never left the host, so they carry no
+    // exchange to diagnose and are not stored. Successes never reach this branch.
+    if (capture && externalRequestMade && isRecordableFailure(status)) {
+      try {
+        recordAiFailure(handle, {
+          kind: 'analysis',
+          status,
+          provider: { id: provider.id, name: provider.name, model: provider.model },
+          eventId: options.event.eventId,
+          sourceKey: options.event.sourceKey,
+          httpStatus: capture.rawResponse?.status,
+          latencyMs,
+          error,
+          systemPrompt: capture.systemPrompt,
+          userMessage: capture.userMessage,
+          rawResponse: capture.rawResponse?.body,
+          providerApiKey: provider.apiKey,
+          encryptKey: options.encryptKey,
+          nowMs: now(),
+        });
+      } catch (recordError) {
+        console.warn(
+          'Unable to store AI failure history',
+          options.event.eventId,
+          recordError instanceof Error ? recordError.name : 'storage error',
+        );
+      }
+    }
     recordUsage(false);
     return {
       ...base,
@@ -171,6 +211,7 @@ export async function runAiPipeline(
       reports,
       providerId: provider.id,
       tokenUsage,
+      rawPatch,
       error,
     };
   };
@@ -204,7 +245,7 @@ export async function runAiPipeline(
       );
     }
 
-    const policy = getAiPolicy(handle);
+    const policy = options.promptPolicy ?? getAiPolicy(handle);
     externalRequestMade = true;
     let patch: AiPatch;
     try {
@@ -214,6 +255,7 @@ export async function runAiPipeline(
         fetchImpl: options.fetchImpl ?? fetch,
         now,
         onUsage: captureUsage,
+        ...(capture ? { capture } : {}),
       });
     } catch (err) {
       return failure(classifyAiError(err), now() - startedAt, describeError(err));
@@ -242,6 +284,7 @@ export async function runAiPipeline(
         'corrupted_placeholder',
         latencyMs,
         `AI corrupted ${restored.corrupted.length} placeholder token(s)`,
+        patch,
       );
     }
 

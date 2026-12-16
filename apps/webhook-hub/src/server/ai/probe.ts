@@ -1,10 +1,18 @@
 import { AI_DEFAULTS } from '../../ai-config';
 import { extractJsonObject } from './parsing';
-import { requestChatCompletion, requestModelList } from './openai-client';
-import { classifyAiError, AiHttpError, type AiProviderConfig, type FetchLike } from './types';
+import { requestChatCompletionDetailed, requestModelList } from './openai-client';
+import {
+  classifyAiError,
+  AiHttpError,
+  type AiFailureStatus,
+  type AiProviderConfig,
+  type ChatMessage,
+  type FetchLike,
+  type RawProviderResponse,
+} from './types';
 
 /** Closed probe outcome vocabulary shared by the admin API and the node UI. */
-export type AiProbeStatus = 'ok' | 'timeout' | 'http_error' | 'parse_error' | 'request_error';
+export type AiProbeStatus = 'ok' | AiFailureStatus;
 
 export interface AiProbeResult {
   ok: boolean;
@@ -14,12 +22,22 @@ export interface AiProbeResult {
   error?: string;
 }
 
-const PROBE_MESSAGES = [
+/** Everything a failed probe hands to the failure history; no key or auth header is included. */
+export interface AiProbeFailure {
+  status: Exclude<AiProbeStatus, 'ok'>;
+  latencyMs: number;
+  error: string;
+  systemPrompt: string;
+  userMessage: string;
+  rawResponse?: RawProviderResponse;
+}
+
+const PROBE_MESSAGES: ChatMessage[] = [
   {
-    role: 'system' as const,
+    role: 'system',
     content: 'Respond with a single JSON object and no prose.',
   },
-  { role: 'user' as const, content: '{"probe":"ok","reply":"pong"}' },
+  { role: 'user', content: '{"probe":"ok","reply":"pong"}' },
 ];
 
 /** Actionable wording per failure kind; never includes provider response bodies. */
@@ -58,26 +76,48 @@ export function describeProbeFailure(
  */
 export async function probeAiProvider(
   provider: AiProviderConfig,
-  options: { fetchImpl: FetchLike; now: () => number; timeoutMs?: number },
+  options: {
+    fetchImpl: FetchLike;
+    now: () => number;
+    timeoutMs?: number;
+    /** Receives the failed exchange so an operator can inspect what the node returned. */
+    onFailure?: (failure: AiProbeFailure) => void;
+  },
 ): Promise<AiProbeResult> {
   const startedAt = options.now();
   const deadlineMs = options.timeoutMs ?? AI_DEFAULTS.probeTimeoutMs;
+  let rawResponse: RawProviderResponse | undefined;
   try {
-    const content = await requestChatCompletion({
+    const result = await requestChatCompletionDetailed({
       provider,
       fetchImpl: options.fetchImpl,
       messages: PROBE_MESSAGES,
       timeoutMs: deadlineMs,
+      ...(options.onFailure
+        ? {
+            onRawResponse: (response: RawProviderResponse) => {
+              rawResponse = response;
+            },
+          }
+        : {}),
     });
-    extractJsonObject(content);
+    extractJsonObject(result.content);
     return { ok: true, status: 'ok', latencyMs: options.now() - startedAt };
   } catch (err) {
-    return {
-      ok: false,
-      status: classifyAiError(err),
-      latencyMs: options.now() - startedAt,
-      error: describeProbeFailure(err, deadlineMs),
-    };
+    const latencyMs = options.now() - startedAt;
+    const status = classifyAiError(err);
+    const error = describeProbeFailure(err, deadlineMs);
+    if (options.onFailure) {
+      options.onFailure({
+        status,
+        latencyMs,
+        error,
+        systemPrompt: PROBE_MESSAGES[0]?.content ?? '',
+        userMessage: PROBE_MESSAGES[1]?.content ?? '',
+        ...(rawResponse ? { rawResponse } : {}),
+      });
+    }
+    return { ok: false, status, latencyMs, error };
   }
 }
 

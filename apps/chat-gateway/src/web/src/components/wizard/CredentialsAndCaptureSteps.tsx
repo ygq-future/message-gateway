@@ -16,9 +16,11 @@ import { CheckCircle2, Radio, ShieldCheck } from 'lucide-react';
 import type {
   BindingSession,
   ProviderAccount,
+  ProviderProxyMode,
   ProviderTargetType,
   VerifyCredentialsResponse,
 } from '../../api';
+import { redactProxyUrlCredentials } from '../../proxy';
 import { DiagnosticBanner } from '../DiagnosticBanner';
 
 export interface Step1CredentialsProps {
@@ -31,7 +33,9 @@ export interface Step1CredentialsProps {
   draftAppSecret: string;
   draftSandbox: boolean;
   draftBotToken: string;
+  draftProxyMode: ProviderProxyMode;
   draftProxyUrl: string;
+  globalProxyUrl: string | null;
   verifying: boolean;
   verifyResp: VerifyCredentialsResponse | null;
   error: string | null;
@@ -43,6 +47,7 @@ export interface Step1CredentialsProps {
   onDraftAppSecretChange: (v: string) => void;
   onDraftSandboxChange: (v: boolean) => void;
   onDraftBotTokenChange: (v: string) => void;
+  onDraftProxyModeChange: (v: ProviderProxyMode) => void;
   onDraftProxyUrlChange: (v: string) => void;
   onVerify: () => void;
 }
@@ -162,21 +167,55 @@ export function Step1CredentialsPanel(props: Step1CredentialsProps) {
             </FormField>
           )}
 
-          <FormField label={t('gateway.providers.field.proxyUrl')} className="md:col-span-2">
-            {({ id }) => (
-              <Input
-                id={id}
-                type="url"
-                mono
-                value={props.draftProxyUrl}
-                onChange={(e) => props.onDraftProxyUrlChange(e.target.value)}
-                placeholder={t('gateway.providers.field.proxyUrlPlaceholder')}
-                autoCorrect="off"
-                autoCapitalize="none"
-                spellCheck={false}
-              />
-            )}
-          </FormField>
+          <div className="flex flex-col gap-2 md:col-span-2">
+            <span className="text-xs font-medium text-fg">
+              {t('gateway.providers.field.proxyMode')}
+            </span>
+            <RadioGroup<ProviderProxyMode>
+              value={props.draftProxyMode}
+              aria-label={t('gateway.providers.field.proxyMode')}
+              options={[
+                {
+                  value: 'inherit',
+                  label: t('gateway.providers.proxyInherit'),
+                  description: t('gateway.providers.proxyInheritHint', {
+                    proxy: props.globalProxyUrl
+                      ? redactProxyUrlCredentials(props.globalProxyUrl)
+                      : t('gateway.providers.proxyNone'),
+                  }),
+                },
+                {
+                  value: 'direct',
+                  label: t('gateway.providers.proxyDirect'),
+                  description: t('gateway.providers.proxyDirectHint'),
+                },
+                {
+                  value: 'custom',
+                  label: t('gateway.providers.proxyCustom'),
+                  description: t('gateway.providers.proxyCustomHint'),
+                },
+              ]}
+              onValueChange={props.onDraftProxyModeChange}
+            />
+            {props.draftProxyMode === 'custom' ? (
+              <FormField label={t('gateway.providers.field.proxyUrl')} required>
+                {({ id }) => (
+                  <Input
+                    id={id}
+                    type="url"
+                    mono
+                    required
+                    value={props.draftProxyUrl}
+                    onChange={(e) => props.onDraftProxyUrlChange(e.target.value)}
+                    placeholder={t('gateway.providers.field.proxyUrlPlaceholder')}
+                    autoCorrect="off"
+                    autoCapitalize="none"
+                    spellCheck={false}
+                  />
+                )}
+              </FormField>
+            ) : null}
+          </div>
         </div>
       )}
 

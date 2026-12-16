@@ -63,6 +63,7 @@ export function registerAdminSettingsRoutes(app: Hono, runtime: MailCollectorRun
       }
       if (parsed.data.proxyUrl !== undefined) {
         setGlobalMailProxyUrl(runtime.db, parsed.data.proxyUrl, runtime.now());
+        runtime.scheduler.refresh();
       }
     } catch (err) {
       if (err instanceof CollectorSettingValidationError) {

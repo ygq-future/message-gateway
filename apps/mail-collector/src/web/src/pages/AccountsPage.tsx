@@ -13,7 +13,15 @@ import {
   type TableColumn,
 } from '@mg/ui';
 import { AlertTriangle, Pencil, Play, Plus, RefreshCw, RotateCcw, Trash2 } from 'lucide-react';
-import { collectorApi, formatTimestamp, type MailAccount, type MailProviderPreset } from '../api';
+import { MAIL_CONSOLE_DEFAULTS } from '../../../defaults';
+import type { MailMonitoring } from '../../../server/imap/scheduler';
+import {
+  collectorApi,
+  formatTimestamp,
+  type MailAccount,
+  type MailAccountSnapshot,
+  type MailProviderPreset,
+} from '../api';
 import { AccountDrawer } from '../components/AccountDrawer';
 import {
   imapFailureText,
@@ -23,11 +31,49 @@ import {
   providerLabel,
 } from '../presentation';
 
+export function MonitoringBadge({
+  status,
+}: {
+  status: MailMonitoring | 'disabled' | 'unavailable' | 'waiting';
+}) {
+  const { t } = useI18n();
+  if (typeof status !== 'string' && status.mode === 'idle') {
+    return (
+      <span title={status.folders.join(', ')}>
+        <Badge tone="success" dot>
+          {status.total === 1
+            ? t('collector.accounts.monitoring.idle')
+            : t('collector.accounts.monitoring.coverage', {
+                count: status.folders.length,
+                total: status.total,
+              })}
+        </Badge>
+      </span>
+    );
+  }
+  const mode = typeof status === 'string' ? status : status.mode;
+  const tone =
+    mode === 'error'
+      ? 'danger'
+      : mode === 'reconnecting' || mode === 'unavailable'
+        ? 'warning'
+        : 'neutral';
+  return (
+    <Badge tone={tone} dot>
+      {t(`collector.accounts.monitoring.${mode}`)}
+    </Badge>
+  );
+}
+
 export function AccountsPage() {
   const { locale, t } = useI18n();
   const toast = useToast();
 
-  const [accounts, setAccounts] = useState<MailAccount[]>([]);
+  const [{ accounts, monitoring }, setSnapshot] = useState<MailAccountSnapshot>({
+    accounts: [],
+    monitoring: {},
+  });
+  const [stale, setStale] = useState(false);
   const [presets, setPresets] = useState<MailProviderPreset[]>([]);
   const [globalProxyUrl, setGlobalProxyUrl] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -50,7 +96,8 @@ export function AccountsPage() {
         collectorApi.listPresets(),
         collectorApi.getSettings(),
       ]);
-      setAccounts(accountsRes.accounts);
+      setSnapshot(accountsRes);
+      setStale(false);
       setPresets(presetsRes.presets);
       setGlobalProxyUrl(settingsRes.settings.proxyUrl);
     } catch (err) {
@@ -69,7 +116,7 @@ export function AccountsPage() {
     ])
       .then(([accountsRes, presetsRes, settingsRes]) => {
         if (!active) return;
-        setAccounts(accountsRes.accounts);
+        setSnapshot(accountsRes);
         setPresets(presetsRes.presets);
         setGlobalProxyUrl(settingsRes.settings.proxyUrl);
         setError(null);
@@ -86,9 +133,42 @@ export function AccountsPage() {
     };
   }, []);
 
+  useEffect(() => {
+    if (!accounts.length || loading) return;
+    const controller = new AbortController();
+    const interval = MAIL_CONSOLE_DEFAULTS.monitoringRefreshMs;
+    let pending = false;
+    const refresh = async () => {
+      if (pending || document.hidden) return;
+      pending = true;
+      try {
+        const response = await collectorApi.listAccounts(
+          AbortSignal.any([controller.signal, AbortSignal.timeout(interval)]),
+        );
+        if (!controller.signal.aborted) {
+          setSnapshot(response);
+          setStale(false);
+        }
+      } catch {
+        if (!controller.signal.aborted) setStale(true);
+      } finally {
+        pending = false;
+      }
+    };
+    const onVisible = () => void refresh();
+    const timer = window.setInterval(onVisible, interval);
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      controller.abort();
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [accounts, loading]);
+
   const reloadAccounts = useCallback(async () => {
     const response = await collectorApi.listAccounts();
-    setAccounts(response.accounts);
+    setSnapshot(response);
+    setStale(false);
   }, []);
 
   const handleToggleEnabled = async (account: MailAccount, enabled: boolean) => {
@@ -242,13 +322,23 @@ export function AccountsPage() {
       ),
     },
     {
-      key: 'folders',
-      header: t('collector.accounts.column.folders'),
-      hideOnMobile: true,
+      key: 'monitoring',
+      header: t('collector.accounts.column.monitoring'),
       cell: (account) => (
-        <span className="font-mono text-xs tabular-nums">
-          {t('collector.accounts.folderCount', { count: account.folders.length })}
-        </span>
+        <div className="flex flex-col items-start gap-0.5">
+          <MonitoringBadge
+            status={
+              !account.enabled
+                ? 'disabled'
+                : stale
+                  ? 'unavailable'
+                  : (monitoring[account.id] ?? 'waiting')
+            }
+          />
+          <span className="text-[11px] text-fg-muted tabular-nums">
+            {t('collector.accounts.folderCount', { count: account.folders.length })}
+          </span>
+        </div>
       ),
     },
     {

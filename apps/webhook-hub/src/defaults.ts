@@ -80,6 +80,15 @@ export const DEFAULT_REDACTION_MAPPING_RETENTION_DAYS = 7;
 /** 0 keeps nothing on disk; every other value is a purge window in days. */
 export const REDACTION_MAPPING_RETENTION_OPTIONS = [0, 1, 3, 7, 14, 30] as const;
 
+/* ------------------------------------------------------- AI failure history */
+
+/**
+ * Failed AI exchanges are kept for diagnosis only; successes are never written. Retention 0 turns
+ * the history off entirely, and every stored prompt/response is sealed with the hub master key.
+ */
+export const DEFAULT_AI_FAILURE_RETENTION_DAYS = 7;
+export const AI_FAILURE_RETENTION_OPTIONS = [0, 1, 3, 7, 14, 30] as const;
+
 export const REDACTION_RULE_DEFAULTS = {
   description: '',
   placeholderType: 'CUSTOM',

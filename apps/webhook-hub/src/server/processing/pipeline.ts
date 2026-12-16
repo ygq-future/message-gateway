@@ -8,6 +8,8 @@ import {
   type ServiceLogger,
 } from '@mg/shared';
 import type { AiPipelineResult } from '../ai/pipeline';
+import { ignoreTerms, type AiPolicy } from '../../ai-policy';
+import { getAiPolicy } from '../ai/providers';
 import type { AnalyzeEventOptions } from '../runtime';
 import type { AuditAiStage, AuditRouteOutcome, AuditStatus } from '../audit/types';
 import {
@@ -26,6 +28,7 @@ import { listEnabledRedactionRules } from '../redaction/rules';
 import {
   describeMatchedRule,
   deterministicDispatchId,
+  matchesIgnoreTerms,
   matchesStaticConditions,
   renderRulePush,
   resolveRoutingAiPolicy,
@@ -72,10 +75,10 @@ async function analyzeSafely(
   deps: EventProcessorDeps,
   event: CanonicalEvent,
   policy: RoutingAiPolicy,
+  promptPolicy: AiPolicy,
 ): Promise<AiPipelineResult> {
   try {
-    const result = await deps.analyzeEvent(event, { policy });
-    return result;
+    return await deps.analyzeEvent(event, { policy, promptPolicy });
   } catch (err) {
     deps.logger.error('routing', 'AI analysis threw unexpectedly; forwarding original', {
       sourceKey: event.sourceKey,
@@ -171,9 +174,12 @@ export async function processEvent(
   const candidates = rules.filter((rule) =>
     matchesStaticConditions(event, rule.conditions, matchOptions),
   );
+  const promptPolicy = candidates.length ? getAiPolicy(deps.db) : undefined;
+  const terms = promptPolicy ? ignoreTerms(promptPolicy.ignoreWords) : [];
+  const literalMatch = matchesIgnoreTerms(event, terms);
   const aiPolicy = resolveRoutingAiPolicy(candidates);
   const aiResult =
-    candidates.length === 0
+    literalMatch || !promptPolicy
       ? {
           status: 'skipped' as const,
           policy: aiPolicy,
@@ -181,17 +187,16 @@ export async function processEvent(
           externalRequestMade: false,
           latencyMs: 0,
         }
-      : await analyzeSafely(deps, event, aiPolicy);
+      : await analyzeSafely(deps, event, aiPolicy, promptPolicy);
 
   const patch = aiResult.status === 'ok' ? aiResult.patch : undefined;
   const aiFailed = aiResult.status !== 'ok' && aiResult.status !== 'skipped';
-  // Only `ai_filter` rules delegate the notify decision; organizing never suppresses mail.
   const { suppressed, suppressionReason, matchedRules } = selectRoutes(
     candidates,
     event,
     aiResult.status === 'ok' ? 'ok' : aiResult.status === 'skipped' ? 'skipped' : 'failed',
-    patch,
-    matchOptions,
+    patch ?? aiResult.rawPatch,
+    { ...matchOptions, literalMatch, hasIgnoreTerms: terms.length > 0 },
   );
 
   const outcomes: AuditRouteOutcome[] = [];
@@ -296,7 +301,7 @@ export async function processEvent(
     },
     normalized: { event: snapshot.event },
     redaction: { ...hitSummary, hits: snapshot.hits },
-    ai: buildAiStage(aiResult, aiFailed),
+    ai: buildAiStage(aiResult, aiFailed && !suppressed),
     routing: {
       suppressed,
       ...(suppressionReason ? { suppressionReason } : {}),

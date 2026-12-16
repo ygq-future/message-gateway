@@ -177,6 +177,7 @@ export const updateAiPolicySchema = z
     notification: policySectionSchema.optional(),
     classification: policySectionSchema.optional(),
     summary: policySectionSchema.optional(),
+    ignoreWords: policyExtraSchema.optional(),
     extra: policyExtraSchema.optional(),
   })
   .refine((value) => POLICY_KEYS.some((key) => value[key] !== undefined), {
@@ -193,9 +194,9 @@ function readAiPolicy(value: unknown): AiPolicy {
   if (!value || typeof value !== 'object') return policy;
   const record = value as Record<string, unknown>;
   for (const key of POLICY_KEYS) {
-    const parsed = (key === 'extra' ? policyExtraSchema : policySectionSchema).safeParse(
-      record[key],
-    );
+    const parsed = (
+      AI_POLICY_DEFAULTS[key] === '' ? policyExtraSchema : policySectionSchema
+    ).safeParse(record[key]);
     if (parsed.success) policy[key] = parsed.data;
   }
   return policy;

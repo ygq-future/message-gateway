@@ -1,7 +1,9 @@
 import type { PushFormat, PushProviderType } from '@mg/shared/contracts';
 import { BINDING_DEFAULTS } from '../../defaults';
+import type { ProviderProxyMode } from '../../server/providers/proxy';
 
 export type ProviderTargetType = 'c2c' | 'group' | 'chat';
+export type { ProviderProxyMode };
 export type DeliveryJobStatus = 'pending' | 'processing' | 'delivered' | 'retrying' | 'dead_letter';
 export type BindingSessionStatus =
   'starting' | 'listening' | 'matched' | 'expired' | 'cancelled' | 'failed';
@@ -42,6 +44,7 @@ export interface ProviderAccount {
   name: string;
   enabled: boolean;
   config: Record<string, unknown>;
+  proxyMode: ProviderProxyMode;
   proxyUrl: string | null;
   hasSecret: true;
   bindingCount?: number;
@@ -365,6 +368,7 @@ export const gatewayApi = {
     enabled?: boolean;
     config: Record<string, unknown>;
     secret: Record<string, unknown>;
+    proxyMode?: ProviderProxyMode;
     proxyUrl?: string | null;
   }) =>
     requestJson<{ ok: true; account: ProviderAccount }>('/api/providers', {
@@ -378,6 +382,7 @@ export const gatewayApi = {
       enabled?: boolean;
       config?: Record<string, unknown>;
       secret?: Record<string, unknown>;
+      proxyMode?: ProviderProxyMode;
       proxyUrl?: string | null;
     },
   ) =>
@@ -396,6 +401,7 @@ export const gatewayApi = {
     providerType: PushProviderType;
     config: Record<string, unknown>;
     secret: Record<string, unknown>;
+    proxyMode?: ProviderProxyMode;
     proxyUrl?: string | null;
   }) =>
     requestJson<VerifyCredentialsResponse>('/api/providers/verify', {
@@ -407,6 +413,7 @@ export const gatewayApi = {
     overrides?: {
       config?: Record<string, unknown>;
       secret?: Record<string, unknown>;
+      proxyMode?: ProviderProxyMode;
       proxyUrl?: string | null;
     },
   ) =>

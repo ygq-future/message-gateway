@@ -1,10 +1,10 @@
-import { AI_POLICY_MAX_CHARS } from '../../ai-policy';
+import { AI_POLICY_DEFAULTS, AI_POLICY_MAX_CHARS, type AiPolicy } from '../../ai-policy';
 import type { TranslationKey } from '@mg/ui';
-import type { AiPolicy, AiPolicyInput } from './api';
 
 export const AI_POLICY_SECTIONS = [
   'urgency',
   'notification',
+  'ignoreWords',
   'classification',
   'summary',
   'extra',
@@ -16,6 +16,7 @@ export type AiPolicyDraft = Record<AiPolicySection, string>;
 export const AI_POLICY_SECTION_LABEL_KEYS = {
   urgency: 'hub.ai.policy.section.urgency',
   notification: 'hub.ai.policy.section.notification',
+  ignoreWords: 'hub.ai.policy.section.ignoreWords',
   classification: 'hub.ai.policy.section.classification',
   summary: 'hub.ai.policy.section.summary',
   extra: 'hub.ai.policy.section.extra',
@@ -24,6 +25,7 @@ export const AI_POLICY_SECTION_LABEL_KEYS = {
 export const AI_POLICY_SECTION_HINT_KEYS = {
   urgency: 'hub.ai.policy.hint.urgency',
   notification: 'hub.ai.policy.hint.notification',
+  ignoreWords: 'hub.ai.policy.hint.ignoreWords',
   classification: 'hub.ai.policy.hint.classification',
   summary: 'hub.ai.policy.hint.summary',
   extra: 'hub.ai.policy.hint.extra',
@@ -44,7 +46,7 @@ export function toPolicyDraft(policy: AiPolicy): AiPolicyDraft {
 export function validatePolicyDraft(draft: AiPolicyDraft): AiPolicyValidation | undefined {
   for (const section of AI_POLICY_SECTIONS) {
     const text = draft[section].trim();
-    if (text.length === 0 && section !== 'extra') {
+    if (text.length === 0 && AI_POLICY_DEFAULTS[section] !== '') {
       return { section, errorKey: 'hub.ai.policy.error.required' };
     }
     if (text.length > AI_POLICY_MAX_CHARS) {
@@ -54,10 +56,11 @@ export function validatePolicyDraft(draft: AiPolicyDraft): AiPolicyValidation | 
   return undefined;
 }
 
-export function toPolicyPayload(draft: AiPolicyDraft): AiPolicyInput {
+export function toPolicyPayload(draft: AiPolicyDraft): AiPolicy {
   return {
     urgency: draft.urgency.trim(),
     notification: draft.notification.trim(),
+    ignoreWords: draft.ignoreWords.trim(),
     classification: draft.classification.trim(),
     summary: draft.summary.trim(),
     extra: draft.extra.trim(),

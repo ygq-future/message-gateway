@@ -100,7 +100,7 @@ export function AiPolicyDrawer({
     }
     if (initializedRef.current) return;
     initializedRef.current = true;
-    setDraft(formDraft.restoredValue ?? formDraft.baselineValue);
+    setDraft({ ...formDraft.baselineValue, ...formDraft.restoredValue });
     setError(null);
     setValidation(undefined);
   }, [open, formDraft.baselineValue, formDraft.restoredValue]);
@@ -178,13 +178,13 @@ export function AiPolicyDrawer({
               htmlFor={sectionFieldId(section)}
               hint={t(AI_POLICY_SECTION_HINT_KEYS[section])}
               error={sectionError}
-              required={section !== 'extra'}
+              required={defaults[section] !== ''}
             >
               {({ id }) => (
                 <div className="flex flex-col gap-1">
                   <Textarea
                     id={id}
-                    rows={section === 'extra' ? 3 : 6}
+                    rows={defaults[section] === '' ? 3 : 6}
                     value={value}
                     invalid={Boolean(sectionError)}
                     onChange={(event) => {

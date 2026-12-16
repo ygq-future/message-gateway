@@ -1,8 +1,32 @@
 import { simpleParser, type ParsedMail } from 'mailparser';
+import { serveTasks } from '@mg/shared/task-worker';
+import { computeMailBodyHashes } from './body-hashes';
+import type { MailBodyHashes } from '@mg/shared';
+
+export interface ParseRequest {
+  source: Uint8Array;
+  maxChars: number;
+}
+
+export interface TruncatedBody {
+  content: string;
+  truncated: boolean;
+  originalLength: number;
+}
+
+export function truncateMailBody(text: string, maxChars: number): TruncatedBody {
+  const normalized = text.trim();
+  return {
+    content: normalized.slice(0, maxChars),
+    truncated: normalized.length > maxChars,
+    originalLength: normalized.length,
+  };
+}
 
 export interface ParsedMailSummary {
   subject: string;
-  text: string;
+  body: TruncatedBody;
+  bodyHashes: MailBodyHashes;
   fromName: string | null;
   fromAddress: string | null;
   date: Date | null;
@@ -46,14 +70,17 @@ function readAddress(parsed: ParsedMail): {
   };
 }
 
-export async function parseMailSource(source: Buffer): Promise<ParsedMailSummary> {
-  const parsed = await simpleParser(source);
+async function parseMailSource({ source, maxChars }: ParseRequest): Promise<ParsedMailSummary> {
+  const parsed = await simpleParser(
+    Buffer.from(source.buffer, source.byteOffset, source.byteLength),
+  );
   const sender = readAddress(parsed);
   const text = parsed.text?.trim() ? parsed.text : parsed.html ? htmlToPlainText(parsed.html) : '';
 
   return {
     subject: parsed.subject?.trim() ?? '',
-    text,
+    body: truncateMailBody(text, maxChars),
+    bodyHashes: computeMailBodyHashes(text),
     fromName: sender.name,
     fromAddress: sender.address,
     date: parsed.date ?? null,
@@ -61,3 +88,5 @@ export async function parseMailSource(source: Buffer): Promise<ParsedMailSummary
     attachmentCount: parsed.attachments.length,
   };
 }
+
+serveTasks(parseMailSource);

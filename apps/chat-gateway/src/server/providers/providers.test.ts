@@ -84,6 +84,7 @@ function makeQqAccount(
     providerType: 'qq_official',
     name: `QQ Bot ${appId}`,
     enabled: true,
+    proxyMode: 'inherit',
     proxyUrl: null,
     config: {
       appId,
@@ -105,6 +106,7 @@ function makeTelegramAccount(
     providerType: 'telegram',
     name: `TG Bot ${id}`,
     enabled: true,
+    proxyMode: 'inherit',
     proxyUrl: null,
     config: {
       ...overrides,

@@ -1,3 +1,5 @@
+import { TaskWorker } from '@mg/shared/task-worker';
+import type { GuardTask, GuardDetectedSpan } from './inference';
 import type { GuardInferenceModule, GuardModelSource, GuardTimers } from './contracts';
 import { downloadGuardModel } from './download';
 import {
@@ -22,8 +24,31 @@ export const defaultTimers: GuardTimers = {
   clearTimeout: (handle) => clearTimeout(handle as NodeJS.Timeout),
 };
 
-export async function importInference(): Promise<GuardInferenceModule> {
-  // Runtime-selected plugin import: onnxruntime-web must not be evaluated until a detection
-  // actually needs the model (disabled/not-installed managers pay zero import cost).
-  return import('./inference');
+export function importInference(): Promise<GuardInferenceModule> {
+  return Promise.resolve<GuardInferenceModule>({
+    async loadModel(files) {
+      const worker = new TaskWorker<GuardTask, GuardDetectedSpan[]>(
+        new URL('./inference.ts', import.meta.url),
+      );
+      try {
+        const buffers = Object.values(files)
+          .map((file: Uint8Array) => file.buffer)
+          .filter((buffer): buffer is ArrayBuffer => buffer instanceof ArrayBuffer);
+        await worker.run({ operation: 'load', files }, [...new Set(buffers)]);
+      } catch (error) {
+        await worker.close();
+        throw error;
+      }
+      return {
+        detect: (text, threshold) => worker.run({ operation: 'detect', text, threshold }),
+        async release() {
+          try {
+            await worker.run({ operation: 'release' });
+          } finally {
+            await worker.close();
+          }
+        },
+      };
+    },
+  });
 }

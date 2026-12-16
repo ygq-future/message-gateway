@@ -3,9 +3,13 @@ import { MgUiProvider } from '@mg/ui';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { GUARD_FAST_POLL_MS, GUARD_IDLE_POLL_MS, GUARD_TEST_LIMIT } from '../../defaults';
 import type { GuardInstallation, GuardStatus, GuardTestResult } from '../../guard';
-import type { DryRunResult, MailDedupMatch } from './api';
+import type { AiFailureItem, DryRunResult, MailDedupMatch } from './api';
 import { App } from './App';
 import { AuditDedupSummary } from './components/AuditDetailDrawer';
+import {
+  AiFailureHistoryList,
+  type AiFailureHistoryViewProps,
+} from './components/ai-failure-history-list';
 import {
   GuardCardView,
   type GuardCardHandlers,
@@ -235,6 +239,59 @@ const HISTORY_ITEMS: RedactionMappingItem[] = [
   },
 ];
 
+const FAILURE_ITEMS: AiFailureItem[] = [
+  {
+    id: 'fail-1',
+    providerId: 'node-1',
+    providerName: 'DeepSeek 主节点',
+    model: 'deepseek-chat',
+    kind: 'analysis',
+    status: 'http_error',
+    eventId: 'evt-1',
+    sourceKey: 'inbox',
+    httpStatus: 503,
+    latencyMs: 812,
+    error: 'AI provider responded with HTTP 503',
+    hasResponse: true,
+    createdAt: 1_700_000_000_000,
+    expiresAt: 1_700_604_800_000,
+  },
+  {
+    id: 'fail-2',
+    providerId: 'node-1',
+    providerName: 'DeepSeek 主节点',
+    model: 'deepseek-chat',
+    kind: 'probe',
+    status: 'parse_error',
+    eventId: null,
+    sourceKey: null,
+    httpStatus: 200,
+    latencyMs: 431,
+    error: 'Provider replied but the body was not the expected JSON object',
+    hasResponse: true,
+    createdAt: 1_700_000_100_000,
+    expiresAt: 1_700_604_800_000,
+  },
+];
+
+function failureProps(
+  overrides: Partial<AiFailureHistoryViewProps> = {},
+): AiFailureHistoryViewProps {
+  return {
+    items: FAILURE_ITEMS,
+    total: 2,
+    offset: 0,
+    loading: false,
+    error: null,
+    detail: null,
+    deleting: false,
+    onToggleDetail: () => {},
+    onDeleteOne: () => {},
+    onPageChange: () => {},
+    ...overrides,
+  };
+}
+
 function historyProps(
   overrides: Partial<RedactionHistoryViewProps> = {},
 ): RedactionHistoryViewProps {
@@ -306,6 +363,62 @@ describe('redaction history view', () => {
     expect(html).toContain('Select this page');
     expect(html).toContain('No record matches the current filters.');
     expect(html).toContain('Delete all matching (0)');
+  });
+});
+
+describe('AI failure history view', () => {
+  it('shows failure metadata while keeping prompts sealed until a row is opened', () => {
+    const html = renderToStaticMarkup(
+      <MgUiProvider defaultLocale="zh-CN" defaultTheme="light">
+        <AiFailureHistoryList {...failureProps()} />
+      </MgUiProvider>,
+    );
+    expect(html).toContain('HTTP 错误');
+    expect(html).toContain('流水线分析');
+    expect(html).toContain('连通性测试');
+    expect(html).toContain('AI provider responded with HTTP 503');
+    expect(html).toContain('evt-1');
+    expect(html).toContain('查看详情');
+    // Nothing decrypted is rendered until the operator opens a record.
+    expect(html).not.toContain('完整系统提示词');
+    expect(html).not.toContain('bad gateway');
+  });
+
+  it('renders the decrypted prompt, user message and raw response for the opened row', () => {
+    const html = renderToStaticMarkup(
+      <MgUiProvider defaultLocale="zh-CN" defaultTheme="light">
+        <AiFailureHistoryList
+          {...failureProps({
+            detail: {
+              id: 'fail-1',
+              loading: false,
+              failure: {
+                ...FAILURE_ITEMS[0]!,
+                systemPrompt: 'You triage personal notifications.',
+                userMessage: '{"text":"验证码 {{OTP_abc}}"}',
+                rawResponse: '{"error":"upstream exploded"}',
+              },
+            },
+          })}
+        />
+      </MgUiProvider>,
+    );
+    expect(html).toContain('完整系统提示词');
+    expect(html).toContain('已发送的用户消息（已脱敏）');
+    expect(html).toContain('{{OTP_abc}}');
+    expect(html).toContain('upstream exploded');
+    expect(html).toContain('收起详情');
+  });
+
+  it('localizes the failure history and hides it behind an explicit empty state', () => {
+    const html = renderToStaticMarkup(
+      <MgUiProvider defaultLocale="en-US" defaultTheme="dark">
+        <AiFailureHistoryList {...failureProps({ items: [], total: 0 })} />
+      </MgUiProvider>,
+    );
+    expect(html).toContain('No failed requests');
+    expect(html).toContain('A failed AI request is recorded here automatically.');
+    expect(html).toContain('Page 1 of 1');
   });
 });
 

@@ -5,12 +5,18 @@ import { eq } from 'drizzle-orm';
 import type { Context, Hono } from 'hono';
 import { z } from 'zod';
 import { BINDING_DEFAULTS, PAYLOAD_LIMITS, TEST_PUSH_DEFAULTS } from '../../defaults';
-import { httpProxyUrlSchema, providerAccounts, readGatewaySettings } from '../db';
+import { providerAccounts, readGatewaySettings } from '../db';
 import { translateProviderError } from '../diagnostics';
 import {
-  normalizeOptionalProxyUrl,
+  providerProxyModeSchema,
+  providerProxyUrlFieldSchema,
   providerTargetTypeSchema,
+  resolveCreateProviderProxy,
+  resolveProviderProxyPatch,
+  resolveProviderProxyUrl,
   type ProviderConfigObject,
+  type ProviderProxyMode,
+  type ProviderProxyResolution,
   type ProviderSecretObject,
 } from '../providers';
 import type { ChatGatewayRuntime } from '../runtime';
@@ -20,13 +26,15 @@ const verifyDraftProviderSchema = z.object({
   providerType: pushProviderTypeSchema.optional(),
   config: z.record(z.string(), z.unknown()).optional(),
   secret: z.record(z.string(), z.unknown()).optional(),
-  proxyUrl: z.union([httpProxyUrlSchema, z.literal(''), z.null()]).optional(),
+  proxyMode: providerProxyModeSchema.optional(),
+  proxyUrl: providerProxyUrlFieldSchema.optional(),
 });
 
 const verifyAccountOverrideSchema = z.object({
   config: z.record(z.string(), z.unknown()).optional(),
   secret: z.record(z.string(), z.unknown()).optional(),
-  proxyUrl: z.union([httpProxyUrlSchema, z.literal(''), z.null()]).optional(),
+  proxyMode: providerProxyModeSchema.optional(),
+  proxyUrl: providerProxyUrlFieldSchema.optional(),
 });
 
 const createBindingSessionSchema = z.object({
@@ -80,6 +88,7 @@ export function registerAdminBindingRoutes(app: Hono, runtime: ChatGatewayRuntim
       providerType?: z.infer<typeof pushProviderTypeSchema>;
       config?: Record<string, unknown>;
       secret?: Record<string, unknown>;
+      proxyMode?: ProviderProxyMode;
       proxyUrl?: string | null;
     },
   ) => {
@@ -87,7 +96,7 @@ export function registerAdminBindingRoutes(app: Hono, runtime: ChatGatewayRuntim
     let providerType: z.infer<typeof pushProviderTypeSchema>;
     let validatedConfig: ProviderConfigObject;
     let validatedSecret: ProviderSecretObject;
-    let effectiveProxyUrl: string | null;
+    let proxySelection: ProviderProxyResolution;
 
     if (params.providerAccountId) {
       const existing = runtime.db.db
@@ -125,10 +134,10 @@ export function registerAdminBindingRoutes(app: Hono, runtime: ChatGatewayRuntim
         throw err;
       }
 
-      const overrideProxy = normalizeOptionalProxyUrl(params.proxyUrl);
-      effectiveProxyUrl =
-        (overrideProxy === undefined ? decoded.proxyUrl : overrideProxy) ??
-        settings.defaultProxyUrl;
+      proxySelection = resolveProviderProxyPatch(decoded, {
+        ...(params.proxyMode !== undefined ? { proxyMode: params.proxyMode } : {}),
+        ...(params.proxyUrl !== undefined ? { proxyUrl: params.proxyUrl } : {}),
+      });
     } else {
       if (!params.providerType) {
         return c.json(
@@ -161,8 +170,38 @@ export function registerAdminBindingRoutes(app: Hono, runtime: ChatGatewayRuntim
         throw err;
       }
 
-      const overrideProxy = normalizeOptionalProxyUrl(params.proxyUrl);
-      effectiveProxyUrl = overrideProxy ?? settings.defaultProxyUrl;
+      proxySelection = resolveCreateProviderProxy(params.proxyMode, params.proxyUrl);
+    }
+
+    if (!proxySelection.ok) {
+      return c.json(
+        {
+          ok: false,
+          error: proxySelection.error,
+          issues: [{ path: 'proxyUrl', message: proxySelection.error }],
+        },
+        400,
+      );
+    }
+
+    let effectiveProxyUrl: string | null;
+    try {
+      effectiveProxyUrl = resolveProviderProxyUrl(
+        proxySelection.proxyMode,
+        proxySelection.proxyUrl,
+        settings.defaultProxyUrl,
+      );
+    } catch (err) {
+      const diagnostic = translateProviderError(providerType, err);
+      return c.json(
+        {
+          ok: false,
+          verified: false,
+          error: diagnostic.rawMessage,
+          diagnostic,
+        },
+        400,
+      );
     }
 
     const startedAt = runtime.now();
@@ -298,7 +337,26 @@ export function registerAdminBindingRoutes(app: Hono, runtime: ChatGatewayRuntim
     }
 
     const settings = readGatewaySettings(runtime.db);
-    const effectiveProxy = decoded.proxyUrl ?? settings.defaultProxyUrl;
+    let effectiveProxy: string | null;
+    try {
+      effectiveProxy = resolveProviderProxyUrl(
+        decoded.proxyMode,
+        decoded.proxyUrl,
+        settings.defaultProxyUrl,
+      );
+    } catch (err) {
+      const diagnostic = translateProviderError(decoded.providerType, err);
+      return c.json(
+        {
+          ok: false,
+          delivered: false,
+          latencyMs: 0,
+          error: diagnostic.rawMessage,
+          diagnostic,
+        },
+        400,
+      );
+    }
     const timestamp = new Date(runtime.now()).toISOString();
     const title = parsed.data.title ?? TEST_PUSH_DEFAULTS.title;
     const content =
@@ -393,7 +451,17 @@ export function registerAdminBindingRoutes(app: Hono, runtime: ChatGatewayRuntim
 
     const decoded = runtime.providers.decodeAccountRow(existing, runtime.secrets.encryptKey);
     const settings = readGatewaySettings(runtime.db);
-    const effectiveProxy = decoded.proxyUrl ?? settings.defaultProxyUrl;
+    let effectiveProxy: string | null;
+    try {
+      effectiveProxy = resolveProviderProxyUrl(
+        decoded.proxyMode,
+        decoded.proxyUrl,
+        settings.defaultProxyUrl,
+      );
+    } catch (err) {
+      const diagnostic = translateProviderError(decoded.providerType, err);
+      return c.json({ ok: false, error: diagnostic.rawMessage, diagnostic }, 400);
+    }
 
     const session = runtime.bindingSessions.startSession({
       account: decoded,

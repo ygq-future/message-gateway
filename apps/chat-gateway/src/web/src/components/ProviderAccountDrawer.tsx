@@ -5,6 +5,7 @@ import {
   Drawer,
   FormField,
   Input,
+  RadioGroup,
   SecretInput,
   Select,
   StickyFormActions,
@@ -15,14 +16,21 @@ import {
   useDrawerDraft,
   useI18n,
 } from '@mg/ui';
-import { RECORD_DEFAULTS } from '../../../defaults';
-import { gatewayApi, type ProviderAccount } from '../api';
+import { PROVIDER_ACCOUNT_DEFAULTS, RECORD_DEFAULTS } from '../../../defaults';
+import { gatewayApi, type ProviderAccount, type ProviderProxyMode } from '../api';
+import {
+  buildProviderProxyPayload,
+  isValidProviderProxyUrl,
+  providerProxyModeOf,
+  redactProxyUrlCredentials,
+} from '../proxy';
 
 export interface ProviderAccountDrawerProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   editingAccount: ProviderAccount | null;
   defaultType: PushProviderType;
+  globalProxyUrl: string | null;
   onSaved: () => Promise<void>;
 }
 
@@ -31,6 +39,7 @@ export function ProviderAccountDrawer({
   onOpenChange,
   editingAccount,
   defaultType,
+  globalProxyUrl,
   onSaved,
 }: ProviderAccountDrawerProps) {
   const { t } = useI18n();
@@ -41,6 +50,9 @@ export function ProviderAccountDrawer({
   const [formSandbox, setFormSandbox] = useState(false);
   const [formBotToken, setFormBotToken] = useState('');
   const [formApiBaseUrl, setFormApiBaseUrl] = useState('');
+  const [formProxyMode, setFormProxyMode] = useState<ProviderProxyMode>(
+    PROVIDER_ACCOUNT_DEFAULTS.proxyMode,
+  );
   const [formProxyUrl, setFormProxyUrl] = useState('');
   const [formEnabled, setFormEnabled] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -64,6 +76,7 @@ export function ProviderAccountDrawer({
           typeof editingAccount.config.apiBaseUrl === 'string'
             ? editingAccount.config.apiBaseUrl
             : '',
+        proxyMode: providerProxyModeOf(editingAccount),
         proxyUrl: editingAccount.proxyUrl ?? '',
         enabled: editingAccount.enabled,
       };
@@ -76,6 +89,7 @@ export function ProviderAccountDrawer({
       sandbox: false,
       botToken: '',
       apiBaseUrl: '',
+      proxyMode: PROVIDER_ACCOUNT_DEFAULTS.proxyMode,
       proxyUrl: '',
       enabled: RECORD_DEFAULTS.enabled,
     };
@@ -89,6 +103,7 @@ export function ProviderAccountDrawer({
       sandbox: formSandbox,
       botToken: formBotToken,
       apiBaseUrl: formApiBaseUrl,
+      proxyMode: formProxyMode,
       proxyUrl: formProxyUrl,
       enabled: formEnabled,
     }),
@@ -100,6 +115,7 @@ export function ProviderAccountDrawer({
       formSandbox,
       formBotToken,
       formApiBaseUrl,
+      formProxyMode,
       formProxyUrl,
       formEnabled,
     ],
@@ -128,6 +144,7 @@ export function ProviderAccountDrawer({
     setFormSandbox(restored?.sandbox ?? formDraft.baselineValue.sandbox);
     setFormBotToken(restored?.botToken ?? formDraft.baselineValue.botToken);
     setFormApiBaseUrl(restored?.apiBaseUrl ?? formDraft.baselineValue.apiBaseUrl);
+    setFormProxyMode(restored?.proxyMode ?? formDraft.baselineValue.proxyMode);
     setFormProxyUrl(restored?.proxyUrl ?? formDraft.baselineValue.proxyUrl);
     setFormEnabled(restored?.enabled ?? formDraft.baselineValue.enabled);
     setFormError(null);
@@ -161,6 +178,13 @@ export function ProviderAccountDrawer({
       }
       return;
     }
+    if (formProxyMode === 'custom' && !isValidProviderProxyUrl(formProxyUrl)) {
+      setFormError(t('gateway.providers.proxyUrlInvalid'));
+      if (!focusDrawerField(formRef.current, 'provider-account-proxy-url')) {
+        focusFirstInvalid(formRef.current);
+      }
+      return;
+    }
     setSaving(true);
     try {
       const config: Record<string, unknown> =
@@ -177,7 +201,7 @@ export function ProviderAccountDrawer({
         formType === 'qq_official'
           ? { appSecret: formAppSecret.trim() }
           : { botToken: formBotToken.trim() };
-      const proxyUrl = formProxyUrl.trim() || null;
+      const proxy = buildProviderProxyPayload(formProxyMode, formProxyUrl);
 
       if (editingAccount) {
         await gatewayApi.updateProvider(editingAccount.id, {
@@ -185,7 +209,7 @@ export function ProviderAccountDrawer({
           enabled: formEnabled,
           config,
           secret,
-          proxyUrl,
+          ...proxy,
         });
       } else {
         await gatewayApi.createProvider({
@@ -194,7 +218,7 @@ export function ProviderAccountDrawer({
           enabled: formEnabled,
           config,
           secret,
-          proxyUrl,
+          ...proxy,
         });
       }
 
@@ -329,21 +353,59 @@ export function ProviderAccountDrawer({
           </FormField>
         )}
 
-        <FormField label={t('gateway.providers.field.proxyUrl')}>
-          {({ id }) => (
-            <Input
-              id={id}
-              type="url"
-              mono
-              value={formProxyUrl}
-              onChange={(e) => setFormProxyUrl(e.target.value)}
-              placeholder={t('gateway.providers.field.proxyUrlPlaceholder')}
-              autoCorrect="off"
-              autoCapitalize="none"
-              spellCheck={false}
-            />
-          )}
-        </FormField>
+        <div className="flex flex-col gap-2">
+          <span className="text-xs font-medium text-fg">
+            {t('gateway.providers.field.proxyMode')}
+          </span>
+          <RadioGroup<ProviderProxyMode>
+            value={formProxyMode}
+            aria-label={t('gateway.providers.field.proxyMode')}
+            options={[
+              {
+                value: 'inherit',
+                label: t('gateway.providers.proxyInherit'),
+                description: t('gateway.providers.proxyInheritHint', {
+                  proxy: globalProxyUrl
+                    ? redactProxyUrlCredentials(globalProxyUrl)
+                    : t('gateway.providers.proxyNone'),
+                }),
+              },
+              {
+                value: 'direct',
+                label: t('gateway.providers.proxyDirect'),
+                description: t('gateway.providers.proxyDirectHint'),
+              },
+              {
+                value: 'custom',
+                label: t('gateway.providers.proxyCustom'),
+                description: t('gateway.providers.proxyCustomHint'),
+              },
+            ]}
+            onValueChange={setFormProxyMode}
+          />
+          {formProxyMode === 'custom' ? (
+            <FormField
+              label={t('gateway.providers.field.proxyUrl')}
+              htmlFor="provider-account-proxy-url"
+              required
+            >
+              {({ id }) => (
+                <Input
+                  id={id}
+                  type="url"
+                  mono
+                  required
+                  value={formProxyUrl}
+                  onChange={(e) => setFormProxyUrl(e.target.value)}
+                  placeholder={t('gateway.providers.field.proxyUrlPlaceholder')}
+                  autoCorrect="off"
+                  autoCapitalize="none"
+                  spellCheck={false}
+                />
+              )}
+            </FormField>
+          ) : null}
+        </div>
 
         <FormField label={t('gateway.providers.field.apiBaseUrl')}>
           {({ id }) => (
