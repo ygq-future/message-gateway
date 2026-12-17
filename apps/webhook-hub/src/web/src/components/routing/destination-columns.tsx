@@ -71,7 +71,7 @@ export function useDestinationColumns({
     },
     {
       key: 'enabled',
-      header: t('hub.routing.field.enabled'),
+      header: t('common.status.enabled'),
       cell: (row) => (
         <Switch
           checked={row.enabled}
@@ -157,7 +157,7 @@ export function useDestinationColumns({
     },
     {
       key: 'enabled',
-      header: t('hub.routing.field.enabled'),
+      header: t('common.status.enabled'),
       cell: (row) => (
         <Switch
           checked={row.enabled}

@@ -1,10 +1,10 @@
 import { useDestinationColumns } from '../components/routing/destination-columns';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { ChannelAliasSummary } from '@mg/shared/contracts';
 import {
   Badge,
   Button,
-  Checkbox,
+  Select,
   ConfirmDialog,
   Drawer,
   FormField,
@@ -13,12 +13,16 @@ import {
   ResponsiveTable,
   StickyFormActions,
   Tabs,
+  useDrawerCloseGuard,
+  useDrawerDraft,
+  readDrawerDraft,
   useI18n,
   useToast,
 } from '@mg/ui';
 import { Plus, RefreshCw, Users } from 'lucide-react';
 import { hubApi, type GatewayProviderAccount } from '../api';
 import { DestinationQuickWizard } from '../components/DestinationQuickWizard';
+import { buildDestinationOptions } from '../components/routing/selection';
 import { ProvidersPanel } from '../chat/ProvidersPage';
 
 export function DestinationsPage() {
@@ -46,6 +50,10 @@ export function DestinationsPage() {
   const [editingGroup, setEditingGroup] = useState<ChannelAliasSummary | null>(null);
   const [groupName, setGroupName] = useState('');
   const [groupMembers, setGroupMembers] = useState<string[]>([]);
+  const [groupBaseline, setGroupBaseline] = useState<{ name: string; members: string[] }>({
+    name: '',
+    members: [],
+  });
   const [groupSaving, setGroupSaving] = useState(false);
 
   const loadAll = useCallback(() => {
@@ -69,6 +77,53 @@ export function DestinationsPage() {
 
   const destinations = items.filter((item) => item.kind !== 'group');
   const groups = items.filter((item) => item.kind === 'group');
+
+  const renameKey = renameTarget
+    ? `hub:dest-rename:${renameTarget.id ?? renameTarget.alias}`
+    : 'hub:dest-rename:closed';
+  const renameBaseline = useMemo(() => ({ name: renameTarget?.displayName ?? '' }), [renameTarget]);
+  const renameDraft = useDrawerDraft({
+    key: renameKey,
+    baseline: renameBaseline,
+    value: { name: renameValue },
+    enabled: renameTarget !== null,
+  });
+  const groupKey = editingGroup
+    ? `hub:dest-group:${editingGroup.id ?? editingGroup.alias}`
+    : 'hub:dest-group:new';
+  const groupBaselineValue = useMemo(
+    () => ({ name: groupBaseline.name, members: [...groupBaseline.members].sort() }),
+    [groupBaseline],
+  );
+  const groupValue = useMemo(
+    () => ({ name: groupName, members: [...groupMembers].sort() }),
+    [groupName, groupMembers],
+  );
+  const groupDraft = useDrawerDraft({
+    key: groupKey,
+    baseline: groupBaselineValue,
+    value: groupValue,
+    enabled: groupDrawerOpen,
+  });
+  const [openedRenameKey, setOpenedRenameKey] = useState(renameKey);
+  if (openedRenameKey !== renameKey) {
+    setOpenedRenameKey(renameKey);
+    if (renameDraft.restoredValue) setRenameValue(renameDraft.restoredValue.name);
+  }
+  const closeRename = useDrawerCloseGuard({
+    isDirty: renameDraft.isDirty,
+    saving: renameSaving,
+    onClose: () => setRenameTarget(null),
+    onDiscard: renameDraft.discard,
+    onRetain: renameDraft.retain,
+  });
+  const closeGroup = useDrawerCloseGuard({
+    isDirty: groupDraft.isDirty,
+    saving: groupSaving,
+    onClose: () => setGroupDrawerOpen(false),
+    onDiscard: groupDraft.discard,
+    onRetain: groupDraft.retain,
+  });
 
   const testPush = async (dest: ChannelAliasSummary) => {
     if (!dest.id) return;
@@ -138,6 +193,7 @@ export function DestinationsPage() {
     setRenameSaving(true);
     try {
       await hubApi.updateDestination(renameTarget.id, { displayName: renameValue.trim() });
+      renameDraft.markSaved();
       setRenameTarget(null);
       await loadAll();
     } catch (err) {
@@ -148,11 +204,11 @@ export function DestinationsPage() {
   };
 
   const openGroupEditor = (group: ChannelAliasSummary | null) => {
-    setEditingGroup(group);
-    setGroupName(group?.displayName ?? '');
+    const baselineName = group?.displayName ?? '';
+    let baselineMembers: string[] = [];
     if (group) {
       const groupTargets = group.allTargets ?? group.targets;
-      const matched = destinations
+      baselineMembers = destinations
         .filter((dest) => {
           const dt = dest.targets[0];
           if (!dt) return false;
@@ -166,10 +222,14 @@ export function DestinationsPage() {
           );
         })
         .map((dest) => dest.alias);
-      setGroupMembers(matched);
-    } else {
-      setGroupMembers([]);
     }
+    setEditingGroup(group);
+    const restored = readDrawerDraft<typeof groupBaseline>(
+      group ? `hub:dest-group:${group.id ?? group.alias}` : 'hub:dest-group:new',
+    );
+    setGroupName(restored?.name ?? baselineName);
+    setGroupMembers(restored?.members ?? baselineMembers);
+    setGroupBaseline({ name: baselineName, members: baselineMembers });
     setGroupDrawerOpen(true);
   };
 
@@ -189,6 +249,7 @@ export function DestinationsPage() {
           memberAliases: groupMembers,
         });
       }
+      groupDraft.markSaved();
       setGroupDrawerOpen(false);
       await loadAll();
     } catch (err) {
@@ -339,7 +400,10 @@ export function DestinationsPage() {
 
       <Drawer
         open={groupDrawerOpen}
-        onOpenChange={setGroupDrawerOpen}
+        onOpenChange={(next) => {
+          if (next) setGroupDrawerOpen(true);
+          else closeGroup();
+        }}
         saving={groupSaving}
         title={editingGroup ? t('hub.dest.editGroup') : t('hub.dest.createGroup')}
       >
@@ -350,27 +414,21 @@ export function DestinationsPage() {
             )}
           </FormField>
           <FormField label={t('hub.dest.group.members')} required>
-            {() => (
-              <div className="flex flex-col gap-1.5">
-                {destinations.map((dest) => (
-                  <Checkbox
-                    key={dest.id}
-                    checked={groupMembers.includes(dest.alias)}
-                    onCheckedChange={(checked) => {
-                      setGroupMembers((prev) =>
-                        checked
-                          ? Array.from(new Set([...prev, dest.alias]))
-                          : prev.filter((a) => a !== dest.alias),
-                      );
-                    }}
-                    label={dest.displayName}
-                  />
-                ))}
-              </div>
+            {({ id }) => (
+              <Select
+                id={id}
+                multiple
+                searchable
+                options={buildDestinationOptions(destinations, t)}
+                value={groupMembers}
+                onValueChange={setGroupMembers}
+                disabled={groupSaving}
+                aria-label={t('hub.dest.group.members')}
+              />
             )}
           </FormField>
           <StickyFormActions>
-            <Button type="button" variant="outline" onClick={() => setGroupDrawerOpen(false)}>
+            <Button type="button" variant="outline" onClick={closeGroup}>
               {t('common.action.cancel')}
             </Button>
             <Button
@@ -391,7 +449,7 @@ export function DestinationsPage() {
       <Drawer
         open={renameTarget !== null}
         onOpenChange={(open) => {
-          if (!open) setRenameTarget(null);
+          if (!open) closeRename();
         }}
         saving={renameSaving}
         title={t('hub.dest.action.rename')}
@@ -403,7 +461,7 @@ export function DestinationsPage() {
             )}
           </FormField>
           <StickyFormActions>
-            <Button type="button" variant="outline" onClick={() => setRenameTarget(null)}>
+            <Button type="button" variant="outline" onClick={closeRename}>
               {t('common.action.cancel')}
             </Button>
             <Button

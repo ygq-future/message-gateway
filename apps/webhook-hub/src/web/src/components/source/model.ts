@@ -25,7 +25,7 @@ export interface SourceNotificationDraft {
 }
 
 export const INITIAL_SOURCE_NOTIFICATION_DRAFT: SourceNotificationDraft = {
-  enableNotify: true,
+  enableNotify: false,
   mode: 'direct',
   targetChannelAliases: [],
 };

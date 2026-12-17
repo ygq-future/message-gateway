@@ -225,6 +225,32 @@ describe('drawer draft store', () => {
     expect(calls).toEqual([]);
   });
 
+  it('only resolves the embedded draft owned by the closing drawer', async () => {
+    const discarded: string[] = [];
+    const cleanup = ['child', 'other'].map((key) =>
+      registerActiveDrawerDraft({
+        key,
+        isDirty: () => true,
+        discard: () => discarded.push(key),
+        retain: () => {},
+      }),
+    );
+    const stop = subscribeDrawerDraftDialogs(() => {});
+    try {
+      const pending = runDrawerCloseGuard({
+        isDirty: () => false,
+        nestedDraftKey: 'child',
+        onClose: () => discarded.push('closed'),
+      });
+      expect(getActiveDrawerDraftDialog()?.allowRetain).toBe(true);
+      resolveDrawerDraftDialog('discard');
+      await pending;
+      expect(discarded).toEqual(['child', 'closed']);
+    } finally {
+      stop();
+      cleanup.forEach((release) => release());
+    }
+  });
   it('prompts on dirty close and honours continue, discard and retain', async () => {
     const unsubscribe = subscribeDrawerDraftDialogs(() => {});
     try {

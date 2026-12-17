@@ -1,9 +1,21 @@
 import { useState } from 'react';
-import { Button, Popover, useI18n, useToast } from '@mg/ui';
-import { Ellipsis } from 'lucide-react';
+import { Button, useI18n, useToast } from '@mg/ui';
+import {
+  Copy,
+  Ellipsis,
+  Pencil,
+  Power,
+  PowerOff,
+  QrCode,
+  RefreshCw,
+  RotateCcw,
+  Trash2,
+} from 'lucide-react';
 import { hubApi, type AdminSource } from '../../api';
 import type { MailAccount } from '../../mail/api';
 import { copyText, publicHookUrl } from '../../presentation';
+import { ActionMenu } from './ActionMenu';
+import type { ActionMenuEntry } from './action-menu-model';
 
 type SourceItem = { mail: MailAccount; hook: null } | { mail: null; hook: AdminSource };
 export function SourceActions({
@@ -32,7 +44,6 @@ export function SourceActions({
   const name = item.name;
   const { t } = useI18n();
   const toast = useToast();
-  const [menu, setMenu] = useState(false);
   const [busy, setBusy] = useState(false);
   const handlePollMailbox = async (mailbox: MailAccount) => {
     setBusy(true);
@@ -60,10 +71,79 @@ export function SourceActions({
     }
   };
 
+  const editEntry: ActionMenuEntry = {
+    id: 'edit',
+    label: t('common.action.edit'),
+    icon: Pencil,
+    disabled: readOnly,
+    onSelect: onEdit,
+  };
+  const deleteEntry: ActionMenuEntry = {
+    id: 'delete',
+    label: t('common.action.delete'),
+    icon: Trash2,
+    destructive: true,
+    disabled: !!mail && !mailAvailable,
+    onSelect: onDelete,
+  };
+  const actions: ActionMenuEntry[] = mail
+    ? [
+        editEntry,
+        { type: 'separator', id: 'edit-divider' },
+        {
+          id: 'poll',
+          label: t('hub.sources.mailbox.pollBtn'),
+          icon: RefreshCw,
+          disabled: !mailAvailable || busy,
+          onSelect: () => void handlePollMailbox(mail),
+        },
+        {
+          id: 'reset-cursors',
+          label: t('collector.accounts.resetCursors'),
+          icon: RotateCcw,
+          disabled: busy,
+          onSelect: () => onReset(mail),
+        },
+        { type: 'separator', id: 'delete-divider' },
+        deleteEntry,
+      ]
+    : [
+        editEntry,
+        { type: 'separator', id: 'edit-divider' },
+        {
+          id: 'copy-url',
+          label: t('hub.sources.action.copyUrl'),
+          icon: Copy,
+          onSelect: () => {
+            void copyText(publicHookUrl(hook.key)).then((copied) =>
+              toast.notify({
+                tone: copied ? 'success' : 'error',
+                title: copied ? t('hub.sources.urlCopied') : t('hub.network.copyFailed'),
+              }),
+            );
+          },
+        },
+        {
+          id: 'qr',
+          label: t('hub.network.qr'),
+          icon: QrCode,
+          onSelect: () => onQr(hook),
+        },
+        {
+          id: 'toggle',
+          label: hook.enabled ? t('hub.home.disable') : t('hub.home.enable'),
+          icon: hook.enabled ? PowerOff : Power,
+          disabled: busy,
+          onSelect: () => void toggleSource(hook, !hook.enabled),
+        },
+        { type: 'separator', id: 'delete-divider' },
+        deleteEntry,
+      ];
+
   return (
-    <Popover
-      open={menu}
-      onOpenChange={setMenu}
+    <ActionMenu
+      label={t('hub.home.actions', { source: name })}
+      items={actions}
       trigger={
         <Button
           size="icon"
@@ -74,97 +154,6 @@ export function SourceActions({
           <Ellipsis className="size-4" />
         </Button>
       }
-    >
-      <div className="flex flex-col gap-1 [&>button]:justify-start">
-        <Button
-          variant="ghost"
-          size="sm"
-          disabled={readOnly}
-          onClick={() => {
-            setMenu(false);
-            onEdit();
-          }}
-        >
-          {t('common.action.edit')}
-        </Button>
-        {mail ? (
-          <>
-            <Button
-              size="sm"
-              variant="ghost"
-              disabled={!mailAvailable || busy}
-              onClick={() => {
-                setMenu(false);
-                void handlePollMailbox(mail);
-              }}
-            >
-              {t('hub.sources.mailbox.pollBtn')}
-            </Button>
-            <Button
-              size="sm"
-              variant="ghost"
-              disabled={busy}
-              onClick={() => {
-                setMenu(false);
-                onReset(mail);
-              }}
-            >
-              {t('collector.accounts.resetCursors')}
-            </Button>
-          </>
-        ) : (
-          <>
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={() => {
-                setMenu(false);
-                void copyText(publicHookUrl(hook.key)).then((copied) =>
-                  toast.notify({
-                    tone: copied ? 'success' : 'error',
-                    title: copied ? t('hub.sources.urlCopied') : t('hub.network.copyFailed'),
-                  }),
-                );
-              }}
-            >
-              {t('hub.sources.action.copyUrl')}
-            </Button>
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={() => {
-                setMenu(false);
-                onQr(hook);
-              }}
-            >
-              {t('hub.network.qr')}
-            </Button>
-            <Button
-              size="sm"
-              variant="ghost"
-              disabled={busy}
-              onClick={() => {
-                setMenu(false);
-                void toggleSource(hook, !hook.enabled);
-              }}
-            >
-              {hook.enabled ? t('hub.home.disable') : t('hub.home.enable')}
-            </Button>
-          </>
-        )}
-        <Button
-          size="sm"
-          variant="ghost"
-          className="text-danger"
-          disabled={!!mail && !mailAvailable}
-          onClick={() => {
-            setMenu(false);
-            onDelete();
-          }}
-        >
-          {t('common.action.delete')}
-        </Button>
-      </div>
-    </Popover>
+    />
   );
 }

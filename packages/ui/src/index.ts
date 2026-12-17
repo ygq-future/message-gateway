@@ -59,7 +59,6 @@ export {
   FormField,
   Input,
   SecretInput,
-  Select,
   RadioGroup,
   StickyFormActions,
   Switch,
@@ -72,14 +71,13 @@ export {
   type FormFieldRenderProps,
   type InputProps,
   type SecretInputProps,
-  type SelectOption,
-  type SelectProps,
   type StickyFormActionsProps,
   type SwitchProps,
   type RadioGroupProps,
   type RadioOption,
   type TextareaProps,
 } from './components/forms';
+export { Select, type SelectOption, type SelectProps } from './components/select';
 
 export {
   ConfirmDialog,

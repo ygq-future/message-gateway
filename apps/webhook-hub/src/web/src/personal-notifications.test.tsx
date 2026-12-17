@@ -98,6 +98,7 @@ describe('Personal notification UI safeguards', () => {
           <SourceNotificationSection
             draft={{
               ...INITIAL_SOURCE_NOTIFICATION_DRAFT,
+              enableNotify: true,
               targetChannelAliases: ['tg-personal'],
             }}
             onChange={() => {}}
@@ -111,9 +112,10 @@ describe('Personal notification UI safeguards', () => {
     );
     expect(html).toContain('来源已保存，通知未启用');
     expect(html).toContain('重试保存通知');
-    expect(html).toContain('全部转发');
+    expect(html).toContain('全部发送原文');
     expect(html).toContain('Personal Telegram');
     expect(html).not.toContain('Alerts Group');
+    expect(html).not.toContain('仅采集');
     expect(html).not.toMatch(/<select[\s>]/i);
   });
 
@@ -144,7 +146,9 @@ describe('Personal notification UI safeguards', () => {
         </MgUiProvider>,
       );
     const empty = render(base);
+    expect(empty).toContain('未设置通知');
     expect(empty).toContain('设置通知');
+    expect(empty).not.toContain('仅采集');
     expect(empty).not.toContain('role="switch"');
     const paused = render({
       ...base,
@@ -176,7 +180,7 @@ describe('Personal notification UI safeguards', () => {
         },
       ],
     });
-    expect(shared).not.toContain('全部转发');
+    expect(shared).not.toContain('全部发送原文');
     expect(shared).toContain('aria-checked="true"');
   });
 
@@ -185,5 +189,27 @@ describe('Personal notification UI safeguards', () => {
     expect(OUTCOME_TONE.delivered).toBe('success');
     expect(OUTCOME_TONE.partial_delivered).toBe('warning');
     expect(OUTCOME_TONE.failed).toBe('danger');
+  });
+
+  it('shows an unset notification state without collect-only or forced targets', () => {
+    const html = renderToStaticMarkup(
+      <MgUiProvider defaultLocale="zh-CN" defaultTheme="light">
+        <AiReadinessProvider initialReadiness={UNREADY_AI}>
+          <SourceNotificationSection
+            draft={INITIAL_SOURCE_NOTIFICATION_DRAFT}
+            onChange={() => {}}
+            destinations={[PERSONAL_DEST]}
+            onDestinationCreated={() => {}}
+            isNew
+          />
+        </AiReadinessProvider>
+      </MgUiProvider>,
+    );
+    expect(html).toContain('未设置通知');
+    expect(html).toContain('设置通知');
+    expect(html).toContain('消息仍会采集记录，但不会发送通知');
+    expect(html).not.toContain('仅采集');
+    expect(html).not.toContain('停止通知');
+    expect(html).not.toContain('Personal Telegram');
   });
 });

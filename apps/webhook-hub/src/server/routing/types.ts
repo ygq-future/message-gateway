@@ -25,6 +25,13 @@ export type RoutingTextMatchMode = (typeof ROUTING_TEXT_MATCH_MODES)[number];
 export const ROUTING_MODES = ['direct', 'ai_organize', 'ai_filter'] as const;
 export type RoutingMode = (typeof ROUTING_MODES)[number];
 
+export const ROUTING_NAME_LIMIT = 120;
+export const ROUTING_MODE_LABELS: Record<RoutingMode, string> = {
+  direct: '全部发送原文',
+  ai_organize: '全部发送 AI 摘要',
+  ai_filter: '只发重要消息',
+};
+
 /** How the outbound push body is produced. `custom` keeps the legacy template editor. */
 export const ROUTING_CONTENT_PRESETS = ['smart', 'summary_original', 'original', 'custom'] as const;
 export type RoutingContentPreset = (typeof ROUTING_CONTENT_PRESETS)[number];
@@ -55,7 +62,7 @@ export type RoutingConditions = z.infer<typeof routingConditionsSchema>;
 const channelAliasEntrySchema = z.string().trim().min(1).max(120);
 
 const routingRuleFields = {
-  name: z.string().trim().max(120).optional(),
+  name: z.string().trim().max(ROUTING_NAME_LIMIT).optional(),
   enabled: z.boolean().default(ROUTING_RULE_DEFAULTS.enabled),
   priority: z.number().int().min(0).max(10_000).default(ROUTING_RULE_DEFAULTS.priority),
   stopOnMatch: z.boolean().default(ROUTING_RULE_DEFAULTS.stopOnMatch),
@@ -152,7 +159,7 @@ function resolveRulePolicy(input: RulePolicyFields): ResolvedRulePolicy {
     trimmedName && trimmedName.length > 0
       ? trimmedName
       : targetChannelAlias
-        ? `${mode === 'direct' ? '转发' : mode === 'ai_organize' ? 'AI 摘要' : '仅重要消息'} → ${targetChannelAliases.join(', ')}`
+        ? `${ROUTING_MODE_LABELS[mode]} → ${targetChannelAliases.join(', ')}`
         : '通知规则';
   return {
     name,
@@ -197,7 +204,7 @@ export const routingRuleDraftSchema = z
 export type RoutingRuleDraft = z.infer<typeof routingRuleDraftSchema>;
 
 export const routingRulePatchSchema = z.object({
-  name: z.string().trim().min(1).max(120).optional(),
+  name: z.string().trim().min(1).max(ROUTING_NAME_LIMIT).optional(),
   enabled: z.boolean().optional(),
   priority: z.number().int().min(0).max(10_000).optional(),
   stopOnMatch: z.boolean().optional(),

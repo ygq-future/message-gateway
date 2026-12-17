@@ -78,6 +78,7 @@ describe('source notifications binding & pause isolation', () => {
       );
       expect(first.ok).toBe(true);
       if (!first.ok) throw new Error('expected ok');
+      expect(first.rule.name).toBe('GitHub · 全部发送原文');
       const foreign = upsertSimpleSourceNotification(
         runtime.db,
         {
@@ -127,6 +128,21 @@ describe('source notifications binding & pause isolation', () => {
       expect(pausedUpdate.ok).toBe(true);
       if (!pausedUpdate.ok) throw new Error('expected ok');
       expect(pausedUpdate.rule.aiFailureFallback).toBe('pause');
+
+      const longSource = upsertSimpleSourceNotification(
+        runtime.db,
+        {
+          sourceRef: 'webhook:long',
+          sourceLabel: '长'.repeat(120),
+          mode: 'direct',
+          targetChannelAliases: ['tg-me'],
+        },
+        readiness,
+        NOW_MS,
+      );
+      if (!longSource.ok) throw new Error(longSource.error);
+      expect(longSource.rule.name).toHaveLength(120);
+      expect(longSource.rule.name.endsWith('… · 全部发送原文')).toBe(true);
 
       // Retry without version updates the SAME simple rule rather than duplicating it.
       const second = upsertSimpleSourceNotification(

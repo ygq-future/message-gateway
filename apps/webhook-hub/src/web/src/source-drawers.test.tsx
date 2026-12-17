@@ -49,8 +49,11 @@ describe('Personal source setup', () => {
     rules: [],
     targetChannelAliases: ['private'],
   };
-  it('keeps new sources collect-only and metadata changes independent of paused or disabled notifications', () => {
+  it('keeps new sources unset and metadata changes independent of paused or disabled notifications', () => {
     expect(initialNotifyDraft().enableNotify).toBe(false);
+    expect(initialNotifyDraft().mode).toBe('direct');
+    expect(initialNotifyDraft(undefined, true).mode).toBe('ai_organize');
+    expect(initialNotifyDraft(rule, false).mode).toBe('direct');
     for (const summary of [
       { ...rule, paused: true },
       { ...rule, activeRuleCount: 0 },

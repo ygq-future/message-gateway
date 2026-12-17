@@ -1,11 +1,28 @@
+import { DESTINATION_DRAFT_KEY } from '../DestinationQuickWizard';
 import { useState } from 'react';
 import type { ChannelAliasSummary } from '@mg/shared/contracts';
-import { Button, Drawer, Popover, StickyFormActions, Switch, useI18n, useToast } from '@mg/ui';
-import { Check, ChevronDown, GitBranch, Plus } from 'lucide-react';
+import {
+  Button,
+  Drawer,
+  Popover,
+  Select,
+  StickyFormActions,
+  Switch,
+  useDrawerCloseGuard,
+  useDrawerDraft,
+  readDrawerDraft,
+  useI18n,
+  useToast,
+} from '@mg/ui';
+import { ChevronDown, GitBranch, Plus } from 'lucide-react';
 import { hubApi, HubApiError, type RoutingMode, type SourceNotificationSummary } from '../../api';
 import { useAiReadiness } from '../../ai-readiness-context';
 import { NotificationModePicker } from '../SourceNotificationSection';
-import { isActivePersonalDestination, isGroupDestination } from '../routing/model';
+import {
+  defaultNotificationMode,
+  isActivePersonalDestination,
+  isGroupDestination,
+} from '../routing/model';
 import { RoutingTargetPicker } from '../routing/RoutingTargetPicker';
 
 interface Props {
@@ -31,12 +48,31 @@ export function SourceNotificationControls({
   const toast = useToast();
   const { ready } = useAiReadiness();
   const [busy, setBusy] = useState(false);
-  const [open, setOpen] = useState<'rules' | 'targets' | 'editor' | null>(null);
+  const [open, setOpen] = useState<'rules' | 'editor' | null>(null);
   const [draft, setDraft] = useState<{ mode: RoutingMode; targets: string[] }>({
     mode: 'direct',
     targets: [],
   });
+  const [editorBaseline, setEditorBaseline] = useState<{ mode: RoutingMode; targets: string[] }>({
+    mode: 'direct',
+    targets: [],
+  });
   const [error, setError] = useState<string | null>(null);
+  const draftKey = `hub:source-notify:${sourceRef}`;
+  const editorDraft = useDrawerDraft({
+    key: draftKey,
+    baseline: editorBaseline,
+    value: draft,
+    enabled: open === 'editor',
+  });
+  const closeEditor = useDrawerCloseGuard({
+    isDirty: editorDraft.isDirty,
+    saving: busy,
+    nestedDraftKey: DESTINATION_DRAFT_KEY,
+    onClose: () => setOpen(null),
+    onDiscard: editorDraft.discard,
+    onRetain: editorDraft.retain,
+  });
   if (!summary)
     return <span className="col-span-3 text-xs text-fg-muted">{t('common.form.unavailable')}</span>;
   const { kind, mode, paused, targetChannelAliases: aliases, rules, activeRuleCount } = summary;
@@ -46,7 +82,9 @@ export function SourceNotificationControls({
   const canReplace = targets.length === 1 && targets[0] && isActivePersonalDestination(targets[0]);
   const needsAi = mode !== null && mode !== 'direct';
   const editor = (choice: RoutingMode) => {
-    setDraft({ mode: choice, targets: aliases });
+    const next = { mode: choice, targets: aliases };
+    setDraft(readDrawerDraft<typeof draft>(draftKey) ?? next);
+    setEditorBaseline(next);
     setError(null);
     setOpen('editor');
   };
@@ -64,6 +102,7 @@ export function SourceNotificationControls({
           ruleId: summary.ruleId ?? undefined,
           expectedVersion: summary.ruleVersion ?? undefined,
         });
+      if (open === 'editor') editorDraft.markSaved(draft);
       setOpen(null);
       await onRefresh();
     } catch (err) {
@@ -80,8 +119,8 @@ export function SourceNotificationControls({
       setBusy(false);
     }
   };
-  const selectMode = (choice: RoutingMode | 'collect_only') => {
-    if (choice === 'collect_only') return;
+  const selectMode = (choice: RoutingMode) => {
+    if (choice !== 'direct' && !ready) return;
     if (kind === 'none' || aliases.length === 0 || (choice === 'direct' && needsAi)) {
       editor(choice);
       return;
@@ -135,67 +174,58 @@ export function SourceNotificationControls({
         </div>
       ) : (
         <>
-          <div className="min-w-0">
-            <NotificationModePicker
-              inline
-              allowCollect={kind === 'none'}
-              disabled={busy}
-              label={`${sourceLabel} · ${t('hub.home.mode')}`}
-              value={mode ?? 'collect_only'}
-              onChange={selectMode}
-            />
+          <div className="flex min-w-0 items-center gap-1">
+            {mode ? (
+              <NotificationModePicker
+                inline
+                disabled={busy}
+                label={`${sourceLabel} · ${t('hub.home.mode')}`}
+                value={mode}
+                onChange={selectMode}
+              />
+            ) : (
+              <span className="text-xs text-fg-muted">{t('hub.sources.notify.status.none')}</span>
+            )}
           </div>
           <div className="min-w-0">
             {mode ? (
-              <Popover
-                align="start"
-                open={open === 'targets'}
-                onOpenChange={(show) => setOpen(show ? 'targets' : null)}
-                trigger={
-                  <Button
-                    size="sm"
-                    variant="ghost"
+              <div className="flex min-w-0 items-center gap-1">
+                {canReplace ? (
+                  <Select
+                    searchable
+                    value={aliases[0] ?? null}
+                    onValueChange={(alias) => {
+                      if (aliases[0] !== alias) void update({ mode, targets: [alias] });
+                    }}
+                    options={destinations
+                      .filter(isActivePersonalDestination)
+                      .map((destination) => ({
+                        value: destination.alias,
+                        label: destination.displayName,
+                      }))}
                     disabled={busy || (needsAi && !ready)}
-                    className="max-w-full min-w-0 justify-between px-1.5"
                     aria-label={`${sourceLabel} · ${t('hub.home.target')} · ${targetLabel}`}
-                    trailingIcon={<ChevronDown className="size-3.5 shrink-0 text-fg-muted" />}
+                    className="max-w-full min-w-0"
+                  />
+                ) : (
+                  <span
+                    className="min-w-0 flex-1 truncate px-1.5 text-xs text-fg"
+                    title={targetLabel}
                   >
-                    <span className="min-w-0 flex-1 truncate text-left" title={targetLabel}>
-                      {targetLabel}
-                    </span>
-                  </Button>
-                }
-              >
-                <div className="flex max-h-72 max-w-72 flex-col gap-1 overflow-auto">
-                  {canReplace
-                    ? destinations.filter(isActivePersonalDestination).map((d) => (
-                        <Button
-                          key={d.id}
-                          size="sm"
-                          variant="ghost"
-                          className="justify-between"
-                          onClick={() => {
-                            setOpen(null);
-                            if (aliases[0] !== d.alias) void update({ mode, targets: [d.alias] });
-                          }}
-                        >
-                          <span className="truncate">{d.displayName}</span>
-                          {aliases[0] === d.alias ? (
-                            <Check className="size-3.5 text-accent" />
-                          ) : null}
-                        </Button>
-                      ))
-                    : null}
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    className="justify-start text-accent"
-                    onClick={() => editor(mode)}
-                  >
-                    {t('hub.home.editTargets')}
-                  </Button>
-                </div>
-              </Popover>
+                    {targetLabel}
+                  </span>
+                )}
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="shrink-0 px-1.5 text-accent"
+                  disabled={busy || (needsAi && !ready)}
+                  aria-label={`${sourceLabel} · ${t('hub.home.editTargets')}${t('hub.home.target')}`}
+                  onClick={() => editor(mode)}
+                >
+                  {t('hub.home.editTargets')}
+                </Button>
+              </div>
             ) : (
               <Button
                 size="sm"
@@ -203,7 +233,7 @@ export function SourceNotificationControls({
                 className="px-1.5 text-accent"
                 disabled={busy}
                 leadingIcon={<Plus className="size-3.5" />}
-                onClick={() => editor('direct')}
+                onClick={() => editor(defaultNotificationMode(ready))}
               >
                 {t('hub.home.notify')}
               </Button>
@@ -234,7 +264,7 @@ export function SourceNotificationControls({
         <Drawer
           open
           onOpenChange={(show) => {
-            if (!show) setOpen(null);
+            if (!show) closeEditor();
           }}
           saving={busy}
           title={t('hub.sources.notify.quickEditTitle', { name: sourceLabel })}
@@ -243,11 +273,8 @@ export function SourceNotificationControls({
             <NotificationModePicker
               label={t('hub.home.mode')}
               value={draft.mode}
-              allowCollect={false}
               disabled={busy}
-              onChange={(choice) => {
-                if (choice !== 'collect_only') setDraft({ ...draft, mode: choice });
-              }}
+              onChange={(choice) => setDraft({ ...draft, mode: choice })}
             />
             <RoutingTargetPicker
               selectedAliases={draft.targets}
@@ -255,6 +282,7 @@ export function SourceNotificationControls({
               destinations={destinations}
               onDestinationCreated={onDestinationCreated}
               allowAutoPreselect={kind === 'none'}
+              disabled={busy}
             />
             {needsAi && draft.mode === 'direct' ? (
               <p className="text-xs text-warning">{t('hub.home.originalWarning')}</p>
@@ -270,7 +298,7 @@ export function SourceNotificationControls({
               </p>
             ) : null}
             <StickyFormActions>
-              <Button variant="outline" onClick={() => setOpen(null)}>
+              <Button variant="outline" onClick={closeEditor}>
                 {t('common.action.cancel')}
               </Button>
               <Button

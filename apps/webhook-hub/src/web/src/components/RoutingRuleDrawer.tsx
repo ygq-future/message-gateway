@@ -1,3 +1,4 @@
+import { DESTINATION_DRAFT_KEY } from './DestinationQuickWizard';
 import { useEffect, useMemo, useRef, useState, type SubmitEvent } from 'react';
 import {
   Drawer,
@@ -72,7 +73,10 @@ export function RoutingRuleDrawer({
   const { t, locale } = useI18n();
   const toast = useToast();
   const { ready: aiReady } = useAiReadiness();
-  const [draft, setDraft] = useState<RoutingDraft>(() => toRoutingDraft(rule));
+  // Freeze readiness for the new-rule default so a later readiness refresh never dirties an
+  // untouched form; existing rules always keep their saved mode and preset.
+  const [initialAiReady] = useState(aiReady);
+  const [draft, setDraft] = useState<RoutingDraft>(() => toRoutingDraft(rule, initialAiReady));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [versionConflictRule, setVersionConflictRule] = useState<RoutingRule | null>(null);
@@ -93,11 +97,12 @@ export function RoutingRuleDrawer({
   const initializedKeyRef = useRef<string | null>(null);
 
   const draftKey = rule ? `hub:routing:${rule.id}` : 'hub:routing:new';
-  const baseline = useMemo(() => toRoutingDraft(rule), [rule]);
+  const baseline = useMemo(() => toRoutingDraft(rule, initialAiReady), [rule, initialAiReady]);
   const formDraft = useDrawerDraft({ key: draftKey, baseline, value: draft, enabled: open });
   const close = useDrawerCloseGuard({
     isDirty: formDraft.isDirty,
     saving,
+    nestedDraftKey: DESTINATION_DRAFT_KEY,
     onClose: () => onOpenChange(false),
     onDiscard: formDraft.discard,
     onRetain: formDraft.retain,
@@ -299,6 +304,7 @@ export function RoutingRuleDrawer({
         onRefreshConflict={() => {
           if (versionConflictRule) {
             const next = toRoutingDraft(versionConflictRule);
+            formDraft.markSaved(next);
             setDraft(next);
             setAllSourcesExplicit(!draftHasSourceConstraint(next));
             setVersionConflictRule(null);

@@ -12,9 +12,9 @@ import {
   validateDestinationDraft,
 } from './components/destination-model';
 import {
+  buildDestinationOptions,
   resolveAutoPreselect,
   requiresGroupConfirmation,
-  selectedDestinationNames,
   toggleAliasSelection,
 } from './components/routing/selection';
 import { RoutingTargetPicker } from './components/routing/RoutingTargetPicker';
@@ -339,10 +339,19 @@ describe('RoutingTargetPicker inline editing and confirmations', () => {
     ).toBe(true);
   });
 
-  it('summarises the selected destination names for the compact trigger', () => {
-    expect(
-      selectedDestinationNames(['tg-personal', 'qq-group', 'missing'], [PERSONAL_DEST, GROUP_DEST]),
-    ).toEqual(['Personal Telegram', 'Alerts Group', 'missing']);
+  it('builds destination options with kind details and disabled warnings', () => {
+    const options = buildDestinationOptions(
+      [PERSONAL_DEST, GROUP_DEST, { ...PERSONAL_DEST, alias: 'off', enabled: false }],
+      t,
+    );
+    expect(options[0]).toMatchObject({
+      value: 'tg-personal',
+      label: 'Personal Telegram',
+    });
+    expect(options[0]?.description).toContain('个人');
+    expect(options[1]?.description).toContain('群聊');
+    expect(options[1]?.description).toContain('Team Group · QQ 官方 Bot（Ops QQ Bot）');
+    expect(options[2]?.description).toContain('已停用');
   });
 
   it('renders a single-line compact trigger that expands the same-layer picker', () => {
@@ -378,9 +387,9 @@ describe('RoutingTargetPicker inline editing and confirmations', () => {
       </MgUiProvider>,
     );
     expect(html).toContain('Personal Telegram');
-    expect(html).toContain('Alerts Group');
     expect(html).toContain('已自动预选唯一的可用个人接收位置');
     expect(html).toContain('取消预选');
+    expect(html).not.toContain('Alerts Group');
     expect(html).not.toContain('包含群聊');
     expect(html).not.toMatch(/role="dialog"/);
     expect(html).not.toMatch(/<form[\s>]/i);

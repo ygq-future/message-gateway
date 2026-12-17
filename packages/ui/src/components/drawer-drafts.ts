@@ -324,10 +324,10 @@ export function useDrawerDraft<T>({
     [],
   );
 
-  useEffect(
-    () => registerActiveDrawerDraft({ key, isDirty, retain, discard }),
-    [key, isDirty, retain, discard],
-  );
+  useEffect(() => {
+    if (!enabled) return;
+    return registerActiveDrawerDraft({ key, isDirty, retain, discard });
+  }, [enabled, key, isDirty, retain, discard]);
 
   return {
     dirty,
@@ -344,6 +344,8 @@ export function useDrawerDraft<T>({
 export interface DrawerCloseGuardOptions {
   isDirty: () => boolean;
   saving?: boolean;
+  /** Only the embedded form owned by this drawer participates in its close decision. */
+  nestedDraftKey?: string;
   onClose: () => void;
   onDiscard?: () => void;
   onRetain?: () => void;
@@ -354,27 +356,39 @@ export interface DrawerCloseGuardOptions {
  * reverted to their baseline) close immediately, and dirty forms wait for continue/discard/retain.
  */
 export async function runDrawerCloseGuard(options: DrawerCloseGuardOptions): Promise<void> {
-  const { isDirty, saving, onClose, onDiscard, onRetain } = options;
+  const { isDirty, saving, nestedDraftKey, onClose, onDiscard, onRetain } = options;
   if (saving) return;
-  if (!isDirty()) {
-    // A clean close should not leave a stale retained snapshot behind.
-    onDiscard?.();
-    onClose();
-    return;
-  }
-  const action = await requestDrawerDraftResolution({ allowRetain: true });
+  const nested = nestedDraftKey ? activeDrafts.get(nestedDraftKey) : undefined;
+  const dirty = isDirty();
+  const nestedDirty = nested?.isDirty();
+  const action =
+    dirty || nestedDirty ? await requestDrawerDraftResolution({ allowRetain: true }) : 'discard';
   if (action === 'continue') return;
-  if (action === 'discard') onDiscard?.();
-  else onRetain?.();
+  if (action === 'retain' && dirty) onRetain?.();
+  else onDiscard?.();
+  if (action === 'retain' && nestedDirty) nested?.retain();
+  else nested?.discard();
   onClose();
 }
 
 export function useDrawerCloseGuard(options: DrawerCloseGuardOptions): () => void {
-  const { isDirty, saving, onClose, onDiscard, onRetain } = options;
+  const { isDirty, saving, nestedDraftKey, onClose, onDiscard, onRetain } = options;
+  const pendingRef = useRef(false);
 
   return useCallback(() => {
-    void runDrawerCloseGuard({ isDirty, saving, onClose, onDiscard, onRetain });
-  }, [isDirty, saving, onClose, onDiscard, onRetain]);
+    if (pendingRef.current) return;
+    pendingRef.current = true;
+    void runDrawerCloseGuard({
+      isDirty,
+      saving,
+      nestedDraftKey,
+      onClose,
+      onDiscard,
+      onRetain,
+    }).finally(() => {
+      pendingRef.current = false;
+    });
+  }, [isDirty, saving, nestedDraftKey, onClose, onDiscard, onRetain]);
 }
 
 /** Focuses the first invalid or editable control inside a form after validation fails. */

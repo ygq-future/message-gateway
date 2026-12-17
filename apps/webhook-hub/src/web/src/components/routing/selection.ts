@@ -1,7 +1,8 @@
 import { INTERNAL_MAIL_SOURCE_KEY, type ChannelAliasSummary } from '@mg/shared/contracts';
-import type { TranslateFn } from '@mg/ui';
-import type { RoutingRule } from '../../api';
+import type { SelectOption, TranslateFn } from '@mg/ui';
+import type { RoutingRule, SourceType } from '../../api';
 import {
+  describeChannelTarget,
   isSinglePersonalDestinationAutoSelectable,
   isGroupDestination,
   splitList,
@@ -122,58 +123,135 @@ export function toggleAliasSelection(
     : selectedAliases.filter((item) => item !== alias);
 }
 
-export function selectedDestinationNames(
-  selectedAliases: ReadonlyArray<string>,
-  destinations: ReadonlyArray<ChannelAliasSummary>,
-): string[] {
-  return selectedAliases.map(
-    (alias) => destinations.find((dest) => dest.alias === alias)?.displayName ?? alias,
-  );
+export interface RoutingMailboxOptionInput {
+  id: string;
+  name: string;
+  emailAddress: string;
 }
 
-export interface SearchableMultiSelectOption {
-  value: string;
+export function mailboxListIdentity(
+  mail: Pick<RoutingMailboxOptionInput, 'name' | 'emailAddress'>,
+) {
+  const primary = mail.emailAddress.trim() || mail.name;
+  const name = mail.name.trim();
+  return {
+    primary,
+    customName: name && name.toLowerCase() !== primary.toLowerCase() ? name : null,
+  };
+}
+
+export interface RoutingSourceOptionInput {
+  key: string;
+  name: string;
+  sourceType: SourceType;
+}
+
+/**
+ * Mailboxes use their address as the primary label; a custom name is shown additionally only
+ * when it differs, and every distinct record stays selectable.
+ */
+export function buildRoutingSourceOptions(input: {
+  mailboxes: ReadonlyArray<RoutingMailboxOptionInput>;
+  sources: ReadonlyArray<RoutingSourceOptionInput>;
+  unavailableMailboxIds: ReadonlyArray<string>;
+  unknownSourceKeys: ReadonlyArray<string>;
+  sourceTypeLabel: (type: SourceType) => string;
+  unavailableMailboxLabel: (id: string) => string;
+}): SelectOption<string>[] {
+  const {
+    mailboxes,
+    sources,
+    unavailableMailboxIds,
+    unknownSourceKeys,
+    sourceTypeLabel,
+    unavailableMailboxLabel,
+  } = input;
+  return [
+    ...mailboxes.map((mailbox) => {
+      const { primary, customName } = mailboxListIdentity(mailbox);
+      return {
+        value: `mailbox:${mailbox.id}`,
+        label: primary,
+        description: customName ?? undefined,
+        keywords: [mailbox.id],
+      };
+    }),
+    ...unavailableMailboxIds.map((id) => ({
+      value: `mailbox:${id}`,
+      label: unavailableMailboxLabel(id),
+      keywords: [id],
+    })),
+    ...sources.map((source) => {
+      const typeLabel = sourceTypeLabel(source.sourceType);
+      return {
+        value: `source:${source.key}`,
+        label: source.name,
+        description: `${source.key} · ${typeLabel}`,
+        keywords: [source.name, source.key, typeLabel],
+      };
+    }),
+    ...unknownSourceKeys.map((key) => ({
+      value: `source:${key}`,
+      label: key,
+      keywords: [key],
+    })),
+  ];
+}
+
+export interface DestinationStatusWarning {
   label: string;
-  description?: string;
-  /** Extra terms included in search matching (e.g. source key or account id). */
-  keywords?: string;
-}
-export type MultiSelectNavKey = 'ArrowDown' | 'ArrowUp' | 'Home' | 'End';
-
-export function filterMultiSelectOptions(
-  options: ReadonlyArray<SearchableMultiSelectOption>,
-  query: string,
-): ReadonlyArray<SearchableMultiSelectOption> {
-  const normalized = query.trim().toLowerCase();
-  if (!normalized) return options;
-  return options.filter((option) =>
-    [option.label, option.description, option.keywords]
-      .filter(Boolean)
-      .join(' ')
-      .toLowerCase()
-      .includes(normalized),
-  );
+  tone: 'neutral' | 'warning' | 'danger';
 }
 
-export function moveMultiSelectIndex(
-  current: number,
-  count: number,
-  key: MultiSelectNavKey,
-): number {
-  if (count <= 0) return 0;
-  if (key === 'Home') return 0;
-  if (key === 'End') return count - 1;
-  if (key === 'ArrowDown') return current < 0 ? 0 : Math.min(current + 1, count - 1);
-  return current < 0 ? count - 1 : Math.max(current - 1, 0);
+/** Status warning shown on a destination option and when it is selected. */
+export function destinationStatusWarning(
+  destination: ChannelAliasSummary,
+  t: TranslateFn,
+): DestinationStatusWarning | null {
+  if (!destination.enabled || destination.status === 'disabled') {
+    return { label: t('hub.routing.destDisabledWarning'), tone: 'neutral' };
+  }
+  if (destination.status === 'empty') {
+    return { label: t('hub.routing.destEmptyWarning'), tone: 'warning' };
+  }
+  if (destination.status === 'invalid') {
+    return { label: t('hub.routing.destInvalidWarning'), tone: 'danger' };
+  }
+  return null;
 }
 
-export function toggleMultiSelectValue(
-  selected: ReadonlyArray<string>,
-  value: string,
-  checked?: boolean,
-): string[] {
-  const has = selected.includes(value);
-  const next = checked ?? !has;
-  if (next) return has ? [...selected] : [...selected, value];
-  return selected.filter((entry) => entry !== value);
+/** Human-readable kind/details line for a destination, including real group targets. */
+export function describeDestinationDetails(
+  destination: ChannelAliasSummary,
+  t: TranslateFn,
+): string {
+  const targets = destination.targets ?? [];
+  const kind =
+    destination.kind === 'group'
+      ? t('hub.routing.destKindCollection', {
+          count: destination.bindingCount ?? targets.length,
+        })
+      : isGroupDestination(destination)
+        ? t('hub.routing.destKindGroup')
+        : t('hub.routing.destKindPersonal');
+  const targetText = targets.map((target) => describeChannelTarget(target, t)).join('、');
+  return [kind, targetText].filter(Boolean).join(' · ');
+}
+
+/** Options for the shared searchable multi-select destination picker. */
+export function buildDestinationOptions(
+  destinations: ReadonlyArray<ChannelAliasSummary>,
+  t: TranslateFn,
+): SelectOption<string>[] {
+  return destinations.map((destination) => {
+    const status = destinationStatusWarning(destination, t);
+    const details = describeDestinationDetails(destination, t);
+    const description = status ? `${details} · ${status.label}` : details;
+    return {
+      value: destination.alias,
+      label: destination.displayName,
+      description,
+      keywords: [destination.alias],
+    };
+  });
 }

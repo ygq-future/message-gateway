@@ -1,3 +1,4 @@
+import { DESTINATION_DRAFT_KEY } from './DestinationQuickWizard';
 import { useEffect, useMemo, useRef, useState, type SubmitEvent } from 'react';
 import {
   Button,
@@ -6,8 +7,11 @@ import {
   FormField,
   Input,
   StickyFormActions,
+  discardDrawerDraft,
   focusDrawerField,
   focusFirstInvalid,
+  readDrawerDraft,
+  retainDrawerDraft,
   useDrawerCloseGuard,
   useDrawerDraft,
   useI18n,
@@ -107,6 +111,7 @@ export function SourceDrawer({
   const reportedCreatedIdRef = useRef<string | null>(null);
 
   const draftKey = source ? `hub:source:${source.id}` : 'hub:source:new';
+  const notifyDraftKey = `${draftKey}:notify`;
   const baseline = useMemo(
     () => (source ? draftFromSource(source) : newBaseline),
     [source, newBaseline],
@@ -120,17 +125,26 @@ export function SourceDrawer({
     return true;
   };
 
+  const discardAll = () => {
+    formDraft.discard();
+    discardDrawerDraft(notifyDraftKey);
+  };
+  const retainAll = () => {
+    formDraft.retain();
+    retainDrawerDraft(notifyDraftKey, notifyDraft);
+  };
   const close = useDrawerCloseGuard({
     isDirty:
       formDraft.isDirty || (!created && !notificationDraftEquals(notifyBaseline, notifyDraft)),
     saving,
+    nestedDraftKey: DESTINATION_DRAFT_KEY,
     onClose: () => {
       if (reportCreated()) return;
       if (savedSource && savedSource !== source) onSaved(savedSource);
       else onOpenChange(false);
     },
-    onDiscard: formDraft.discard,
-    onRetain: formDraft.retain,
+    onDiscard: discardAll,
+    onRetain: retainAll,
   });
 
   useEffect(() => {
@@ -143,9 +157,9 @@ export function SourceDrawer({
     setSavedSource(source);
     setCreated(null);
     setDraft(formDraft.restoredValue ?? formDraft.baselineValue);
-    const nextNotify = initialNotifyDraft(notificationSummary);
-    setNotifyDraft(nextNotify);
-    setNotifyBaseline(nextNotify);
+    const notifyBaselineValue = initialNotifyDraft(notificationSummary);
+    setNotifyDraft(readDrawerDraft<SourceNotificationDraft>(notifyDraftKey) ?? notifyBaselineValue);
+    setNotifyBaseline(notifyBaselineValue);
     setPartialError(null);
     setError(null);
     setAdvancedOpen(false);
@@ -153,6 +167,7 @@ export function SourceDrawer({
   }, [
     open,
     draftKey,
+    notifyDraftKey,
     formDraft.baselineValue,
     formDraft.restoredValue,
     source,
@@ -291,6 +306,7 @@ export function SourceDrawer({
       await applyNotification(currentSource, sourceRef);
       toast.notify({ tone: 'success', title: t('hub.sources.savedToast') });
       formDraft.markSaved();
+      discardDrawerDraft(notifyDraftKey);
       if (createdResult) setCreated(createdResult);
       else onSaved(currentSource);
     } catch (err) {
@@ -309,6 +325,7 @@ export function SourceDrawer({
       await applyNotification(savedSource, `webhook:${savedSource.key}`);
       toast.notify({ tone: 'success', title: t('hub.sources.savedToast') });
       formDraft.markSaved();
+      discardDrawerDraft(notifyDraftKey);
       if (!created) onSaved(savedSource);
     } catch (err) {
       setPartialError(err instanceof Error ? err.message : String(err));
@@ -411,6 +428,7 @@ export function SourceDrawer({
               destinations={destinations}
               onDestinationCreated={onDestinationCreated}
               isNew={!source && !savedSource}
+              hasExistingRule={notificationSummary?.kind === 'simple'}
               partialSaveError={partialError}
               retrying={saving}
               onRetry={() => {

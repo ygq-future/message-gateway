@@ -1,6 +1,10 @@
 import { hubApi, type SourceNotificationSummary } from '../../api';
+import { defaultNotificationMode } from '../routing/model';
 import { INITIAL_SOURCE_NOTIFICATION_DRAFT, type SourceNotificationDraft } from './model';
-export function initialNotifyDraft(summary?: SourceNotificationSummary): SourceNotificationDraft {
+export function initialNotifyDraft(
+  summary?: SourceNotificationSummary,
+  aiReady = false,
+): SourceNotificationDraft {
   if (summary?.kind === 'simple' && summary.mode) {
     return {
       enableNotify: !summary.paused && summary.activeRuleCount > 0,
@@ -10,7 +14,11 @@ export function initialNotifyDraft(summary?: SourceNotificationSummary): SourceN
       expectedVersion: summary.ruleVersion ?? undefined,
     };
   }
-  return { ...INITIAL_SOURCE_NOTIFICATION_DRAFT, enableNotify: false };
+  return {
+    ...INITIAL_SOURCE_NOTIFICATION_DRAFT,
+    enableNotify: false,
+    mode: defaultNotificationMode(aiReady),
+  };
 }
 
 export function notificationDraftEquals(

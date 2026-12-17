@@ -1,16 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ChannelAliasSummary } from '@mg/shared/contracts';
-import {
-  Badge,
-  Button,
-  ConfirmDialog,
-  PageHeader,
-  Popover,
-  Skeleton,
-  useI18n,
-  useToast,
-} from '@mg/ui';
+import { Badge, Button, ConfirmDialog, PageHeader, Skeleton, useI18n, useToast } from '@mg/ui';
 import { ArrowUpRight, ChevronDown, Mail, Plus, RefreshCw, Webhook } from 'lucide-react';
+import { ActionMenu } from '../components/source/ActionMenu';
+import { mailboxListIdentity } from '../components/routing/selection';
 import { SourceActions } from '../components/source/SourceActions';
 import {
   hubApi,
@@ -55,7 +48,6 @@ export function SourcesPage({
   const [mailboxError, setMailboxError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [adding, setAdding] = useState(false);
   const [overview, setOverview] = useState<OverviewResponse | null>(null);
   const [recent, setRecent] = useState<AuditListItem[]>([]);
   const [summaryError, setSummaryError] = useState(false);
@@ -183,6 +175,14 @@ export function SourcesPage({
     ...sources.map((hook) => ({ ref: 'webhook:' + hook.key, mail: null, hook })),
   ];
   const empty = !loading && !mailboxLoading && !error && !rows.length;
+  const addMailbox = () => {
+    setEditingMailbox(null);
+    setMailboxDrawerOpen(true);
+  };
+  const addWebhook = () => {
+    setEditing(null);
+    setDrawerOpen(true);
+  };
   const addActions = (
     <>
       <Button
@@ -190,11 +190,7 @@ export function SourcesPage({
         variant={empty ? 'primary' : 'ghost'}
         leadingIcon={<Mail className="size-4" />}
         disabled={!mailAvailable}
-        onClick={() => {
-          setAdding(false);
-          setEditingMailbox(null);
-          setMailboxDrawerOpen(true);
-        }}
+        onClick={addMailbox}
       >
         {t('hub.sources.addMailbox')}
       </Button>
@@ -202,11 +198,7 @@ export function SourcesPage({
         size="sm"
         variant={empty ? 'outline' : 'ghost'}
         leadingIcon={<Webhook className="size-4" />}
-        onClick={() => {
-          setAdding(false);
-          setEditing(null);
-          setDrawerOpen(true);
-        }}
+        onClick={addWebhook}
       >
         {t('hub.sources.addWebhook')}
       </Button>
@@ -257,9 +249,8 @@ export function SourcesPage({
               <RefreshCw className="size-4" />
             </Button>
             {!empty ? (
-              <Popover
-                open={adding}
-                onOpenChange={setAdding}
+              <ActionMenu
+                label={t('hub.home.add')}
                 trigger={
                   <Button
                     size="sm"
@@ -270,9 +261,22 @@ export function SourcesPage({
                     {t('hub.home.add')}
                   </Button>
                 }
-              >
-                <div className="flex flex-col items-stretch gap-1">{addActions}</div>
-              </Popover>
+                items={[
+                  {
+                    id: 'add-mailbox',
+                    label: t('hub.sources.addMailbox'),
+                    icon: Mail,
+                    disabled: !mailAvailable,
+                    onSelect: addMailbox,
+                  },
+                  {
+                    id: 'add-webhook',
+                    label: t('hub.sources.addWebhook'),
+                    icon: Webhook,
+                    onSelect: addWebhook,
+                  },
+                ]}
+              />
             ) : null}
           </>
         }
@@ -328,7 +332,6 @@ export function SourcesPage({
               const name = item.name;
               const Icon = mail ? Mail : Webhook;
               const edit = () => {
-                setAdding(false);
                 if (mail) {
                   void Promise.all([collectorApi.listPresets(), collectorApi.getSettings()])
                     .then(([p, s]) => {
@@ -351,7 +354,9 @@ export function SourcesPage({
               };
               const problem = mail?.lastPollStatus === 'error';
               const summary = notifications[ref];
-              const detail = mail?.emailAddress ?? 'Webhook';
+              const identity = mail
+                ? mailboxListIdentity(mail)
+                : { primary: item.name, customName: null };
               const readOnly = !notificationsReady || loading || (!!mail && !mailAvailable);
               return (
                 <div key={ref} className={rowLayout + ' py-3 hover:bg-subtle/30'}>
@@ -365,25 +370,36 @@ export function SourcesPage({
                     <span className="min-w-0">
                       <span
                         className="block truncate text-[13px] font-medium hover:text-accent"
-                        title={name}
-                      >
-                        {name}
-                      </span>
-                      <span
-                        className="block truncate text-xs text-fg-muted"
                         title={
                           mail?.lastPolledAt
                             ? t('hub.sources.internal.lastPolled', {
                                 time: formatTimestamp(mail.lastPolledAt, locale),
                               })
-                            : detail
+                            : identity.primary
                         }
                       >
-                        {detail}{' '}
-                        {mail && mail.enabled ? (
-                          <MonitoringBadge status={mailboxes?.monitoring[mail.id] ?? 'waiting'} />
-                        ) : null}
+                        {identity.primary}
                       </span>
+                      {mail ? (
+                        identity.customName || mail.enabled ? (
+                          <span className="mt-0.5 flex min-w-0 items-center gap-1.5 text-xs text-fg-muted">
+                            {identity.customName ? (
+                              <span className="truncate" title={identity.customName}>
+                                {identity.customName}
+                              </span>
+                            ) : null}
+                            {mail.enabled ? (
+                              <MonitoringBadge
+                                status={mailboxes?.monitoring[mail.id] ?? 'waiting'}
+                              />
+                            ) : null}
+                          </span>
+                        ) : null
+                      ) : (
+                        <span className="block truncate text-xs text-fg-muted" title="Webhook">
+                          Webhook
+                        </span>
+                      )}
                       {!item.enabled || problem ? (
                         <span className="block truncate text-xs text-warning">
                           {!item.enabled ? t('common.status.disabled') : t('hub.home.pollFailed')}

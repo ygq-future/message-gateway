@@ -46,6 +46,17 @@ export const ROUTING_MODE_HINT_KEYS = {
   ai_filter: 'hub.routing.mode.ai_filterHint',
 } as const satisfies Record<RoutingMode, TranslationKey>;
 
+export const ROUTING_MODE_DESC_KEYS = {
+  direct: 'hub.routing.modeOption.directDesc',
+  ai_organize: 'hub.routing.modeOption.ai_organizeDesc',
+  ai_filter: 'hub.routing.modeOption.ai_filterDesc',
+} as const satisfies Record<RoutingMode, TranslationKey>;
+
+/** New rules and new notification setup prefer AI summary only when AI is ready. */
+export function defaultNotificationMode(aiReady: boolean): RoutingMode {
+  return aiReady ? 'ai_organize' : 'direct';
+}
+
 export const ROUTING_PRESET_KEYS = {
   smart: 'hub.routing.preset.smart',
   summary_original: 'hub.routing.preset.summaryOriginal',
@@ -373,8 +384,9 @@ export function textDraft(condition: TextCondition | undefined): TextConditionDr
     : { ...EMPTY_TEXT_CONDITION };
 }
 
-export function toRoutingDraft(rule: RoutingRule | null): RoutingDraft {
+export function toRoutingDraft(rule: RoutingRule | null, aiReady = false): RoutingDraft {
   const conditions = rule?.conditions ?? {};
+  const defaultMode = rule?.mode ?? defaultNotificationMode(aiReady);
   const channels =
     rule?.targetChannelAliases && rule.targetChannelAliases.length > 0
       ? [...rule.targetChannelAliases]
@@ -386,8 +398,12 @@ export function toRoutingDraft(rule: RoutingRule | null): RoutingDraft {
     enabled: rule?.enabled ?? true,
     priority: String(rule?.priority ?? ROUTING_RULE_DEFAULTS.priority),
     stopOnMatch: rule?.stopOnMatch ?? ROUTING_RULE_DEFAULTS.stopOnMatch,
-    mode: rule?.mode ?? ROUTING_RULE_DEFAULTS.mode,
-    contentPreset: rule?.contentPreset ?? ROUTING_RULE_DEFAULTS.directContentPreset,
+    mode: defaultMode,
+    contentPreset:
+      rule?.contentPreset ??
+      (defaultMode === 'direct'
+        ? ROUTING_RULE_DEFAULTS.directContentPreset
+        : ROUTING_RULE_DEFAULTS.contentPreset),
     pushLocale: rule?.pushLocale ?? ROUTING_RULE_DEFAULTS.pushLocale,
     channel: channels[0] ?? '',
     channels,

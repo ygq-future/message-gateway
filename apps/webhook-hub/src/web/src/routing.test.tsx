@@ -3,15 +3,16 @@ import { MgUiProvider, createTranslator } from '@mg/ui';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { ChannelAliasSummary } from '@mg/shared/contracts';
 import { AiReadinessProvider } from './ai-readiness';
-import type { AiReadinessState, RoutingRule } from './api';
+import type { AiReadinessState, RoutingRule, SourceNotificationSummary } from './api';
+import { planNotificationSave } from './components/source/notifications';
 import { RoutingRuleForm } from './components/RoutingRuleForm';
 import { RoutingTargetPicker } from './components/routing/RoutingTargetPicker';
 import {
-  filterMultiSelectOptions,
-  moveMultiSelectIndex,
-  toggleMultiSelectValue,
+  buildDestinationOptions,
+  buildRoutingSourceOptions,
+  describeDestinationDetails,
+  destinationStatusWarning,
 } from './components/routing/selection';
-import { SearchableMultiSelect } from './components/routing/SearchableMultiSelect';
 import { AI_CATEGORIES } from '../../ai-policy';
 import { DEFAULT_MESSAGE_TEMPLATE } from '../../defaults';
 import {
@@ -108,7 +109,7 @@ describe('Notification rule plain-language summary', () => {
     expect(summary.messages).toContain('工作邮箱');
     expect(summary.messages).toContain('发送者 包含「bank」');
     expect(summary.messages).toContain('AI 紧急度 高, 紧急');
-    expect(summary.mode).toBe('AI 智能筛选');
+    expect(summary.mode).toBe('只发重要消息');
     expect(summary.destination).toBe('QQ 工作群 (qq-work)');
     expect(summary.format).toBe('摘要与原文');
     expect(summary.extras).toEqual(['命中后停止']);
@@ -119,7 +120,7 @@ describe('Notification rule plain-language summary', () => {
     const summary = summarizeRoutingRule(BASE_RULE, { t: createTranslator('en-US') });
     expect(summary.messages).toBe('All messages');
     expect(summary.destination).toBe('qq-work');
-    expect(summary.mode).toBe('AI organizes');
+    expect(summary.mode).toBe('Send AI Summary');
     expect(summary.format).toBe('Smart summary');
   });
 
@@ -159,11 +160,19 @@ describe('Routing drawer draft handling', () => {
     expect(buildConditions(draft)).toEqual({ aiExcludedCategories: ['social', 'promo'] });
     expect(buildConditions({ ...draft, mode: 'direct' })).toEqual({});
   });
-  it('defaults new rules to direct forwarding with forward-original fallback and optional name', () => {
+  it('defaults new rules to AI summary with smart content when AI is ready and forward otherwise', () => {
     const draft = toRoutingDraft(null);
     expect(draft.mode).toBe('direct');
+    expect(draft.contentPreset).toBe('original');
     expect(draft.fallback).toBe('forward_original');
     expect(draft.template).toBe(DEFAULT_MESSAGE_TEMPLATE);
+
+    const aiDraft = toRoutingDraft(null, true);
+    expect(aiDraft.mode).toBe('ai_organize');
+    expect(aiDraft.contentPreset).toBe('smart');
+    // Saved modes are preserved regardless of current AI readiness.
+    expect(toRoutingDraft({ ...BASE_RULE, mode: 'direct' }, true).mode).toBe('direct');
+    expect(toRoutingDraft({ ...BASE_RULE, mode: 'ai_filter' }, false).mode).toBe('ai_filter');
 
     const payload = buildRoutingPayload({
       ...draft,
@@ -180,6 +189,33 @@ describe('Routing drawer draft handling', () => {
       messageTemplate: DEFAULT_MESSAGE_TEMPLATE,
     });
     expect(payload.name).toBeUndefined();
+  });
+
+  it('keeps unset source notifications rule-free until notification setup is enabled', () => {
+    const none: SourceNotificationSummary = {
+      sourceRef: 'webhook:repo',
+      kind: 'none',
+      mode: null,
+      ruleId: null,
+      ruleVersion: null,
+      rules: [],
+      activeRuleCount: 0,
+      paused: false,
+      pausedAt: null,
+      targetChannelAliases: [],
+    };
+    const base = { enableNotify: false, mode: 'direct' as const, targetChannelAliases: [] };
+    expect(planNotificationSave(none, base, { ...base })).toEqual({ kind: 'none' });
+    expect(
+      planNotificationSave(none, base, {
+        ...base,
+        enableNotify: true,
+        targetChannelAliases: ['tg'],
+      }),
+    ).toEqual({
+      kind: 'upsert',
+      resume: false,
+    });
   });
 
   it('allows blank name (auto-generated) and validates destinations, priority, and custom template', () => {
@@ -482,7 +518,7 @@ describe('Routing UI surfaces', () => {
     );
     // One sentence reads source → mode → destination; secondary facts stay compact.
     expect(html).toContain('工作邮箱');
-    expect(html).toContain('AI 智能筛选');
+    expect(html).toContain('只发重要消息');
     expect(html).toContain('QQ 工作群 (qq-work)');
     expect(html).toContain('摘要与原文');
     expect(html).toContain('运维群 · Telegram Bot（运维 TG Bot）');
@@ -523,8 +559,8 @@ describe('Routing UI surfaces', () => {
     for (const heading of ['1. 消息来源', '2. 通知方式', '3. 发送到']) {
       expect(html).toContain(heading);
     }
-    expect(html).toContain('AI 摘要');
-    expect(html).not.toContain('全部转发');
+    expect(html).toContain('全部发送 AI 摘要');
+    expect(html).not.toContain('全部发送原文');
     expect(html).toContain('规则效果预览');
     expect(html).toContain('刷新最新配置');
     // Advanced settings stay collapsed until opened.
@@ -583,7 +619,7 @@ describe('Routing UI surfaces', () => {
 
     const available = render(BASE_RULE);
     expect(available).toContain('QQ 工作群');
-    expect(available).not.toContain('研发群');
+    expect(available).toContain('研发群');
     expect(available).not.toContain('绑定异常');
 
     const missing = render({
@@ -752,7 +788,7 @@ describe('Routing form simplification', () => {
     expect(html).toContain('3. 发送到');
     expect(html).toContain('所有来源');
     expect(html).toContain('选择邮箱或 Webhook');
-    expect(html).toContain('aria-haspopup="listbox"');
+    expect(html).toContain('aria-label="邮箱或 Webhook 来源"');
     expect(html).not.toContain('work@example.com');
     expect(html).not.toContain('github · Webhook');
     const selected = renderForm({
@@ -760,63 +796,77 @@ describe('Routing form simplification', () => {
       mailboxes: [{ id: 'mbx-1', name: '工作邮箱', emailAddress: 'work@example.com' }],
       sources: [{ key: 'github', name: 'GitHub', sourceType: 'webhook' }],
     });
-    expect(selected).toContain('工作邮箱, GitHub');
-    expect(selected).toContain('已选 2 项');
-    expect(selected).toContain('清空');
-    expect(selected).toContain('接入源 GitHub');
+    expect(selected).toContain('work@example.com');
+    expect(selected).toContain('GitHub');
     expect(selected).not.toContain('已配置：原始消息');
     // Name editing is not a fourth top-level block; it lives behind advanced settings.
     expect(html).not.toMatch(/<details[^>]*\bopen\b/);
   });
 
-  it('filters 100+ mailbox and webhook options and handles multi-select keyboard helpers', () => {
-    const options = [
-      ...Array.from({ length: 120 }, (_, index) => ({
-        value: `mailbox:${index}`,
-        label: `邮箱 ${index}`,
-        description: `user${index}@example.com`,
-        keywords: `mailbox ${index}`,
-      })),
-      {
-        value: 'source:github',
-        label: 'GitHub',
-        description: 'github · Webhook',
-        keywords: 'github hook',
-      },
-    ];
-    expect(filterMultiSelectOptions(options, 'user100@').map((option) => option.value)).toEqual([
-      'mailbox:100',
-    ]);
-    expect(filterMultiSelectOptions(options, '邮箱 119').map((option) => option.value)).toEqual([
-      'mailbox:119',
-    ]);
-    expect(filterMultiSelectOptions(options, 'hook').map((option) => option.value)).toEqual([
+  it('builds searchable source options with email primary and distinct custom names', () => {
+    const options = buildRoutingSourceOptions({
+      mailboxes: [
+        { id: 'mbx-1', name: '工作邮箱', emailAddress: 'work@example.com' },
+        { id: 'mbx-2', name: 'same@example.com', emailAddress: 'same@example.com' },
+        { id: 'mbx-3', name: 'alias', emailAddress: 'work@example.com' },
+      ],
+      sources: [{ key: 'github', name: 'GitHub', sourceType: 'webhook' }],
+      unavailableMailboxIds: ['gone'],
+      unknownSourceKeys: ['removed'],
+      sourceTypeLabel: () => 'Webhook',
+      unavailableMailboxLabel: (id) => `已移除邮箱 ${id}`,
+    });
+    expect(options.map((option) => option.value)).toEqual([
+      'mailbox:mbx-1',
+      'mailbox:mbx-2',
+      'mailbox:mbx-3',
+      'mailbox:gone',
       'source:github',
+      'source:removed',
     ]);
-    expect(filterMultiSelectOptions(options, '  ')).toHaveLength(121);
+    expect(options[0]).toMatchObject({
+      label: 'work@example.com',
+      description: '工作邮箱',
+    });
+    // Same address as custom name: show it once as the primary label.
+    expect(options[1]).toMatchObject({ label: 'same@example.com' });
+    expect(options[1]?.description).toBeUndefined();
+    // Distinct records with the same address all stay selectable.
+    expect(options[2]).toMatchObject({
+      value: 'mailbox:mbx-3',
+      label: 'work@example.com',
+      description: 'alias',
+    });
+    expect(options[4]).toMatchObject({
+      label: 'GitHub',
+      description: 'github · Webhook',
+    });
+  });
 
-    expect(moveMultiSelectIndex(0, 5, 'ArrowDown')).toBe(1);
-    expect(moveMultiSelectIndex(0, 5, 'ArrowUp')).toBe(0);
-    expect(moveMultiSelectIndex(3, 5, 'End')).toBe(4);
-    expect(moveMultiSelectIndex(4, 5, 'ArrowDown')).toBe(4);
-    expect(moveMultiSelectIndex(2, 5, 'Home')).toBe(0);
-    expect(moveMultiSelectIndex(0, 0, 'ArrowDown')).toBe(0);
-
-    expect(toggleMultiSelectValue(['mailbox:0'], 'mailbox:1')).toEqual(['mailbox:0', 'mailbox:1']);
-    expect(toggleMultiSelectValue(['mailbox:0', 'mailbox:1'], 'mailbox:0')).toEqual(['mailbox:1']);
-
+  it('summarises three or more selected destinations with the shared Select count', () => {
+    const destinations = ['one', 'two', 'three'].map((alias, index) => ({
+      id: `dest-${index}`,
+      alias,
+      displayName: `Destination ${alias}`,
+      enabled: true,
+      kind: 'destination' as const,
+      hasGroupTarget: false,
+      status: 'active' as const,
+      bindingCount: 1,
+      providers: [],
+      targets: [],
+    }));
     const html = renderToStaticMarkup(
       <MgUiProvider defaultLocale="zh-CN" defaultTheme="light">
-        <SearchableMultiSelect
-          options={options.slice(0, 3)}
-          selected={['mailbox:0', 'mailbox:1', 'mailbox:2']}
+        <RoutingTargetPicker
+          selectedAliases={['one', 'two', 'three']}
           onChange={() => {}}
+          destinations={destinations}
         />
       </MgUiProvider>,
     );
-    expect(html).toContain('邮箱 0 等 3 项');
     expect(html).toContain('已选 3 项');
-    expect(html).toContain('aria-label="清空"');
+    expect(html).toContain('aria-label="发送到"');
   });
 
   it('keeps legacy event-type conditions visible instead of dropping them', () => {
@@ -901,18 +951,17 @@ describe('RoutingTargetPicker compact layout', () => {
       </MgUiProvider>,
     );
 
-  it('collapses to a single name-only trigger until expanded while full mode lists destinations', () => {
+  it('uses the shared Select trigger in compact and full modes while keeping group details', () => {
     const full = renderPicker(false);
     const compact = renderPicker(true);
-    // Full mode shows the destination list, group marker and real targets (also available as tooltip).
     expect(full).toContain('QQ 工作群');
     expect(full).toContain('群聊');
     expect(full).toContain('研发群 · QQ 官方 Bot（主用 QQ Bot）');
-    // Compact mode starts as one trigger that shows only selected names and has no extra collapse button.
     expect(compact).toContain('QQ 工作群');
+    expect(compact).toContain('群聊');
+    expect(compact).toContain('研发群 · QQ 官方 Bot（主用 QQ Bot）');
     expect(compact).toContain('aria-expanded="false"');
-    expect(compact).not.toContain('研发群');
-    expect(compact).not.toContain('群聊');
+    expect(compact).toContain('aria-label="新增接收位置"');
     expect(compact).not.toContain('收起');
     expect(compact).not.toContain('role="checkbox"');
   });
@@ -945,9 +994,21 @@ describe('RoutingTargetPicker compact layout', () => {
         },
       ],
     };
+    const t = createTranslator('zh-CN');
+    const options = buildDestinationOptions([collection], t);
+    expect(options[0]?.description).toContain('接收组 (2)');
+    expect(options[0]?.description).not.toContain('个人');
+    expect(options[0]?.description).toContain('我 · Telegram Bot（Ops TG Bot）');
+    expect(options[0]?.description).toContain('家人 · Telegram Bot（Ops TG Bot）');
+    expect(describeDestinationDetails(collection, t)).toContain('接收组 (2)');
+    expect(destinationStatusWarning(collection, t)).toBeNull();
     const html = renderToStaticMarkup(
       <MgUiProvider defaultLocale="zh-CN" defaultTheme="light">
-        <RoutingTargetPicker selectedAliases={[]} onChange={() => {}} destinations={[collection]} />
+        <RoutingTargetPicker
+          selectedAliases={['group-all']}
+          onChange={() => {}}
+          destinations={[collection]}
+        />
       </MgUiProvider>,
     );
     expect(html).toContain('接收组 (2)');

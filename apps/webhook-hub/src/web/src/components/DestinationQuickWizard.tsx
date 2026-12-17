@@ -12,6 +12,8 @@ import {
   SecretInput,
   Select,
   Switch,
+  useDrawerCloseGuard,
+  useDrawerDraft,
   useI18n,
   useToast,
 } from '@mg/ui';
@@ -23,6 +25,8 @@ import {
 } from '../api';
 import type { ProviderProxyMode } from '../chat/api';
 import { buildProviderProxyPayload, isValidProviderProxyUrl } from '../chat/proxy';
+
+export const DESTINATION_DRAFT_KEY = 'hub:destination:wizard';
 
 export interface DestinationQuickWizardProps {
   open: boolean;
@@ -42,16 +46,50 @@ import {
 } from './destination-model';
 const DEFAULT_POLL_INTERVAL_MS = 1200;
 
-export function DestinationQuickWizard({
-  open,
+interface DestinationQuickDraft {
+  platform: WizardPlatform;
+  mode: 'reuse' | 'new';
+  selectedProviderId: string;
+  botToken: string;
+  qqAppId: string;
+  qqAppSecret: string;
+  qqSandbox: boolean;
+  proxyMode: ProviderProxyMode;
+  proxyUrlInput: string;
+  captureMode: 'auto' | 'manual';
+  target: WizardTargetDraft | null;
+  groupConfirmed: boolean;
+  destName: string;
+  manualType: PushTargetType;
+  manualId: string;
+  manualLabel: string;
+}
+
+function WizardDrawerHost({
+  title,
   onOpenChange,
   onCompleted,
   initialProviderId,
-}: DestinationQuickWizardProps) {
-  const { t } = useI18n();
-  if (!open) return null;
+}: {
+  title: string;
+  onOpenChange: (open: boolean) => void;
+  onCompleted?: (destination: ChannelAliasSummary) => void;
+  initialProviderId?: string;
+}) {
+  const close = useDrawerCloseGuard({
+    isDirty: () => false,
+    nestedDraftKey: DESTINATION_DRAFT_KEY,
+    onClose: () => onOpenChange(false),
+  });
   return (
-    <Drawer open onOpenChange={onOpenChange} title={t('hub.dest.wizard.title')}>
+    <Drawer
+      open
+      onOpenChange={(next) => {
+        if (next) onOpenChange(true);
+        else close();
+      }}
+      title={title}
+    >
       <DestinationQuickForm
         initialProviderId={initialProviderId}
         onCancel={() => onOpenChange(false)}
@@ -61,6 +99,24 @@ export function DestinationQuickWizard({
         }}
       />
     </Drawer>
+  );
+}
+
+export function DestinationQuickWizard({
+  open,
+  onOpenChange,
+  onCompleted,
+  initialProviderId,
+}: DestinationQuickWizardProps) {
+  const { t } = useI18n();
+  if (!open) return null;
+  return (
+    <WizardDrawerHost
+      title={t('hub.dest.wizard.title')}
+      onOpenChange={onOpenChange}
+      onCompleted={onCompleted}
+      initialProviderId={initialProviderId}
+    />
   );
 }
 
@@ -91,20 +147,16 @@ export function DestinationQuickForm({
   const initialPreferred = initialProviders?.find((item) => item.id === initialProviderId);
   const initialPlatform: WizardPlatform =
     initialPreferred?.providerType === 'qq_official' ? 'qq_official' : 'telegram';
+  const initialDefaults = resolvePlatformDefaults(initialPlatform, initialProviders ?? []);
+  const initialMode: 'reuse' | 'new' = initialPreferred ? 'reuse' : initialDefaults.mode;
+  const initialSelectedProviderId = initialPreferred?.id ?? initialDefaults.defaultProviderId;
+  const initialManualType: PushTargetType = initialPlatform === 'telegram' ? 'chat' : 'c2c';
   const [platform, setPlatform] = useState<WizardPlatform>(initialPlatform);
   const platformRef = useRef<WizardPlatform>(initialPlatform);
   const [providers, setProviders] = useState<GatewayProviderAccount[]>(initialProviders ?? []);
   const [providersLoaded, setProvidersLoaded] = useState(Boolean(initialProviders));
-  const [mode, setMode] = useState<'reuse' | 'new'>(() =>
-    initialPreferred
-      ? 'reuse'
-      : resolvePlatformDefaults(initialPlatform, initialProviders ?? []).mode,
-  );
-  const [selectedProviderId, setSelectedProviderId] = useState<string>(
-    () =>
-      initialPreferred?.id ??
-      resolvePlatformDefaults(initialPlatform, initialProviders ?? []).defaultProviderId,
-  );
+  const [mode, setMode] = useState<'reuse' | 'new'>(initialMode);
+  const [selectedProviderId, setSelectedProviderId] = useState<string>(initialSelectedProviderId);
 
   const [botToken, setBotToken] = useState('');
   const [qqAppId, setQqAppId] = useState('');
@@ -123,13 +175,88 @@ export function DestinationQuickForm({
   const [groupConfirmed, setGroupConfirmed] = useState(false);
   const [destName, setDestName] = useState('');
   const nameTouchedRef = useRef(false);
-  const [manualType, setManualType] = useState<PushTargetType>('c2c');
+  const [manualType, setManualType] = useState<PushTargetType>(initialManualType);
   const [manualId, setManualId] = useState('');
   const [manualLabel, setManualLabel] = useState('');
 
   const [busy, setBusy] = useState<'verify' | 'bind' | 'save' | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [clockMs, setClockMs] = useState(() => Date.now());
+
+  const [draftBaseline, setDraftBaseline] = useState<DestinationQuickDraft>(() => ({
+    platform: initialPlatform,
+    mode: initialMode,
+    selectedProviderId: initialSelectedProviderId,
+    botToken: '',
+    qqAppId: '',
+    qqAppSecret: '',
+    qqSandbox: false,
+    proxyMode: 'inherit',
+    proxyUrlInput: '',
+    captureMode: 'auto',
+    target: null,
+    groupConfirmed: false,
+    destName: '',
+    manualType: initialManualType,
+    manualId: '',
+    manualLabel: '',
+  }));
+  const formDraft = useDrawerDraft({
+    key: DESTINATION_DRAFT_KEY,
+    baseline: draftBaseline,
+    value: {
+      platform,
+      mode,
+      selectedProviderId,
+      botToken,
+      qqAppId,
+      qqAppSecret,
+      qqSandbox,
+      proxyMode,
+      proxyUrlInput,
+      captureMode,
+      target,
+      groupConfirmed,
+      destName,
+      manualType,
+      manualId,
+      manualLabel,
+    },
+  });
+  const close = useDrawerCloseGuard({
+    isDirty: formDraft.isDirty,
+    saving: busy !== null,
+    onClose: () => onCancel?.(),
+    onDiscard: formDraft.discard,
+    onRetain: formDraft.retain,
+  });
+  const [restoredApplied, setRestoredApplied] = useState(false);
+  if (providersLoaded && !restoredApplied && formDraft.restoredValue) {
+    setRestoredApplied(true);
+    const restored = formDraft.restoredValue;
+    setPlatform(restored.platform);
+    setMode(restored.mode);
+    setSelectedProviderId(restored.selectedProviderId);
+    setBotToken(restored.botToken);
+    setQqAppId(restored.qqAppId);
+    setQqAppSecret(restored.qqAppSecret);
+    setQqSandbox(restored.qqSandbox);
+    setProxyMode(restored.proxyMode);
+    setProxyUrlInput(restored.proxyUrlInput);
+    setCaptureMode(restored.captureMode);
+    setTarget(restored.target);
+    setGroupConfirmed(restored.groupConfirmed);
+    setDestName(restored.destName);
+    setManualType(restored.manualType);
+    setManualId(restored.manualId);
+    setManualLabel(restored.manualLabel);
+  }
+  useEffect(() => {
+    if (restoredApplied && formDraft.restoredValue) {
+      platformRef.current = formDraft.restoredValue.platform;
+      nameTouchedRef.current = !!formDraft.restoredValue.destName;
+    }
+  }, [restoredApplied, formDraft.restoredValue]);
 
   const stopSession = useCallback(
     async (sessionId: string | null) => {
@@ -174,17 +301,35 @@ export function DestinationQuickForm({
         if (preferred) {
           const preferredPlatform: WizardPlatform =
             preferred.providerType === 'qq_official' ? 'qq_official' : 'telegram';
+          const preferredManualType: PushTargetType =
+            preferredPlatform === 'telegram' ? 'chat' : 'c2c';
           platformRef.current = preferredPlatform;
           setPlatform(preferredPlatform);
           setMode('reuse');
           setSelectedProviderId(preferred.id);
+          setManualType(preferredManualType);
+          setDraftBaseline((baseline) => ({
+            ...baseline,
+            platform: preferredPlatform,
+            mode: 'reuse',
+            selectedProviderId: preferred.id,
+            manualType: preferredManualType,
+          }));
           return;
         }
         const defaults = resolvePlatformDefaults(platformRef.current, list);
+        const nextPlatform = platformRef.current;
+        const nextManualType: PushTargetType = nextPlatform === 'telegram' ? 'chat' : 'c2c';
         setMode(defaults.mode);
-        setSelectedProviderId((prev) =>
-          defaults.matching.some((m) => m.id === prev) ? prev : defaults.defaultProviderId,
-        );
+        setSelectedProviderId(defaults.defaultProviderId);
+        setManualType(nextManualType);
+        setDraftBaseline((baseline) => ({
+          ...baseline,
+          platform: nextPlatform,
+          mode: defaults.mode,
+          selectedProviderId: defaults.defaultProviderId,
+          manualType: nextManualType,
+        }));
       })
       .catch((err: unknown) => {
         if (active) setError(err instanceof Error ? err.message : String(err));
@@ -448,6 +593,7 @@ export function DestinationQuickForm({
         enabled: true,
         reuseExisting: true,
       });
+      formDraft.markSaved();
       toast.notify({ tone: 'success', title: t('hub.dest.wizard.savedNotice') });
       onCompleted?.(res.destination);
     } catch (err) {
@@ -784,7 +930,7 @@ export function DestinationQuickForm({
 
       <div className="flex items-center justify-end gap-2">
         {onCancel ? (
-          <Button type="button" variant="ghost" onClick={onCancel}>
+          <Button type="button" variant="ghost" onClick={close}>
             {t('common.action.cancel')}
           </Button>
         ) : null}

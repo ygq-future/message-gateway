@@ -1,5 +1,6 @@
+import { DESTINATION_DRAFT_KEY } from './DestinationQuickWizard';
 import { ProxyFields } from './ProxyFields';
-import { useEffect, useRef, useState, type SubmitEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type SubmitEvent } from 'react';
 import type { ChannelAliasSummary } from '@mg/shared/contracts';
 import {
   Badge,
@@ -12,6 +13,8 @@ import {
   Select,
   StickyFormActions,
   Switch,
+  useDrawerCloseGuard,
+  useDrawerDraft,
   useI18n,
   useToast,
 } from '@mg/ui';
@@ -97,6 +100,81 @@ export function MailboxDrawer({
   const [partialError, setPartialError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const lastDomainRef = useRef(emailDomain(mailbox?.emailAddress ?? ''));
+  const initializedKeyRef = useRef<string | null>(null);
+
+  const draftKey = mailbox ? `hub:mailbox:${mailbox.id}` : 'hub:mailbox:new';
+  const baseline = useMemo(
+    () => ({
+      emailAddress: mailbox?.emailAddress ?? '',
+      password: '',
+      name: mailbox?.name ?? '',
+      providerPreset: mailbox?.providerPreset ?? 'custom',
+      manualPreset: Boolean(mailbox),
+      imapHost: mailbox?.imapHost ?? '',
+      imapPort: String(mailbox?.imapPort ?? 993),
+      imapSecure: mailbox?.imapSecure ?? true,
+      proxyMode: proxyModeOf(mailbox?.proxyMode),
+      proxyUrl: mailbox?.proxyUrl ?? '',
+      enabled: mailbox?.enabled ?? true,
+      firstSyncPolicy: mailbox?.firstSyncPolicy ?? 'future_only',
+      notify: initialNotifyDraft(notificationSummary),
+    }),
+    [mailbox, notificationSummary],
+  );
+  const value = {
+    emailAddress,
+    password,
+    name,
+    providerPreset,
+    manualPreset,
+    imapHost,
+    imapPort,
+    imapSecure,
+    proxyMode,
+    proxyUrl: formProxyUrl,
+    enabled,
+    firstSyncPolicy,
+    notify: notifyDraft,
+  };
+  const formDraft = useDrawerDraft({ key: draftKey, baseline, value, enabled: open });
+  const close = useDrawerCloseGuard({
+    isDirty: formDraft.isDirty,
+    saving,
+    nestedDraftKey: DESTINATION_DRAFT_KEY,
+    onClose: () => {
+      if (savedAccount && savedAccount !== mailbox) onSaved(savedAccount);
+      else onOpenChange(false);
+    },
+    onDiscard: formDraft.discard,
+    onRetain: formDraft.retain,
+  });
+
+  useEffect(() => {
+    if (!open) {
+      initializedKeyRef.current = null;
+      return;
+    }
+    if (initializedKeyRef.current === draftKey) return;
+    initializedKeyRef.current = draftKey;
+    const restored = formDraft.restoredValue ?? baseline;
+    setEmailAddress(restored.emailAddress);
+    setPassword(restored.password);
+    setName(restored.name);
+    setProviderPreset(restored.providerPreset);
+    setManualPreset(restored.manualPreset);
+    setImapHost(restored.imapHost);
+    setImapPort(restored.imapPort);
+    setImapSecure(restored.imapSecure);
+    setProxyMode(restored.proxyMode);
+    setFormProxyUrl(restored.proxyUrl);
+    setEnabled(restored.enabled);
+    setFirstSyncPolicy(restored.firstSyncPolicy);
+    setNotifyDraft(restored.notify);
+    setNotifyBaseline(baseline.notify);
+    setError(null);
+    setPartialError(null);
+    setProbeMessage(null);
+  }, [open, draftKey, baseline, formDraft.restoredValue]);
 
   useEffect(() => {
     if (!open) return;
@@ -312,6 +390,7 @@ export function MailboxDrawer({
 
     try {
       await applyNotification(account);
+      formDraft.markSaved();
       toast.notify({ tone: 'success', title: t('hub.sources.mailbox.savedNotice') });
       onSaved(account);
     } catch (err) {
@@ -327,6 +406,7 @@ export function MailboxDrawer({
     setPartialError(null);
     try {
       await applyNotification(savedAccount);
+      formDraft.markSaved();
       toast.notify({ tone: 'success', title: t('hub.sources.mailbox.savedNotice') });
       onSaved(savedAccount);
     } catch (err) {
@@ -390,15 +470,13 @@ export function MailboxDrawer({
     </>
   );
 
-  const handleOpenChange = (next: boolean) => {
-    if (!next && savedAccount && savedAccount !== mailbox) onSaved(savedAccount);
-    else onOpenChange(next);
-  };
-
   return (
     <Drawer
       open={open}
-      onOpenChange={handleOpenChange}
+      onOpenChange={(next) => {
+        if (next) onOpenChange(true);
+        else close();
+      }}
       saving={saving}
       title={mailbox ? t('hub.sources.mailbox.editTitle') : t('hub.sources.mailbox.createTitle')}
     >
@@ -460,6 +538,7 @@ export function MailboxDrawer({
             destinations={destinations}
             onDestinationCreated={onDestinationCreated}
             isNew={!mailbox && !savedAccount}
+            hasExistingRule={notificationSummary?.kind === 'simple'}
             partialSaveError={partialError}
             retrying={saving}
             onRetry={() => {
@@ -596,12 +675,7 @@ export function MailboxDrawer({
         ) : null}
 
         <StickyFormActions>
-          <Button
-            type="button"
-            variant="outline"
-            onClick={() => handleOpenChange(false)}
-            disabled={saving}
-          >
+          <Button type="button" variant="outline" onClick={close} disabled={saving}>
             {t('common.action.cancel')}
           </Button>
           <Button

@@ -46,18 +46,25 @@ export function DrawerDraftGuard({ children }: { children: ReactNode }) {
           if (!open) resolveDrawerDraftDialog('continue');
         }}
         title={t('common.drawer.unsavedTitle')}
-        description={t('common.drawer.unsavedDescription')}
         size="sm"
         footer={
           <>
-            <Button variant="outline" onClick={() => resolveDrawerDraftDialog('continue')}>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => resolveDrawerDraftDialog('continue')}
+            >
               {t('common.drawer.continueEditing')}
             </Button>
-            <Button variant="danger" onClick={() => resolveDrawerDraftDialog('discard')}>
+            <Button size="sm" variant="danger" onClick={() => resolveDrawerDraftDialog('discard')}>
               {t('common.drawer.discard')}
             </Button>
             {request?.allowRetain ? (
-              <Button variant="secondary" onClick={() => resolveDrawerDraftDialog('retain')}>
+              <Button
+                size="sm"
+                variant="secondary"
+                onClick={() => resolveDrawerDraftDialog('retain')}
+              >
                 {t('common.drawer.retain')}
               </Button>
             ) : null}

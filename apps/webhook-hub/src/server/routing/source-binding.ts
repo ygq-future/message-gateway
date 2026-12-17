@@ -14,6 +14,8 @@ import {
 } from './store';
 import {
   hasAiConditions,
+  ROUTING_MODE_LABELS,
+  ROUTING_NAME_LIMIT,
   routingRuleInputSchema,
   type RoutingMode,
   type RoutingRule,
@@ -342,12 +344,6 @@ export function upsertSimpleSourceNotification(
     };
   }
 
-  const modeLabel =
-    input.mode === 'direct' ? '全部转发' : input.mode === 'ai_organize' ? 'AI 摘要' : '仅重要消息';
-  const generatedName = input.sourceLabel?.trim()
-    ? `${input.sourceLabel.trim()} · ${modeLabel}`
-    : `${parsedRef.key} · ${modeLabel}`;
-
   if (targetRule) {
     const nextContentPreset =
       input.mode === 'direct'
@@ -413,8 +409,15 @@ export function upsertSimpleSourceNotification(
     }
   }
 
+  const sourceName = input.sourceLabel?.trim() || parsedRef.key;
+  const suffix = ` · ${ROUTING_MODE_LABELS[input.mode]}`;
+  const maxLength = ROUTING_NAME_LIMIT - suffix.length;
+  const label =
+    sourceName.length > maxLength
+      ? `${sourceName.slice(0, maxLength - 1).replace(/[\uD800-\uDBFF]$/, '')}…`
+      : sourceName;
   const parsedInput = routingRuleInputSchema.parse({
-    name: generatedName,
+    name: label + suffix,
     enabled: true,
     mode: input.mode,
     targetChannelAliases: aliases,

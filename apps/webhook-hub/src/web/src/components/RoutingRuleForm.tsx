@@ -20,8 +20,6 @@ import { RoutingOptions } from './routing/RoutingOptions';
 import { NotificationModePicker } from './SourceNotificationSection';
 import { RoutingAiControls } from './routing/RoutingAiControls';
 import { RoutingTargetPicker } from './routing/RoutingTargetPicker';
-import { SearchableMultiSelect } from './routing/SearchableMultiSelect';
-import type { SearchableMultiSelectOption } from './routing/selection';
 import { applyRoutingModeChange, hasNotifyCondition } from './routing/ai-filters';
 import {
   ROUTING_MODE_KEYS,
@@ -49,7 +47,7 @@ export interface RoutingSourceOption {
   enabled?: boolean;
 }
 
-import { draftHasSourceConstraint } from './routing/selection';
+import { buildRoutingSourceOptions, draftHasSourceConstraint } from './routing/selection';
 interface TextConditionEditorProps {
   label: string;
   draft: TextConditionDraft;
@@ -233,33 +231,14 @@ export function RoutingRuleForm({
 
   const sourceTypeItems: SourceType[] = ['email', 'sms', 'webhook', 'custom'];
 
-  const sourceOptions: SearchableMultiSelectOption[] = [
-    ...mailboxes.map((mailbox) => ({
-      value: `mailbox:${mailbox.id}`,
-      label: mailbox.name,
-      description: mailbox.emailAddress,
-      keywords: `${mailbox.name} ${mailbox.emailAddress} ${mailbox.id}`,
-    })),
-    ...unavailableMailboxes.map((id) => ({
-      value: `mailbox:${id}`,
-      label: t('hub.routing.conditions.unavailableMailbox', { id }),
-      keywords: id,
-    })),
-    ...sources.map((source) => {
-      const typeLabel = t(SOURCE_TYPE_KEYS[source.sourceType]);
-      return {
-        value: `source:${source.key}`,
-        label: source.name,
-        description: `${source.key} · ${typeLabel}`,
-        keywords: `${source.name} ${source.key} ${typeLabel}`,
-      };
-    }),
-    ...unknownSourceKeys.map((key) => ({
-      value: `source:${key}`,
-      label: key,
-      keywords: key,
-    })),
-  ];
+  const sourceOptions: SelectOption[] = buildRoutingSourceOptions({
+    mailboxes,
+    sources,
+    unavailableMailboxIds: unavailableMailboxes,
+    unknownSourceKeys,
+    sourceTypeLabel: (type) => t(SOURCE_TYPE_KEYS[type]),
+    unavailableMailboxLabel: (id) => t('hub.routing.conditions.unavailableMailbox', { id }),
+  });
   const selectedSourceValues = [
     ...draft.mailboxIds.map((id) => `mailbox:${id}`),
     ...selectedSourceKeys.map((key) => `source:${key}`),
@@ -344,10 +323,12 @@ export function RoutingRuleForm({
           unknownSourceKeys.length > 0 ||
           unavailableMailboxes.length > 0 ? (
             <div className="border-t border-border/60 pt-2">
-              <SearchableMultiSelect
+              <Select
+                multiple
+                searchable
                 options={sourceOptions}
-                selected={selectedSourceValues}
-                onChange={updateSourceSelection}
+                value={selectedSourceValues}
+                onValueChange={updateSourceSelection}
                 aria-label={t('hub.routing.sourceSelect.label')}
                 placeholder={t('hub.routing.sourceSelect.placeholder')}
                 searchPlaceholder={t('hub.routing.sourceSelect.searchPlaceholder')}
@@ -437,10 +418,7 @@ export function RoutingRuleForm({
         <NotificationModePicker
           label={t('hub.routing.section.mode')}
           value={draft.mode}
-          allowCollect={false}
-          onChange={(mode) => {
-            if (mode !== 'collect_only') selectMode(mode);
-          }}
+          onChange={selectMode}
         />
         {hasNotifyCondition(draft) ? (
           <div
