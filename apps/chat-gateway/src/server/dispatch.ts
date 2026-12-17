@@ -98,7 +98,7 @@ export function dispatchPush(
   const seenPhysicalTargets = new Set<string>();
   const activeBindings: typeof rawActiveBindings = [];
   for (const binding of rawActiveBindings) {
-    const physicalKey = `${binding.providerAccountId}:${binding.targetType}:${binding.targetId}`;
+    const physicalKey = `${binding.providerAccountId}\u0000${binding.targetType}\u0000${binding.targetId}`;
     if (seenPhysicalTargets.has(physicalKey)) continue;
     seenPhysicalTargets.add(physicalKey);
     activeBindings.push(binding);
@@ -116,13 +116,21 @@ export function dispatchPush(
 
     for (const binding of activeBindings) {
       const providerType = pushProviderTypeSchema.parse(binding.providerType);
+      // Idempotency is per physical target (same bot + same object), not per alias binding row:
+      // retries through an overlapping alias/group must not enqueue the same object twice.
       const existing = runtime.db.db
-        .select({ id: deliveryJobs.id, providerType: deliveryJobs.providerType })
+        .select({
+          id: deliveryJobs.id,
+          bindingId: deliveryJobs.bindingId,
+          providerType: deliveryJobs.providerType,
+        })
         .from(deliveryJobs)
         .where(
           and(
             eq(deliveryJobs.dispatchId, req.dispatchId),
-            eq(deliveryJobs.bindingId, binding.bindingId),
+            eq(deliveryJobs.providerAccountId, binding.providerAccountId),
+            eq(deliveryJobs.targetType, binding.targetType),
+            eq(deliveryJobs.targetId, binding.targetId),
           ),
         )
         .get();
@@ -130,7 +138,7 @@ export function dispatchPush(
       if (existing) {
         deduplicated += 1;
         receipts.push({
-          bindingId: binding.bindingId,
+          bindingId: existing.bindingId,
           deliveryJobId: existing.id,
           providerType: pushProviderTypeSchema.parse(existing.providerType),
           status: 'deduplicated',

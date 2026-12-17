@@ -1,3 +1,4 @@
+import { ProxyFields } from '../../components/ProxyFields';
 import { useEffect, useMemo, useRef, useState, type SubmitEvent } from 'react';
 import type { PushProviderType } from '@mg/shared/contracts';
 import {
@@ -5,7 +6,6 @@ import {
   Drawer,
   FormField,
   Input,
-  RadioGroup,
   SecretInput,
   Select,
   StickyFormActions,
@@ -18,12 +18,7 @@ import {
 } from '@mg/ui';
 import { PROVIDER_ACCOUNT_DEFAULTS, RECORD_DEFAULTS } from '../defaults';
 import { gatewayApi, type ProviderAccount, type ProviderProxyMode } from '../api';
-import {
-  buildProviderProxyPayload,
-  isValidProviderProxyUrl,
-  providerProxyModeOf,
-  redactProxyUrlCredentials,
-} from '../proxy';
+import { buildProviderProxyPayload, isValidProviderProxyUrl, providerProxyModeOf } from '../proxy';
 
 export interface ProviderAccountDrawerProps {
   open: boolean;
@@ -299,6 +294,7 @@ export function ProviderAccountDrawer({
                   id={id}
                   required
                   mono
+                  inputMode="numeric"
                   value={formAppId}
                   onChange={(e) => setFormAppId(e.target.value)}
                   placeholder={t('gateway.providers.field.appIdPlaceholder')}
@@ -353,59 +349,14 @@ export function ProviderAccountDrawer({
           </FormField>
         )}
 
-        <div className="flex flex-col gap-2">
-          <span className="text-xs font-medium text-fg">
-            {t('gateway.providers.field.proxyMode')}
-          </span>
-          <RadioGroup<ProviderProxyMode>
-            value={formProxyMode}
-            aria-label={t('gateway.providers.field.proxyMode')}
-            options={[
-              {
-                value: 'inherit',
-                label: t('gateway.providers.proxyInherit'),
-                description: t('gateway.providers.proxyInheritHint', {
-                  proxy: globalProxyUrl
-                    ? redactProxyUrlCredentials(globalProxyUrl)
-                    : t('gateway.providers.proxyNone'),
-                }),
-              },
-              {
-                value: 'direct',
-                label: t('gateway.providers.proxyDirect'),
-                description: t('gateway.providers.proxyDirectHint'),
-              },
-              {
-                value: 'custom',
-                label: t('gateway.providers.proxyCustom'),
-                description: t('gateway.providers.proxyCustomHint'),
-              },
-            ]}
-            onValueChange={setFormProxyMode}
-          />
-          {formProxyMode === 'custom' ? (
-            <FormField
-              label={t('gateway.providers.field.proxyUrl')}
-              htmlFor="provider-account-proxy-url"
-              required
-            >
-              {({ id }) => (
-                <Input
-                  id={id}
-                  type="url"
-                  mono
-                  required
-                  value={formProxyUrl}
-                  onChange={(e) => setFormProxyUrl(e.target.value)}
-                  placeholder={t('gateway.providers.field.proxyUrlPlaceholder')}
-                  autoCorrect="off"
-                  autoCapitalize="none"
-                  spellCheck={false}
-                />
-              )}
-            </FormField>
-          ) : null}
-        </div>
+        <ProxyFields
+          mode={formProxyMode}
+          url={formProxyUrl}
+          onModeChange={setFormProxyMode}
+          onUrlChange={setFormProxyUrl}
+          globalUrl={globalProxyUrl}
+          fieldId="provider-account-proxy-url"
+        />
 
         <FormField label={t('gateway.providers.field.apiBaseUrl')}>
           {({ id }) => (

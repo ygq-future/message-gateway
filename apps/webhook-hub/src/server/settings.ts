@@ -1,3 +1,4 @@
+import { GLOBAL_PROXY_SETTING_KEY } from '@mg/shared';
 import { eq } from 'drizzle-orm';
 import {
   AUDIT_RETENTION_OPTIONS,
@@ -10,7 +11,7 @@ import { guardSettingsSchema, type GuardSettings } from '../guard';
 import type { WebhookHubDbHandle } from './db';
 import { systemSettings } from './db/schema';
 
-export const OUTBOUND_PROXY_SETTING_KEY = 'outbound.proxyUrl';
+export const OUTBOUND_PROXY_SETTING_KEY = GLOBAL_PROXY_SETTING_KEY;
 export const AUDIT_RETENTION_SETTING_KEY = 'audit.retentionDays';
 export const GUARD_SETTINGS_SETTING_KEY = 'guard.settings';
 export const INTERNAL_MAIL_RETAIN_RAW_SETTING_KEY = 'internalMail.retainRawPayload';

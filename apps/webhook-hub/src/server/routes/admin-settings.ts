@@ -44,7 +44,11 @@ function readSettings(runtime: WebhookHubRuntime) {
   };
 }
 
-export function registerAdminSettingsRoutes(app: Hono, runtime: WebhookHubRuntime): void {
+export function registerAdminSettingsRoutes(
+  app: Hono,
+  runtime: WebhookHubRuntime,
+  onProxyChanged?: () => void,
+): void {
   const summary = () => mailDedupSummary(runtime.db, runtime.now());
   app.get('/api/settings/mail-dedup', (c) => c.json(summary()));
   app.put('/api/settings/mail-dedup', async (c) => {
@@ -92,7 +96,9 @@ export function registerAdminSettingsRoutes(app: Hono, runtime: WebhookHubRuntim
     }
     try {
       if (parsed.data.defaultProxyUrl !== undefined) {
+        const previous = getDefaultProxyUrl(runtime.db);
         setDefaultProxyUrl(runtime.db, parsed.data.defaultProxyUrl, runtime.now());
+        if (previous !== getDefaultProxyUrl(runtime.db)) onProxyChanged?.();
       }
       if (parsed.data.auditRetentionDays !== undefined) {
         setAuditRetentionDays(runtime.db, parsed.data.auditRetentionDays, runtime.now());

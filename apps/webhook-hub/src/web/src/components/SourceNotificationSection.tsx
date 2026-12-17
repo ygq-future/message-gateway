@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import type { ChannelAliasSummary } from '@mg/shared/contracts';
 import { Button, Popover, sectionPath, useI18n } from '@mg/ui';
-import { Check, ChevronDown } from 'lucide-react';
+import { Archive, BellRing, Check, ChevronDown, Forward, TextQuote } from 'lucide-react';
 import type { RoutingMode } from '../api';
 import { useAiReadiness } from '../ai-readiness-context';
 import { RoutingTargetPicker } from './routing/RoutingTargetPicker';
@@ -34,7 +34,7 @@ export function NotificationModePicker({
       align="start"
       open={open}
       onOpenChange={setOpen}
-      className="w-60"
+      className="w-48 p-1!"
       trigger={
         <Button
           type="button"
@@ -51,24 +51,33 @@ export function NotificationModePicker({
     >
       <div className="flex flex-col gap-0.5">
         {(allowCollect ? (['collect_only', ...ROUTING_MODES] as const) : ROUTING_MODES).map(
-          (mode) => (
-            <Button
-              type="button"
-              size="sm"
-              variant="ghost"
-              className="w-full justify-between"
-              key={mode}
-              disabled={locked(mode)}
-              aria-pressed={mode === value}
-              onClick={() => {
-                setOpen(false);
-                if (mode !== value) onChange(mode);
-              }}
-            >
-              {text(mode)}
-              {mode === value ? <Check className="size-3.5 text-accent" /> : null}
-            </Button>
-          ),
+          (mode) => {
+            const Icon =
+              mode === 'collect_only'
+                ? Archive
+                : mode === 'direct'
+                  ? Forward
+                  : mode === 'ai_organize'
+                    ? TextQuote
+                    : BellRing;
+            return (
+              <button
+                type="button"
+                className="flex min-h-8 w-full cursor-pointer items-center gap-2 rounded px-2 text-left text-[13px] text-fg hover:bg-subtle focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-50 aria-pressed:bg-accent/10 aria-pressed:font-medium aria-pressed:text-accent"
+                key={mode}
+                disabled={locked(mode)}
+                aria-pressed={mode === value}
+                onClick={() => {
+                  setOpen(false);
+                  if (mode !== value) onChange(mode);
+                }}
+              >
+                <Icon className="size-3.5 shrink-0" aria-hidden="true" />
+                <span className="flex-1">{text(mode)}</span>
+                {mode === value ? <Check className="size-3.5" aria-hidden="true" /> : null}
+              </button>
+            );
+          },
         )}
         {!ready ? (
           <div className="mt-1 border-t border-border px-2 pt-2 text-xs text-fg-muted">

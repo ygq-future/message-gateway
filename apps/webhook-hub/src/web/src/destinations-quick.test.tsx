@@ -84,13 +84,12 @@ const GROUP_DEST: ChannelAliasSummary = {
 };
 
 describe('DestinationQuickWizard compact single-form helpers', () => {
-  it('reuses existing credentials for the chosen platform instead of asking again', () => {
+  it('defaults to new credentials while pre-filling an explicit reuse choice', () => {
     const tg = resolvePlatformDefaults('telegram', [TELEGRAM_BOT, QQ_BOT]);
-    expect(tg.mode).toBe('reuse');
+    expect(tg.mode).toBe('new');
     expect(tg.defaultProviderId).toBe('bot-tg-1');
     expect(tg.matching).toHaveLength(1);
 
-    // No bot for this platform yet (or disabled) -> one-time credential entry.
     const qq = resolvePlatformDefaults('qq_official', [TELEGRAM_BOT]);
     expect(qq.mode).toBe('new');
     expect(qq.defaultProviderId).toBe('');
@@ -215,19 +214,34 @@ describe('DestinationQuickWizard compact single-form helpers', () => {
     ).toBeNull();
   });
 
-  it('reuses stored bot credentials without re-rendering secret inputs', () => {
+  it('defaults to new credentials and offers explicit reuse of an existing bot', () => {
     const html = renderToStaticMarkup(
       <MgUiProvider defaultLocale="zh-CN" defaultTheme="light">
         <DestinationQuickForm initialProviders={[TELEGRAM_BOT]} />
       </MgUiProvider>,
     );
+    expect(html).toContain('Bot Token');
+    expect(html).toContain('添加新机器人凭证');
+    expect(html).toContain('复用已有机器人');
+    expect(html).toContain('验证凭证并开始绑定');
+    // Auto/manual are parallel visible choices, never nested under details.
+    expect(html).toContain('向机器人发口令自动识别（推荐）');
+    expect(html).toContain('手动填写目标 ID');
+    expect(html).not.toContain('<details');
+    expect(html).not.toMatch(/<form[\s>]/i);
+    expect(html).not.toMatch(/<button(?![^>]*type="button")/i);
+  });
+
+  it('reuses the selected existing bot when opened from a provider row', () => {
+    const html = renderToStaticMarkup(
+      <MgUiProvider defaultLocale="zh-CN" defaultTheme="light">
+        <DestinationQuickForm initialProviders={[TELEGRAM_BOT]} initialProviderId="bot-tg-1" />
+      </MgUiProvider>,
+    );
     expect(html).toContain('Ops TG Bot');
-    // Reuse path: no secret entry, no verification step, just one bind action.
     expect(html).not.toContain('Bot Token');
     expect(html).toContain('开启临时绑定监听');
-    // Manual binding is collapsed by default.
-    expect(html).toMatch(/<details[^>]*>\s*<summary[^>]*>手动填写目标 ID/);
-    // Never nests a <form> inside a parent form and every button is safe.
+    expect(html).not.toContain('<details');
     expect(html).not.toMatch(/<form[\s>]/i);
     expect(html).not.toMatch(/<button(?![^>]*type="button")/i);
   });

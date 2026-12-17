@@ -1,6 +1,6 @@
 import { MAIL_ACCOUNT_DEFAULTS } from '@mg/shared/defaults';
 import { describe, expect, it } from 'bun:test';
-import { createTranslator, MgUiProvider } from '@mg/ui';
+import { createTranslator, drawerDraftsEqual, MgUiProvider } from '@mg/ui';
 import { renderToStaticMarkup } from 'react-dom/server';
 import {
   CollectorApiError,
@@ -9,6 +9,7 @@ import {
   type OutboxEntry,
 } from './api';
 import { MonitoringBadge } from './AccountDrawer';
+import { planAccountFormInit } from './presentation';
 import { LogsPage } from './LogsPage';
 import {
   accountToForm,
@@ -101,6 +102,60 @@ describe('Mail management', () => {
         { requirePassword: true },
       ),
     ).toBeNull();
+  });
+
+  it('initializes edit forms once under StrictMode and keeps untouched forms clean', () => {
+    const baseline = accountToForm(SAMPLE_ACCOUNT);
+    const draftKey = `collector:account:${SAMPLE_ACCOUNT.id}`;
+    const first = planAccountFormInit({
+      applied: null,
+      draftKey,
+      baseline,
+      form: emptyAccountForm(),
+      restored: undefined,
+    });
+    expect(first?.nextForm).toEqual(baseline);
+    expect(drawerDraftsEqual(first?.nextForm, baseline)).toBe(true);
+    // StrictMode's second setup run sees the applied record and must not cancel initialization.
+    expect(
+      planAccountFormInit({
+        applied: first?.applied ?? null,
+        draftKey,
+        baseline,
+        form: emptyAccountForm(),
+        restored: undefined,
+      }),
+    ).toBeNull();
+
+    const edited = { ...first!.nextForm, name: 'Edited by user' };
+    expect(
+      planAccountFormInit({
+        applied: first!.applied,
+        draftKey,
+        baseline: { ...baseline, name: 'Server refresh' },
+        form: edited,
+        restored: undefined,
+      }),
+    ).toBeNull();
+
+    const refreshed = planAccountFormInit({
+      applied: first!.applied,
+      draftKey,
+      baseline: { ...baseline, name: 'Server refresh' },
+      form: first!.nextForm,
+      restored: undefined,
+    });
+    expect(refreshed?.nextForm.name).toBe('Server refresh');
+
+    const restored = { ...baseline, name: 'Retained draft' };
+    const reopened = planAccountFormInit({
+      applied: null,
+      draftKey,
+      baseline,
+      form: emptyAccountForm(),
+      restored,
+    });
+    expect(reopened?.nextForm).toEqual(restored);
   });
 
   it('shows active folder coverage and localized non-IDLE states as text', () => {

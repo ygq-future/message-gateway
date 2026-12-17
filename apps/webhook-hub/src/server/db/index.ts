@@ -12,6 +12,8 @@ import dropPushMaskingSql from './migrations/0009_drop_push_masking.sql' with { 
 import aiProviderUsageSql from './migrations/0010_ai_provider_usage.sql' with { type: 'text' };
 import aiFailureHistorySql from './migrations/0011_ai_failure_history.sql' with { type: 'text' };
 import personalNotificationsSql from './migrations/0012_personal_notifications.sql' with { type: 'text' };
+import routingPushLocaleSql from './migrations/0013_routing_push_locale.sql' with { type: 'text' };
+import aiProviderProxySql from './migrations/0014_ai_provider_proxy.sql' with { type: 'text' };
 import journal from './migrations/meta/_journal.json';
 import { reconcileLegacyMailJobs } from './mail-jobs-upgrade';
 import { aiFailures } from './ai-failures-schema';
@@ -45,6 +47,8 @@ export const WEBHOOK_HUB_MIGRATIONS = buildEmbeddedMigrations(journal, {
   '0010_ai_provider_usage': aiProviderUsageSql,
   '0011_ai_failure_history': aiFailureHistorySql,
   '0012_personal_notifications': personalNotificationsSql,
+  '0013_routing_push_locale': routingPushLocaleSql,
+  '0014_ai_provider_proxy': aiProviderProxySql,
 });
 
 export const webhookHubSchema = {

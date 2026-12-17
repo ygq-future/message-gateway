@@ -119,6 +119,8 @@ export const ROUTING_RULE_DEFAULTS = {
   priorityStep: 10,
   stopOnMatch: true,
   mode: 'direct',
+  /** Inherit the persisted global push-body language unless the rule overrides it. */
+  pushLocale: 'inherit',
   aiPolicy: 'inherit',
   /** A `direct` rule never consumes AI output. */
   directAiPolicy: 'skip_fast_path',
@@ -131,7 +133,13 @@ export const ROUTING_RULE_DEFAULTS = {
 } as const;
 
 /** Locally rendered push-body language. */
-export const DEFAULT_PUSH_LOCALE = 'zh-CN';
+export const PUSH_LOCALES = ['zh-CN', 'en-US'] as const;
+export type PushLocale = (typeof PUSH_LOCALES)[number];
+export const DEFAULT_PUSH_LOCALE: PushLocale = 'zh-CN';
+
+/** Per-rule push-body language: `inherit` follows the persisted global language. */
+export const ROUTING_RULE_PUSH_LOCALES = ['inherit', ...PUSH_LOCALES] as const;
+export type RoutingRulePushLocale = (typeof ROUTING_RULE_PUSH_LOCALES)[number];
 
 /* ----------------------------------------------------------------- sources */
 
@@ -174,12 +182,12 @@ export const SOURCE_REPLY_DEFAULTS = {
 /* -------------------------------------------------------------- mail dedup */
 
 export const MAIL_DEDUP_DEFAULTS: MailDedupSettings = {
-  enabled: false,
+  enabled: true,
   mode: 'normalized',
   windowMinutes: 30,
   scope: 'all',
   groups: [],
-  stripForwardHeaders: false,
+  stripForwardHeaders: true,
   logDuplicates: true,
 };
 

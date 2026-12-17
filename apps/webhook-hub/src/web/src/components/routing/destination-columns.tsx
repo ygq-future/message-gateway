@@ -1,29 +1,22 @@
 import type { ChannelAliasSummary } from '@mg/shared/contracts';
 import { Badge, Button, Switch, type TableColumn, useI18n } from '@mg/ui';
-import { Pencil, RefreshCw, Send, Trash2 } from 'lucide-react';
-import type { GatewayProviderAccount } from '../../api';
+import { Pencil, Send, Trash2 } from 'lucide-react';
 import { TARGET_TYPE_KEYS, PROVIDER_TYPE_KEYS } from './model';
 export function useDestinationColumns({
-  providers,
   busyId,
   testingId,
   toggleEnabled,
   testPush,
   openGroupEditor,
-  setSwitchTarget,
-  setSwitchProviderId,
   setRenameTarget,
   setRenameValue,
   setDeleting,
 }: {
-  providers: GatewayProviderAccount[];
   busyId: string | null;
   testingId: string | null;
   toggleEnabled: (d: ChannelAliasSummary, v: boolean) => Promise<void>;
   testPush: (d: ChannelAliasSummary) => Promise<void>;
   openGroupEditor: (d: ChannelAliasSummary) => void;
-  setSwitchTarget: (d: ChannelAliasSummary) => void;
-  setSwitchProviderId: (id: string) => void;
   setRenameTarget: (d: ChannelAliasSummary) => void;
   setRenameValue: (name: string) => void;
   setDeleting: (d: ChannelAliasSummary) => void;
@@ -95,10 +88,6 @@ export function useDestinationColumns({
       header: t('hub.dest.col.actions'),
       isAction: true,
       cell: (row) => {
-        const first = row.targets?.[0];
-        const samePlatformProviders = first
-          ? providers.filter((p) => p.providerType === first.providerType && p.enabled)
-          : [];
         return (
           <div className="flex items-center justify-end gap-0.5">
             <Button
@@ -113,22 +102,6 @@ export function useDestinationColumns({
                 void testPush(row);
               }}
             />
-            {first?.bindingId && samePlatformProviders.length > 0 ? (
-              <Button
-                type="button"
-                size="icon"
-                variant="ghost"
-                aria-label={`${t('hub.dest.action.switchBot')} · ${row.displayName}`}
-                title={t('hub.dest.action.switchBot')}
-                onClick={() => {
-                  setSwitchTarget(row);
-                  const alt = samePlatformProviders.find((p) => p.name !== first.accountName);
-                  setSwitchProviderId(alt?.id ?? samePlatformProviders[0]!.id);
-                }}
-              >
-                <RefreshCw className="size-3.5" />
-              </Button>
-            ) : null}
             <Button
               type="button"
               size="icon"

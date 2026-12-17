@@ -31,6 +31,17 @@ const PUSH_LOCALE_OPTIONS: ReadonlyArray<{ value: RoutingPushLocale; label: stri
   { value: 'en-US', label: 'English' },
 ];
 
+async function loadRoutingPage(refresh: boolean) {
+  const [list, sync, mailboxDiscovery, sourceList, pushCopy] = await Promise.all([
+    hubApi.listRoutingRules(),
+    hubApi.listDestinations(),
+    hubApi.listMailboxes(refresh),
+    hubApi.listSources(),
+    hubApi.getRoutingPushLocale(),
+  ]);
+  return { list, sync, mailboxDiscovery, sourceList, pushCopy };
+}
+
 export function RoutingPage({ initialRuleId }: { initialRuleId?: string } = {}) {
   const { t } = useI18n();
   const toast = useToast();
@@ -42,7 +53,7 @@ export function RoutingPage({ initialRuleId }: { initialRuleId?: string } = {}) 
   const [stale, setStale] = useState(false);
   const [syncError, setSyncError] = useState<string | undefined>(undefined);
   const [loading, setLoading] = useState(true);
-  const [syncing, setSyncing] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const [upgrading, setUpgrading] = useState(false);
   const [pushLocale, setPushLocale] = useState<RoutingPushLocale>('zh-CN');
   const [error, setError] = useState<string | null>(null);
@@ -55,39 +66,16 @@ export function RoutingPage({ initialRuleId }: { initialRuleId?: string } = {}) 
 
   useEffect(() => {
     let active = true;
-    Promise.all([
-      hubApi.listRoutingRules(),
-      hubApi
-        .listDestinations()
-        .then((res) => ({
-          ok: true as const,
-          channels: res.destinations,
-          fetchedAt: null,
-          stale: res.stale,
-          error: res.error,
-        }))
-        .catch(() =>
-          hubApi.listGatewayChannels().catch((err: unknown) => ({
-            ok: true as const,
-            channels: [],
-            fetchedAt: null,
-            stale: true,
-            error: err instanceof Error ? err.message : String(err),
-          })),
-        ),
-      hubApi.listMailboxes(),
-      hubApi.listSources().catch(() => ({ ok: true as const, sources: [] as AdminSource[] })),
-      hubApi.getRoutingPushLocale().catch(() => null),
-    ])
-      .then(([list, sync, mailboxDiscovery, sourceList, pushCopy]) => {
+    loadRoutingPage(false)
+      .then(({ list, sync, mailboxDiscovery, sourceList, pushCopy }) => {
         if (!active) return;
         setRules(list.rules);
-        setChannels(sync.channels);
+        setChannels(sync.destinations);
         setStale(sync.stale);
         setSyncError(sync.stale ? sync.error : undefined);
         setMailboxes(mailboxDiscovery.mailboxes);
         setSources(sourceList.sources);
-        if (pushCopy) setPushLocale(pushCopy.pushLocale);
+        setPushLocale(pushCopy.pushLocale);
         if (initialRuleId) {
           const target = list.rules.find((r) => r.id === initialRuleId);
           if (target) {
@@ -113,28 +101,38 @@ export function RoutingPage({ initialRuleId }: { initialRuleId?: string } = {}) 
     };
   }, [t, initialRuleId]);
 
-  const syncChannels = async () => {
-    setSyncing(true);
+  const refreshRouting = async () => {
+    setRefreshing(true);
     try {
-      const sync = await hubApi.listGatewayChannels(true);
-      setChannels(sync.channels);
+      const { list, sync, mailboxDiscovery, sourceList, pushCopy } = await loadRoutingPage(true);
+      setRules(list.rules);
+      setChannels(sync.destinations);
       setStale(sync.stale);
       setSyncError(sync.stale ? sync.error : undefined);
-      const notice = channelSyncNotice(sync, t);
-      toast.notify({
-        tone: notice.tone === 'danger' ? 'error' : notice.tone,
-        title: notice.message,
-      });
+      setMailboxes(mailboxDiscovery.mailboxes);
+      setSources(sourceList.sources);
+      setPushLocale(pushCopy.pushLocale);
+      setError(null);
+      if (sync.stale) {
+        toast.notify({
+          tone: 'error',
+          title: sync.error
+            ? t('hub.routing.syncUnavailable', { message: sync.error })
+            : t('hub.routing.syncStale'),
+        });
+      } else {
+        toast.notify({ tone: 'success', title: t('hub.routing.refreshed') });
+      }
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
-      setStale(true);
-      setSyncError(message);
-      toast.notify({
-        tone: 'error',
-        title: t('hub.routing.syncError', { message }),
-      });
+      setError(
+        t('hub.routing.loadFailed', {
+          message,
+        }),
+      );
+      toast.notify({ tone: 'error', title: t('hub.routing.syncError', { message }) });
     } finally {
-      setSyncing(false);
+      setRefreshing(false);
     }
   };
 
@@ -246,16 +244,9 @@ export function RoutingPage({ initialRuleId }: { initialRuleId?: string } = {}) 
       <PageHeader
         title={t('hub.routing.title')}
         meta={
-          <>
-            <Badge tone="neutral" mono>
-              {t('hub.routing.ruleCount', { count: rules.length })}
-            </Badge>
-            {channelNotice.retry ? null : (
-              <Badge tone={channelNotice.tone} dot>
-                {channelNotice.message}
-              </Badge>
-            )}
-          </>
+          <Badge tone="neutral" mono>
+            {t('hub.routing.ruleCount', { count: rules.length })}
+          </Badge>
         }
         actions={
           <>
@@ -274,12 +265,12 @@ export function RoutingPage({ initialRuleId }: { initialRuleId?: string } = {}) 
               size="sm"
               variant="outline"
               leadingIcon={<RefreshCw className="size-3.5" />}
-              loading={syncing}
+              loading={refreshing}
               onClick={() => {
-                void syncChannels();
+                void refreshRouting();
               }}
             >
-              {syncing ? t('hub.routing.syncing') : t('hub.routing.sync')}
+              {refreshing ? t('hub.routing.syncing') : t('hub.routing.sync')}
             </Button>
             <Button
               size="sm"
@@ -313,10 +304,10 @@ export function RoutingPage({ initialRuleId }: { initialRuleId?: string } = {}) 
           <Button
             size="sm"
             variant="outline"
-            loading={syncing}
+            loading={refreshing}
             leadingIcon={<RefreshCw className="size-3.5" />}
             onClick={() => {
-              void syncChannels();
+              void refreshRouting();
             }}
           >
             {t('hub.routing.syncRetry')}

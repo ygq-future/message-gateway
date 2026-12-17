@@ -6,6 +6,7 @@ import {
   Input,
   PageHeader,
   ResponsiveTable,
+  Tabs,
   Select,
   useI18n,
   type TableColumn,
@@ -19,6 +20,8 @@ import {
   type MessageOutcome,
 } from '../api';
 import { AuditDetailDrawer } from '../components/AuditDetailDrawer';
+import { LogsPage } from '../mail/LogsPage';
+import { DeliveriesPage } from '../chat/DeliveriesPage';
 import { OUTCOME_TONE, auditOutcome, auditSenderLabel, auditSourceDetail } from '../presentation';
 
 const OUTCOMES: ReadonlyArray<MessageOutcome> = [
@@ -62,7 +65,24 @@ export interface AuditsPageProps {
   onImportAudit: (seed: { auditId: string; sourceKey: string }) => void;
 }
 
-export function AuditsPage({ onImportAudit }: AuditsPageProps) {
+export function AuditsPage(props: AuditsPageProps) {
+  const { t } = useI18n();
+  return (
+    <Tabs
+      items={[
+        { value: 'messages', label: t('hub.nav.audits'), content: <MessageHistory {...props} /> },
+        { value: 'mail', label: t('collector.logs.title'), content: <LogsPage embedded /> },
+        {
+          value: 'deliveries',
+          label: t('gateway.deliveries.title'),
+          content: <DeliveriesPage embedded />,
+        },
+      ]}
+    />
+  );
+}
+
+function MessageHistory({ onImportAudit }: AuditsPageProps) {
   const { t, locale } = useI18n();
   const [items, setItems] = useState<AuditListItem[]>([]);
   const [total, setTotal] = useState(0);
@@ -216,7 +236,7 @@ export function AuditsPage({ onImportAudit }: AuditsPageProps) {
   ];
 
   return (
-    <div className="flex h-[calc(100dvh-84px)] min-h-[22rem] flex-col overflow-hidden md:h-[calc(100dvh-88px)]">
+    <div className="flex h-[calc(100dvh-130px)] min-h-[22rem] flex-col overflow-hidden md:h-[calc(100dvh-134px)]">
       <div className="shrink-0">
         <PageHeader
           title={t('hub.audits.title')}

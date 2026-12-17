@@ -198,6 +198,33 @@ describe('routing preset renderer', () => {
     expect(englishSmart.content).toContain('📥 Mailbox');
   });
 
+  it('lets a rule push-locale override the global locale while inherit follows it', () => {
+    const inherited = routingRuleInputSchema.parse({
+      name: 'Inherited',
+      targetChannelAlias: 'alerts',
+      mode: 'ai_organize',
+    });
+    expect(inherited.pushLocale).toBe('inherit');
+
+    const globalEnglish = renderRulePush(makeRule(), makeEvent(), patch, { locale: 'en-US' });
+    expect(globalEnglish.content).toContain('🟠 **Important · security**');
+    expect(globalEnglish.content).toContain('**Suggested actions**');
+    expect(globalEnglish.content).toContain('📥 Mailbox');
+
+    const ruleEnglish = renderRulePush(makeRule({ pushLocale: 'en-US' }), makeEvent(), patch, {
+      locale: 'zh-CN',
+    });
+    expect(ruleEnglish.content).toContain('🟠 **Important · security**');
+    expect(ruleEnglish.content).toContain('**Suggested actions**');
+
+    const ruleChinese = renderRulePush(makeRule({ pushLocale: 'zh-CN' }), makeEvent(), patch, {
+      locale: 'en-US',
+    });
+    expect(ruleChinese.content).toContain('🟠 **重要 · 账号安全**');
+    expect(ruleChinese.content).toContain('**建议操作**');
+    expect(ruleChinese.content).toContain('📥 来源邮箱');
+  });
+
   it('escapes untrusted AI and sender text so no deceptive link can be forged', () => {
     const rendered = renderRulePush(
       makeRule(),

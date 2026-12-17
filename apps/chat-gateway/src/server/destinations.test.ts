@@ -217,6 +217,23 @@ describe('Chat Gateway Destinations, Groups & Physical-Binding Deduplication', (
     expect(dispatchBody.acceptedCount).toBe(2);
     expect(dispatchBody.deliveries).toHaveLength(2);
 
+    // Retrying the same dispatch through only the overlapping group alias must dedup by physical
+    // target (same bot + same object), not by alias binding row.
+    const replayRes = dispatchPush(runtime, {
+      dispatchId: 'disp-overlap-1',
+      eventId: 'evt-overlap-1',
+      channelAlias: destGroup.alias,
+      title: 'Overlap Test',
+      content: 'Should arrive once per physical binding',
+    });
+    expect(replayRes.status).toBe(202);
+    const replayBody = replayRes.data as {
+      acceptedCount: number;
+      deduplicatedCount: number;
+    };
+    expect(replayBody.acceptedCount).toBe(0);
+    expect(replayBody.deduplicatedCount).toBe(2);
+
     // 6. Test push targets ONLY the selected destination
     sent.length = 0;
     const testRes = await app.request(`/api/destinations/${personal1.id}/test`, {

@@ -26,6 +26,7 @@ import {
   type ProviderDraft,
 } from '../ai-provider-model';
 import { hubApi, type AiProviderAdmin } from '../api';
+import { ProxyFields } from './ProxyFields';
 
 /** Field ids the drawer focuses when validation fails. */
 const FIELD_IDS = {
@@ -36,6 +37,7 @@ const FIELD_IDS = {
   language: 'ai-provider-language-custom',
   timeout: 'ai-provider-timeout',
   priority: 'ai-provider-priority',
+  proxy: 'ai-provider-proxy-url',
 } as const;
 
 export interface AiProviderDrawerProps {
@@ -54,6 +56,7 @@ export function AiProviderDrawer({ open, provider, onOpenChange, onSaved }: AiPr
   const [models, setModels] = useState<string[]>([]);
   const [modelsLoading, setModelsLoading] = useState(false);
   const [modelsError, setModelsError] = useState<string | null>(null);
+  const [globalProxyUrl, setGlobalProxyUrl] = useState<string | null>(null);
   const formRef = useRef<HTMLFormElement>(null);
   const initializedKeyRef = useRef<string | null>(null);
 
@@ -79,6 +82,22 @@ export function AiProviderDrawer({ open, provider, onOpenChange, onSaved }: AiPr
     setError(null);
   }, [open, draftKey, formDraft.baselineValue, formDraft.restoredValue]);
 
+  useEffect(() => {
+    if (!open) return;
+    let active = true;
+    hubApi
+      .getSettings()
+      .then((settings) => {
+        if (active) setGlobalProxyUrl(settings.defaultProxyUrl);
+      })
+      .catch((err: unknown) => {
+        if (active) setError(err instanceof Error ? err.message : String(err));
+      });
+    return () => {
+      active = false;
+    };
+  }, [open]);
+
   const patch = (next: Partial<ProviderDraft>) => setDraft((prev) => ({ ...prev, ...next }));
 
   const fetchModels = async () => {
@@ -89,6 +108,8 @@ export function AiProviderDrawer({ open, provider, onOpenChange, onSaved }: AiPr
         baseUrl: draft.baseUrl.trim(),
         ...(provider ? { providerId: provider.id } : {}),
         ...(!provider && draft.apiKey.trim() ? { apiKey: draft.apiKey.trim() } : {}),
+        proxyMode: draft.proxyMode,
+        proxyUrl: draft.proxyMode === 'custom' ? draft.proxyUrl.trim() : null,
       });
       if (!result.ok) {
         setModelsError(
@@ -308,6 +329,14 @@ export function AiProviderDrawer({ open, provider, onOpenChange, onSaved }: AiPr
             )}
           </FormField>
         </div>
+        <ProxyFields
+          mode={draft.proxyMode}
+          url={draft.proxyUrl}
+          onModeChange={(mode) => patch({ proxyMode: mode })}
+          onUrlChange={(url) => patch({ proxyUrl: url })}
+          globalUrl={globalProxyUrl}
+          fieldId={FIELD_IDS.proxy}
+        />
         <Switch
           checked={draft.enabled}
           onCheckedChange={(checked) => patch({ enabled: checked })}

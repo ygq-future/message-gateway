@@ -21,6 +21,13 @@ import {
 } from '../audit/ai-failures';
 import { probeAiModels, probeAiProvider } from '../ai/probe';
 import {
+  aiProxyModeSchema,
+  aiProxyUrlFieldSchema,
+  resolveCreateAiProviderProxy,
+} from '../ai/proxy';
+import { createAiProviderFetch } from '../outbound-proxy';
+import { getDefaultProxyUrl, SettingValidationError } from '../settings';
+import {
   BASE_URL_RE,
   beginAiProviderProbe,
   createAiProvider,
@@ -52,6 +59,8 @@ const modelListSchema = z.object({
     .regex(BASE_URL_RE, 'Base URL must be an http(s) URL')
     .optional(),
   apiKey: z.string().trim().max(4096).optional(),
+  proxyMode: aiProxyModeSchema.optional(),
+  proxyUrl: aiProxyUrlFieldSchema.optional(),
 });
 
 const failureQuerySchema = z.object({
@@ -202,6 +211,8 @@ export function registerAdminAiRoutes(app: Hono, runtime: WebhookHubRuntime): vo
 
     let baseUrl = parsed.data.baseUrl;
     let apiKey = parsed.data.apiKey;
+    let proxyMode = parsed.data.proxyMode;
+    let proxyUrl = parsed.data.proxyUrl;
     if (parsed.data.providerId) {
       const provider = loadAiProviderConfig(
         runtime.db,
@@ -211,15 +222,27 @@ export function registerAdminAiRoutes(app: Hono, runtime: WebhookHubRuntime): vo
       if (!provider) return c.json({ ok: false, error: 'AI provider not found' }, 404);
       baseUrl = parsed.data.baseUrl ?? provider.baseUrl;
       apiKey = parsed.data.apiKey || provider.apiKey;
+      proxyMode ??=
+        (provider.proxyMode as 'inherit' | 'direct' | 'custom' | undefined) ?? 'inherit';
+      proxyUrl ??= provider.proxyUrl;
     }
     if (!baseUrl) {
       return c.json({ ok: false, error: 'baseUrl or providerId is required' }, 400);
+    }
+    const proxy = resolveCreateAiProviderProxy(proxyMode, proxyUrl);
+    if (!proxy.ok) {
+      return c.json({ ok: false, error: proxy.error }, 400);
     }
 
     const result = await probeAiModels({
       baseUrl,
       ...(apiKey ? { apiKey } : {}),
-      fetchImpl: runtime.outboundFetch,
+      fetchImpl: createAiProviderFetch({
+        fetchImpl: runtime.fetchImpl,
+        proxyMode: proxy.proxyMode,
+        proxyUrl: proxy.proxyUrl,
+        resolveGlobalProxyUrl: () => getDefaultProxyUrl(runtime.db),
+      }),
       now: runtime.now,
     });
     return c.json(result);
@@ -239,13 +262,20 @@ export function registerAdminAiRoutes(app: Hono, runtime: WebhookHubRuntime): vo
         400,
       );
     }
-    const provider = createAiProvider(
-      runtime.db,
-      parsed.data,
-      runtime.secrets.encryptKey,
-      runtime.now(),
-    );
-    return c.json({ ok: true, provider }, 201);
+    try {
+      const provider = createAiProvider(
+        runtime.db,
+        parsed.data,
+        runtime.secrets.encryptKey,
+        runtime.now(),
+      );
+      return c.json({ ok: true, provider }, 201);
+    } catch (err) {
+      if (err instanceof SettingValidationError) {
+        return c.json({ ok: false, error: err.message }, 400);
+      }
+      throw err;
+    }
   });
 
   app.patch('/api/ai/providers/:id', async (c) => {
@@ -268,15 +298,22 @@ export function registerAdminAiRoutes(app: Hono, runtime: WebhookHubRuntime): vo
       );
     }
 
-    const updated = updateAiProvider(
-      runtime.db,
-      id,
-      parsed.data,
-      runtime.secrets.encryptKey,
-      runtime.now(),
-    );
-    if (!updated) return c.json({ ok: false, error: 'AI provider not found' }, 404);
-    return c.json({ ok: true, provider: updated });
+    try {
+      const updated = updateAiProvider(
+        runtime.db,
+        id,
+        parsed.data,
+        runtime.secrets.encryptKey,
+        runtime.now(),
+      );
+      if (!updated) return c.json({ ok: false, error: 'AI provider not found' }, 404);
+      return c.json({ ok: true, provider: updated });
+    } catch (err) {
+      if (err instanceof SettingValidationError) {
+        return c.json({ ok: false, error: err.message }, 400);
+      }
+      throw err;
+    }
   });
 
   app.delete('/api/ai/providers/:id', (c) => {
@@ -293,7 +330,12 @@ export function registerAdminAiRoutes(app: Hono, runtime: WebhookHubRuntime): vo
     if (!probeToken) return c.json({ ok: false, error: 'AI provider not found' }, 404);
 
     const result = await probeAiProvider(provider, {
-      fetchImpl: runtime.outboundFetch,
+      fetchImpl: createAiProviderFetch({
+        fetchImpl: runtime.fetchImpl,
+        proxyMode: provider.proxyMode,
+        proxyUrl: provider.proxyUrl,
+        resolveGlobalProxyUrl: () => getDefaultProxyUrl(runtime.db),
+      }),
       now: runtime.now,
       onFailure: (failure) => {
         try {
@@ -365,7 +407,12 @@ export function registerAdminAiRoutes(app: Hono, runtime: WebhookHubRuntime): vo
       const probeToken = provider ? beginAiProviderProbe(runtime.db, id) : undefined;
       if (!provider || !probeToken) continue;
       const result = await probeAiProvider(provider, {
-        fetchImpl: runtime.outboundFetch,
+        fetchImpl: createAiProviderFetch({
+          fetchImpl: runtime.fetchImpl,
+          proxyMode: provider.proxyMode,
+          proxyUrl: provider.proxyUrl,
+          resolveGlobalProxyUrl: () => getDefaultProxyUrl(runtime.db),
+        }),
         now: runtime.now,
         onFailure: (failure) => {
           try {

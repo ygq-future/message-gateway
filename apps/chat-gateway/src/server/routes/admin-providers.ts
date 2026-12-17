@@ -112,7 +112,11 @@ export function registerAdminProviderRoutes(app: Hono, runtime: ChatGatewayRunti
     return c.json({
       ok: true,
       accounts: rows.map((row) =>
-        runtime.providers.sanitizeAccountRow(row, countByAccount.get(row.id) ?? 0),
+        runtime.providers.sanitizeAccountRow(
+          row,
+          countByAccount.get(row.id) ?? 0,
+          runtime.secrets.encryptKey,
+        ),
       ),
     });
   });
@@ -137,7 +141,11 @@ export function registerAdminProviderRoutes(app: Hono, runtime: ChatGatewayRunti
 
     return c.json({
       ok: true,
-      account: runtime.providers.sanitizeAccountRow(row, Number(bindingCountRow?.count ?? 0)),
+      account: runtime.providers.sanitizeAccountRow(
+        row,
+        Number(bindingCountRow?.count ?? 0),
+        runtime.secrets.encryptKey,
+      ),
     });
   });
 
@@ -220,7 +228,13 @@ export function registerAdminProviderRoutes(app: Hono, runtime: ChatGatewayRunti
 
     runtime.db.db.insert(providerAccounts).values(inserted).run();
 
-    return c.json({ ok: true, account: runtime.providers.sanitizeAccountRow(inserted, 0) }, 201);
+    return c.json(
+      {
+        ok: true,
+        account: runtime.providers.sanitizeAccountRow(inserted, 0, runtime.secrets.encryptKey),
+      },
+      201,
+    );
   });
 
   app.patch('/api/providers/:id', async (c) => {
@@ -348,7 +362,11 @@ export function registerAdminProviderRoutes(app: Hono, runtime: ChatGatewayRunti
 
     return c.json({
       ok: true,
-      account: runtime.providers.sanitizeAccountRow(updated, Number(bindingCountRow?.count ?? 0)),
+      account: runtime.providers.sanitizeAccountRow(
+        updated,
+        Number(bindingCountRow?.count ?? 0),
+        runtime.secrets.encryptKey,
+      ),
     });
   });
 

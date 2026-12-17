@@ -40,6 +40,7 @@ export {
   type RequestLoggerOptions,
   type ServiceLogger,
 } from './logger';
+export { readGlobalProxyRaw, readGlobalProxyUrl, writeGlobalProxyUrl } from './global-proxy';
 export {
   DEFAULT_LOG_MAX_BYTES,
   DEFAULT_LOG_MAX_FILES,

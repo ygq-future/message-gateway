@@ -1,4 +1,5 @@
 import { isIPv4, isIPv6 } from 'node:net';
+import { normalizeHttpProxyUrl } from '@mg/shared';
 import type { FetchLike } from './ai/types';
 
 /** Bun's `fetch` accepts a per-request proxy; the DOM lib does not declare it. */
@@ -127,4 +128,36 @@ export function createOutboundFetch(options: OutboundFetchOptions): FetchLike {
     const proxyUrl = url && shouldProxyUrl(url) ? options.resolveProxyUrl() : null;
     return options.fetchImpl(input, withOutboundProxy(init, proxyUrl));
   };
+}
+
+export interface AiProviderFetchOptions {
+  fetchImpl: FetchLike;
+  proxyMode?: string;
+  proxyUrl?: string | null;
+  /** Global proxy resolver; absent means inherit behaves like the base fetch. */
+  resolveGlobalProxyUrl?: () => string | null;
+}
+
+/**
+ * Applies an AI node's proxy policy: `inherit` follows the global proxy for external hosts,
+ * `direct` bypasses every proxy, and `custom` pins the node to its own validated HTTP(S) proxy.
+ */
+export function createAiProviderFetch(options: AiProviderFetchOptions): FetchLike {
+  const mode = options.proxyMode ?? 'inherit';
+  if (mode === 'direct') return options.fetchImpl;
+  if (mode === 'inherit') {
+    if (!options.resolveGlobalProxyUrl) return options.fetchImpl;
+    return createOutboundFetch({
+      fetchImpl: options.fetchImpl,
+      resolveProxyUrl: options.resolveGlobalProxyUrl,
+    });
+  }
+  if (mode === 'custom') {
+    const custom = normalizeHttpProxyUrl(options.proxyUrl);
+    if (!custom) {
+      return () => Promise.reject(new Error('AI provider custom proxy URL is invalid or missing'));
+    }
+    return (input, init) => options.fetchImpl(input, withOutboundProxy(init, custom));
+  }
+  return () => Promise.reject(new Error(`Unsupported AI provider proxy mode "${mode}"`));
 }

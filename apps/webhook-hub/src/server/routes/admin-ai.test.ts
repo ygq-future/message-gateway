@@ -341,6 +341,30 @@ describe('AI admin API', () => {
       });
       expect(requests[2]?.url).toBe('http://127.0.0.1:11434/v1/chat/completions');
       expect(requests[2]?.proxy).toBeUndefined();
+
+      for (const [proxyMode, expected] of [
+        ['custom', 'http://custom:7891'],
+        ['direct', undefined],
+        ['inherit', proxy],
+      ] as const) {
+        const changed = await app.request(`/api/ai/providers/${external.provider.id}`, {
+          method: 'PATCH',
+          headers: adminHeaders(),
+          body: JSON.stringify({ proxyMode, proxyUrl: proxyMode === 'custom' ? expected : null }),
+        });
+        expect(changed.status).toBe(200);
+        const count = requests.length;
+        await app.request(`/api/ai/providers/${external.provider.id}/test`, {
+          method: 'POST',
+          headers: adminHeaders(),
+        });
+        await app.request('/api/ai/models', {
+          method: 'POST',
+          headers: adminHeaders(),
+          body: JSON.stringify({ providerId: external.provider.id }),
+        });
+        expect(requests.slice(count).map((request) => request.proxy)).toEqual([expected, expected]);
+      }
     } finally {
       runtime.close();
     }

@@ -1,3 +1,4 @@
+import { ProxyFields } from './ProxyFields';
 import { useEffect, useRef, useState, type SubmitEvent } from 'react';
 import type { ChannelAliasSummary } from '@mg/shared/contracts';
 import {
@@ -21,6 +22,8 @@ import {
   type InternalMailbox,
   type SourceNotificationSummary,
 } from '../api';
+import { collectorApi, type MailProxyMode } from '../mail/api';
+import { isValidProxyUrl } from '../mail/presentation';
 import { SourceNotificationSection } from './SourceNotificationSection';
 import {
   applyNotificationPlan,
@@ -37,6 +40,10 @@ export interface MailboxDrawerProps {
   onDestinationCreated: (created: ChannelAliasSummary) => void;
   onOpenChange: (open: boolean) => void;
   onSaved: (mailbox: InternalMailbox) => void;
+}
+
+function proxyModeOf(value: string | undefined): MailProxyMode {
+  return value === 'direct' || value === 'custom' ? value : 'inherit';
 }
 
 import { detectMailboxPresetId, emailDomain } from './source/model';
@@ -69,6 +76,9 @@ export function MailboxDrawer({
   const [imapHost, setImapHost] = useState(mailbox?.imapHost ?? '');
   const [imapPort, setImapPort] = useState(String(mailbox?.imapPort ?? 993));
   const [imapSecure, setImapSecure] = useState(mailbox?.imapSecure ?? true);
+  const [proxyMode, setProxyMode] = useState<MailProxyMode>(proxyModeOf(mailbox?.proxyMode));
+  const [formProxyUrl, setFormProxyUrl] = useState(mailbox?.proxyUrl ?? '');
+  const [fetchedGlobalProxyUrl, setFetchedGlobalProxyUrl] = useState<string | null>(null);
   const [enabled, setEnabled] = useState(mailbox?.enabled ?? true);
   const [firstSyncPolicy, setFirstSyncPolicy] = useState<'future_only' | 'latest_n'>(
     mailbox?.firstSyncPolicy ?? 'future_only',
@@ -95,6 +105,15 @@ export function MailboxDrawer({
       .getMailboxPresets()
       .then((res) => {
         if (active) setPresets(res.presets);
+      })
+      .catch((err: unknown) => {
+        if (active) setError(err instanceof Error ? err.message : String(err));
+      });
+
+    void collectorApi
+      .getSettings()
+      .then((res) => {
+        if (active) setFetchedGlobalProxyUrl(res.settings.proxyUrl);
       })
       .catch((err: unknown) => {
         if (active) setError(err instanceof Error ? err.message : String(err));
@@ -150,14 +169,25 @@ export function MailboxDrawer({
     (Number(imapPort) || 993) !== (account.imapPort ?? 993) ||
     imapSecure !== (account.imapSecure ?? true);
 
+  const nextProxyUrl = proxyMode === 'custom' ? formProxyUrl.trim() : null;
+  const proxyFieldsChanged = (account: InternalMailbox): boolean =>
+    proxyMode !== proxyModeOf(account.proxyMode) ||
+    nextProxyUrl !== (account.proxyMode === 'custom' ? (account.proxyUrl ?? '') : null);
+
   const verifyConnection = async (): Promise<{ ok: boolean; text: string }> => {
     const host = imapHost.trim() || activePreset?.host || '';
+    if (proxyMode === 'custom' && !isValidProxyUrl(formProxyUrl)) {
+      return { ok: false, text: t('hub.sources.mailbox.proxyUrlInvalid') };
+    }
     try {
       if (savedAccount && !password.trim()) {
         if (connectionFieldsChanged(savedAccount)) {
           return { ok: false, text: t('hub.sources.mailbox.passwordRequired') };
         }
-        const res = await hubApi.probeSavedMailbox(savedAccount.id);
+        const res = await hubApi.probeSavedMailbox(savedAccount.id, {
+          proxyMode,
+          proxyUrl: nextProxyUrl,
+        });
         return res.ok
           ? {
               ok: true,
@@ -172,6 +202,8 @@ export function MailboxDrawer({
         imapSecure,
         username,
         password: password.trim(),
+        proxyMode,
+        proxyUrl: nextProxyUrl,
       });
       return res.ok
         ? {
@@ -217,6 +249,10 @@ export function MailboxDrawer({
       setError(t('hub.sources.mailbox.customHint'));
       return;
     }
+    if (proxyMode === 'custom' && !isValidProxyUrl(formProxyUrl)) {
+      setError(t('hub.sources.mailbox.proxyUrlInvalid'));
+      return;
+    }
     if (
       notificationSummary?.kind !== 'complex' &&
       notifyDraft.enableNotify &&
@@ -227,7 +263,12 @@ export function MailboxDrawer({
     }
 
     setSaving(true);
-    if (!savedAccount || password.trim() || connectionFieldsChanged(savedAccount)) {
+    if (
+      !savedAccount ||
+      password.trim() ||
+      connectionFieldsChanged(savedAccount) ||
+      proxyFieldsChanged(savedAccount)
+    ) {
       setVerifying(true);
       setProbeMessage(null);
       const result = await verifyConnection();
@@ -251,6 +292,8 @@ export function MailboxDrawer({
         imapHost: imapHost.trim() || activePreset?.host || '',
         imapPort: Number(imapPort) || 993,
         imapSecure,
+        proxyMode,
+        proxyUrl: nextProxyUrl,
         enabled,
         firstSyncPolicy,
         ...(password.trim() ? { password: password.trim() } : {}),
@@ -498,6 +541,13 @@ export function MailboxDrawer({
                 />
               </>
             ) : null}
+            <ProxyFields
+              mode={proxyMode}
+              url={formProxyUrl}
+              onModeChange={setProxyMode}
+              onUrlChange={setFormProxyUrl}
+              globalUrl={fetchedGlobalProxyUrl}
+            />
             {!mailbox ? (
               <FormField label={t('hub.sources.mailbox.firstSync')}>
                 {() => (

@@ -23,6 +23,7 @@ import { adaptInboundEvent, AdapterError, type NormalizedEvent } from '../adapte
 import { describeError } from '../errors';
 import type { WebhookHubDbHandle } from '../db';
 import type { FetchLike } from '../ai/types';
+import { createAiProviderFetch } from '../outbound-proxy';
 import { buildAiSafeEvent, type AiSafeEvent } from '../redaction/ai-safe-event';
 import { PlaceholderVault, type RestoreDetailedResult } from '../redaction/placeholder-vault';
 import { RegexDetector } from '../redaction/regex-detector';
@@ -76,6 +77,8 @@ export interface DryRunDeps {
   secrets: RuntimeSecrets;
   now: () => number;
   fetchImpl: FetchLike;
+  /** Global proxy resolver used by providers in `inherit` mode. */
+  resolveGlobalProxyUrl?: () => string | null;
   /** Effective local detector (regex plus optional AstrLink Guard); defaults to regex-only. */
   detector?: RedactionDetector;
 }
@@ -489,10 +492,16 @@ async function simulateAi(deps: DryRunDeps, input: SimulateAiInput): Promise<AiS
   const startedAt = deps.now();
   let tokenUsage: AiTokenUsage | undefined;
   try {
+    const providerFetch = createAiProviderFetch({
+      fetchImpl: deps.fetchImpl,
+      proxyMode: provider.proxyMode,
+      proxyUrl: provider.proxyUrl,
+      ...(deps.resolveGlobalProxyUrl ? { resolveGlobalProxyUrl: deps.resolveGlobalProxyUrl } : {}),
+    });
     const rawPatch = await triageModule.run(input.aiSafeEvent, {
       provider,
       policy: input.promptPolicy,
-      fetchImpl: deps.fetchImpl,
+      fetchImpl: providerFetch,
       now: deps.now,
       onUsage: (usage) => {
         tokenUsage = usage;

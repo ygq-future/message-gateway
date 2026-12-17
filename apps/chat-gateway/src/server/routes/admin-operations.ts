@@ -85,7 +85,11 @@ export function registerAdminOperationRoutes(app: Hono, runtime: ChatGatewayRunt
     }
 
     const accounts = accountRows.map((row) =>
-      runtime.providers.sanitizeAccountRow(row, countByAccount.get(row.id) ?? 0),
+      runtime.providers.sanitizeAccountRow(
+        row,
+        countByAccount.get(row.id) ?? 0,
+        runtime.secrets.encryptKey,
+      ),
     );
     let enabledProviders = 0;
     const byType: Record<string, { total: number; enabled: number }> = {

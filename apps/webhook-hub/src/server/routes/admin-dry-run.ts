@@ -2,6 +2,7 @@ import type { Hono } from 'hono';
 import { aiNotReadyErrorMessage, getAiReadiness } from '../ai/readiness';
 import { DryRunError, dryRunRequestSchema, runDryRun } from '../dry-run/simulator';
 import type { WebhookHubRuntime } from '../runtime';
+import { getDefaultProxyUrl } from '../settings';
 import { formatZodIssues } from './validation';
 
 export function registerAdminDryRunRoutes(app: Hono, runtime: WebhookHubRuntime): void {
@@ -43,7 +44,8 @@ export function registerAdminDryRunRoutes(app: Hono, runtime: WebhookHubRuntime)
           db: runtime.db,
           secrets: runtime.secrets,
           now: runtime.now,
-          fetchImpl: runtime.outboundFetch,
+          fetchImpl: runtime.fetchImpl,
+          resolveGlobalProxyUrl: () => getDefaultProxyUrl(runtime.db),
           detector: runtime.resolveAiDetector(),
         },
         parsed.data,

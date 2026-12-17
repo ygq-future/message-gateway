@@ -1,3 +1,4 @@
+import { drawerDraftsEqual } from '@mg/ui';
 import type { TranslateFn, TranslationKey } from '@mg/ui';
 import { MAIL_ACCOUNT_DEFAULTS, MAIL_ACCOUNT_LIMITS } from '@mg/shared/defaults';
 import {
@@ -448,4 +449,33 @@ export function hubStatusTone(
     default:
       return 'neutral';
   }
+}
+
+export interface AccountFormApplied {
+  key: string;
+  baseline: AccountFormState;
+}
+
+/**
+ * Decides whether the drawer form must be (re)initialized for the current draft key.
+ * Returning null keeps live user edits; a planned result is recorded synchronously so
+ * React StrictMode's double effect run cannot cancel the only initialization.
+ */
+export function planAccountFormInit(params: {
+  applied: AccountFormApplied | null;
+  draftKey: string;
+  baseline: AccountFormState;
+  form: AccountFormState;
+  restored: AccountFormState | undefined;
+  equals?: (left: AccountFormState, right: AccountFormState) => boolean;
+}): { applied: AccountFormApplied; nextForm: AccountFormState } | null {
+  const { applied, draftKey, baseline, form, restored, equals = drawerDraftsEqual } = params;
+  if (applied?.key === draftKey) {
+    if (equals(applied.baseline, baseline)) return null;
+    if (!equals(form, applied.baseline)) return null;
+  }
+  return {
+    applied: { key: draftKey, baseline },
+    nextForm: restored ?? baseline,
+  };
 }

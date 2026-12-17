@@ -262,6 +262,7 @@ function composeRuntimes(options: {
   });
 
   const adminApp = createWebhookHubAdminApp(runtime, {
+    onProxyChanged: () => mailRuntime.scheduler.refresh(),
     ...(options.distRoot ? { distRoot: options.distRoot } : {}),
     ...(options.cookieSecure !== undefined ? { cookieSecure: options.cookieSecure } : {}),
     moduleApps: [

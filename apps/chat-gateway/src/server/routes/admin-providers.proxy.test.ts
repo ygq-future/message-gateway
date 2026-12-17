@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'bun:test';
-import { loadRuntimeSecrets } from '@mg/shared';
+import { loadRuntimeSecrets, writeGlobalProxyUrl } from '@mg/shared';
 import { z } from 'zod';
 import { dispatchPush } from '../dispatch';
 import { createChatGatewayApp } from '../index';
@@ -79,14 +79,7 @@ function createHarness() {
     return { res, body: res.status === 201 ? accountSchema.parse(await res.json()) : null };
   };
 
-  const patchSettings = async (body: Record<string, unknown>) => {
-    const res = await app.request('/api/settings', {
-      method: 'PATCH',
-      headers,
-      body: JSON.stringify(body),
-    });
-    expect(res.status).toBe(200);
-  };
+  const setGlobalProxy = (url: string) => writeGlobalProxyUrl(runtime.db.client, url);
 
   const testPush = async (accountId: string) => {
     const res = await app.request(`/api/providers/${accountId}/test-push`, {
@@ -103,7 +96,7 @@ function createHarness() {
     headers,
     calls,
     createAccount,
-    patchSettings,
+    setGlobalProxy,
     testPush,
   };
 }
@@ -170,7 +163,7 @@ describe('per-account provider proxy modes', () => {
 
   it('applies inherit, direct and custom modes to probes, test pushes, binding sessions and deliveries', async () => {
     const harness = createHarness();
-    await harness.patchSettings({ defaultProxyUrl: 'http://global:8080' });
+    harness.setGlobalProxy('http://global:8080');
 
     const inherit = await harness.createAccount({
       providerType: 'telegram',
@@ -359,7 +352,7 @@ describe('per-account provider proxy modes', () => {
     });
 
     // A legacy custom row holding an unusable URL fails closed instead of silently connecting direct.
-    await harness.patchSettings({ defaultProxyUrl: 'http://global:8080' });
+    harness.setGlobalProxy('http://global:8080');
     const backToCustom = await harness.app.request(`/api/providers/${accountId}`, {
       method: 'PATCH',
       headers: harness.headers,

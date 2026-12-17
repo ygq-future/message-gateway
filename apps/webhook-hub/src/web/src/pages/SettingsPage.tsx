@@ -6,7 +6,6 @@ import {
   INTERNAL_MAIL_RETENTION_DAYS_MAX,
 } from '../../../defaults';
 import {
-  Badge,
   Button,
   FormField,
   Input,
@@ -23,36 +22,24 @@ import {
 } from '@mg/ui';
 import { FlaskConical, KeyRound, Network, Palette, ShieldCheck } from 'lucide-react';
 import { hubApi, type HubSettings } from '../api';
-import { collectorApi, type CollectorSettings } from '../mail/api';
-import { isValidProxyUrl } from '../mail/presentation';
 import { gatewayApi, type GatewaySettings } from '../chat/api';
-import { DeliveriesPage } from '../chat/DeliveriesPage';
 import { MailDedupSettings } from '../components/MailDedupSettings';
 import { NetworkSettings } from '../components/network/NetworkSettings';
-import { LogsPage } from '../mail/LogsPage';
 import { RedactionPage } from './RedactionPage';
 
 export function SettingsPage({
-  initialTab = 'privacy',
   onOpenDryRun,
 }: {
-  initialTab?: 'privacy' | 'network' | 'logs';
   onOpenDryRun?: () => void;
 } = {}) {
   const { t } = useI18n();
   const toast = useToast();
-  const [activeTab, setActiveTab] = useState<string>(initialTab);
   const [loading, setLoading] = useState(true);
   const [settings, setSettings] = useState<HubSettings | null>(null);
   const [proxyUrl, setProxyUrl] = useState('');
   const [savingProxy, setSavingProxy] = useState(false);
   const [proxyError, setProxyError] = useState<string | null>(null);
-  const [mailSettings, setMailSettings] = useState<CollectorSettings | null>(null);
-  const [mailProxyUrl, setMailProxyUrl] = useState('');
-  const [mailProxySaving, setMailProxySaving] = useState(false);
-  const [mailProxyError, setMailProxyError] = useState<string | null>(null);
   const [chatSettings, setChatSettings] = useState<GatewaySettings | null>(null);
-  const [chatProxyUrl, setChatProxyUrl] = useState('');
   const [chatQqLimit, setChatQqLimit] = useState('1000');
   const [chatQqWarning, setChatQqWarning] = useState('800');
   const [chatHttpTimeout, setChatHttpTimeout] = useState('15000');
@@ -87,25 +74,18 @@ export function SettingsPage({
       .finally(() => {
         if (active) setLoading(false);
       });
-    collectorApi
-      .getSettings()
-      .then((res) => {
-        if (!active) return;
-        setMailSettings(res.settings);
-        setMailProxyUrl(res.settings.proxyUrl ?? '');
-      })
-      .catch(() => undefined);
     gatewayApi
       .getSettings()
       .then((res) => {
         if (!active) return;
         setChatSettings(res.settings);
-        setChatProxyUrl(res.settings.defaultProxyUrl ?? '');
         setChatQqLimit(String(res.settings.qqDailyQuotaLimit));
         setChatQqWarning(String(res.settings.qqDailyQuotaWarningThreshold));
         setChatHttpTimeout(String(res.settings.httpTimeoutMs));
       })
-      .catch(() => undefined);
+      .catch((err: unknown) => {
+        if (active) setChatError(err instanceof Error ? err.message : String(err));
+      });
     return () => {
       active = false;
     };
@@ -129,27 +109,6 @@ export function SettingsPage({
     }
   };
 
-  const saveMailProxy = async (event: SubmitEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    setMailProxyError(null);
-    const trimmed = mailProxyUrl.trim();
-    if (trimmed.length > 0 && !isValidProxyUrl(trimmed)) {
-      setMailProxyError(t('collector.settings.proxyInvalid'));
-      return;
-    }
-    setMailProxySaving(true);
-    try {
-      const res = await collectorApi.updateSettings({ proxyUrl: trimmed || null });
-      setMailSettings(res.settings);
-      setMailProxyUrl(res.settings.proxyUrl ?? '');
-      toast.notify({ tone: 'success', title: t('collector.settings.proxySaved') });
-    } catch (err) {
-      setMailProxyError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setMailProxySaving(false);
-    }
-  };
-
   const saveChatSettings = async (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault();
     setChatError(null);
@@ -167,13 +126,11 @@ export function SettingsPage({
     setChatSaving(true);
     try {
       const res = await gatewayApi.updateSettings({
-        defaultProxyUrl: chatProxyUrl.trim() || null,
         qqDailyQuotaLimit: limit,
         qqDailyQuotaWarningThreshold: warning,
         httpTimeoutMs: timeout,
       });
       setChatSettings(res.settings);
-      setChatProxyUrl(res.settings.defaultProxyUrl ?? '');
       setChatQqLimit(String(res.settings.qqDailyQuotaLimit));
       setChatQqWarning(String(res.settings.qqDailyQuotaWarningThreshold));
       setChatHttpTimeout(String(res.settings.httpTimeoutMs));
@@ -242,11 +199,24 @@ export function SettingsPage({
 
   return (
     <div className="flex max-w-4xl flex-col gap-4">
-      <PageHeader title={t('hub.settings.title')} sticky />
+      <PageHeader
+        title={t('hub.settings.title')}
+        sticky
+        actions={
+          onOpenDryRun ? (
+            <Button
+              size="sm"
+              variant="outline"
+              leadingIcon={<FlaskConical className="size-3.5" />}
+              onClick={onOpenDryRun}
+            >
+              {t('hub.nav.dryRun')}
+            </Button>
+          ) : null
+        }
+      />
 
       <Tabs
-        value={activeTab}
-        onValueChange={setActiveTab}
         items={[
           {
             value: 'privacy',
@@ -384,50 +354,6 @@ export function SettingsPage({
                   <div className="flex items-center gap-2">
                     <Network className="size-4 text-fg-muted" aria-hidden="true" />
                     <h2 className="text-sm font-semibold text-fg">
-                      {t('collector.settings.proxyTitle')}
-                    </h2>
-                  </div>
-                  <p className="text-xs text-fg-muted">{t('collector.settings.proxyDesc')}</p>
-                  <form
-                    className="flex flex-col gap-3"
-                    onSubmit={(event) => {
-                      void saveMailProxy(event);
-                    }}
-                  >
-                    <FormField
-                      label={t('collector.settings.proxyUrl')}
-                      hint={t('collector.settings.proxyHint')}
-                    >
-                      {({ id, describedBy }) => (
-                        <Input
-                          id={id}
-                          type="url"
-                          aria-describedby={describedBy}
-                          value={mailProxyUrl}
-                          onChange={(event) => setMailProxyUrl(event.target.value)}
-                          placeholder={t('collector.settings.proxyUrlPlaceholder')}
-                          className="font-mono"
-                          disabled={!mailSettings}
-                        />
-                      )}
-                    </FormField>
-                    {mailProxyError ? (
-                      <p role="alert" className="text-xs text-danger">
-                        {mailProxyError}
-                      </p>
-                    ) : null}
-                    <div>
-                      <Button type="submit" size="sm" loading={mailProxySaving}>
-                        {t('hub.settings.proxySave')}
-                      </Button>
-                    </div>
-                  </form>
-                </section>
-
-                <section className="flex flex-col gap-3 rounded-lg border border-border bg-surface p-4">
-                  <div className="flex items-center gap-2">
-                    <Network className="size-4 text-fg-muted" aria-hidden="true" />
-                    <h2 className="text-sm font-semibold text-fg">
                       {t('gateway.settings.networkSection')}
                     </h2>
                   </div>
@@ -437,19 +363,6 @@ export function SettingsPage({
                       void saveChatSettings(event);
                     }}
                   >
-                    <FormField label={t('gateway.settings.field.defaultProxyUrl')}>
-                      {({ id }) => (
-                        <Input
-                          id={id}
-                          type="url"
-                          mono
-                          value={chatProxyUrl}
-                          onChange={(event) => setChatProxyUrl(event.target.value)}
-                          placeholder={t('gateway.settings.field.defaultProxyPlaceholder')}
-                          disabled={!chatSettings}
-                        />
-                      )}
-                    </FormField>
                     <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                       <FormField label={t('gateway.settings.field.qqDailyLimit')} required>
                         {({ id }) => (
@@ -572,46 +485,6 @@ export function SettingsPage({
                     <LocaleToggle variant="segmented" />
                   </div>
                 </section>
-              </div>
-            ),
-          },
-          {
-            value: 'logs',
-            label: t('hub.settings.tab.logs'),
-            content: (
-              <div className="flex flex-col gap-4">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <Badge tone="success" dot>
-                      {t('common.status.ready')}
-                    </Badge>
-                    <Badge tone="neutral">{t('hub.settings.singleProcess')}</Badge>
-                  </div>
-                  {onOpenDryRun ? (
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      leadingIcon={<FlaskConical className="size-3.5" />}
-                      onClick={onOpenDryRun}
-                    >
-                      {t('hub.nav.dryRun')}
-                    </Button>
-                  ) : null}
-                </div>
-                <Tabs
-                  items={[
-                    {
-                      value: 'mail',
-                      label: t('collector.logs.title'),
-                      content: <LogsPage embedded />,
-                    },
-                    {
-                      value: 'deliveries',
-                      label: t('gateway.deliveries.title'),
-                      content: <DeliveriesPage embedded />,
-                    },
-                  ]}
-                />
               </div>
             ),
           },

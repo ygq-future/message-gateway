@@ -20,8 +20,8 @@ export interface WizardPlatformDefaults {
 }
 
 /**
- * Credentials are entered once. Whenever the platform already has a usable bot,
- * the compact form defaults to reusing it so the operator never re-types secrets.
+ * Adding a destination defaults to entering new bot credentials; reusing an
+ * existing bot is an explicit choice. `defaultProviderId` pre-fills that choice.
  */
 export function resolvePlatformDefaults(
   platform: PushProviderType,
@@ -30,7 +30,7 @@ export function resolvePlatformDefaults(
   const matching = list.filter((p) => p.providerType === platform && p.enabled);
   return {
     matching,
-    mode: matching.length > 0 ? 'reuse' : 'new',
+    mode: 'new',
     defaultProviderId: matching[0]?.id ?? '',
   };
 }

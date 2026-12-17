@@ -25,7 +25,7 @@ describe('Webhook Hub personal-notifications SQLite upgrade & rollback drill', (
         path: dbPath,
         schema: {},
         migrations: {
-          migrations: WEBHOOK_HUB_MIGRATIONS.slice(0, -1),
+          migrations: WEBHOOK_HUB_MIGRATIONS.slice(0, 12),
           migrationsTable: WEBHOOK_HUB_MIGRATIONS_TABLE,
         },
       });
@@ -33,7 +33,7 @@ describe('Webhook Hub personal-notifications SQLite upgrade & rollback drill', (
       const nowIso = '2026-12-10T00:00:00.000Z';
       const nowMs = Date.parse(nowIso);
       oldDb.client
-        .prepare(
+        .query(
           `INSERT INTO ai_providers (id, name, base_url, model, response_language, api_key_enc, timeout_ms, priority, enabled, created_at, updated_at)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
@@ -51,7 +51,7 @@ describe('Webhook Hub personal-notifications SQLite upgrade & rollback drill', (
           nowIso,
         );
       oldDb.client
-        .prepare(
+        .query(
           `INSERT INTO routing_rules (id, name, enabled, priority, stop_on_match, conditions_json, mode, content_preset, ai_policy, ai_failure_fallback, target_channel_alias, message_template, created_at, updated_at)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
@@ -72,7 +72,7 @@ describe('Webhook Hub personal-notifications SQLite upgrade & rollback drill', (
           nowIso,
         );
       oldDb.client
-        .prepare(
+        .query(
           `INSERT INTO mail_jobs (id, event_id, idempotency_key, source_key, attempt, status, received_at, created_at, updated_at, next_attempt_at, routes_json, callback_status, callback_attempt_count)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
@@ -93,7 +93,7 @@ describe('Webhook Hub personal-notifications SQLite upgrade & rollback drill', (
         );
       oldDb.close();
 
-      // 2. Run forward upgrade (applies 0012_personal_notifications.sql)
+      // 2. Run forward upgrade (applies 0012 and later additive migrations)
       const upgraded = openWebhookHubDatabase(dbPath);
       try {
         const readiness = getAiReadiness(upgraded);
@@ -105,13 +105,14 @@ describe('Webhook Hub personal-notifications SQLite upgrade & rollback drill', (
         expect(rules).toHaveLength(1);
         const legacyRule = rules[0]!;
         expect(legacyRule.targetChannelAliases).toEqual(['tg-legacy']);
+        expect(legacyRule.pushLocale).toBe('inherit');
         expect(legacyRule.aiFailureFallbackExplicit).toBe(false);
         // Unconfirmed legacy AI rule safely pauses instead of silently widening/leaking raw text!
         expect(resolveRuleDeliveryAction(legacyRule, false)).toBe('pause');
 
         // In-flight mail job preserved
         const jobRow = upgraded.client
-          .prepare('SELECT id, status, callback_status FROM mail_jobs WHERE id = ?')
+          .query('SELECT id, status, callback_status FROM mail_jobs WHERE id = ?')
           .get('job-inflight') as
           { id: string; status: string; callback_status: string } | undefined;
         expect(jobRow).toEqual({
@@ -122,7 +123,7 @@ describe('Webhook Hub personal-notifications SQLite upgrade & rollback drill', (
 
         // 3. Rollback drill check: legacy SELECT projection still succeeds on upgraded schema (additive columns only)
         const rollbackProjection = upgraded.client
-          .prepare(
+          .query(
             'SELECT id, name, mode, ai_policy, ai_failure_fallback, target_channel_alias FROM routing_rules WHERE id = ?',
           )
           .get('rule-legacy-ai') as { id: string; target_channel_alias: string } | undefined;

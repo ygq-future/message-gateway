@@ -20,6 +20,8 @@ import { RoutingOptions } from './routing/RoutingOptions';
 import { NotificationModePicker } from './SourceNotificationSection';
 import { RoutingAiControls } from './routing/RoutingAiControls';
 import { RoutingTargetPicker } from './routing/RoutingTargetPicker';
+import { SearchableMultiSelect } from './routing/SearchableMultiSelect';
+import type { SearchableMultiSelectOption } from './routing/selection';
 import {
   ROUTING_MODE_KEYS,
   SOURCE_TYPE_KEYS,
@@ -230,21 +232,58 @@ export function RoutingRuleForm({
 
   const sourceTypeItems: SourceType[] = ['email', 'sms', 'webhook', 'custom'];
 
-  const toggleMailbox = (id: string, checked: boolean) => {
+  const sourceOptions: SearchableMultiSelectOption[] = [
+    ...mailboxes.map((mailbox) => ({
+      value: `mailbox:${mailbox.id}`,
+      label: mailbox.name,
+      description: mailbox.emailAddress,
+      keywords: `${mailbox.name} ${mailbox.emailAddress} ${mailbox.id}`,
+    })),
+    ...unavailableMailboxes.map((id) => ({
+      value: `mailbox:${id}`,
+      label: t('hub.routing.conditions.unavailableMailbox', { id }),
+      keywords: id,
+    })),
+    ...sources.map((source) => {
+      const typeLabel = t(SOURCE_TYPE_KEYS[source.sourceType]);
+      return {
+        value: `source:${source.key}`,
+        label: source.name,
+        description: `${source.key} · ${typeLabel}`,
+        keywords: `${source.name} ${source.key} ${typeLabel}`,
+      };
+    }),
+    ...unknownSourceKeys.map((key) => ({
+      value: `source:${key}`,
+      label: key,
+      keywords: key,
+    })),
+  ];
+  const selectedSourceValues = [
+    ...draft.mailboxIds.map((id) => `mailbox:${id}`),
+    ...selectedSourceKeys.map((key) => `source:${key}`),
+  ];
+  const updateSourceSelection = (next: string[]) => {
     setAllSources(false);
+    const mailboxSet = new Set(
+      next.filter((value) => value.startsWith('mailbox:')).map((value) => value.slice(8)),
+    );
+    const sourceSet = new Set(
+      next.filter((value) => value.startsWith('source:')).map((value) => value.slice(7)),
+    );
     patch({
-      mailboxIds: checked
-        ? Array.from(new Set([...draft.mailboxIds, id]))
-        : draft.mailboxIds.filter((entry) => entry !== id),
+      mailboxIds: sourceOptions
+        .filter(
+          (option) => option.value.startsWith('mailbox:') && mailboxSet.has(option.value.slice(8)),
+        )
+        .map((option) => option.value.slice(8)),
+      sourceKeys: sourceOptions
+        .filter(
+          (option) => option.value.startsWith('source:') && sourceSet.has(option.value.slice(7)),
+        )
+        .map((option) => option.value.slice(7))
+        .join(', '),
     });
-  };
-
-  const toggleSourceKey = (key: string, checked: boolean) => {
-    setAllSources(false);
-    const next = checked
-      ? Array.from(new Set([...selectedSourceKeys, key]))
-      : selectedSourceKeys.filter((entry) => entry !== key);
-    patch({ sourceKeys: next.join(', ') });
   };
 
   const toggleSourceType = (type: SourceType, checked: boolean) => {
@@ -333,40 +372,16 @@ export function RoutingRuleForm({
           sources.length > 0 ||
           unknownSourceKeys.length > 0 ||
           unavailableMailboxes.length > 0 ? (
-            <div className="flex flex-wrap gap-2 border-t border-border/60 pt-2">
-              {mailboxes.map((mailbox) => (
-                <Checkbox
-                  key={mailbox.id}
-                  checked={draft.mailboxIds.includes(mailbox.id)}
-                  onCheckedChange={(checked) => toggleMailbox(mailbox.id, checked)}
-                  label={`${mailbox.name} (${mailbox.emailAddress})`}
-                />
-              ))}
-              {unavailableMailboxes.map((id) => (
-                <Checkbox
-                  key={`missing-${id}`}
-                  checked
-                  onCheckedChange={(checked) => toggleMailbox(id, checked)}
-                  label={t('hub.routing.conditions.unavailableMailbox', { id })}
-                />
-              ))}
-              {sources.map((source) => (
-                <Checkbox
-                  key={source.key}
-                  checked={selectedSourceKeys.includes(source.key)}
-                  onCheckedChange={(checked) => toggleSourceKey(source.key, checked)}
-                  label={source.name}
-                  description={`${source.key} · ${t(SOURCE_TYPE_KEYS[source.sourceType])}`}
-                />
-              ))}
-              {unknownSourceKeys.map((key) => (
-                <Checkbox
-                  key={`key-${key}`}
-                  checked
-                  onCheckedChange={(checked) => toggleSourceKey(key, checked)}
-                  label={key}
-                />
-              ))}
+            <div className="border-t border-border/60 pt-2">
+              <SearchableMultiSelect
+                options={sourceOptions}
+                selected={selectedSourceValues}
+                onChange={updateSourceSelection}
+                aria-label={t('hub.routing.sourceSelect.label')}
+                placeholder={t('hub.routing.sourceSelect.placeholder')}
+                searchPlaceholder={t('hub.routing.sourceSelect.searchPlaceholder')}
+                emptyText={t('hub.routing.sourceSelect.empty')}
+              />
             </div>
           ) : (
             <p className="text-[11px] text-fg-muted">{t('hub.routing.sources.empty')}</p>

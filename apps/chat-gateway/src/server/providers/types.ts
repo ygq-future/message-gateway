@@ -222,7 +222,11 @@ export class PushProviderRegistry {
     return provider.metadata.supportedTargetTypes.includes(targetType);
   }
 
-  sanitizeAccountRow(row: ProviderAccountRow, bindingCount?: number): PublicProviderAccount {
+  sanitizeAccountRow(
+    row: ProviderAccountRow,
+    bindingCount?: number,
+    encryptKey?: string,
+  ): PublicProviderAccount {
     const providerType = pushProviderTypeSchema.parse(row.providerType);
     const provider = this.get(providerType);
     let parsedRawConfig: unknown;
@@ -231,7 +235,20 @@ export class PushProviderRegistry {
     } catch (err) {
       throw new Error(`Invalid provider config JSON for account ${row.id}`, { cause: err });
     }
-    const config = provider.parseConfig(parsedRawConfig);
+    let config = provider.parseConfig(parsedRawConfig);
+    if (providerType === 'telegram' && encryptKey) {
+      try {
+        const secret = provider.parseSecret(
+          JSON.parse(decryptSecret(row.secretEnc, encryptKey, providerAccountSecretAad(row.id))),
+        ) as { botToken?: unknown };
+        if (typeof secret.botToken === 'string') {
+          const match = /^\s*(\d+):/.exec(secret.botToken);
+          if (match?.[1]) config = { ...config, botUserId: match[1] };
+        }
+      } catch {
+        // Unreadable secrets must not block listing accounts; never expose secret material.
+      }
+    }
     return {
       id: row.id,
       providerType,

@@ -130,3 +130,50 @@ export function selectedDestinationNames(
     (alias) => destinations.find((dest) => dest.alias === alias)?.displayName ?? alias,
   );
 }
+
+export interface SearchableMultiSelectOption {
+  value: string;
+  label: string;
+  description?: string;
+  /** Extra terms included in search matching (e.g. source key or account id). */
+  keywords?: string;
+}
+export type MultiSelectNavKey = 'ArrowDown' | 'ArrowUp' | 'Home' | 'End';
+
+export function filterMultiSelectOptions(
+  options: ReadonlyArray<SearchableMultiSelectOption>,
+  query: string,
+): ReadonlyArray<SearchableMultiSelectOption> {
+  const normalized = query.trim().toLowerCase();
+  if (!normalized) return options;
+  return options.filter((option) =>
+    [option.label, option.description, option.keywords]
+      .filter(Boolean)
+      .join(' ')
+      .toLowerCase()
+      .includes(normalized),
+  );
+}
+
+export function moveMultiSelectIndex(
+  current: number,
+  count: number,
+  key: MultiSelectNavKey,
+): number {
+  if (count <= 0) return 0;
+  if (key === 'Home') return 0;
+  if (key === 'End') return count - 1;
+  if (key === 'ArrowDown') return current < 0 ? 0 : Math.min(current + 1, count - 1);
+  return current < 0 ? count - 1 : Math.max(current - 1, 0);
+}
+
+export function toggleMultiSelectValue(
+  selected: ReadonlyArray<string>,
+  value: string,
+  checked?: boolean,
+): string[] {
+  const has = selected.includes(value);
+  const next = checked ?? !has;
+  if (next) return has ? [...selected] : [...selected, value];
+  return selected.filter((entry) => entry !== value);
+}

@@ -307,15 +307,17 @@ describe('@mg/shared bun:sqlite initializer & Drizzle migration runner', () => {
       expect(livePragmas.synchronous).toBe(1);
       expect(livePragmas.foreignKeys).toBe(true);
 
-      handle.db.insert(parentsTable).values({ id: 1, name: 'parent-1' }).run();
-      handle.db.insert(childrenTable).values({ id: 10, parentId: 1, label: 'child-1' }).run();
-      expect(handle.db.select().from(childrenTable).all()).toEqual([
-        { id: 10, parentId: 1, label: 'child-1' },
-      ]);
-
-      expect(() => {
-        handle.db.insert(childrenTable).values({ id: 11, parentId: 999, label: 'orphan' }).run();
-      }).toThrow();
+      // Connection-owned statements are finalized on close before Windows removes the file.
+      const parent = handle.db.insert(parentsTable).values({ id: 1, name: 'parent-1' }).toSQL();
+      handle.client.run(parent.sql, [1, 'parent-1']);
+      const insertChild = handle.client.query(
+        handle.db.insert(childrenTable).values({ id: 10, parentId: 1, label: 'child-1' }).toSQL()
+          .sql,
+      );
+      insertChild.run(10, 1, 'child-1');
+      const select = handle.db.select().from(childrenTable).toSQL();
+      expect(handle.client.query(select.sql).values()).toEqual([[10, 1, 'child-1']]);
+      expect(() => insertChild.run(11, 999, 'orphan')).toThrow(/FOREIGN KEY/);
     } finally {
       handle.close();
     }

@@ -1,10 +1,8 @@
-import { eq } from 'drizzle-orm';
 import { z } from 'zod';
 import { MAIL_PROXY_DEFAULTS } from '../defaults';
 import type { MailCollectorDbHandle } from './db';
-import { systemSettings } from './db/schema';
 import { ImapConnectionError } from './imap/types';
-import { readSetting, writeSetting } from './settings';
+import { readGlobalProxyRaw, writeGlobalProxyUrl } from '@mg/shared';
 
 /**
  * `inherit` uses the global proxy (or a direct connection when none is configured), `direct`
@@ -61,29 +59,21 @@ export function normalizeOptionalMailProxyUrl(raw: string | null | undefined): s
   return trimmed.length === 0 ? null : normalizeMailProxyUrl(trimmed);
 }
 
-/** Raw persisted global proxy value; validated only when a connection resolves it. */
+/**
+ * Raw persisted global proxy value from the single Hub-owned source; validated only when a
+ * connection resolves it. Legacy mail-local keys are converged at startup.
+ */
 export function getStoredGlobalMailProxyUrl(handle: MailCollectorDbHandle): string | null {
-  const value = readSetting(handle, MAIL_PROXY_URL_SETTING_KEY);
-  if (typeof value !== 'string') return null;
-  const trimmed = value.trim();
-  return trimmed.length === 0 ? null : trimmed;
+  return readGlobalProxyRaw(handle.client);
 }
 
+/** Writes the single canonical global proxy source; retained for internal callers/tests. */
 export function setGlobalMailProxyUrl(
   handle: MailCollectorDbHandle,
   raw: string | null,
   nowMs = Date.now(),
 ): string | null {
-  const normalized = normalizeOptionalMailProxyUrl(raw);
-  if (normalized === null) {
-    handle.db
-      .delete(systemSettings)
-      .where(eq(systemSettings.key, MAIL_PROXY_URL_SETTING_KEY))
-      .run();
-    return null;
-  }
-  writeSetting(handle, MAIL_PROXY_URL_SETTING_KEY, normalized, nowMs);
-  return normalized;
+  return writeGlobalProxyUrl(handle.client, normalizeOptionalMailProxyUrl(raw), nowMs);
 }
 
 /**

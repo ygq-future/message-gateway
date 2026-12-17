@@ -617,4 +617,41 @@ describe('Dry-Run simulator', () => {
       runtime.close();
     }
   });
+
+  it('previews a single delivery for identical target sets', async () => {
+    const runtime = createTestRuntime({
+      now: () => NOW_MS,
+      fetchImpl: () => Promise.resolve(new Response('not found', { status: 404 })),
+    });
+    try {
+      seedSourceWith(runtime);
+      seedRule(runtime, {
+        name: 'First',
+        aiPolicy: 'skip_fast_path',
+        targetChannelAlias: 'alerts',
+        targetChannelAliases: ['alerts'],
+        stopOnMatch: false,
+        messageTemplate: 'first rule',
+      });
+      seedRule(runtime, {
+        name: 'Second',
+        aiPolicy: 'skip_fast_path',
+        targetChannelAlias: 'alerts',
+        targetChannelAliases: ['alerts'],
+        stopOnMatch: false,
+        messageTemplate: 'second rule',
+      });
+      const app = createTestAdminApp(runtime);
+
+      const result = await requestDryRun(app, {
+        sourceKey: 'android-sms',
+        body: { text: 'Your verification code is 654321' },
+        aiMode: 'mock',
+      });
+
+      expect(result.stages.routing.previews).toMatchObject([{ wouldDispatch: true }]);
+    } finally {
+      runtime.close();
+    }
+  });
 });

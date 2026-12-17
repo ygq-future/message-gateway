@@ -6,6 +6,12 @@ import { AiReadinessProvider } from './ai-readiness';
 import type { AiReadinessState, RoutingRule } from './api';
 import { RoutingRuleForm } from './components/RoutingRuleForm';
 import { RoutingTargetPicker } from './components/routing/RoutingTargetPicker';
+import {
+  filterMultiSelectOptions,
+  moveMultiSelectIndex,
+  toggleMultiSelectValue,
+} from './components/routing/selection';
+import { SearchableMultiSelect } from './components/routing/SearchableMultiSelect';
 import { AI_CATEGORIES } from '../../ai-policy';
 import { DEFAULT_MESSAGE_TEMPLATE } from '../../defaults';
 import {
@@ -42,6 +48,7 @@ const BASE_RULE: RoutingRule = {
   conditions: {},
   mode: 'ai_organize',
   contentPreset: 'smart',
+  pushLocale: 'inherit',
   aiPolicy: 'inherit',
   aiFailureFallback: 'forward_original',
   aiFailureFallbackExplicit: true,
@@ -117,6 +124,14 @@ describe('Notification rule plain-language summary', () => {
     expect(isLegacyDefaultTemplate(customized)).toBe(false);
     expect(isLegacyDefaultTemplate(BASE_RULE)).toBe(false);
     expect(countUpgradableRules([legacy, customized, BASE_RULE])).toBe(1);
+  });
+
+  it('defaults rule push locale to inherit and round-trips overrides', () => {
+    expect(toRoutingDraft(BASE_RULE).pushLocale).toBe('inherit');
+    expect(
+      buildRoutingPayload({ ...toRoutingDraft(BASE_RULE), pushLocale: 'en-US' }).pushLocale,
+    ).toBe('en-US');
+    expect(toRoutingDraft({ ...BASE_RULE, pushLocale: 'zh-CN' }).pushLocale).toBe('zh-CN');
   });
 });
 
@@ -374,14 +389,14 @@ describe('Routing channel discovery', () => {
     });
     expect(channelSyncNotice({ channels: [CHANNEL], stale: true }, t)).toEqual({
       tone: 'warning',
-      message: '接收位置暂不可用，展示上次同步结果',
+      message: '接收位置暂不可用，展示上次结果',
       retry: true,
     });
     expect(
       channelSyncNotice({ channels: [], stale: true, error: 'Gateway request timed out' }, t),
     ).toEqual({
       tone: 'danger',
-      message: '无法获取接收位置：Gateway request timed out',
+      message: '无法加载接收位置：Gateway request timed out',
       retry: true,
     });
   });
@@ -396,6 +411,8 @@ describe('Routing UI surfaces', () => {
     );
     expect(html).toContain('通知规则');
     expect(html.match(/新建通知规则/g)).toHaveLength(1);
+    expect(html).toContain('刷新');
+    expect(html).not.toContain('同步接收位置');
     expect(html).not.toMatch(/<select[\s>]/i);
   });
 
@@ -503,6 +520,7 @@ describe('Routing UI surfaces', () => {
     // Advanced settings stay collapsed until opened.
     expect(html).not.toMatch(/<details[^>]*\bopen\b/);
     expect(html).not.toContain('消息模板');
+    expect(html).toContain('推送文案语言');
   });
 
   it('lists destination targets with group badges and warns when an alias is missing', () => {
@@ -555,8 +573,7 @@ describe('Routing UI surfaces', () => {
 
     const available = render(BASE_RULE);
     expect(available).toContain('QQ 工作群');
-    expect(available).toContain('群聊');
-    expect(available).toContain('研发群 · QQ 官方 Bot（主用 QQ Bot）');
+    expect(available).not.toContain('研发群');
     expect(available).not.toContain('绑定异常');
 
     const missing = render({
@@ -724,17 +741,72 @@ describe('Routing form simplification', () => {
     expect(html).toContain('2. 通知方式');
     expect(html).toContain('3. 发送到');
     expect(html).toContain('所有来源');
-    expect(html).toContain('工作邮箱 (work@example.com)');
-    expect(html).toContain('GitHub');
-    expect(html).toContain('github · Webhook');
+    expect(html).toContain('选择邮箱或 Webhook');
+    expect(html).toContain('aria-haspopup="listbox"');
+    expect(html).not.toContain('work@example.com');
+    expect(html).not.toContain('github · Webhook');
     const selected = renderForm({
-      draft: { ...toRoutingDraft(null), sourceKeys: 'github' },
+      draft: { ...toRoutingDraft(null), mailboxIds: ['mbx-1'], sourceKeys: 'github' },
+      mailboxes: [{ id: 'mbx-1', name: '工作邮箱', emailAddress: 'work@example.com' }],
       sources: [{ key: 'github', name: 'GitHub', sourceType: 'webhook' }],
     });
+    expect(selected).toContain('工作邮箱, GitHub');
+    expect(selected).toContain('已选 2 项');
+    expect(selected).toContain('清空');
     expect(selected).toContain('接入源 GitHub');
     expect(selected).not.toContain('已配置：原始消息');
     // Name editing is not a fourth top-level block; it lives behind advanced settings.
     expect(html).not.toMatch(/<details[^>]*\bopen\b/);
+  });
+
+  it('filters 100+ mailbox and webhook options and handles multi-select keyboard helpers', () => {
+    const options = [
+      ...Array.from({ length: 120 }, (_, index) => ({
+        value: `mailbox:${index}`,
+        label: `邮箱 ${index}`,
+        description: `user${index}@example.com`,
+        keywords: `mailbox ${index}`,
+      })),
+      {
+        value: 'source:github',
+        label: 'GitHub',
+        description: 'github · Webhook',
+        keywords: 'github hook',
+      },
+    ];
+    expect(filterMultiSelectOptions(options, 'user100@').map((option) => option.value)).toEqual([
+      'mailbox:100',
+    ]);
+    expect(filterMultiSelectOptions(options, '邮箱 119').map((option) => option.value)).toEqual([
+      'mailbox:119',
+    ]);
+    expect(filterMultiSelectOptions(options, 'hook').map((option) => option.value)).toEqual([
+      'source:github',
+    ]);
+    expect(filterMultiSelectOptions(options, '  ')).toHaveLength(121);
+
+    expect(moveMultiSelectIndex(0, 5, 'ArrowDown')).toBe(1);
+    expect(moveMultiSelectIndex(0, 5, 'ArrowUp')).toBe(0);
+    expect(moveMultiSelectIndex(3, 5, 'End')).toBe(4);
+    expect(moveMultiSelectIndex(4, 5, 'ArrowDown')).toBe(4);
+    expect(moveMultiSelectIndex(2, 5, 'Home')).toBe(0);
+    expect(moveMultiSelectIndex(0, 0, 'ArrowDown')).toBe(0);
+
+    expect(toggleMultiSelectValue(['mailbox:0'], 'mailbox:1')).toEqual(['mailbox:0', 'mailbox:1']);
+    expect(toggleMultiSelectValue(['mailbox:0', 'mailbox:1'], 'mailbox:0')).toEqual(['mailbox:1']);
+
+    const html = renderToStaticMarkup(
+      <MgUiProvider defaultLocale="zh-CN" defaultTheme="light">
+        <SearchableMultiSelect
+          options={options.slice(0, 3)}
+          selected={['mailbox:0', 'mailbox:1', 'mailbox:2']}
+          onChange={() => {}}
+        />
+      </MgUiProvider>,
+    );
+    expect(html).toContain('邮箱 0 等 3 项');
+    expect(html).toContain('已选 3 项');
+    expect(html).toContain('aria-label="清空"');
   });
 
   it('keeps legacy event-type conditions visible instead of dropping them', () => {
@@ -819,17 +891,59 @@ describe('RoutingTargetPicker compact layout', () => {
       </MgUiProvider>,
     );
 
-  it('collapses to a single summary trigger until expanded while full mode lists destinations', () => {
+  it('collapses to a single name-only trigger until expanded while full mode lists destinations', () => {
     const full = renderPicker(false);
     const compact = renderPicker(true);
-    // Full mode shows the destination list, group marker and real targets.
+    // Full mode shows the destination list, group marker and real targets (also available as tooltip).
     expect(full).toContain('QQ 工作群');
     expect(full).toContain('群聊');
     expect(full).toContain('研发群 · QQ 官方 Bot（主用 QQ Bot）');
-    // Compact mode starts as one trigger that reports the selection and expands in place.
+    // Compact mode starts as one trigger that shows only selected names and has no extra collapse button.
     expect(compact).toContain('QQ 工作群');
     expect(compact).toContain('aria-expanded="false"');
-    expect(compact).toContain('研发群 · QQ 官方 Bot（主用 QQ Bot）');
+    expect(compact).not.toContain('研发群');
+    expect(compact).not.toContain('群聊');
+    expect(compact).not.toContain('收起');
     expect(compact).not.toContain('role="checkbox"');
+  });
+
+  it('does not label a destination group as personal and exposes all member targets as a tooltip', () => {
+    const collection: ChannelAliasSummary = {
+      ...destination,
+      id: 'dest-group',
+      alias: 'group-all',
+      displayName: '全部提醒',
+      kind: 'group',
+      hasGroupTarget: false,
+      bindingCount: 2,
+      targets: [
+        {
+          targetType: 'chat',
+          targetId: '10001',
+          label: '我',
+          providerType: 'telegram',
+          accountName: 'Ops TG Bot',
+          isGroup: false,
+        },
+        {
+          targetType: 'chat',
+          targetId: '10002',
+          label: '家人',
+          providerType: 'telegram',
+          accountName: 'Ops TG Bot',
+          isGroup: false,
+        },
+      ],
+    };
+    const html = renderToStaticMarkup(
+      <MgUiProvider defaultLocale="zh-CN" defaultTheme="light">
+        <RoutingTargetPicker selectedAliases={[]} onChange={() => {}} destinations={[collection]} />
+      </MgUiProvider>,
+    );
+    expect(html).toContain('接收组 (2)');
+    expect(html).not.toContain('>个人<');
+    expect(html).toContain(
+      'aria-label="我 · Telegram Bot（Ops TG Bot）、家人 · Telegram Bot（Ops TG Bot）"',
+    );
   });
 });

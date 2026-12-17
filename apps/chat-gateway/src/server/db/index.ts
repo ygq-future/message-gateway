@@ -1,5 +1,10 @@
 import { randomUUID } from 'node:crypto';
-import { buildEmbeddedMigrations, openSqliteDatabase, type SqliteDatabaseHandle } from '@mg/shared';
+import {
+  buildEmbeddedMigrations,
+  openSqliteDatabase,
+  readGlobalProxyUrl,
+  type SqliteDatabaseHandle,
+} from '@mg/shared';
 import { and, eq } from 'drizzle-orm';
 import { z } from 'zod';
 import {
@@ -75,12 +80,13 @@ export const gatewaySettingsSchema = z
 
 export type GatewaySettings = z.infer<typeof gatewaySettingsSchema>;
 
-export const gatewaySettingsPatchSchema = z.object({
-  defaultProxyUrl: z.union([httpProxyUrlSchema, z.literal(''), z.null()]).optional(),
-  qqDailyQuotaLimit: quotaDailyLimitSchema.optional(),
-  qqDailyQuotaWarningThreshold: quotaDailyLimitSchema.optional(),
-  httpTimeoutMs: httpTimeoutMsSchema.optional(),
-});
+export const gatewaySettingsPatchSchema = z
+  .object({
+    qqDailyQuotaLimit: quotaDailyLimitSchema.optional(),
+    qqDailyQuotaWarningThreshold: quotaDailyLimitSchema.optional(),
+    httpTimeoutMs: httpTimeoutMsSchema.optional(),
+  })
+  .strict();
 
 export type GatewaySettingsPatch = z.infer<typeof gatewaySettingsPatchSchema>;
 
@@ -119,11 +125,9 @@ export function readGatewaySettings(handle: ChatGatewayDbHandle): GatewaySetting
     byKey.set(row.key, row.valueJson);
   }
 
-  const defaultProxyUrl = parseSettingJson(
-    byKey.get(SETTING_KEYS.defaultProxyUrl),
-    httpProxyUrlSchema.nullable(),
-    DEFAULT_GATEWAY_SETTINGS.defaultProxyUrl,
-  );
+  // The global proxy lives in the single Hub-owned setting; the legacy chat-local key is only
+  // read during startup convergence and never saved here.
+  const defaultProxyUrl = readGlobalProxyUrl(handle.client);
   const qqDailyQuotaLimit = parseSettingJson(
     byKey.get(SETTING_KEYS.qqDailyQuotaLimit),
     quotaDailyLimitSchema,
@@ -154,15 +158,8 @@ export function updateGatewaySettings(
   nowMs = Date.now(),
 ): GatewaySettings {
   const current = readGatewaySettings(handle);
-  const normalizedProxy =
-    patch.defaultProxyUrl === undefined
-      ? current.defaultProxyUrl
-      : patch.defaultProxyUrl === '' || patch.defaultProxyUrl === null
-        ? null
-        : patch.defaultProxyUrl;
-
   const next = gatewaySettingsSchema.parse({
-    defaultProxyUrl: normalizedProxy,
+    defaultProxyUrl: current.defaultProxyUrl,
     qqDailyQuotaLimit: patch.qqDailyQuotaLimit ?? current.qqDailyQuotaLimit,
     qqDailyQuotaWarningThreshold:
       patch.qqDailyQuotaWarningThreshold ?? current.qqDailyQuotaWarningThreshold,
@@ -171,7 +168,6 @@ export function updateGatewaySettings(
 
   const nowIso = new Date(nowMs).toISOString();
   const entries: readonly [string, unknown][] = [
-    [SETTING_KEYS.defaultProxyUrl, next.defaultProxyUrl],
     [SETTING_KEYS.qqDailyQuotaLimit, next.qqDailyQuotaLimit],
     [SETTING_KEYS.qqDailyQuotaWarningThreshold, next.qqDailyQuotaWarningThreshold],
     [SETTING_KEYS.httpTimeoutMs, next.httpTimeoutMs],

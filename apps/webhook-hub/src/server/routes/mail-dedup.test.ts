@@ -12,12 +12,12 @@ import { runAuditRetentionPass } from '../audit/retention';
 
 const settingsPath = '/api/settings/mail-dedup';
 const defaults: MailDedupSettings = {
-  enabled: false,
+  enabled: true,
   windowMinutes: 30,
   scope: 'all',
   mode: 'normalized',
   groups: [],
-  stripForwardHeaders: false,
+  stripForwardHeaders: true,
   logDuplicates: true,
 };
 const hashes = {
@@ -46,7 +46,7 @@ function setup(onEvent?: (event: CanonicalEvent) => Promise<void>) {
     app.request(settingsPath + (method === 'DELETE' ? '/records' : ''), {
       method,
       headers: { cookie: adminCookieHeader(now), 'content-type': 'application/json' },
-      body: settings ? JSON.stringify({ ...defaults, enabled: true, ...settings }) : undefined,
+      body: settings ? JSON.stringify({ ...defaults, ...settings }) : undefined,
     });
   const send = async (
     id: string,
@@ -84,12 +84,12 @@ function setup(onEvent?: (event: CanonicalEvent) => Promise<void>) {
 it('skips the pipeline for forwarded mail, counts it and clears fingerprints independently from audits', async () => {
   const { runtime, admin, send, delivered } = setup();
   expect(await (await admin()).json()).toMatchObject({ settings: defaults, todayCount: 0 });
-  expect(await send('disabled', 'a')).toBe(202);
-  expect((await admin('PUT', {})).status).toBe(200);
   expect(await send('first', 'a')).toBe(202);
-  expect(await send('copy', 'b', { ...hashes, exact: 'd'.repeat(64) })).toBe(200);
-  expect(delivered.map((e) => e.eventId)).toEqual(['disabled', 'first']);
-  expect(delivered[1]?.metadata).not.toHaveProperty('bodyHashes');
+  expect(
+    await send('copy', 'b', { ...hashes, exact: 'd'.repeat(64), normalized: 'e'.repeat(64) }),
+  ).toBe(200);
+  expect(delivered.map((e) => e.eventId)).toEqual(['first']);
+  expect(delivered[0]?.metadata).not.toHaveProperty('bodyHashes');
   const rows = runtime.db.db.select().from(eventAudits).all();
   expect(rows).toMatchObject([{ eventId: 'copy', status: 'deduplicated', rawPayloadEnc: null }]);
   expect(JSON.stringify(rows)).toContain('first');
@@ -97,6 +97,13 @@ it('skips the pipeline for forwarded mail, counts it and clears fingerprints ind
   expect(await (await admin('DELETE')).json()).toMatchObject({ todayCount: 1 });
   expect(await send('after', 'b')).toBe(202);
   expect(runtime.db.db.select().from(eventAudits).all()).toHaveLength(1);
+});
+
+it('respects an explicit opt-out from cross-mailbox deduplication', async () => {
+  const { admin, send } = setup();
+  expect((await admin('PUT', { enabled: false })).status).toBe(200);
+  expect(await send('original', 'a')).toBe(202);
+  expect(await send('forward', 'b')).toBe(202);
 });
 
 it('allows a deliberate replay while suppressing other copies inside the original window', async () => {
@@ -134,7 +141,7 @@ it('honours groups, bypasses ungrouped accounts and rejects ambiguous membership
 
 it('uses full-body digests, honours exact and unquoted rules and expires the fixed window', async () => {
   const { runtime, admin, send, advance } = setup();
-  await admin('PUT', { mode: 'exact' });
+  await admin('PUT', { mode: 'exact', stripForwardHeaders: false });
   expect(await send('original', 'a')).toBe(202);
   expect(await send('different', 'b', { ...hashes, exact: 'f'.repeat(64) })).toBe(202);
   await admin('PUT', { stripForwardHeaders: true, windowMinutes: 1, logDuplicates: false });

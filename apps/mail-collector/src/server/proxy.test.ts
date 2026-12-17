@@ -3,11 +3,11 @@ import { describe, expect, it } from 'bun:test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { openMailCollectorDatabase, mailAccounts, systemSettings } from './db';
+import { openMailCollectorDatabase } from './db';
 import initSql from './db/migrations/0000_init.sql' with { type: 'text' };
 import { ImapConnectionError } from './imap/types';
+import { GLOBAL_PROXY_SETTING_KEY, GLOBAL_PROXY_SETTINGS_TABLE } from '@mg/shared';
 import {
-  MAIL_PROXY_URL_SETTING_KEY,
   getStoredGlobalMailProxyUrl,
   normalizeMailProxyUrl,
   redactProxyCredentials,
@@ -69,14 +69,18 @@ describe('mail proxy configuration', () => {
   it('fails closed when a stored global proxy is unusable', () => {
     const db = openMailCollectorDatabase(':memory:');
     try {
-      db.db
-        .insert(systemSettings)
-        .values({
-          key: MAIL_PROXY_URL_SETTING_KEY,
-          valueJson: JSON.stringify('socks5://127.0.0.1:1080'),
-          updatedAt: '2026-12-12T00:00:00.000Z',
-        })
-        .run();
+      db.client.run(
+        `CREATE TABLE IF NOT EXISTS "${GLOBAL_PROXY_SETTINGS_TABLE}" (key TEXT PRIMARY KEY NOT NULL, value_json TEXT NOT NULL, updated_at TEXT NOT NULL)`,
+      );
+      db.client
+        .query(
+          `INSERT INTO "${GLOBAL_PROXY_SETTINGS_TABLE}" (key, value_json, updated_at) VALUES (?, ?, ?)`,
+        )
+        .run(
+          GLOBAL_PROXY_SETTING_KEY,
+          JSON.stringify('socks5://127.0.0.1:1080'),
+          '2026-12-12T00:00:00.000Z',
+        );
       expectProxyError(() => resolveMailProxyUrl('inherit', null, getStoredGlobalMailProxyUrl(db)));
     } finally {
       db.close();
@@ -141,7 +145,11 @@ describe('mail proxy database upgrades', () => {
 
       const handle = openMailCollectorDatabase(dbPath);
       try {
-        const row = handle.db.select().from(mailAccounts).get();
+        const row = handle.client
+          .query<{ proxyMode: string; proxyUrl: string | null; lastErrorCode: string | null }, []>(
+            'SELECT proxy_mode AS proxyMode, proxy_url AS proxyUrl, last_error_code AS lastErrorCode FROM mail_accounts',
+          )
+          .get();
         expect(row?.proxyMode).toBe('inherit');
         expect(row?.proxyUrl).toBeNull();
         expect(row?.lastErrorCode).toBeNull();

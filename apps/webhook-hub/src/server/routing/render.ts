@@ -1,14 +1,18 @@
 import { DEFAULT_PUSH, renderTemplate, type CanonicalEvent } from '@mg/shared';
 import { aiCategoryZh, knownAiCategory } from '../../ai-policy';
-import { DEFAULT_MESSAGE_TEMPLATE } from '../../defaults';
+import {
+  DEFAULT_MESSAGE_TEMPLATE,
+  DEFAULT_PUSH_LOCALE,
+  PUSH_LOCALES,
+  type PushLocale,
+} from '../../defaults';
 import type { AiPatch, AiUrgency } from '../ai/types';
 import type { RoutingRule } from './types';
 
 export const MESSAGE_CONTENT_MAX_CHARS = 64 * 1024;
 
 /** Language of the locally rendered push body (AI text keeps its own configured language). */
-export const PUSH_LOCALES = ['zh-CN', 'en-US'] as const;
-export type PushLocale = (typeof PUSH_LOCALES)[number];
+export { PUSH_LOCALES, type PushLocale };
 
 export interface PushStrings {
   urgency: Record<AiUrgency, string>;
@@ -105,10 +109,19 @@ export function formatPushTimestamp(iso: string, timeZone?: string): string {
 }
 
 export interface PushRenderContext {
-  /** Push-body language; omitted means the persisted default (simplified Chinese). */
+  /** Global push-body language used when a rule inherits it; omitted means simplified Chinese. */
   locale?: PushLocale;
   /** Source/mailbox display name resolved by the caller (`sources.name`). */
   sourceName?: string;
+}
+
+/** An explicit per-rule language wins; `inherit` (or a missing legacy value) follows the global one. */
+export function resolveRulePushLocale(
+  rule: Pick<RoutingRule, 'pushLocale'>,
+  fallbackLocale: PushLocale | undefined,
+): PushLocale {
+  if (rule.pushLocale === 'zh-CN' || rule.pushLocale === 'en-US') return rule.pushLocale;
+  return fallbackLocale ?? DEFAULT_PUSH_LOCALE;
 }
 
 function stringsFor(locale: PushLocale | undefined): PushStrings {
@@ -225,6 +238,8 @@ export function renderPresetContent(
   patch: AiPatch | undefined,
   context: PushRenderContext,
 ): PresetRenderResult {
+  const locale = resolveRulePushLocale(rule, context.locale);
+  const renderContext = locale === context.locale ? context : { ...context, locale };
   if (rule.contentPreset === 'custom') {
     const rendered = renderTemplate(rule.messageTemplate, {
       event: {
@@ -249,22 +264,22 @@ export function renderPresetContent(
   }
 
   if (rule.contentPreset === 'original') {
-    return { content: originalMessage(event, context), fallbackApplied: false };
+    return { content: originalMessage(event, renderContext), fallbackApplied: false };
   }
 
-  const smart = patch ? smartBlock(event, patch, context) : undefined;
+  const smart = patch ? smartBlock(event, patch, renderContext) : undefined;
   if (!smart) {
-    return { content: originalMessage(event, context), fallbackApplied: true };
+    return { content: originalMessage(event, renderContext), fallbackApplied: true };
   }
 
   if (rule.contentPreset === 'smart') {
     return {
-      content: [smart, SOURCE_DIVIDER, sourceLines(event, context).join('\n')].join('\n\n'),
+      content: [smart, SOURCE_DIVIDER, sourceLines(event, renderContext).join('\n')].join('\n\n'),
       fallbackApplied: false,
     };
   }
 
-  const strings = stringsFor(context.locale);
+  const strings = stringsFor(renderContext.locale);
   const subject = inlineText(event.title) || strings.noSubject;
   const body = event.content.trim();
   const original = [`**${strings.original}**`, `### ${subject}`];
@@ -274,7 +289,7 @@ export function renderPresetContent(
       smart,
       SOURCE_DIVIDER,
       original.join('\n\n'),
-      sourceLines(event, context).join('\n'),
+      sourceLines(event, renderContext).join('\n'),
     ].join('\n\n'),
     fallbackApplied: false,
   };

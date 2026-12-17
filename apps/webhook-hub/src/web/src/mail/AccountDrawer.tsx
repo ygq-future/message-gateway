@@ -1,3 +1,4 @@
+import { ProxyFields } from '../components/ProxyFields';
 import { useEffect, useMemo, useRef, useState, type SubmitEvent } from 'react';
 import {
   Badge,
@@ -10,7 +11,6 @@ import {
   SecretInput,
   Select,
   Switch,
-  drawerDraftsEqual,
   focusDrawerField,
   focusFirstInvalid,
   useDrawerCloseGuard,
@@ -37,13 +37,13 @@ import {
   imapFailureText,
   isValidProxyUrl,
   normalizeFormSecret,
-  redactProxyUrlCredentials,
   toggleFolder,
   validateAccountForm,
   type AccountFormIssue,
   type AccountFormState,
 } from './presentation';
 
+import { planAccountFormInit, type AccountFormApplied } from './presentation';
 export interface AccountDrawerProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -73,8 +73,7 @@ export function AccountDrawer({
   const [probeError, setProbeError] = useState<string | null>(null);
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const formRef = useRef<HTMLFormElement>(null);
-  const initializedKeyRef = useRef<string | null>(null);
-  const appliedBaselineRef = useRef<AccountFormState | null>(null);
+  const appliedRef = useRef<AccountFormApplied | null>(null);
 
   const draftKey = editingAccount
     ? `collector:account:${editingAccount.id}`
@@ -97,36 +96,32 @@ export function AccountDrawer({
 
   useEffect(() => {
     if (!open) {
-      initializedKeyRef.current = null;
-      appliedBaselineRef.current = null;
+      appliedRef.current = null;
       return;
     }
-    const isNewKey = initializedKeyRef.current !== draftKey;
-    const baselineChanged =
-      appliedBaselineRef.current !== null &&
-      !drawerDraftsEqual(appliedBaselineRef.current, draft.baselineValue);
-    const untouched =
-      appliedBaselineRef.current !== null && drawerDraftsEqual(form, appliedBaselineRef.current);
-    if (!isNewKey && !(baselineChanged && untouched)) return;
-    initializedKeyRef.current = draftKey;
-    appliedBaselineRef.current = draft.baselineValue;
-    const timer = window.setTimeout(() => {
-      const nextForm = draft.restoredValue ?? draft.baselineValue;
-      setForm(nextForm);
-      setAdvancedOpen(
-        editingAccount !== null ||
-          nextForm.providerPreset === 'custom' ||
-          nextForm.name.trim().length > 0 ||
-          nextForm.username.trim().length > 0,
-      );
-      setSaving(false);
-      setFormError(null);
-      setProbing(false);
-      setProbeFolders(null);
-      setProbeLatency(null);
-      setProbeError(null);
-    }, 0);
-    return () => window.clearTimeout(timer);
+    const plan = planAccountFormInit({
+      applied: appliedRef.current,
+      draftKey,
+      baseline: draft.baselineValue,
+      form,
+      restored: draft.restoredValue,
+    });
+    if (!plan) return;
+    appliedRef.current = plan.applied;
+    const nextForm = plan.nextForm;
+    setForm(nextForm);
+    setAdvancedOpen(
+      editingAccount !== null ||
+        nextForm.providerPreset === 'custom' ||
+        nextForm.name.trim().length > 0 ||
+        nextForm.username.trim().length > 0,
+    );
+    setSaving(false);
+    setFormError(null);
+    setProbing(false);
+    setProbeFolders(null);
+    setProbeLatency(null);
+    setProbeError(null);
   }, [open, draftKey, draft.baselineValue, draft.restoredValue, form, editingAccount]);
 
   const issueMessage = (issue: AccountFormIssue): string => {
@@ -498,55 +493,14 @@ export function AccountDrawer({
               </div>
             </div>
 
-            <div className="flex flex-col gap-2">
-              <span className="text-xs font-medium text-fg">
-                {t('collector.accounts.form.proxyMode')}
-              </span>
-              <RadioGroup
-                value={form.proxyMode}
-                options={[
-                  {
-                    value: 'inherit',
-                    label: t('collector.accounts.form.proxyInherit'),
-                    description: t('collector.accounts.form.proxyInheritHint', {
-                      proxy: globalProxyUrl
-                        ? redactProxyUrlCredentials(globalProxyUrl)
-                        : t('collector.accounts.form.proxyNone'),
-                    }),
-                  },
-                  {
-                    value: 'direct',
-                    label: t('collector.accounts.form.proxyDirect'),
-                    description: t('collector.accounts.form.proxyDirectHint'),
-                  },
-                  {
-                    value: 'custom',
-                    label: t('collector.accounts.form.proxyCustom'),
-                    description: t('collector.accounts.form.proxyCustomHint'),
-                  },
-                ]}
-                onValueChange={(value) => setForm((prev) => ({ ...prev, proxyMode: value }))}
-                aria-label={t('collector.accounts.form.proxyMode')}
-              />
-              {form.proxyMode === 'custom' ? (
-                <FormField
-                  label={t('collector.accounts.form.proxyUrl')}
-                  htmlFor="account-proxy-url"
-                >
-                  {({ id }) => (
-                    <Input
-                      id={id}
-                      value={form.proxyUrl}
-                      mono
-                      placeholder={t('collector.accounts.form.proxyUrlPlaceholder')}
-                      onChange={(event) =>
-                        setForm((prev) => ({ ...prev, proxyUrl: event.target.value }))
-                      }
-                    />
-                  )}
-                </FormField>
-              ) : null}
-            </div>
+            <ProxyFields
+              mode={form.proxyMode}
+              url={form.proxyUrl}
+              onModeChange={(proxyMode) => setForm((prev) => ({ ...prev, proxyMode }))}
+              onUrlChange={(proxyUrl) => setForm((prev) => ({ ...prev, proxyUrl }))}
+              globalUrl={globalProxyUrl}
+              fieldId="account-proxy-url"
+            />
           </div>
         </details>
 

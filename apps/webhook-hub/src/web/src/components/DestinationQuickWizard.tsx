@@ -1,3 +1,4 @@
+import { ProxyFields } from './ProxyFields';
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import type { ChannelAliasSummary } from '@mg/shared/contracts';
 import {
@@ -20,6 +21,8 @@ import {
   type GatewayProviderAccount,
   type PushTargetType,
 } from '../api';
+import type { ProviderProxyMode } from '../chat/api';
+import { buildProviderProxyPayload, isValidProviderProxyUrl } from '../chat/proxy';
 
 export interface DestinationQuickWizardProps {
   open: boolean;
@@ -107,6 +110,10 @@ export function DestinationQuickForm({
   const [qqAppId, setQqAppId] = useState('');
   const [qqAppSecret, setQqAppSecret] = useState('');
   const [qqSandbox, setQqSandbox] = useState(false);
+  const [proxyMode, setProxyMode] = useState<ProviderProxyMode>('inherit');
+  const [proxyUrlInput, setProxyUrlInput] = useState('');
+  const [globalProxyUrl, setGlobalProxyUrl] = useState<string | null>(null);
+  const [captureMode, setCaptureMode] = useState<'auto' | 'manual'>('auto');
 
   const [session, setSession] = useState<BindingSessionSnapshot | null>(null);
   const mounted = useRef(false);
@@ -136,6 +143,21 @@ export function DestinationQuickForm({
     },
     [toast],
   );
+
+  useEffect(() => {
+    let active = true;
+    void hubApi
+      .getSettings()
+      .then((res) => {
+        if (active) setGlobalProxyUrl(res.defaultProxyUrl ?? null);
+      })
+      .catch((err: unknown) => {
+        if (active) setError(err instanceof Error ? err.message : String(err));
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     if (initialProviders) return;
@@ -236,6 +258,12 @@ export function DestinationQuickForm({
   }, [sessionRunning, session, stopSession]);
 
   const resetTarget = () => {
+    const sid = activeSessionIdRef.current;
+    if (sid) void stopSession(sid);
+    setSession(null);
+    setGroupConfirmed(false);
+    setDestName('');
+    nameTouchedRef.current = false;
     setTarget(null);
     setManualId('');
     setManualLabel('');
@@ -243,15 +271,10 @@ export function DestinationQuickForm({
   };
 
   const handlePlatformChange = (nextPlatform: WizardPlatform) => {
-    const sid = activeSessionIdRef.current;
-    if (sid) void stopSession(sid);
+    resetTarget();
     platformRef.current = nextPlatform;
     setPlatform(nextPlatform);
-    setSession(null);
-    setTarget(null);
-    setGroupConfirmed(false);
-    setDestName('');
-    nameTouchedRef.current = false;
+    setCaptureMode('auto');
     setManualType(nextPlatform === 'telegram' ? 'chat' : 'c2c');
     setError(null);
     const defaults = resolvePlatformDefaults(nextPlatform, providers);
@@ -304,6 +327,10 @@ export function DestinationQuickForm({
       setError(t('hub.dest.wizard.credentialRequired'));
       return null;
     }
+    if (proxyMode === 'custom' && !isValidProviderProxyUrl(proxyUrlInput)) {
+      setError(t('gateway.providers.proxyUrlInvalid'));
+      return null;
+    }
     setBusy('verify');
     try {
       const config =
@@ -312,24 +339,30 @@ export function DestinationQuickForm({
         platform === 'qq_official'
           ? { appSecret: qqAppSecret.trim() }
           : { botToken: botToken.trim() };
+      const proxy = buildProviderProxyPayload(proxyMode, proxyUrlInput);
       const verifyRes = await hubApi.verifyGatewayProvider({
         providerType: platform,
         config,
         secret,
+        ...proxy,
       });
       if (!mounted.current) return null;
       if (!verifyRes.ok) {
         setError(verifyRes.error ?? t('hub.dest.wizard.credentialRequired'));
         return null;
       }
+      const telegramUserId = verifyRes.result?.identity?.id?.trim();
       const fallbackName =
-        platform === 'telegram' ? 'Telegram Bot' : `QQ Bot (${qqAppId.trim().slice(0, 8)})`;
+        platform === 'telegram'
+          ? `Telegram Bot${telegramUserId ? ` (${telegramUserId})` : ''}`
+          : `QQ Bot (${qqAppId.trim().slice(0, 8)})`;
       const created = await hubApi.createGatewayProvider({
         providerType: platform,
         name: fallbackName,
         enabled: true,
         config,
         secret,
+        ...proxy,
       });
       if (!mounted.current) return null;
       setProviders((prev) => [...prev, created.account]);
@@ -380,7 +413,7 @@ export function DestinationQuickForm({
 
   const handleSave = async () => {
     const issue = validateDestinationDraft({
-      providerAccountId: mode === 'reuse' ? selectedProviderId : '',
+      providerAccountId: selectedProviderId,
       target,
       groupConfirmed,
     });
@@ -470,29 +503,35 @@ export function DestinationQuickForm({
             ]}
             onValueChange={(val) => handlePlatformChange(val)}
           />
-          {matchingProviders.length > 0 ? (
-            <Button
-              type="button"
-              size="sm"
-              variant="ghost"
-              onClick={() => {
-                resetTarget();
-                if (mode === 'reuse') {
-                  setMode('new');
-                  return;
-                }
-                setMode('reuse');
-                setSelectedProviderId(
-                  (prev) =>
-                    (matchingProviders.some((m) => m.id === prev) ? prev : '') ||
-                    matchingProviders[0]!.id,
-                );
-              }}
-            >
-              {mode === 'reuse' ? t('hub.dest.wizard.botNew') : t('hub.dest.wizard.botReuse')}
-            </Button>
-          ) : null}
         </div>
+
+        {matchingProviders.length > 0 ? (
+          <div className="flex flex-col gap-1.5">
+            <span className="text-xs font-medium text-fg">
+              {t('hub.dest.wizard.credentialMode')}
+            </span>
+            <RadioGroup<'new' | 'reuse'>
+              value={mode}
+              aria-label={t('hub.dest.wizard.credentialMode')}
+              options={[
+                { value: 'new', label: t('hub.dest.wizard.botNew') },
+                { value: 'reuse', label: t('hub.dest.wizard.botReuse') },
+              ]}
+              onValueChange={(val) => {
+                resetTarget();
+                setMode(val);
+                setError(null);
+                if (val === 'reuse') {
+                  setSelectedProviderId((prev) =>
+                    matchingProviders.some((m) => m.id === prev)
+                      ? prev
+                      : (matchingProviders[0]?.id ?? ''),
+                  );
+                }
+              }}
+            />
+          </div>
+        ) : null}
 
         {mode === 'reuse' && matchingProviders.length > 0 ? (
           <FormField label={t('hub.dest.col.bot')}>
@@ -521,7 +560,12 @@ export function DestinationQuickForm({
               <>
                 <FormField label={t('hub.dest.wizard.appId')} required>
                   {({ id }) => (
-                    <Input id={id} value={qqAppId} onChange={(e) => setQqAppId(e.target.value)} />
+                    <Input
+                      id={id}
+                      inputMode="numeric"
+                      value={qqAppId}
+                      onChange={(e) => setQqAppId(e.target.value)}
+                    />
                   )}
                 </FormField>
                 <FormField label={t('hub.dest.wizard.appSecret')} required>
@@ -539,6 +583,13 @@ export function DestinationQuickForm({
                 </div>
               </>
             )}
+            <ProxyFields
+              mode={proxyMode}
+              url={proxyUrlInput}
+              onModeChange={setProxyMode}
+              onUrlChange={setProxyUrlInput}
+              globalUrl={globalProxyUrl}
+            />
           </div>
         )}
       </div>
@@ -592,100 +643,137 @@ export function DestinationQuickForm({
               )}
             </FormField>
           </div>
-        ) : listening && session ? (
-          <div className="flex flex-col gap-2">
-            <p className="text-[11px] text-fg-muted">{t('hub.dest.wizard.bindCodeHint')}</p>
-            <div className="flex items-center justify-between gap-2 rounded border border-border bg-surface px-2.5 py-1.5">
-              <code className="truncate font-mono text-sm font-semibold text-fg select-all">
-                {session.command || session.commandText || '—'}
-              </code>
-              <Badge tone="accent" mono>
-                {t('hub.dest.wizard.bindCountdown', { seconds: countdownSeconds })}
-              </Badge>
-            </div>
-            <div
-              role="progressbar"
-              aria-label={t('hub.dest.wizard.bindCountdown', { seconds: countdownSeconds })}
-              aria-valuemin={0}
-              aria-valuemax={countdownTtl}
-              aria-valuenow={countdownSeconds}
-              className="h-1.5 w-full overflow-hidden rounded-full bg-subtle"
-            >
-              <div
-                className="h-full rounded-full bg-accent transition-[width] duration-500 ease-linear"
-                style={{ width: `${countdownPercent}%` }}
-              />
-            </div>
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-[11px] text-fg-muted">{t('hub.dest.wizard.waiting')}</span>
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                onClick={() => {
-                  void stopSession(session.id);
-                  setSession(null);
-                }}
-              >
-                {t('hub.dest.wizard.stopBind')}
-              </Button>
-            </div>
-          </div>
         ) : (
-          <p className="text-[11px] text-fg-muted">{t('hub.dest.wizard.bindModeAuto')}</p>
-        )}
+          <div className="flex flex-col gap-2">
+            <RadioGroup<'auto' | 'manual'>
+              value={captureMode}
+              aria-label={t('hub.dest.wizard.bindMode')}
+              options={[
+                {
+                  value: 'auto',
+                  label: t('hub.dest.wizard.bindModeAuto'),
+                  description: t('hub.dest.wizard.bindModeAutoHint'),
+                },
+                {
+                  value: 'manual',
+                  label: t('hub.dest.wizard.bindModeManual'),
+                  description: t('hub.dest.wizard.bindModeManualHint'),
+                },
+              ]}
+              onValueChange={(val) => {
+                resetTarget();
+                setCaptureMode(val);
+              }}
+            />
 
-        <details className="group">
-          <summary className="cursor-pointer text-[11px] font-medium text-fg-muted select-none hover:text-fg">
-            {t('hub.dest.wizard.bindModeManual')}
-          </summary>
-          <div className="mt-2 flex flex-col gap-2">
-            {platform === 'qq_official' ? (
-              <FormField label={t('hub.dest.wizard.manualType')}>
-                {({ id }) => (
-                  <Select
-                    id={id}
-                    value={manualType}
-                    options={[
-                      { value: 'c2c', label: t('hub.routing.destKindPersonal') },
-                      { value: 'group', label: t('hub.routing.destKindGroup') },
-                    ]}
-                    onValueChange={(val) => setManualType(val)}
+            {captureMode === 'manual' ? (
+              <div className="flex flex-col gap-2">
+                <p className="text-[11px] text-fg-muted">
+                  {platform === 'telegram'
+                    ? t('hub.dest.wizard.manualHintTelegram')
+                    : t('hub.dest.wizard.manualHintQq')}
+                </p>
+                {platform === 'qq_official' ? (
+                  <FormField label={t('hub.dest.wizard.manualType')}>
+                    {({ id }) => (
+                      <Select
+                        id={id}
+                        value={manualType}
+                        options={[
+                          { value: 'c2c', label: t('hub.routing.destKindPersonal') },
+                          { value: 'group', label: t('hub.routing.destKindGroup') },
+                        ]}
+                        onValueChange={(val) => setManualType(val)}
+                      />
+                    )}
+                  </FormField>
+                ) : null}
+                <FormField
+                  label={
+                    platform === 'telegram'
+                      ? t('hub.dest.wizard.manualIdTelegram')
+                      : t('hub.dest.wizard.manualIdQq')
+                  }
+                  required
+                >
+                  {({ id }) => (
+                    <Input
+                      id={id}
+                      inputMode={platform === 'telegram' ? 'numeric' : undefined}
+                      signed={platform === 'telegram'}
+                      value={manualId}
+                      onChange={(e) => setManualId(e.target.value)}
+                      placeholder={
+                        platform === 'telegram'
+                          ? '123456789 / -100...'
+                          : 'user_openid / group_openid'
+                      }
+                    />
+                  )}
+                </FormField>
+                <FormField label={t('hub.dest.wizard.manualLabel')}>
+                  {({ id }) => (
+                    <Input
+                      id={id}
+                      value={manualLabel}
+                      onChange={(e) => setManualLabel(e.target.value)}
+                    />
+                  )}
+                </FormField>
+                <div className="flex justify-end">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    loading={busy === 'verify'}
+                    onClick={() => void handleManualApply()}
+                  >
+                    {t('hub.dest.wizard.useManual')}
+                  </Button>
+                </div>
+              </div>
+            ) : listening && session ? (
+              <div className="flex flex-col gap-2">
+                <p className="text-[11px] text-fg-muted">{t('hub.dest.wizard.bindCodeHint')}</p>
+                <div className="flex items-center justify-between gap-2 rounded border border-border bg-surface px-2.5 py-1.5">
+                  <code className="truncate font-mono text-sm font-semibold text-fg select-all">
+                    {session.command || session.commandText || '—'}
+                  </code>
+                  <Badge tone="accent" mono>
+                    {t('hub.dest.wizard.bindCountdown', { seconds: countdownSeconds })}
+                  </Badge>
+                </div>
+                <div
+                  role="progressbar"
+                  aria-label={t('hub.dest.wizard.bindCountdown', { seconds: countdownSeconds })}
+                  aria-valuemin={0}
+                  aria-valuemax={countdownTtl}
+                  aria-valuenow={countdownSeconds}
+                  className="h-1.5 w-full overflow-hidden rounded-full bg-subtle"
+                >
+                  <div
+                    className="h-full rounded-full bg-accent transition-[width] duration-500 ease-linear"
+                    style={{ width: `${countdownPercent}%` }}
                   />
-                )}
-              </FormField>
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[11px] text-fg-muted">{t('hub.dest.wizard.waiting')}</span>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      void stopSession(session.id);
+                      setSession(null);
+                    }}
+                  >
+                    {t('hub.dest.wizard.stopBind')}
+                  </Button>
+                </div>
+              </div>
             ) : null}
-            <FormField label={t('hub.dest.wizard.manualId')} required>
-              {({ id }) => (
-                <Input
-                  id={id}
-                  value={manualId}
-                  onChange={(e) => setManualId(e.target.value)}
-                  placeholder={platform === 'telegram' ? '123456789 or -100...' : 'OpenID'}
-                />
-              )}
-            </FormField>
-            <FormField label={t('hub.dest.wizard.manualLabel')}>
-              {({ id }) => (
-                <Input
-                  id={id}
-                  value={manualLabel}
-                  onChange={(e) => setManualLabel(e.target.value)}
-                />
-              )}
-            </FormField>
-            <div className="flex justify-end">
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                onClick={() => void handleManualApply()}
-              >
-                {t('hub.dest.wizard.useManual')}
-              </Button>
-            </div>
           </div>
-        </details>
+        )}
       </div>
 
       {error ? (
@@ -711,7 +799,7 @@ export function DestinationQuickForm({
           >
             {t('hub.dest.wizard.saveAndUse')}
           </Button>
-        ) : listening ? null : (
+        ) : listening || captureMode !== 'auto' ? null : (
           <Button
             type="button"
             variant="primary"

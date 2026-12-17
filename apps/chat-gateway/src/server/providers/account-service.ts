@@ -106,7 +106,11 @@ export function listProviderAccountSummaries(
   }
 
   return rows.map((row) =>
-    runtime.providers.sanitizeAccountRow(row, countByAccount.get(row.id) ?? 0),
+    runtime.providers.sanitizeAccountRow(
+      row,
+      countByAccount.get(row.id) ?? 0,
+      runtime.secrets.encryptKey,
+    ),
   );
 }
 
@@ -173,7 +177,10 @@ export function createProviderAccountRecord(
   };
 
   runtime.db.db.insert(providerAccounts).values(inserted).run();
-  return { ok: true, account: runtime.providers.sanitizeAccountRow(inserted, 0) };
+  return {
+    ok: true,
+    account: runtime.providers.sanitizeAccountRow(inserted, 0, runtime.secrets.encryptKey),
+  };
 }
 
 export async function verifyProviderCredentialsRecord(

@@ -1,6 +1,11 @@
 import { pushUrgencySchema, sourceTypeSchema } from '@mg/shared';
 import { z } from 'zod';
-import { DEFAULT_MESSAGE_TEMPLATE, ROUTING_RULE_DEFAULTS } from '../../defaults';
+import {
+  DEFAULT_MESSAGE_TEMPLATE,
+  ROUTING_RULE_DEFAULTS,
+  ROUTING_RULE_PUSH_LOCALES,
+  type RoutingRulePushLocale,
+} from '../../defaults';
 
 export const ROUTING_AI_POLICIES = ['inherit', 'force_on', 'skip_fast_path'] as const;
 export type RoutingAiPolicy = (typeof ROUTING_AI_POLICIES)[number];
@@ -62,6 +67,7 @@ const routingRuleFields = {
   targetChannelAlias: channelAliasEntrySchema.optional(),
   targetChannelAliases: z.array(channelAliasEntrySchema).min(1).max(20).optional(),
   contentPreset: z.enum(ROUTING_CONTENT_PRESETS).optional(),
+  pushLocale: z.enum(ROUTING_RULE_PUSH_LOCALES).optional(),
   messageTemplate: z.string().min(1).max(8000).optional(),
 };
 
@@ -73,6 +79,7 @@ interface RulePolicyFields {
   targetChannelAlias?: string;
   targetChannelAliases?: string[];
   contentPreset?: RoutingContentPreset;
+  pushLocale?: RoutingRulePushLocale;
   messageTemplate?: string;
 }
 
@@ -85,6 +92,7 @@ interface ResolvedRulePolicy {
   targetChannelAlias: string;
   targetChannelAliases: string[];
   contentPreset: RoutingContentPreset;
+  pushLocale: RoutingRulePushLocale;
   messageTemplate: string;
 }
 
@@ -128,6 +136,7 @@ function resolveRulePolicy(input: RulePolicyFields): ResolvedRulePolicy {
   const aiFailureFallbackExplicit = input.aiFailureFallback !== undefined;
   const aiFailureFallback: RoutingAiFailureFallback =
     input.aiFailureFallback ?? ROUTING_RULE_DEFAULTS.aiFailureFallback;
+  const pushLocale = input.pushLocale ?? ROUTING_RULE_DEFAULTS.pushLocale;
   const messageTemplate = input.messageTemplate ?? DEFAULT_MESSAGE_TEMPLATE;
   // A `direct` rule never receives AI output, so its implicit preset is the original message
   // rather than a smart preset that would always report a fallback.
@@ -154,6 +163,7 @@ function resolveRulePolicy(input: RulePolicyFields): ResolvedRulePolicy {
     targetChannelAlias,
     targetChannelAliases,
     contentPreset,
+    pushLocale,
     messageTemplate,
   };
 }
@@ -198,6 +208,7 @@ export const routingRulePatchSchema = z.object({
   targetChannelAlias: channelAliasEntrySchema.optional(),
   targetChannelAliases: z.array(channelAliasEntrySchema).min(1).max(20).optional(),
   contentPreset: z.enum(ROUTING_CONTENT_PRESETS).optional(),
+  pushLocale: z.enum(ROUTING_RULE_PUSH_LOCALES).optional(),
   messageTemplate: z.string().min(1).max(8000).optional(),
   expectedVersion: z.number().int().positive().optional(),
 });
@@ -222,6 +233,7 @@ export interface RoutingRule {
   targetChannelAlias: string;
   targetChannelAliases: string[];
   contentPreset: RoutingContentPreset;
+  pushLocale: RoutingRulePushLocale;
   messageTemplate: string;
   version: number;
   createdAt: string;

@@ -16,6 +16,7 @@ import type {
   RoutingMode,
   RoutingRule,
   RoutingRuleInput,
+  RoutingRulePushLocale,
   SourceType,
   TextCondition,
 } from '../../api';
@@ -328,6 +329,7 @@ export interface RoutingDraft {
   stopOnMatch: boolean;
   mode: RoutingMode;
   contentPreset: RoutingContentPreset;
+  pushLocale: RoutingRulePushLocale;
   channel: string;
   channels: string[];
   version?: number;
@@ -386,6 +388,7 @@ export function toRoutingDraft(rule: RoutingRule | null): RoutingDraft {
     stopOnMatch: rule?.stopOnMatch ?? ROUTING_RULE_DEFAULTS.stopOnMatch,
     mode: rule?.mode ?? ROUTING_RULE_DEFAULTS.mode,
     contentPreset: rule?.contentPreset ?? ROUTING_RULE_DEFAULTS.directContentPreset,
+    pushLocale: rule?.pushLocale ?? ROUTING_RULE_DEFAULTS.pushLocale,
     channel: channels[0] ?? '',
     channels,
     ...(rule?.version !== undefined ? { version: rule.version } : {}),
@@ -474,6 +477,7 @@ export function buildRoutingPayload(draft: RoutingDraft): RoutingRuleInput {
     conditions: buildConditions(draft),
     mode: draft.mode,
     contentPreset: draft.contentPreset,
+    pushLocale: draft.pushLocale,
     aiPolicy: syncAiPolicy(draft.mode, draft.aiPolicy),
     aiFailureFallback: draft.fallback,
     targetChannelAlias: aliases[0] ?? '',

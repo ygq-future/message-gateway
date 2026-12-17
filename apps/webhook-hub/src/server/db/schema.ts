@@ -121,6 +121,8 @@ export const aiProviders = sqliteTable(
     timeoutMs: integer('timeout_ms').notNull().default(AI_DEFAULTS.timeoutMs),
     priority: integer('priority').notNull().default(AI_DEFAULTS.priority),
     enabled: integer('enabled', { mode: 'boolean' }).notNull().default(AI_DEFAULTS.enabled),
+    proxyMode: text('proxy_mode').notNull().default('inherit'),
+    proxyUrl: text('proxy_url'),
     createdAt: text('created_at').notNull(),
     updatedAt: text('updated_at').notNull(),
     /** Lifetime counters of external analysis attempts; independent of audit retention. */
@@ -169,6 +171,7 @@ export const routingRules = sqliteTable(
     contentPreset: text('content_preset')
       .notNull()
       .default(ROUTING_RULE_DEFAULTS.storedContentPreset),
+    pushLocale: text('push_locale').notNull().default(ROUTING_RULE_DEFAULTS.pushLocale),
     targetChannelAlias: text('target_channel_alias').notNull(),
     /** JSON array of target channel aliases; null for legacy single-target rows. */
     targetChannelAliasesJson: text('target_channel_aliases_json'),

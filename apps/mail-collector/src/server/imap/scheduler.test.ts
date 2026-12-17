@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { mailboxCursors, pushOutbox } from '../db';
+import { setGlobalMailProxyUrl } from '../proxy';
 import type { MailCollectorRuntime } from '../runtime';
 import { createTestApp, createTestRuntime, loginAsAdmin } from '../testing';
 import { ImapConnectionError, type ImapConnectConfig, type MailConnection } from './types';
@@ -341,7 +342,8 @@ describe('Automatic IMAP monitoring', () => {
     const id = await h.add();
     await h.tick();
     const first = h.active();
-    await h.request('settings', 'PATCH', { proxyUrl: 'http://127.0.0.1:8888' });
+    setGlobalMailProxyUrl(h.runtime.db, 'http://127.0.0.1:8888');
+    h.runtime.scheduler.refresh();
     await h.tick();
     expect(first.session.closed).toBe(true);
     expect(h.active().session.config.proxyUrl).toBe('http://127.0.0.1:8888');

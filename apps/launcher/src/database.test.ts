@@ -445,6 +445,25 @@ function tableCount(client: Database, table: string): number {
 }
 
 describe('unified database preparation', () => {
+  it('moves an existing IMAP proxy into shared settings once and respects clearing it', () => {
+    const secrets = createSecrets(createDataDir());
+    const dbPath = prepareDatabase(secrets);
+    const mail = openMailCollectorDatabase(dbPath);
+    try {
+      mail.client.run(
+        'INSERT INTO mail_collector_system_settings (key,value_json,updated_at) VALUES (?,?,?)',
+        [MAIL_PROXY_URL_SETTING_KEY, JSON.stringify('http://localhost:7888'), NOW_ISO],
+      );
+      prepareDatabase(secrets);
+      expect(getStoredGlobalMailProxyUrl(mail)).toBe('http://localhost:7888');
+      expect(mail.db.select().from(mailSystemSettings).all()).toHaveLength(0);
+      setGlobalMailProxyUrl(mail, null);
+      prepareDatabase(secrets);
+      expect(getStoredGlobalMailProxyUrl(mail)).toBeNull();
+    } finally {
+      mail.close();
+    }
+  });
   it('runs all three module migrations in one file with isolated tables and ledgers', () => {
     const dataDir = createDataDir();
     const secrets = createSecrets(dataDir);
@@ -456,7 +475,7 @@ describe('unified database preparation', () => {
     const hub = openWebhookHubDatabase(dbPath, { encryptKey: ENCRYPT_KEY });
     try {
       setGlobalMailProxyUrl(mail, 'http://127.0.0.1:7891');
-      updateGatewaySettings(chat, { defaultProxyUrl: 'http://127.0.0.1:7892' });
+      updateGatewaySettings(chat, { httpTimeoutMs: 12000 });
       setGuardSettings(hub, { enabled: true, threshold: 0.6, idleMs: 15000 }, Date.now());
     } finally {
       mail.close();
@@ -469,7 +488,8 @@ describe('unified database preparation', () => {
     const reopenedHub = openWebhookHubDatabase(dbPath, { encryptKey: ENCRYPT_KEY });
     try {
       expect(getStoredGlobalMailProxyUrl(reopenedMail)).toBe('http://127.0.0.1:7891');
-      expect(readGatewaySettings(reopenedChat).defaultProxyUrl).toBe('http://127.0.0.1:7892');
+      expect(readGatewaySettings(reopenedChat).defaultProxyUrl).toBe('http://127.0.0.1:7891');
+      expect(readGatewaySettings(reopenedChat).httpTimeoutMs).toBe(12000);
 
       const tables = reopenedMail.client
         .query<{ name: string }, []>("SELECT name FROM sqlite_master WHERE type = 'table'")
@@ -483,11 +503,22 @@ describe('unified database preparation', () => {
       expect(tables).toContain(WEBHOOK_HUB_MIGRATIONS_TABLE);
       expect(tables).toContain(CHAT_GATEWAY_MIGRATIONS_TABLE);
 
-      expect(reopenedMail.db.select().from(mailSystemSettings).all()).toHaveLength(1);
-      expect(reopenedChat.db.select().from(chatSystemSettings).all()).toHaveLength(4);
-      expect(reopenedHub.db.select().from(hubSystemSettings).all()).toMatchObject([
-        { key: 'guard.settings' },
-      ]);
+      expect(reopenedMail.db.select().from(mailSystemSettings).all()).toHaveLength(0);
+      expect(
+        reopenedChat.db
+          .select()
+          .from(chatSystemSettings)
+          .all()
+          .map((row) => row.key),
+      ).not.toContain('default_proxy_url');
+      expect(
+        reopenedHub.db
+          .select()
+          .from(hubSystemSettings)
+          .all()
+          .map((row) => row.key)
+          .sort(),
+      ).toEqual([GUARD_SETTINGS_SETTING_KEY, OUTBOUND_PROXY_SETTING_KEY].sort());
     } finally {
       reopenedMail.close();
       reopenedChat.close();
@@ -548,7 +579,7 @@ describe('unified database preparation', () => {
       expect(secondary.proxyUrl).toBeNull();
 
       const mailSettings = mail.db.select().from(mailSystemSettings).all();
-      expect(mailSettings.map((row) => row.key)).toEqual([MAIL_PROXY_URL_SETTING_KEY]);
+      expect(mailSettings).toHaveLength(0);
       expect(getStoredGlobalMailProxyUrl(mail)).toBe('http://127.0.0.1:7890');
 
       expect(tableCount(mail.client, 'mailbox_cursors')).toBe(0);

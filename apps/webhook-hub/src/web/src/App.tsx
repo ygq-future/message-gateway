@@ -45,7 +45,6 @@ function HubConsole() {
   const [authError, setAuthError] = useState<string | null>(null);
   const [dryRunSeed, setDryRunSeed] = useState<DryRunSeed | null>(null);
   const [routingInitialRuleId, setRoutingInitialRuleId] = useState<string | null>(null);
-  const [settingsTab, setSettingsTab] = useState<'privacy' | 'network' | 'logs'>('privacy');
 
   useEffect(() => {
     setUnauthorizedListener(() => {
@@ -195,10 +194,7 @@ function HubConsole() {
       >
         {section === 'sources' ? (
           <SourcesPage
-            onNavigate={(target) => {
-              if (target === 'settings') setSettingsTab('logs');
-              navigate(target);
-            }}
+            onNavigate={navigate}
             onOpenRule={(ruleId) => {
               setRoutingInitialRuleId(ruleId);
               navigate('routing');
@@ -225,13 +221,7 @@ function HubConsole() {
             }}
           />
         ) : null}
-        {section === 'settings' ? (
-          <SettingsPage
-            key={settingsTab}
-            initialTab={settingsTab}
-            onOpenDryRun={() => navigate('dryRun')}
-          />
-        ) : null}
+        {section === 'settings' ? <SettingsPage onOpenDryRun={() => navigate('dryRun')} /> : null}
       </AppShell>
     </AiReadinessProvider>
   );

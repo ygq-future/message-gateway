@@ -453,10 +453,7 @@ describe('Chat Gateway HTTP API seams (multi-account, auth, idempotent dispatch 
     const validSettingsRes = await app.request('/api/settings', {
       method: 'PATCH',
       headers: authHeaders,
-      body: JSON.stringify({
-        defaultProxyUrl: 'http://127.0.0.1:7890',
-        qqDailyQuotaWarningThreshold: 750,
-      }),
+      body: JSON.stringify({ qqDailyQuotaWarningThreshold: 750 }),
     });
     expect(validSettingsRes.status).toBe(200);
     expect(

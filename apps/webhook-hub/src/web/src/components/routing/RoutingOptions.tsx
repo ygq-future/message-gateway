@@ -12,7 +12,7 @@ import {
   type SelectOption,
 } from '@mg/ui';
 import { ChevronDown, Sparkles } from 'lucide-react';
-import type { AiFailureFallback, RoutingContentPreset } from '../../api';
+import type { AiFailureFallback, RoutingContentPreset, RoutingRulePushLocale } from '../../api';
 import {
   ROUTING_CONTENT_PRESETS,
   ROUTING_PRESET_HINT_KEYS,
@@ -129,11 +129,33 @@ export function RoutingOptions({
             </FormField>
           ) : null}
 
+          <FormField
+            label={t('hub.routing.pushLocale.label')}
+            htmlFor="routing-push-locale"
+            hint={t('hub.routing.pushLocale.overrideHint')}
+          >
+            {({ id }) => (
+              <Select
+                id={id}
+                value={draft.pushLocale}
+                options={
+                  [
+                    { value: 'inherit', label: t('hub.routing.pushLocale.inherit') },
+                    { value: 'zh-CN', label: '简体中文' },
+                    { value: 'en-US', label: 'English' },
+                  ] satisfies SelectOption<RoutingRulePushLocale>[]
+                }
+                onValueChange={(value) => patch({ pushLocale: value })}
+              />
+            )}
+          </FormField>
+
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <FormField label={t('hub.routing.field.priority')} htmlFor="routing-priority">
               {({ id }) => (
                 <Input
                   id={id}
+                  inputMode="numeric"
                   value={draft.priority}
                   onChange={(event) => patch({ priority: event.target.value })}
                 />

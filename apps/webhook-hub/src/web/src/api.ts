@@ -86,6 +86,8 @@ export type RoutingMode = 'direct' | 'ai_organize' | 'ai_filter';
 /** Rendered push body: smart summary, summary plus original, plain original, or a template. */
 export type RoutingContentPreset = 'smart' | 'summary_original' | 'original' | 'custom';
 export type RoutingPushLocale = 'zh-CN' | 'en-US';
+/** Per-rule push-body language; `inherit` follows the global persisted language. */
+export type RoutingRulePushLocale = 'inherit' | RoutingPushLocale;
 export type AuditStatus =
   'dispatched' | 'suppressed' | 'dropped' | 'dispatch_failed' | 'unrouted' | 'deduplicated';
 export type AiMode = 'live' | 'mock' | 'skip';
@@ -370,6 +372,8 @@ export interface AiProviderAdmin {
   timeoutMs: number;
   priority: number;
   enabled: boolean;
+  proxyMode: 'inherit' | 'direct' | 'custom';
+  proxyUrl: string | null;
   hasApiKey: boolean;
   configVersion: number;
   testState: AiProviderTestState;
@@ -394,6 +398,8 @@ export interface AiProviderInput {
   timeoutMs?: number;
   priority: number;
   enabled: boolean;
+  proxyMode?: 'inherit' | 'direct' | 'custom';
+  proxyUrl?: string | null;
 }
 
 export type AiProbeStatus = 'ok' | 'timeout' | 'http_error' | 'parse_error' | 'request_error';
@@ -471,6 +477,7 @@ export interface RoutingRule {
   conditions: RoutingConditions;
   mode: RoutingMode;
   contentPreset: RoutingContentPreset;
+  pushLocale: RoutingRulePushLocale;
   aiPolicy: AiPipelinePolicy;
   aiFailureFallback: AiFailureFallback;
   aiFailureFallbackExplicit: boolean;
@@ -490,6 +497,7 @@ export interface RoutingRuleInput {
   conditions: RoutingConditions;
   mode?: RoutingMode;
   contentPreset?: RoutingContentPreset;
+  pushLocale?: RoutingRulePushLocale;
   aiPolicy?: AiPipelinePolicy;
   aiFailureFallback?: AiFailureFallback;
   targetChannelAlias?: string;
@@ -1097,7 +1105,13 @@ export const hubApi = {
     requestJson<{ ok: true; providers: AiProviderAdmin[]; readiness?: AiReadinessState }>(
       '/api/ai/providers',
     ),
-  listAiModels: (input: { providerId?: string; baseUrl?: string; apiKey?: string }) =>
+  listAiModels: (input: {
+    providerId?: string;
+    baseUrl?: string;
+    apiKey?: string;
+    proxyMode?: 'inherit' | 'direct' | 'custom';
+    proxyUrl?: string | null;
+  }) =>
     requestJson<AiModelListResult>('/api/ai/models', {
       method: 'POST',
       body: JSON.stringify(input),
@@ -1280,10 +1294,17 @@ export const hubApi = {
       body: JSON.stringify(payload),
     }),
   verifyGatewayProvider: (payload: Record<string, unknown>) =>
-    requestJson<{ ok: boolean; latencyMs?: number; identity?: string; error?: string }>(
-      '/api/gateway/providers/verify',
-      { method: 'POST', body: JSON.stringify(payload) },
-    ),
+    requestJson<{
+      ok: boolean;
+      verified?: boolean;
+      latencyMs?: number;
+      result?: {
+        providerType: PushProviderType;
+        identity: { id?: string; name?: string; username?: string };
+        latencyMs: number;
+      };
+      error?: string;
+    }>('/api/gateway/providers/verify', { method: 'POST', body: JSON.stringify(payload) }),
   createBindingSession: (providerAccountId: string) =>
     requestJson<{ ok: true; session: BindingSessionSnapshot }>('/api/gateway/binding-sessions', {
       method: 'POST',

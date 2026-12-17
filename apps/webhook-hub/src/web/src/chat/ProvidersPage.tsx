@@ -105,6 +105,7 @@ export function ProvidersPanel({ onBindProvider, onChanged }: ProvidersPanelProp
               : t('gateway.providers.verifyIdentityTg', {
                   name: res.result.identity.name ?? 'Bot',
                   username: res.result.identity.username ?? 'unknown',
+                  id: res.result.identity.id ?? '—',
                 }),
         });
       } else if (res.diagnostic) {
@@ -152,6 +153,11 @@ export function ProvidersPanel({ onBindProvider, onChanged }: ProvidersPanelProp
           <span className="font-medium text-fg">{row.name}</span>
           {row.providerType === 'qq_official' && typeof row.config.appId === 'string' ? (
             <span className="font-mono text-xs text-fg-muted">AppID {row.config.appId}</span>
+          ) : null}
+          {row.providerType === 'telegram' && typeof row.config.botUserId === 'string' ? (
+            <span className="font-mono text-xs text-fg-muted">
+              {t('gateway.providers.userId', { id: row.config.botUserId })}
+            </span>
           ) : null}
         </div>
       ),

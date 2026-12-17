@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { afterEach, describe, expect, it } from 'bun:test';
-import { decryptSecret, INTERNAL_MAIL_SOURCE_KEY } from '@mg/shared';
+import { decryptSecret, INTERNAL_MAIL_SOURCE_KEY, writeGlobalProxyUrl } from '@mg/shared';
 import { eq } from 'drizzle-orm';
 import type { Hono } from 'hono';
 import { mailAccounts } from '../db';
@@ -575,17 +575,9 @@ describe('mail-collector admin HTTP seams', () => {
     const legacyPatch = await app.request('/api/settings', {
       method: 'PATCH',
       headers: jsonHeaders(cookie),
-      body: JSON.stringify({
-        hubBaseUrl: 'http://hub.test:3001/',
-        internalApiToken: 'custom-token',
-        clearInternalToken: true,
-      }),
+      body: JSON.stringify({ proxyUrl: 'http://127.0.0.1:7890' }),
     });
-    expect(legacyPatch.status).toBe(200);
-    const legacyBody = (await legacyPatch.json()) as { settings: Record<string, unknown> };
-    expect(legacyBody.settings).toEqual({
-      proxyUrl: null,
-    });
+    expect(legacyPatch.status).toBe(404);
 
     const testRes = await app.request('/api/settings/test', {
       method: 'POST',
@@ -597,7 +589,7 @@ describe('mail-collector admin HTTP seams', () => {
 
   it('persists global and per-account proxies and applies them to probes and polling', async () => {
     const seen: Array<string | null> = [];
-    const { app, cookie } = await createHarness({
+    const { runtime, app, cookie } = await createHarness({
       onConnect: (config) => {
         seen.push(config.proxyUrl);
       },
@@ -610,18 +602,9 @@ describe('mail-collector admin HTTP seams', () => {
     };
     expect(initialBody.settings.proxyUrl).toBeNull();
 
-    const invalidSettings = await app.request('/api/settings', {
-      method: 'PATCH',
-      headers: jsonHeaders(cookie),
-      body: JSON.stringify({ proxyUrl: 'socks5://127.0.0.1:1080' }),
-    });
-    expect(invalidSettings.status).toBe(400);
-
-    const settingsRes = await app.request('/api/settings', {
-      method: 'PATCH',
-      headers: jsonHeaders(cookie),
-      body: JSON.stringify({ proxyUrl: ' http://127.0.0.1:7890 ' }),
-    });
+    // The global proxy is written through the single Hub source; mail settings stays read-only.
+    writeGlobalProxyUrl(runtime.db.client, ' http://127.0.0.1:7890 ');
+    const settingsRes = await app.request('/api/settings', { headers: { cookie } });
     expect(settingsRes.status).toBe(200);
     const settingsBody = (await settingsRes.json()) as {
       settings: { proxyUrl: string | null };
@@ -747,11 +730,8 @@ describe('mail-collector admin HTTP seams', () => {
     expect(directPoll.status).toBe(200);
     expect(seen[seen.length - 1]).toBeNull();
 
-    const clearedSettings = await app.request('/api/settings', {
-      method: 'PATCH',
-      headers: jsonHeaders(cookie),
-      body: JSON.stringify({ proxyUrl: '' }),
-    });
+    writeGlobalProxyUrl(runtime.db.client, null);
+    const clearedSettings = await app.request('/api/settings', { headers: { cookie } });
     expect(clearedSettings.status).toBe(200);
     const clearedBody = (await clearedSettings.json()) as {
       settings: { proxyUrl: string | null };

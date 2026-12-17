@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ChannelAliasSummary } from '@mg/shared/contracts';
-import { Badge, Button, Checkbox, useI18n } from '@mg/ui';
+import { Badge, Button, Checkbox, Tooltip, useI18n } from '@mg/ui';
 import { ChevronDown, Plus } from 'lucide-react';
 import { DestinationQuickForm } from '../DestinationQuickWizard';
 import {
@@ -88,12 +88,6 @@ export function RoutingTargetPicker({
 
   const selectedNames = selectedDestinationNames(selectedAliases, destinations);
   const expandedNow = expanded || wizardOpen;
-  const selectedTargetsSummary = selectedAliases
-    .flatMap((alias) => {
-      const dest = destinations.find((d) => d.alias === alias);
-      return dest ? (dest.targets ?? []).map((target) => describeChannelTarget(target, t)) : [];
-    })
-    .join(' · ');
   const unknownAliases = selectedAliases.filter(
     (alias) => !destinations.some((d) => d.alias === alias),
   );
@@ -116,17 +110,7 @@ export function RoutingTargetPicker({
         {selectedAliases.length === 0 ? (
           <span className="truncate text-fg-muted">{t('hub.routing.targetsCompactEmpty')}</span>
         ) : (
-          <>
-            <span className="truncate">{selectedNames.join('、')}</span>
-            {hasGroupSelected ? (
-              <Badge tone="warning">{t('hub.routing.destKindGroup')}</Badge>
-            ) : null}
-            {selectedTargetsSummary ? (
-              <span className="hidden truncate text-[11px] text-fg-muted sm:inline">
-                {selectedTargetsSummary}
-              </span>
-            ) : null}
-          </>
+          <span className="truncate">{selectedNames.join('、')}</span>
         )}
       </span>
     </Button>
@@ -143,19 +127,6 @@ export function RoutingTargetPicker({
       <div className="flex flex-wrap items-center justify-between gap-2">
         {compactTrigger}
         <span className="flex items-center gap-1.5">
-          {compact && expandedNow ? (
-            <Button
-              type="button"
-              size="sm"
-              variant="ghost"
-              onClick={() => {
-                setWizardOpen(false);
-                setExpanded(false);
-              }}
-            >
-              {t('hub.routing.doneEdit')}
-            </Button>
-          ) : null}
           <Button
             type="button"
             size="sm"
@@ -270,27 +241,50 @@ export function RoutingTargetPicker({
                       >
                         <div className="flex min-w-0 flex-1 items-center gap-2">
                           <Checkbox
+                            id={`dest-${dest.alias}`}
                             checked={checked}
                             onCheckedChange={(next) => toggleDestination(dest, next)}
                             aria-label={`${dest.displayName} (${dest.alias})`}
                           />
                           <div className="flex min-w-0 flex-1 flex-col">
                             <div className="flex min-w-0 flex-wrap items-center gap-1">
-                              <span className="truncate text-xs font-medium text-fg">
+                              <label
+                                htmlFor={`dest-${dest.alias}`}
+                                className="cursor-pointer truncate text-xs font-medium text-fg"
+                              >
                                 {dest.displayName}
-                              </span>
+                              </label>
                               {isCollection ? (
-                                <Badge tone="neutral">
-                                  {t('hub.routing.destKindCollection', {
-                                    count: dest.bindingCount ?? targets.length,
-                                  })}
-                                </Badge>
+                                <Tooltip
+                                  content={
+                                    <ul className="max-h-60 space-y-1 overflow-auto break-words">
+                                      {targets.map((target, index) => (
+                                        <li key={index}>{describeChannelTarget(target, t)}</li>
+                                      ))}
+                                    </ul>
+                                  }
+                                >
+                                  <button
+                                    type="button"
+                                    className="cursor-help rounded focus-visible:outline-accent"
+                                    aria-label={targets
+                                      .map((target) => describeChannelTarget(target, t))
+                                      .join('、')}
+                                  >
+                                    {' '}
+                                    <Badge tone="neutral">
+                                      {t('hub.routing.destKindCollection', {
+                                        count: dest.bindingCount ?? targets.length,
+                                      })}
+                                    </Badge>
+                                  </button>
+                                </Tooltip>
                               ) : null}
-                              <Badge tone={isGroup ? 'warning' : 'neutral'}>
-                                {isGroup
-                                  ? t('hub.routing.destKindGroup')
-                                  : t('hub.routing.destKindPersonal')}
-                              </Badge>
+                              {isGroup ? (
+                                <Badge tone="warning">{t('hub.routing.destKindGroup')}</Badge>
+                              ) : isCollection ? null : (
+                                <Badge tone="neutral">{t('hub.routing.destKindPersonal')}</Badge>
+                              )}
                               {statusTone ? (
                                 <Badge tone={statusTone}>
                                   {dest.status === 'empty'
@@ -301,8 +295,13 @@ export function RoutingTargetPicker({
                                 </Badge>
                               ) : null}
                             </div>
-                            {targets.length > 0 ? (
-                              <span className="truncate text-[11px] text-fg-muted">
+                            {!isCollection && targets.length > 0 ? (
+                              <span
+                                className="truncate text-[11px] text-fg-muted"
+                                title={targets
+                                  .map((target) => describeChannelTarget(target, t))
+                                  .join(' · ')}
+                              >
                                 {targets
                                   .map((target) => describeChannelTarget(target, t))
                                   .join(' · ')}

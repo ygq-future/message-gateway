@@ -331,13 +331,13 @@ export function SourcesPage({
                 setAdding(false);
                 if (mail) {
                   void Promise.all([collectorApi.listPresets(), collectorApi.getSettings()])
-                    .then(([p, s]) =>
+                    .then(([p, s]) => {
                       setEditingMailbox({
                         account: mail,
                         presets: p.presets,
                         proxy: s.settings.proxyUrl,
-                      }),
-                    )
+                      });
+                    })
                     .catch((err: unknown) =>
                       toast.notify({
                         tone: 'error',
@@ -380,15 +380,9 @@ export function SourcesPage({
                         }
                       >
                         {detail}{' '}
-                        {mail && (
-                          <MonitoringBadge
-                            status={
-                              !mail.enabled
-                                ? 'disabled'
-                                : (mailboxes?.monitoring[mail.id] ?? 'waiting')
-                            }
-                          />
-                        )}
+                        {mail && mail.enabled ? (
+                          <MonitoringBadge status={mailboxes?.monitoring[mail.id] ?? 'waiting'} />
+                        ) : null}
                       </span>
                       {!item.enabled || problem ? (
                         <span className="block truncate text-xs text-warning">

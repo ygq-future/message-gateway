@@ -11,7 +11,6 @@ import {
   Input,
   PageHeader,
   ResponsiveTable,
-  Select,
   StickyFormActions,
   Tabs,
   useI18n,
@@ -31,7 +30,6 @@ export function DestinationsPage() {
   const [providers, setProviders] = useState<GatewayProviderAccount[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [ruleUsageCount, setRuleUsageCount] = useState<Record<string, number>>({});
 
   const [wizardOpen, setWizardOpen] = useState(false);
   const [wizardProviderId, setWizardProviderId] = useState<string | undefined>(undefined);
@@ -50,32 +48,12 @@ export function DestinationsPage() {
   const [groupMembers, setGroupMembers] = useState<string[]>([]);
   const [groupSaving, setGroupSaving] = useState(false);
 
-  const [switchTarget, setSwitchTarget] = useState<ChannelAliasSummary | null>(null);
-  const [switchProviderId, setSwitchProviderId] = useState('');
-  const [switchingBot, setSwitchingBot] = useState(false);
-
   const loadAll = useCallback(() => {
-    return Promise.all([
-      hubApi.listDestinations(),
-      hubApi.listGatewayProviders(),
-      hubApi.listRoutingRules(),
-    ])
-      .then(([destRes, providerRes, rulesRes]) => {
+    return Promise.all([hubApi.listDestinations(), hubApi.listGatewayProviders()])
+      .then(([destRes, providerRes]) => {
         setItems(destRes.destinations ?? []);
         setError(!destRes.ok && destRes.error ? destRes.error : null);
         setProviders(providerRes.accounts ?? []);
-
-        const counts: Record<string, number> = {};
-        for (const rule of rulesRes.rules) {
-          const aliases =
-            rule.targetChannelAliases.length > 0
-              ? rule.targetChannelAliases
-              : [rule.targetChannelAlias];
-          for (const alias of aliases) {
-            counts[alias] = (counts[alias] ?? 0) + 1;
-          }
-        }
-        setRuleUsageCount(counts);
       })
       .catch((err: unknown) => {
         setError(err instanceof Error ? err.message : String(err));
@@ -220,39 +198,12 @@ export function DestinationsPage() {
     }
   };
 
-  const submitSwitchBot = async () => {
-    if (!switchTarget || !switchProviderId) return;
-    const bindingId = switchTarget.targets?.[0]?.bindingId;
-    if (!bindingId) return;
-    setSwitchingBot(true);
-    try {
-      const res = await hubApi.switchBindingProvider(bindingId, {
-        newProviderAccountId: switchProviderId,
-        sendTestMessage: true,
-      });
-      if (!res.ok) {
-        toast.notify({ tone: 'error', title: res.error ?? 'Switch failed' });
-        return;
-      }
-      setSwitchTarget(null);
-      await loadAll();
-      toast.notify({ tone: 'success', title: t('hub.dest.switchBot.success') });
-    } catch (err) {
-      toast.notify({ tone: 'error', title: err instanceof Error ? err.message : String(err) });
-    } finally {
-      setSwitchingBot(false);
-    }
-  };
-
   const { destinationColumns, groupColumns } = useDestinationColumns({
-    providers,
     busyId,
     testingId,
     toggleEnabled,
     testPush,
     openGroupEditor,
-    setSwitchTarget,
-    setSwitchProviderId,
     setRenameTarget,
     setRenameValue,
     setDeleting,
@@ -464,62 +415,6 @@ export function DestinationsPage() {
               }}
             >
               {t('common.action.save')}
-            </Button>
-          </StickyFormActions>
-        </div>
-      </Drawer>
-
-      <Drawer
-        open={switchTarget !== null}
-        onOpenChange={(open) => {
-          if (!open) setSwitchTarget(null);
-        }}
-        saving={switchingBot}
-        title={t('hub.dest.switchBot.title')}
-      >
-        <div className="flex flex-col gap-3">
-          {switchTarget?.targets?.[0] ? (
-            <p className="text-xs text-fg-muted">
-              {t('hub.dest.switchBot.hint', {
-                targetType: switchTarget.targets[0].targetType,
-                targetId: switchTarget.targets[0].targetId,
-              })}
-            </p>
-          ) : null}
-          <p className="text-xs text-warning">
-            {t('hub.dest.switchBot.impact', {
-              count: switchTarget ? (ruleUsageCount[switchTarget.alias] ?? 0) : 0,
-            })}
-          </p>
-          <FormField label={t('hub.dest.switchBot.select')} required>
-            {({ id }) => {
-              const pt = switchTarget?.targets?.[0]?.providerType;
-              const opts = providers
-                .filter((p) => p.enabled && (!pt || p.providerType === pt))
-                .map((p) => ({ value: p.id, label: p.name }));
-              return (
-                <Select
-                  id={id}
-                  value={switchProviderId || null}
-                  options={opts}
-                  onValueChange={setSwitchProviderId}
-                />
-              );
-            }}
-          </FormField>
-          <StickyFormActions>
-            <Button type="button" variant="outline" onClick={() => setSwitchTarget(null)}>
-              {t('common.action.cancel')}
-            </Button>
-            <Button
-              type="button"
-              variant="primary"
-              loading={switchingBot}
-              onClick={() => {
-                void submitSwitchBot();
-              }}
-            >
-              {t('hub.dest.switchBot.confirm')}
             </Button>
           </StickyFormActions>
         </div>

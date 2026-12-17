@@ -17,6 +17,8 @@ const PROVIDER: AiProviderAdmin = {
   timeoutMs: AI_DEFAULTS.timeoutMs,
   priority: 10,
   enabled: true,
+  proxyMode: 'inherit',
+  proxyUrl: null,
   hasApiKey: true,
   configVersion: 1,
   testState: 'passed',

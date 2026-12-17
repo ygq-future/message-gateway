@@ -50,6 +50,7 @@ export interface MountedModuleApp {
 }
 
 export interface CreateWebhookHubAdminAppOptions {
+  onProxyChanged?: () => void;
   distRoot?: string;
   cookieSecure?: boolean;
   /** Module admin apps mounted in-process under their own prefixes behind the single hub login. */
@@ -98,7 +99,7 @@ export function createWebhookHubAdminApp(
   registerAdminAuditRoutes(app, runtime);
   registerAdminDryRunRoutes(app, runtime);
   registerAdminGuardRoutes(app, runtime);
-  registerAdminSettingsRoutes(app, runtime);
+  registerAdminSettingsRoutes(app, runtime, options?.onProxyChanged);
   registerAdminNetworkRoutes(app, runtime);
 
   for (const mounted of options?.moduleApps ?? []) {

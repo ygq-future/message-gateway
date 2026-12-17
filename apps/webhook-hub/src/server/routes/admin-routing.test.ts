@@ -42,6 +42,7 @@ interface RuleEnvelope {
     mode: string;
     aiPolicy: string;
     contentPreset: string;
+    pushLocale: string;
     conditions: Record<string, unknown>;
     targetChannelAlias: string;
   };
@@ -327,6 +328,59 @@ describe('routing admin API', () => {
         method: 'PUT',
         headers: headers(),
         body: JSON.stringify({ pushLocale: 'fr-FR' }),
+      });
+      expect(invalid.status).toBe(400);
+    } finally {
+      runtime.close();
+    }
+  });
+
+  it('defaults per-rule push locale to inherit and persists overrides', async () => {
+    const runtime = createTestRuntime({ now: () => NOW_MS });
+    try {
+      const app = createTestAdminApp(runtime);
+      const createdRes = await app.request('/api/routing/rules', {
+        method: 'POST',
+        headers: headers(),
+        body: JSON.stringify({ name: 'Default locale', targetChannelAlias: 'alerts' }),
+      });
+      const created = (await createdRes.json()) as RuleEnvelope;
+      expect(created.rule.pushLocale).toBe('inherit');
+
+      const overriddenRes = await app.request('/api/routing/rules', {
+        method: 'POST',
+        headers: headers(),
+        body: JSON.stringify({
+          name: 'English alerts',
+          targetChannelAlias: 'alerts',
+          pushLocale: 'en-US',
+        }),
+      });
+      expect(overriddenRes.status).toBe(201);
+      const overridden = (await overriddenRes.json()) as RuleEnvelope;
+      expect(overridden.rule.pushLocale).toBe('en-US');
+
+      const patchedRes = await app.request(`/api/routing/rules/${overridden.rule.id}`, {
+        method: 'PATCH',
+        headers: headers(),
+        body: JSON.stringify({ pushLocale: 'zh-CN' }),
+      });
+      expect(patchedRes.status).toBe(200);
+      expect(((await patchedRes.json()) as RuleEnvelope).rule.pushLocale).toBe('zh-CN');
+
+      const listed = (await (
+        await app.request('/api/routing/rules', { headers: headers() })
+      ).json()) as RuleListEnvelope;
+      expect(listed.rules.find((rule) => rule.id === overridden.rule.id)?.pushLocale).toBe('zh-CN');
+
+      const invalid = await app.request('/api/routing/rules', {
+        method: 'POST',
+        headers: headers(),
+        body: JSON.stringify({
+          name: 'Invalid locale',
+          targetChannelAlias: 'alerts',
+          pushLocale: 'fr-FR',
+        }),
       });
       expect(invalid.status).toBe(400);
     } finally {

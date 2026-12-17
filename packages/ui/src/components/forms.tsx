@@ -88,15 +88,47 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
 
 export interface InputProps extends Omit<InputHTMLAttributes<HTMLInputElement>, 'type'> {
   type?: 'text' | 'email' | 'url' | 'search' | 'tel' | 'password' | 'numeric';
+  signed?: boolean;
   mono?: boolean;
   invalid?: boolean;
   leadingIcon?: ReactNode;
   trailing?: ReactNode;
 }
 
+function numericText(value: string, decimal: boolean, signed: boolean) {
+  const sign = signed && value.startsWith('-') ? '-' : '';
+  const dot = decimal ? value.indexOf('.') : -1;
+  if (dot < 0) return sign + value.replace(/\D/g, '');
+  return `${sign}${value.slice(0, dot).replace(/\D/g, '')}.${value.slice(dot + 1).replace(/\D/g, '')}`;
+}
+
+function numericChange(
+  onChange: InputProps['onChange'],
+  decimal: boolean,
+  signed: boolean,
+  value: InputProps['value'],
+): InputProps['onChange'] {
+  return (event) => {
+    const input = event.currentTarget;
+    const original = input.value;
+    const next = numericText(original, decimal, signed);
+    if (original !== next) {
+      const caret = input.selectionStart;
+      input.value = next;
+      if (caret !== null) {
+        const offset = numericText(original.slice(0, caret), decimal, signed).length;
+        input.setSelectionRange(offset, offset);
+      }
+      if (value !== undefined && next === String(value)) return;
+    }
+    onChange?.(event);
+  };
+}
+
 export const Input = forwardRef<HTMLInputElement, InputProps>(function Input(
   {
     type = 'text',
+    signed = false,
     mono = false,
     invalid = false,
     leadingIcon,
@@ -108,7 +140,8 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(function Input(
   ref,
 ) {
   const htmlType = type === 'numeric' ? 'text' : type;
-  const resolvedInputMode = type === 'numeric' ? (inputMode ?? 'decimal') : inputMode;
+  const resolvedInputMode = type === 'numeric' ? (inputMode ?? 'numeric') : inputMode;
+  const numeric = resolvedInputMode === 'numeric' || resolvedInputMode === 'decimal';
 
   return (
     <div
@@ -134,6 +167,11 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(function Input(
           mono && 'font-mono tabular-nums',
         )}
         {...rest}
+        onChange={
+          numeric
+            ? numericChange(rest.onChange, resolvedInputMode === 'decimal', signed, rest.value)
+            : rest.onChange
+        }
       />
       {trailing ? <span className="shrink-0">{trailing}</span> : null}
     </div>

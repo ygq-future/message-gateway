@@ -2,7 +2,11 @@ import { randomUUID } from 'node:crypto';
 import { and, asc, eq, sql } from 'drizzle-orm';
 import type { WebhookHubDbHandle } from '../db';
 import { routingRules, type RoutingRuleInsert, type RoutingRuleRow } from '../db/schema';
-import { DEFAULT_MESSAGE_TEMPLATE, ROUTING_RULE_DEFAULTS } from '../../defaults';
+import {
+  DEFAULT_MESSAGE_TEMPLATE,
+  ROUTING_RULE_DEFAULTS,
+  ROUTING_RULE_PUSH_LOCALES,
+} from '../../defaults';
 import { compileSafePattern, RedactionRuleError } from '../redaction/regex-safety';
 import {
   ROUTING_AI_FAILURE_FALLBACKS,
@@ -116,6 +120,7 @@ function rowToRoutingRule(row: RoutingRuleRow): RoutingRule {
     targetChannelAlias: targetChannelAliases[0] ?? row.targetChannelAlias,
     targetChannelAliases,
     contentPreset: parseEnum(row.contentPreset, ROUTING_CONTENT_PRESETS, 'content_preset'),
+    pushLocale: parseEnum(row.pushLocale, ROUTING_RULE_PUSH_LOCALES, 'push_locale'),
     messageTemplate: row.messageTemplate,
     version: row.version,
     createdAt: row.createdAt,
@@ -181,6 +186,7 @@ export function createRoutingRule(
     targetChannelAliasesJson: JSON.stringify(targetChannelAliases),
     version: 1,
     contentPreset: input.contentPreset,
+    pushLocale: input.pushLocale,
     messageTemplate: input.messageTemplate,
     createdAt: nowIso,
     updatedAt: nowIso,
@@ -243,6 +249,7 @@ export function updateRoutingRule(
       targetChannelAliasesJson: JSON.stringify(nextAliases),
       version: existing.version + 1,
       contentPreset,
+      pushLocale: patch.pushLocale ?? existing.pushLocale,
       messageTemplate,
       updatedAt: new Date(nowMs).toISOString(),
     })

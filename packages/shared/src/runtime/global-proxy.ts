@@ -1,0 +1,70 @@
+import type { Database } from 'bun:sqlite';
+import {
+  GLOBAL_PROXY_SETTING_KEY,
+  GLOBAL_PROXY_SETTINGS_TABLE,
+  normalizeHttpProxyUrl,
+} from '../proxy';
+
+function tableExists(client: Database, table: string): boolean {
+  const row = client
+    .query<{ name: string }, [string]>(
+      "SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?",
+    )
+    .get(table);
+  return row !== null;
+}
+
+/**
+ * Reads the raw persisted global proxy string from the single canonical settings row.
+ * Returns null when the row is absent, unreadable or blank; an unusable non-blank URL is returned
+ * as-is so callers that fail closed can reject it instead of silently connecting directly.
+ */
+export function readGlobalProxyRaw(client: Database): string | null {
+  if (!tableExists(client, GLOBAL_PROXY_SETTINGS_TABLE)) return null;
+  const row = client
+    .query<{ value_json: string }, [string]>(
+      `SELECT value_json FROM "${GLOBAL_PROXY_SETTINGS_TABLE}" WHERE key = ?`,
+    )
+    .get(GLOBAL_PROXY_SETTING_KEY);
+  if (!row) return null;
+  try {
+    const value: unknown = JSON.parse(row.value_json);
+    if (typeof value !== 'string') return null;
+    const trimmed = value.trim();
+    return trimmed.length === 0 ? null : trimmed;
+  } catch {
+    return null;
+  }
+}
+
+/** Validated global proxy URL, or null when unset/unusable. */
+export function readGlobalProxyUrl(client: Database): string | null {
+  return normalizeHttpProxyUrl(readGlobalProxyRaw(client));
+}
+
+/** Persists the single global proxy source; blank or null clears it. */
+export function writeGlobalProxyUrl(
+  client: Database,
+  raw: string | null | undefined,
+  nowMs = Date.now(),
+): string | null {
+  if (!tableExists(client, GLOBAL_PROXY_SETTINGS_TABLE)) {
+    client.run(
+      `CREATE TABLE IF NOT EXISTS "${GLOBAL_PROXY_SETTINGS_TABLE}" (
+        key TEXT PRIMARY KEY NOT NULL,
+        value_json TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      )`,
+    );
+  }
+  const normalized = raw === null || raw === undefined ? null : normalizeHttpProxyUrl(raw);
+  const updatedAt = new Date(nowMs).toISOString();
+  client
+    .query(
+      `INSERT INTO "${GLOBAL_PROXY_SETTINGS_TABLE}" (key, value_json, updated_at)
+       VALUES (?, ?, ?)
+       ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at`,
+    )
+    .run(GLOBAL_PROXY_SETTING_KEY, JSON.stringify(normalized), updatedAt);
+  return normalized;
+}

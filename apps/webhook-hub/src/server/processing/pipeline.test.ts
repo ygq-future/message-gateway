@@ -724,4 +724,64 @@ describe('hub event processor', () => {
       runtime.close();
     }
   });
+
+  it('dispatches matching rules with the same alias only once', async () => {
+    const harness = createHarness();
+    const runtime = createTestRuntime({
+      now: () => NOW_MS,
+      fetchImpl: harness.fetchImpl,
+      gateway: harness.gateway,
+    });
+    try {
+      seedSourceWith(runtime);
+      seedRule(runtime, {
+        name: 'First',
+        aiPolicy: 'skip_fast_path',
+        targetChannelAlias: 'alerts',
+        targetChannelAliases: ['alerts'],
+        stopOnMatch: false,
+        messageTemplate: 'first rule',
+      });
+      seedRule(runtime, {
+        name: 'Second',
+        aiPolicy: 'skip_fast_path',
+        targetChannelAlias: 'alerts',
+        targetChannelAliases: ['alerts'],
+        stopOnMatch: false,
+        messageTemplate: 'second rule',
+      });
+
+      await process(runtime, makeEvent());
+
+      expect(harness.dispatchCalls).toHaveLength(1);
+    } finally {
+      runtime.close();
+    }
+  });
+
+  it('sends overlapping single target and group aliases atomically for one rule', async () => {
+    const harness = createHarness();
+    const runtime = createTestRuntime({
+      now: () => NOW_MS,
+      fetchImpl: harness.fetchImpl,
+      gateway: harness.gateway,
+    });
+    try {
+      seedSourceWith(runtime);
+      seedRule(runtime, {
+        aiPolicy: 'skip_fast_path',
+        targetChannelAlias: 'tg-personal',
+        targetChannelAliases: ['tg-personal', 'alerts-group'],
+        messageTemplate: 'overlap',
+      });
+
+      await process(runtime, makeEvent());
+
+      expect(harness.dispatchCalls).toHaveLength(1);
+      expect(harness.dispatchCalls[0]?.channelAlias).toBe('tg-personal');
+      expect(harness.dispatchCalls[0]?.channelAliases).toEqual(['tg-personal', 'alerts-group']);
+    } finally {
+      runtime.close();
+    }
+  });
 });

@@ -4,8 +4,10 @@ import {
   isAiResponseLanguagePreset,
   type AiResponseLanguagePreset,
 } from '../../ai-config';
+import type { ProxyMode } from '@mg/shared';
 import type { TranslationKey } from '@mg/ui';
 import type { AiProviderAdmin, AiProviderInput } from './api';
+import { isValidProviderProxyUrl } from './chat/proxy';
 
 /** `custom` is a UI-only sentinel; the stored value is the operator's own instruction text. */
 export type LanguageChoice = AiResponseLanguagePreset | 'custom';
@@ -29,6 +31,8 @@ export interface ProviderDraft {
   timeoutSeconds: string;
   priority: string;
   enabled: boolean;
+  proxyMode: ProxyMode;
+  proxyUrl: string;
 }
 
 /** Splits a stored language into the select choice plus the custom text it stands for. */
@@ -52,6 +56,11 @@ export function toProviderDraft(provider: AiProviderAdmin | null): ProviderDraft
     timeoutSeconds: String((provider?.timeoutMs ?? AI_DEFAULTS.timeoutMs) / 1000),
     priority: String(provider?.priority ?? AI_DEFAULTS.priority),
     enabled: provider?.enabled ?? AI_DEFAULTS.enabled,
+    proxyMode:
+      provider?.proxyMode === 'direct' || provider?.proxyMode === 'custom'
+        ? provider.proxyMode
+        : 'inherit',
+    proxyUrl: provider?.proxyUrl ?? '',
   };
 }
 
@@ -63,10 +72,11 @@ export type ProviderValidationErrorKey =
   | 'hub.ai.error.apiKeyRequired'
   | 'hub.ai.error.languageRequired'
   | 'hub.ai.error.number'
-  | 'hub.ai.error.timeoutRange';
+  | 'hub.ai.error.timeoutRange'
+  | 'gateway.providers.proxyUrlInvalid';
 
 export type ProviderDraftField =
-  'name' | 'baseUrl' | 'model' | 'apiKey' | 'language' | 'timeout' | 'priority';
+  'name' | 'baseUrl' | 'model' | 'apiKey' | 'language' | 'timeout' | 'priority' | 'proxy';
 
 export interface ProviderDraftValidation {
   field: ProviderDraftField;
@@ -101,6 +111,9 @@ export function validateProviderDraft(
   if (!Number.isInteger(priority)) {
     return { field: 'priority', errorKey: 'hub.ai.error.number' };
   }
+  if (draft.proxyMode === 'custom' && !isValidProviderProxyUrl(draft.proxyUrl)) {
+    return { field: 'proxy', errorKey: 'gateway.providers.proxyUrlInvalid' };
+  }
   return undefined;
 }
 
@@ -116,6 +129,8 @@ export function toProviderPayload(draft: ProviderDraft): AiProviderInput {
     timeoutMs: Math.round(Number(draft.timeoutSeconds) * 1000),
     priority: Number(draft.priority),
     enabled: draft.enabled,
+    proxyMode: draft.proxyMode,
+    proxyUrl: draft.proxyMode === 'custom' ? draft.proxyUrl.trim() : null,
     ...(draft.apiKey.trim() ? { apiKey: draft.apiKey.trim() } : {}),
   };
 }

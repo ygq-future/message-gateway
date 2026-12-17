@@ -17,6 +17,7 @@ import {
   recordRedactionMappings,
 } from '../audit/redaction-mappings';
 import { describeError } from '../errors';
+import { createAiProviderFetch } from '../outbound-proxy';
 import {
   getAiMasterSwitch,
   getAiPolicy,
@@ -74,6 +75,8 @@ export interface RunAiPipelineOptions {
   encryptKey: string;
   policy?: AiPipelinePolicy;
   fetchImpl?: FetchLike;
+  /** Global proxy resolver used by providers in `inherit` mode. */
+  resolveGlobalProxyUrl?: () => string | null;
   now?: () => number;
   module?: AiModule;
   /** Effective local detector (regex plus optional AstrLink Guard); defaults to regex-only. */
@@ -268,10 +271,18 @@ export async function runAiPipeline(
       externalRequestMade = true;
       let patch: AiPatch;
       try {
+        const providerFetch = createAiProviderFetch({
+          fetchImpl: options.fetchImpl ?? fetch,
+          proxyMode: provider.proxyMode,
+          proxyUrl: provider.proxyUrl,
+          ...(options.resolveGlobalProxyUrl
+            ? { resolveGlobalProxyUrl: options.resolveGlobalProxyUrl }
+            : {}),
+        });
         patch = await (options.module ?? triageModule).run(aiSafeEvent, {
           provider,
           policy: promptPolicy,
-          fetchImpl: options.fetchImpl ?? fetch,
+          fetchImpl: providerFetch,
           now,
           onUsage: captureUsage,
           ...(capture ? { capture } : {}),

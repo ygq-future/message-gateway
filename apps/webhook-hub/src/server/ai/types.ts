@@ -191,6 +191,8 @@ export interface AiProviderConfig {
   timeoutMs: number;
   priority: number;
   enabled: boolean;
+  proxyMode?: string;
+  proxyUrl?: string | null;
   createdAt: string;
   updatedAt: string;
 }

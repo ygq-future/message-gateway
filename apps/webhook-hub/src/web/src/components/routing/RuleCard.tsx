@@ -1,4 +1,4 @@
-import { Badge, Button, Switch, useI18n } from '@mg/ui';
+import { Badge, Button, Switch, Tooltip, useI18n } from '@mg/ui';
 import { ArrowUp, ArrowDown, Pencil, Trash2 } from 'lucide-react';
 import { type ChannelAliasSummary } from '@mg/shared/contracts';
 import type { RoutingRule, InternalMailbox } from '../../api';
@@ -29,6 +29,7 @@ export function RuleCard({
 }) {
   const { t } = useI18n();
   const summary = summarizeRoutingRule(rule, { t, channels, mailboxes });
+  const recipients = [...new Set(summary.targets)];
 
   return (
     <li
@@ -57,7 +58,23 @@ export function RuleCard({
               <span className="mx-1 text-fg-subtle" aria-hidden="true">
                 →
               </span>
-              <span className="font-medium">{summary.destination}</span>
+              {recipients.length ? (
+                <Tooltip
+                  content={
+                    <span className="break-words whitespace-pre-line">{recipients.join('\n')}</span>
+                  }
+                >
+                  <button
+                    type="button"
+                    className="cursor-help text-left font-medium underline decoration-fg-subtle decoration-dotted underline-offset-4"
+                    aria-label={`${summary.destination} · ${t('hub.routing.card.targets')} · ${recipients.join('、')}`}
+                  >
+                    {summary.destination}
+                  </button>
+                </Tooltip>
+              ) : (
+                <span className="font-medium">{summary.destination}</span>
+              )}
             </p>
           </div>
         </div>
@@ -68,15 +85,6 @@ export function RuleCard({
           aria-label={`${rule.name} ${t('hub.routing.field.enabled')}`}
         />
       </div>
-
-      {summary.targets.length > 0 ? (
-        <p
-          className="truncate pl-7 text-[11px] text-fg-muted"
-          aria-label={t('hub.routing.card.targets')}
-        >
-          {summary.targets.join(' · ')}
-        </p>
-      ) : null}
 
       <div className="flex flex-wrap items-center justify-between gap-1 border-t border-border/70 pt-2">
         <div className="flex flex-wrap items-center gap-1">

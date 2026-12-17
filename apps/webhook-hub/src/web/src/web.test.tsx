@@ -438,6 +438,16 @@ describe('Webhook Hub Slice 08 Web UI contracts', () => {
     }
   });
 
+  it('offers mail polling and delivery queues alongside message history', () => {
+    const html = renderToStaticMarkup(
+      <MgUiProvider defaultLocale="zh-CN" defaultTheme="dark">
+        <AuditsPage onImportAudit={() => {}} />
+      </MgUiProvider>,
+    );
+    expect(html).toContain('轮询与补推');
+    expect(html).toContain('投递队列与死信箱');
+  });
+
   it('renders every console page with bilingual headers', () => {
     const zhTitles = [
       '我的消息源',

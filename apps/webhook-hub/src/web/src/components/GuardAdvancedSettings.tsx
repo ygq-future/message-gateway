@@ -154,6 +154,7 @@ export function GuardAdvancedSettings({
                 aria-describedby={describedBy}
                 invalid={invalid}
                 type="numeric"
+                inputMode="decimal"
                 mono
                 value={draft.threshold}
                 disabled={disabled}

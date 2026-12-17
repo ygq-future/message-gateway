@@ -86,7 +86,8 @@ export const gatewayDictionary = defineDictionary({
     'providers.badge.direct': '直连',
     'providers.verifySuccess': '凭证验证通过（{latencyMs}ms）',
     'providers.verifyIdentityQq': 'AppID {id} · Token 有效期 {ttl}s',
-    'providers.verifyIdentityTg': '{name} (@{username})',
+    'providers.verifyIdentityTg': '{name} (@{username}) · UserID {id}',
+    'providers.userId': 'UserID {id}',
     'providers.savedToast': '推送账号已保存',
     'providers.deletedToast': '推送账号已删除',
 
@@ -249,7 +250,7 @@ export const gatewayDictionary = defineDictionary({
     'settings.tokenVerifyBtn': '核对令牌',
     'settings.tokenVerifyMatched': '令牌匹配一致',
     'settings.tokenVerifyMismatch': '令牌不匹配，请检查两端配置',
-    'settings.networkSection': '出网代理与 QQ 日配额阈值',
+    'settings.networkSection': 'QQ 日配额与推送超时',
     'settings.field.defaultProxyUrl': '全局出网 HTTP/HTTPS 代理',
     'settings.field.defaultProxyPlaceholder':
       '可选，如 http://127.0.0.1:7890（账号未单独配置时生效）',
@@ -362,7 +363,8 @@ export const gatewayDictionary = defineDictionary({
     'providers.badge.direct': 'Direct',
     'providers.verifySuccess': 'Credentials verified ({latencyMs}ms)',
     'providers.verifyIdentityQq': 'AppID {id} · Token TTL {ttl}s',
-    'providers.verifyIdentityTg': '{name} (@{username})',
+    'providers.verifyIdentityTg': '{name} (@{username}) · UserID {id}',
+    'providers.userId': 'UserID {id}',
     'providers.savedToast': 'Provider account saved',
     'providers.deletedToast': 'Provider account deleted',
 
@@ -530,7 +532,7 @@ export const gatewayDictionary = defineDictionary({
     'settings.tokenVerifyBtn': 'Check Match',
     'settings.tokenVerifyMatched': 'Token matches active runtime secret',
     'settings.tokenVerifyMismatch': 'Token does not match active runtime secret',
-    'settings.networkSection': 'Outbound Proxy & QQ Quota Thresholds',
+    'settings.networkSection': 'QQ quota and delivery timeout',
     'settings.field.defaultProxyUrl': 'Global HTTP/HTTPS Proxy',
     'settings.field.defaultProxyPlaceholder':
       'Optional, e.g. http://127.0.0.1:7890 (used by accounts that inherit the global proxy)',
