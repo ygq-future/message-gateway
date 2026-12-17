@@ -63,6 +63,7 @@ export interface ChannelBinding {
   targetType: ProviderTargetType;
   targetId: string;
   targetLabel: string | null;
+  chatKind?: 'auto' | 'private' | 'group';
   enabled: boolean;
   createdAt: string;
   updatedAt: string;
@@ -73,6 +74,8 @@ export interface ChannelAlias {
   alias: string;
   displayName: string;
   description: string | null;
+  kind?: 'destination' | 'group' | 'legacy';
+  chatKind?: 'auto' | 'private' | 'group';
   enabled: boolean;
   bindingCount: number;
   activeBindingCount: number;

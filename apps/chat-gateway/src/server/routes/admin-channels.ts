@@ -5,6 +5,21 @@ import type { Context, Hono } from 'hono';
 import { z } from 'zod';
 import { PAYLOAD_LIMITS, RECORD_DEFAULTS } from '../../defaults';
 import { channelAliases, channelBindings, providerAccounts } from '../db';
+import {
+  createDestination,
+  createDestinationGroup,
+  createDestinationGroupSchema,
+  createDestinationSchema,
+  destinationTestPushSchema,
+  listChannelSummaries,
+  sendDestinationTestPush,
+  switchBindingProvider,
+  switchBindingProviderSchema,
+  updateDestination,
+  updateDestinationGroup,
+  updateDestinationGroupSchema,
+  updateDestinationSchema,
+} from '../destinations';
 import { providerTargetTypeSchema } from '../providers';
 import type { ChatGatewayRuntime } from '../runtime';
 
@@ -76,6 +91,7 @@ export function registerAdminChannelRoutes(app: Hono, runtime: ChatGatewayRuntim
         targetType: channelBindings.targetType,
         targetId: channelBindings.targetId,
         targetLabel: channelBindings.targetLabel,
+        chatKind: channelBindings.chatKind,
         enabled: channelBindings.enabled,
         createdAt: channelBindings.createdAt,
         updatedAt: channelBindings.updatedAt,
@@ -125,6 +141,7 @@ export function registerAdminChannelRoutes(app: Hono, runtime: ChatGatewayRuntim
         targetType: channelBindings.targetType,
         targetId: channelBindings.targetId,
         targetLabel: channelBindings.targetLabel,
+        chatKind: channelBindings.chatKind,
         enabled: channelBindings.enabled,
         createdAt: channelBindings.createdAt,
         updatedAt: channelBindings.updatedAt,
@@ -370,6 +387,7 @@ export function registerAdminChannelRoutes(app: Hono, runtime: ChatGatewayRuntim
         targetType: channelBindings.targetType,
         targetId: channelBindings.targetId,
         targetLabel: channelBindings.targetLabel,
+        chatKind: channelBindings.chatKind,
         enabled: channelBindings.enabled,
         createdAt: channelBindings.createdAt,
         updatedAt: channelBindings.updatedAt,
@@ -537,6 +555,176 @@ export function registerAdminChannelRoutes(app: Hono, runtime: ChatGatewayRuntim
         providerType,
       },
     });
+  });
+
+  app.get('/api/destinations', (c) => {
+    const channels = listChannelSummaries(runtime, { includeDisabled: true });
+    return c.json({ ok: true, destinations: channels });
+  });
+
+  app.post('/api/destinations', async (c) => {
+    let rawBody: unknown;
+    try {
+      rawBody = await c.req.json();
+    } catch {
+      return c.json({ ok: false, error: 'Invalid JSON request body' }, 400);
+    }
+    const parsed = createDestinationSchema.safeParse(rawBody);
+    if (!parsed.success) {
+      return c.json(
+        { ok: false, error: 'Invalid destination payload', issues: formatIssues(parsed.error) },
+        400,
+      );
+    }
+    const result = createDestination(runtime, parsed.data);
+    if (!result.ok) {
+      return c.json(
+        {
+          ok: false,
+          code: result.code,
+          error: result.error,
+          ...(result.existingDestination
+            ? { existingDestination: result.existingDestination }
+            : {}),
+        },
+        result.status,
+      );
+    }
+    return c.json(
+      { ok: true, destination: result.destination, ...(result.reused ? { reused: true } : {}) },
+      result.reused ? 200 : 201,
+    );
+  });
+
+  app.patch('/api/destinations/:id', async (c) => {
+    let rawBody: unknown;
+    try {
+      rawBody = await c.req.json();
+    } catch {
+      return c.json({ ok: false, error: 'Invalid JSON request body' }, 400);
+    }
+    const parsed = updateDestinationSchema.safeParse(rawBody);
+    if (!parsed.success) {
+      return c.json(
+        { ok: false, error: 'Invalid destination payload', issues: formatIssues(parsed.error) },
+        400,
+      );
+    }
+    const result = updateDestination(runtime, c.req.param('id'), parsed.data);
+    if (!result.ok)
+      return c.json({ ok: false, code: result.code, error: result.error }, result.status);
+    return c.json({ ok: true, destination: result.destination });
+  });
+
+  app.post('/api/destinations/:id/test', async (c) => {
+    let rawBody: unknown = {};
+    const text = await c.req.text();
+    if (text.trim().length > 0) {
+      try {
+        rawBody = JSON.parse(text);
+      } catch {
+        return c.json({ ok: false, error: 'Invalid JSON request body' }, 400);
+      }
+    }
+    const parsed = destinationTestPushSchema.safeParse(rawBody);
+    if (!parsed.success) {
+      return c.json(
+        { ok: false, error: 'Invalid test push payload', issues: formatIssues(parsed.error) },
+        400,
+      );
+    }
+    const outcome = await sendDestinationTestPush(runtime, c.req.param('id'), parsed.data);
+    return c.json(
+      {
+        ok: outcome.ok,
+        delivered: outcome.delivered,
+        latencyMs: outcome.latencyMs,
+        ...(outcome.bindingId ? { bindingId: outcome.bindingId } : {}),
+        ...(outcome.error ? { error: outcome.error } : {}),
+        ...(outcome.diagnostic ? { diagnostic: outcome.diagnostic } : {}),
+      },
+      outcome.statusCode,
+    );
+  });
+
+  app.post('/api/destination-groups', async (c) => {
+    let rawBody: unknown;
+    try {
+      rawBody = await c.req.json();
+    } catch {
+      return c.json({ ok: false, error: 'Invalid JSON request body' }, 400);
+    }
+    const parsed = createDestinationGroupSchema.safeParse(rawBody);
+    if (!parsed.success) {
+      return c.json(
+        {
+          ok: false,
+          error: 'Invalid destination group payload',
+          issues: formatIssues(parsed.error),
+        },
+        400,
+      );
+    }
+    const result = createDestinationGroup(runtime, parsed.data);
+    if (!result.ok)
+      return c.json({ ok: false, code: result.code, error: result.error }, result.status);
+    return c.json({ ok: true, group: result.destination }, 201);
+  });
+
+  app.patch('/api/destination-groups/:id', async (c) => {
+    let rawBody: unknown;
+    try {
+      rawBody = await c.req.json();
+    } catch {
+      return c.json({ ok: false, error: 'Invalid JSON request body' }, 400);
+    }
+    const parsed = updateDestinationGroupSchema.safeParse(rawBody);
+    if (!parsed.success) {
+      return c.json(
+        {
+          ok: false,
+          error: 'Invalid destination group payload',
+          issues: formatIssues(parsed.error),
+        },
+        400,
+      );
+    }
+    const result = updateDestinationGroup(runtime, c.req.param('id'), parsed.data);
+    if (!result.ok)
+      return c.json({ ok: false, code: result.code, error: result.error }, result.status);
+    return c.json({ ok: true, group: result.destination });
+  });
+
+  app.post('/api/bindings/:id/switch-provider', async (c) => {
+    let rawBody: unknown;
+    try {
+      rawBody = await c.req.json();
+    } catch {
+      return c.json({ ok: false, error: 'Invalid JSON request body' }, 400);
+    }
+    const parsed = switchBindingProviderSchema.safeParse(rawBody);
+    if (!parsed.success) {
+      return c.json(
+        {
+          ok: false,
+          error: 'Invalid switch provider payload',
+          issues: formatIssues(parsed.error),
+        },
+        400,
+      );
+    }
+    const outcome = await switchBindingProvider(runtime, c.req.param('id'), parsed.data);
+    if (!outcome.ok) {
+      return c.json(
+        {
+          ok: false,
+          error: outcome.error,
+          ...(outcome.diagnostic ? { diagnostic: outcome.diagnostic } : {}),
+        },
+        outcome.statusCode,
+      );
+    }
+    return c.json(outcome, 200);
   });
 
   app.delete('/api/bindings/:id', (c) => {

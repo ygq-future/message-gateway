@@ -14,19 +14,12 @@ import {
   useSectionRoute,
   type NavItem,
 } from '@mg/ui';
-import {
-  Bot,
-  FileSearch,
-  FlaskConical,
-  GitBranch,
-  LayoutDashboard,
-  Settings,
-  Shield,
-  Webhook,
-} from 'lucide-react';
+import { Bot, FileSearch, GitBranch, MapPin, Settings, Webhook } from 'lucide-react';
 import { hubApi, setUnauthorizedListener, type AuthStatus } from './api';
+import { AiReadinessProvider } from './ai-readiness';
 import { AiPage } from './pages/AiPage';
 import { AuditsPage } from './pages/AuditsPage';
+import { DestinationsPage } from './pages/DestinationsPage';
 import { DryRunPage, type DryRunSeed } from './pages/DryRunPage';
 import { OverviewPage } from './pages/OverviewPage';
 import { RedactionPage } from './pages/RedactionPage';
@@ -36,24 +29,29 @@ import { SourcesPage } from './pages/SourcesPage';
 
 const HUB_SECTIONS = [
   'overview',
+  'status',
   'sources',
-  'redaction',
-  'ai',
+  'destinations',
   'routing',
-  'dryRun',
   'audits',
+  'ai',
   'settings',
+  'redaction',
+  'dryRun',
 ] as const;
 
 type HubSection = (typeof HUB_SECTIONS)[number];
 
 function HubConsole() {
   const { t } = useI18n();
-  const { section, navigate } = useSectionRoute(HUB_SECTIONS, 'overview');
+  const { section: route, navigate } = useSectionRoute(HUB_SECTIONS, 'sources');
+  const section = route === 'overview' ? 'sources' : route;
   const [authStatus, setAuthStatus] = useState<AuthStatus | null>(null);
   const [authSubmitting, setAuthSubmitting] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
   const [dryRunSeed, setDryRunSeed] = useState<DryRunSeed | null>(null);
+  const [routingInitialRuleId, setRoutingInitialRuleId] = useState<string | null>(null);
+  const [settingsTab, setSettingsTab] = useState<'privacy' | 'network' | 'diagnostics'>('privacy');
   const [connectionsOpen, setConnectionsOpen] = useState(false);
 
   const connections = useModuleConnections({
@@ -82,28 +80,16 @@ function HubConsole() {
 
   const navItems: NavItem[] = [
     {
-      id: 'overview',
-      label: t('hub.nav.overview'),
-      icon: <LayoutDashboard className="size-4" />,
-      href: sectionPath('overview'),
-    },
-    {
       id: 'sources',
       label: t('hub.nav.sources'),
       icon: <Webhook className="size-4" />,
       href: sectionPath('sources'),
     },
     {
-      id: 'redaction',
-      label: t('hub.nav.redaction'),
-      icon: <Shield className="size-4" />,
-      href: sectionPath('redaction'),
-    },
-    {
-      id: 'ai',
-      label: t('hub.nav.ai'),
-      icon: <Bot className="size-4" />,
-      href: sectionPath('ai'),
+      id: 'destinations',
+      label: t('hub.nav.destinations'),
+      icon: <MapPin className="size-4" />,
+      href: sectionPath('destinations'),
     },
     {
       id: 'routing',
@@ -112,16 +98,16 @@ function HubConsole() {
       href: sectionPath('routing'),
     },
     {
-      id: 'dryRun',
-      label: t('hub.nav.dryRun'),
-      icon: <FlaskConical className="size-4" />,
-      href: sectionPath('dryRun'),
-    },
-    {
       id: 'audits',
       label: t('hub.nav.audits'),
       icon: <FileSearch className="size-4" />,
       href: sectionPath('audits'),
+    },
+    {
+      id: 'ai',
+      label: t('hub.nav.ai'),
+      icon: <Bot className="size-4" />,
+      href: sectionPath('ai'),
     },
     {
       id: 'settings',
@@ -132,9 +118,13 @@ function HubConsole() {
   ];
 
   const activeTitle =
-    section === 'overview'
+    section === 'status'
       ? t('hub.overview.title')
-      : (navItems.find((item) => item.id === section)?.label ?? t('hub.service.name'));
+      : section === 'redaction'
+        ? t('hub.nav.redaction')
+        : section === 'dryRun'
+          ? t('hub.nav.dryRun')
+          : (navItems.find((item) => item.id === section)?.label ?? t('hub.service.name'));
 
   useEffect(() => {
     document.title = `${activeTitle} · ${t('hub.service.name')}`;
@@ -215,26 +205,62 @@ function HubConsole() {
   }
 
   return (
-    <>
+    <AiReadinessProvider authenticated={authStatus?.authenticated === true}>
       <AppShell
         serviceId="webhook-hub"
         serviceName={t('hub.service.name')}
         serviceIcon={<Webhook className="size-4" />}
         version={APP_VERSION}
         navItems={navItems}
-        activeNavId={section}
+        activeNavId={
+          section === 'redaction' || section === 'dryRun' || section === 'status'
+            ? 'settings'
+            : section
+        }
         onSelectNav={(id) => {
+          if (id === 'routing') setRoutingInitialRuleId(null);
           navigate(id as HubSection);
         }}
         modules={connections.modules}
         onManageModules={() => setConnectionsOpen(true)}
         onLogout={handleLogout}
       >
-        {section === 'overview' ? <OverviewPage onNavigate={navigate} /> : null}
-        {section === 'sources' ? <SourcesPage /> : null}
+        {section === 'status' ? (
+          <OverviewPage
+            onNavigate={(target) => {
+              if (target === 'settings') setSettingsTab('diagnostics');
+              navigate(target);
+            }}
+          />
+        ) : null}
+        {section === 'sources' ? (
+          <SourcesPage
+            onNavigate={(target) => {
+              if (target === 'settings') setSettingsTab('diagnostics');
+              navigate(target);
+            }}
+            onOpenRule={(ruleId) => {
+              setRoutingInitialRuleId(ruleId);
+              navigate('routing');
+            }}
+          />
+        ) : null}
+        {section === 'destinations' ? (
+          <DestinationsPage
+            onOpenSettings={() => {
+              setSettingsTab('diagnostics');
+              navigate('settings');
+            }}
+          />
+        ) : null}
         {section === 'redaction' ? <RedactionPage /> : null}
         {section === 'ai' ? <AiPage /> : null}
-        {section === 'routing' ? <RoutingPage /> : null}
+        {section === 'routing' ? (
+          <RoutingPage
+            key={routingInitialRuleId ?? 'all'}
+            initialRuleId={routingInitialRuleId ?? undefined}
+          />
+        ) : null}
         {section === 'dryRun' ? (
           <DryRunPage key={dryRunSeed?.nonce ?? 'fresh'} seed={dryRunSeed} />
         ) : null}
@@ -246,7 +272,14 @@ function HubConsole() {
             }}
           />
         ) : null}
-        {section === 'settings' ? <SettingsPage /> : null}
+        {section === 'settings' ? (
+          <SettingsPage
+            key={settingsTab}
+            initialTab={settingsTab}
+            onOpenDryRun={() => navigate('dryRun')}
+            onOpenStatus={() => navigate('status')}
+          />
+        ) : null}
       </AppShell>
       <ModuleConnectionsDialog
         open={connectionsOpen}
@@ -254,7 +287,7 @@ function HubConsole() {
         currentId="webhook-hub"
         controller={connections}
       />
-    </>
+    </AiReadinessProvider>
   );
 }
 

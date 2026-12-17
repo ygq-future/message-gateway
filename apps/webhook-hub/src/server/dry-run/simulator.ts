@@ -4,7 +4,8 @@ import { canonicalEventSchema, type CanonicalEvent, type RuntimeSecrets } from '
 import { z } from 'zod';
 import type { AiPipelinePolicy, AiPipelineStatus } from '../ai/pipeline';
 import { DEFAULT_DRY_RUN_AI_MODE, DRY_RUN_RAW_BODY_MAX_CHARS } from '../../defaults';
-import { getAiMasterSwitch, getAiPolicy, resolveActiveAiProvider } from '../ai/providers';
+import { getAiMasterSwitch, getAiPolicy, resolveQualifiedAiProviders } from '../ai/providers';
+import { ruleUsesAi } from '../ai/readiness';
 import { ignoreTerms, type AiPolicy } from '../../ai-policy';
 import { triageModule } from '../ai/triage';
 import { includeVerificationCode } from '../ai/restore';
@@ -33,6 +34,7 @@ import {
   matchesStaticConditions,
   renderRulePush,
   matchesIgnoreTerms,
+  resolveRuleDeliveryAction,
   selectRoutes,
   type MatchedRuleSummary,
 } from '../routing/engine';
@@ -260,6 +262,7 @@ export async function runDryRun(deps: DryRunDeps, input: DryRunRequest) {
     ? {
         ...input.draftRule,
         id: input.draftRule.id ?? 'draft-rule',
+        version: 1,
         createdAt: new Date(nowMs).toISOString(),
         updatedAt: new Date(nowMs).toISOString(),
       }
@@ -267,7 +270,7 @@ export async function runDryRun(deps: DryRunDeps, input: DryRunRequest) {
   const candidates = (draftRule ? [draftRule] : listEnabledRoutingRules(deps.db)).filter(
     (rule) => rule.enabled && matchesStaticConditions(event, rule.conditions, matchOptions),
   );
-  const skipDraft = draftRule && (draftRule.mode === 'direct' || candidates.length === 0);
+  const skipDraft = draftRule && (!ruleUsesAi(draftRule) || candidates.length === 0);
   const promptPolicy = getAiPolicy(deps.db);
   const terms = candidates.length ? ignoreTerms(promptPolicy.ignoreWords) : [];
   const literalMatch = matchesIgnoreTerms(event, terms);
@@ -289,11 +292,11 @@ export async function runDryRun(deps: DryRunDeps, input: DryRunRequest) {
       mockPatch: input.mockPatch,
     });
 
-    const aiFailed = ai.status !== 'ok' && ai.status !== 'skipped';
+    const aiSucceeded = ai.status === 'ok';
     const { suppressed, suppressionReason, matchedRules } = selectRoutes(
       candidates,
       event,
-      ai.status === 'ok' ? 'ok' : ai.status === 'skipped' ? 'skipped' : 'failed',
+      aiSucceeded ? 'ok' : ai.status === 'skipped' ? 'skipped' : 'failed',
       ai.output ?? ai.rawOutput,
       { ...matchOptions, literalMatch, hasIgnoreTerms: terms.length > 0 },
     );
@@ -304,30 +307,36 @@ export async function runDryRun(deps: DryRunDeps, input: DryRunRequest) {
     };
     // A lone `direct` rule never triggers a model call, so its preview must not use simulated AI
     // output either: the operator sees the same fallback body production would send.
-    const renderPatch = draftRule?.mode === 'direct' ? undefined : ai.output;
+    const renderPatch = draftRule && !ruleUsesAi(draftRule) ? undefined : ai.output;
     const previews: PushPreview[] = [];
-    const dispatchedAliases = new Set<string>();
+    const dispatchedAliasKeys = new Set<string>();
     for (const rule of matchedRules) {
-      if (dispatchedAliases.has(rule.targetChannelAlias)) continue;
-      dispatchedAliases.add(rule.targetChannelAlias);
       const base = describeMatchedRule(rule);
-      if (aiFailed && rule.aiFailureFallback === 'drop') {
+      const aliasKey = [...rule.targetChannelAliases].sort().join(',');
+      const dispatchId =
+        rule.targetChannelAliases.length <= 1
+          ? deterministicDispatchId(event.idempotencyKey, rule.targetChannelAlias)
+          : deterministicDispatchId(event.idempotencyKey, `${rule.id}:${aliasKey}`);
+      const action = resolveRuleDeliveryAction(rule, aiSucceeded);
+      if (action === 'drop' || action === 'pause') {
         previews.push({
           ...base,
           wouldDispatch: false,
-          dispatchId: deterministicDispatchId(event.idempotencyKey, rule.targetChannelAlias),
-          reason: 'ai_failure_fallback_drop',
+          dispatchId,
+          reason: action === 'drop' ? 'ai_failure_fallback_drop' : 'ai_unavailable_paused',
         });
         continue;
       }
+      if (dispatchedAliasKeys.has(aliasKey)) continue;
+      dispatchedAliasKeys.add(aliasKey);
       const rendered = renderRulePush(rule, event, renderPatch, renderContext);
       previews.push({
         ...base,
         wouldDispatch: true,
-        dispatchId: deterministicDispatchId(event.idempotencyKey, rule.targetChannelAlias),
+        dispatchId,
         content: rendered.content,
         urgency: rendered.urgency,
-        fallbackApplied: rendered.fallbackApplied,
+        fallbackApplied: rendered.fallbackApplied || action === 'fallback_original',
       });
     }
 
@@ -395,7 +404,7 @@ function planAiSimulation(deps: DryRunDeps, mode: DryRunRequest['aiMode']): AiSi
   if (mode === 'mock') return { kind: 'mock' };
   if (!getAiMasterSwitch(deps.db)) return { kind: 'master_off' };
   try {
-    const provider = resolveActiveAiProvider(deps.db, deps.secrets.encryptKey);
+    const provider = resolveQualifiedAiProviders(deps.db, deps.secrets.encryptKey)[0];
     return provider ? { kind: 'live', provider } : { kind: 'no_provider' };
   } catch (err) {
     return {

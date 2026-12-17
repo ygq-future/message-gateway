@@ -18,6 +18,7 @@ function makeRule(
   const parsed = routingRuleInputSchema.parse({
     name: overrides.name ?? 'Rule',
     targetChannelAlias: overrides.targetChannelAlias ?? 'alerts',
+    mode: overrides.mode ?? (overrides.aiPolicy === 'skip_fast_path' ? 'direct' : 'ai_organize'),
     messageTemplate: overrides.messageTemplate ?? '{{event.title}}\n{{event.content}}',
     ...overrides,
   });
@@ -25,6 +26,10 @@ function makeRule(
     id: overrides.id ?? 'rule-1',
     ...parsed,
     conditions: parsed.conditions,
+    ...(overrides.aiFailureFallbackExplicit !== undefined
+      ? { aiFailureFallbackExplicit: overrides.aiFailureFallbackExplicit }
+      : {}),
+    version: overrides.version ?? 1,
     createdAt: overrides.createdAt ?? '2026-12-11T00:00:00.000Z',
     updatedAt: overrides.updatedAt ?? '2026-12-11T00:00:00.000Z',
   };
@@ -286,7 +291,10 @@ describe('route selection', () => {
   });
 
   it('falls back to every static candidate when AI failed, and honors shouldNotify: true', () => {
-    const rules = [makeRule({ id: 'a', stopOnMatch: false }), makeRule({ id: 'b' })];
+    const rules = [
+      makeRule({ id: 'a', stopOnMatch: false, aiFailureFallback: 'forward_original' }),
+      makeRule({ id: 'b', aiFailureFallback: 'forward_original' }),
+    ];
     expect(selectRoutes(rules, makeEvent(), 'failed', undefined).matchedRules).toHaveLength(2);
     const organized = selectRoutes(rules, makeEvent(), 'ok', aiPatch);
     expect(organized.matchedRules.map((rule) => rule.id)).toEqual(['a', 'b']);
@@ -311,5 +319,85 @@ describe('routing template renderer', () => {
     expect(deterministicDispatchId('idem-1', 'alerts')).toBe(first);
     expect(deterministicDispatchId('idem-1', 'other')).not.toBe(first);
     expect(deterministicDispatchId('idem-2', 'alerts')).not.toBe(first);
+  });
+});
+
+import { resolveRuleDeliveryAction } from './engine';
+
+describe('golden corpus routing & AI fail-safe invariants', () => {
+  it('enforces aiExcludedCategories on ai_organize and preserves combined include + exclude semantics', () => {
+    const organizeExclude = makeRule({
+      mode: 'ai_organize',
+      conditions: { aiCategories: ['work', 'finance', 'promo'], aiExcludedCategories: ['promo'] },
+    });
+    expect(
+      selectRoutes([organizeExclude], makeEvent(), 'ok', { ...aiPatch, category: 'finance' })
+        .matchedRules,
+    ).toHaveLength(1);
+    expect(
+      selectRoutes([organizeExclude], makeEvent(), 'ok', { ...aiPatch, category: 'promo' })
+        .matchedRules,
+    ).toHaveLength(0);
+  });
+
+  it('respects stopOnMatch order vs continueMatching across mutually exclusive rules', () => {
+    const smsHigh = makeRule({
+      id: 'sms-high',
+      priority: 10,
+      stopOnMatch: false,
+      mode: 'ai_filter',
+      conditions: { sourceTypes: ['sms'], aiUrgencies: ['high', 'critical'] },
+    });
+    const smsAll = makeRule({
+      id: 'sms-all',
+      priority: 20,
+      stopOnMatch: true,
+      mode: 'direct',
+      conditions: { sourceTypes: ['sms'] },
+    });
+    const emailOnly = makeRule({
+      id: 'email-only',
+      priority: 5,
+      stopOnMatch: true,
+      mode: 'direct',
+      conditions: { sourceTypes: ['email'] },
+    });
+    const matched = selectRoutes(
+      [emailOnly, smsHigh, smsAll],
+      makeEvent(),
+      'ok',
+      aiPatch,
+    ).matchedRules;
+    expect(matched.map((r) => r.id)).toEqual(['sms-high', 'sms-all']);
+  });
+
+  it('pauses unconfirmed or pause-configured AI rules when AI is unavailable instead of widening or leaking raw text', () => {
+    const unconfirmedFallback = makeRule({
+      mode: 'ai_filter',
+      aiFailureFallback: 'forward_original',
+      aiFailureFallbackExplicit: false,
+    });
+    expect(resolveRuleDeliveryAction(unconfirmedFallback, false)).toBe('pause');
+
+    const explicitForward = makeRule({
+      mode: 'ai_filter',
+      aiFailureFallback: 'forward_original',
+      aiFailureFallbackExplicit: true,
+    });
+    expect(resolveRuleDeliveryAction(explicitForward, false)).toBe('fallback_original');
+
+    const explicitDrop = makeRule({
+      mode: 'ai_filter',
+      aiFailureFallback: 'drop',
+      aiFailureFallbackExplicit: true,
+    });
+    expect(resolveRuleDeliveryAction(explicitDrop, false)).toBe('drop');
+
+    const directRule = makeRule({
+      mode: 'direct',
+      aiPolicy: 'skip_fast_path',
+      contentPreset: 'original',
+    });
+    expect(resolveRuleDeliveryAction(directRule, false)).toBe('dispatch');
   });
 });

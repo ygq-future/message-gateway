@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'bun:test';
 import { canonicalEventSchema, type CanonicalEvent, type MailDedupMatch } from '@mg/shared';
-import { createAiProvider, setAiMasterSwitch } from '../ai/providers';
 import type { FetchLike } from '../ai/types';
 import { recordMailDuplicate, sanitizeAuditPreviewText } from '../audit/store';
 import { createRoutingRule } from '../routing/store';
@@ -9,8 +8,8 @@ import {
   adminCookieHeader,
   createTestAdminApp,
   createTestRuntime,
+  seedQualifiedAiProvider,
   seedSource,
-  TEST_ENCRYPT_KEY,
 } from '../testing';
 
 const NOW_MS = 1_700_000_000_000;
@@ -173,21 +172,7 @@ describe('audit admin API', () => {
         }),
         NOW_MS,
       );
-      createAiProvider(
-        runtime.db,
-        {
-          name: 'Mock provider',
-          baseUrl: 'https://ai.test/v1',
-          model: 'mock-1',
-          apiKey: 'provider-secret',
-          timeoutMs: 2000,
-          priority: 10,
-          enabled: true,
-        },
-        TEST_ENCRYPT_KEY,
-        NOW_MS,
-      );
-      setAiMasterSwitch(runtime.db, true, NOW_MS);
+      seedQualifiedAiProvider(runtime, { timeoutMs: 2000 }, { enableMaster: true, nowMs: NOW_MS });
 
       const dispatched = await runtime.processEvent(makeEvent('sms-fast', 'Your code is 654321'), {
         origin: 'hook',
@@ -372,6 +357,144 @@ describe('audit admin API', () => {
       expect(sanitizeAuditPreviewText('a\u0000b\n\tc   d', 20)).toBe('a b c d');
       expect(sanitizeAuditPreviewText('x'.repeat(20), 10)).toBe('xxxxxxxxx…');
       expect(sanitizeAuditPreviewText(undefined, 10)).toBe('');
+    } finally {
+      runtime.close();
+    }
+  });
+
+  it('correlates live Gateway deliveries into unified outcomes, filters by ?outcome=, and retries owned dead-letter deliveries', async () => {
+    let gatewayJobStatus: 'pending' | 'dead_letter' | 'delivered' = 'pending';
+    const retriedIds: string[] = [];
+    const outcomeFetch: FetchLike = (input) => {
+      const url = input instanceof Request ? input.url : input.toString();
+      if (url.endsWith('/internal/v1/dispatch')) {
+        return Promise.resolve(
+          jsonResponse(
+            {
+              ok: true,
+              dispatchId: 'ignored-override',
+              channelAlias: 'tg-me',
+              acceptedCount: 1,
+              deduplicatedCount: 0,
+              deliveries: [
+                {
+                  bindingId: 'b1',
+                  deliveryJobId: 'deliv-1',
+                  providerType: 'telegram',
+                  status: 'queued',
+                },
+              ],
+            },
+            202,
+          ),
+        );
+      }
+      if (url.includes('/internal/v1/deliveries?')) {
+        const parsed = new URL(url);
+        const dispatchIds = (parsed.searchParams.get('dispatchIds') ?? '')
+          .split(',')
+          .filter(Boolean);
+        return Promise.resolve(
+          jsonResponse({
+            ok: true,
+            deliveries: dispatchIds.map((dispatchId, idx) => ({
+              id: `deliv-${idx + 1}`,
+              dispatchId,
+              eventId: 'evt-live-1',
+              channelAlias: 'tg-me',
+              bindingId: 'b1',
+              providerAccountId: 'bot-1',
+              providerAccountName: 'TG Bot',
+              providerType: 'telegram',
+              targetType: 'chat',
+              targetId: '10001',
+              targetLabel: 'Me',
+              status: gatewayJobStatus,
+              attemptCount: 1,
+              maxAttempts: 5,
+              nextAttemptAt: 0,
+              lastError: gatewayJobStatus === 'dead_letter' ? 'Timeout' : null,
+              lastErrorCode: gatewayJobStatus === 'dead_letter' ? 'ETIMEDOUT' : null,
+              createdAt: '2026-12-16T00:00:00.000Z',
+              updatedAt: '2026-12-16T00:00:01.000Z',
+              deliveredAt: gatewayJobStatus === 'delivered' ? '2026-12-16T00:00:01.000Z' : null,
+            })),
+          }),
+        );
+      }
+      if (url.endsWith('/internal/v1/deliveries/deliv-1/retry')) {
+        retriedIds.push('deliv-1');
+        return Promise.resolve(
+          jsonResponse({ ok: true, delivery: { id: 'deliv-1', status: 'pending' } }),
+        );
+      }
+      return Promise.resolve(new Response('not found', { status: 404 }));
+    };
+
+    const runtime = createTestRuntime({ now: () => NOW_MS, fetchImpl: outcomeFetch });
+    try {
+      seedSource(runtime, {
+        key: 'outcome-src',
+        name: 'Outcome Source',
+        sourceType: 'sms',
+        auth: { type: 'none' },
+        trustedInternal: true,
+        adapter: { type: 'generic_json', mapping: { contentPath: 'text' } },
+      });
+      createRoutingRule(
+        runtime.db,
+        routingRuleInputSchema.parse({
+          name: 'Direct forward',
+          mode: 'direct',
+          targetChannelAliases: ['tg-me'],
+          conditions: { sourceKeys: ['outcome-src'] },
+        }),
+        NOW_MS,
+      );
+      const processed = await runtime.processEvent(makeEvent('outcome-src', 'Build succeeded'), {
+        origin: 'hook',
+        sourceKey: 'outcome-src',
+        receivedAt: '2026-12-16T00:00:00.000Z',
+        headers: {},
+      });
+
+      const app = createTestAdminApp(runtime);
+
+      // 1. Gateway pending -> dispatched (NEVER delivered!)
+      const pendingList = (await (
+        await app.request('/api/audits?outcome=dispatched', { headers: headers() })
+      ).json()) as { items: Array<{ id: string; deliveryOutcome: { outcome: string } }> };
+      expect(pendingList.items).toHaveLength(1);
+      expect(pendingList.items[0]?.deliveryOutcome.outcome).toBe('dispatched');
+
+      // 2. Gateway dead_letter -> failed + retry allowed for owned delivery
+      gatewayJobStatus = 'dead_letter';
+      const detailDead = (await (
+        await app.request(`/api/audits/${processed.auditId}`, { headers: headers() })
+      ).json()) as { deliveryOutcome: { outcome: string }; deliveries: Array<{ id: string }> };
+      expect(detailDead.deliveryOutcome.outcome).toBe('failed');
+      expect(detailDead.deliveries).toHaveLength(1);
+
+      const unownedRetry = await app.request(
+        `/api/audits/${processed.auditId}/deliveries/not-mine/retry`,
+        { method: 'POST', headers: headers() },
+      );
+      expect(unownedRetry.status).toBe(404);
+
+      const retryRes = await app.request(
+        `/api/audits/${processed.auditId}/deliveries/deliv-1/retry`,
+        { method: 'POST', headers: headers() },
+      );
+      expect(retryRes.status).toBe(200);
+      expect(retriedIds).toEqual(['deliv-1']);
+
+      // 3. Gateway delivered -> delivered
+      gatewayJobStatus = 'delivered';
+      const deliveredList = (await (
+        await app.request('/api/audits?outcome=delivered', { headers: headers() })
+      ).json()) as { items: Array<{ id: string; deliveryOutcome: { outcome: string } }> };
+      expect(deliveredList.items).toHaveLength(1);
+      expect(deliveredList.items[0]?.deliveryOutcome.outcome).toBe('delivered');
     } finally {
       runtime.close();
     }

@@ -11,10 +11,12 @@ function makeRule(overrides: Record<string, unknown> = {}): RoutingRule {
   const parsed = routingRuleInputSchema.parse({
     name: 'Mail route',
     targetChannelAlias: 'alerts',
+    ...(overrides.aiPolicy === 'skip_fast_path' ? {} : { mode: 'ai_organize' }),
     ...overrides,
   });
   return {
     id: 'rule-1',
+    version: 1,
     ...parsed,
     createdAt: '2026-12-15T00:00:00.000Z',
     updatedAt: '2026-12-15T00:00:00.000Z',
@@ -55,11 +57,15 @@ const renderOptions = { locale: 'zh-CN' as const };
 const sourceSuffix = `· ${formatPushTimestamp(NOW_ISO)}`;
 
 describe('routing preset renderer', () => {
-  it('derives new rules as ai_organize + smart and legacy templates as custom', () => {
-    const fresh = makeRule();
-    expect(fresh.mode).toBe('ai_organize');
-    expect(fresh.contentPreset).toBe('smart');
+  it('derives new rules as direct + original, ai_organize as smart, and legacy templates as custom', () => {
+    const fresh = routingRuleInputSchema.parse({ name: 'Fresh', targetChannelAlias: 'alerts' });
+    expect(fresh.mode).toBe('direct');
+    expect(fresh.contentPreset).toBe('original');
     expect(fresh.messageTemplate).toBe(DEFAULT_MESSAGE_TEMPLATE);
+
+    const organize = makeRule();
+    expect(organize.mode).toBe('ai_organize');
+    expect(organize.contentPreset).toBe('smart');
 
     const legacyTemplate = makeRule({ messageTemplate: '{{event.content}}' });
     expect(legacyTemplate.contentPreset).toBe('custom');

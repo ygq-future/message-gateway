@@ -1,7 +1,12 @@
 import { describe, expect, it } from 'bun:test';
 import { eq } from 'drizzle-orm';
 import { AI_POLICY_DEFAULTS, AI_POLICY_MAX_CHARS } from '../../ai-policy';
-import { createTestAdminApp, createTestRuntime, adminCookieHeader } from '../testing';
+import {
+  createTestAdminApp,
+  createTestRuntime,
+  adminCookieHeader,
+  seedQualifiedAiProvider,
+} from '../testing';
 import { AI_POLICY_SETTING_KEY, getAiPolicy } from '../ai/providers';
 import { systemSettings } from '../db';
 
@@ -41,6 +46,7 @@ describe('AI policy admin API', () => {
   it('merges partial sections over the stored policy and persists only real overrides', async () => {
     const runtime = createTestRuntime({ now: () => NOW_MS });
     try {
+      seedQualifiedAiProvider(runtime, {}, { enableMaster: true, nowMs: NOW_MS });
       const app = createTestAdminApp(runtime);
       const first = await app.request('/api/ai/policy', {
         method: 'PUT',
@@ -86,6 +92,7 @@ describe('AI policy admin API', () => {
   it('drops stored overrides that match the defaults again so a reset follows future defaults', async () => {
     const runtime = createTestRuntime({ now: () => NOW_MS });
     try {
+      seedQualifiedAiProvider(runtime, {}, { enableMaster: true, nowMs: NOW_MS });
       const app = createTestAdminApp(runtime);
       await app.request('/api/ai/policy', {
         method: 'PUT',

@@ -1,3 +1,5 @@
+import { groupRulesBySource } from '../components/routing/selection';
+import { RuleCard } from '../components/routing/RuleCard';
 import { useEffect, useState } from 'react';
 import {
   Badge,
@@ -7,192 +9,36 @@ import {
   PageHeader,
   Select,
   Skeleton,
-  Switch,
   useI18n,
   useToast,
 } from '@mg/ui';
-import type { ChannelAliasSummary } from '@mg/shared/contracts';
+import { type ChannelAliasSummary } from '@mg/shared/contracts';
+import { ChevronDown, Plus, RefreshCw, Route, Sparkles } from 'lucide-react';
 import {
-  ArrowDown,
-  ArrowUp,
-  ChevronDown,
-  Pencil,
-  Plus,
-  RefreshCw,
-  Route,
-  Sparkles,
-  Trash2,
-} from 'lucide-react';
-import { hubApi, type InternalMailbox, type RoutingPushLocale, type RoutingRule } from '../api';
+  hubApi,
+  type AdminSource,
+  type InternalMailbox,
+  type RoutingPushLocale,
+  type RoutingRule,
+} from '../api';
+import { AiDisabledNotice } from '../ai-readiness';
+import { useAiReadiness } from '../ai-readiness-context';
 import { RoutingRuleDrawer } from '../components/RoutingRuleDrawer';
-import {
-  channelSyncNotice,
-  countUpgradableRules,
-  summarizeRoutingRule,
-} from '../components/routing/model';
+import { channelSyncNotice, countUpgradableRules } from '../components/routing/model';
 
 const PUSH_LOCALE_OPTIONS: ReadonlyArray<{ value: RoutingPushLocale; label: string }> = [
   { value: 'zh-CN', label: '简体中文' },
   { value: 'en-US', label: 'English' },
 ];
 
-export function RuleCard({
-  rule,
-  index,
-  total,
-  channels,
-  mailboxes,
-  busy,
-  onToggle,
-  onMove,
-  onEdit,
-  onDelete,
-}: {
-  rule: RoutingRule;
-  index: number;
-  total: number;
-  channels: ReadonlyArray<ChannelAliasSummary>;
-  mailboxes: ReadonlyArray<InternalMailbox>;
-  busy: boolean;
-  onToggle: (enabled: boolean) => void;
-  onMove: (direction: -1 | 1) => void;
-  onEdit: () => void;
-  onDelete: () => void;
-}) {
-  const { t } = useI18n();
-  const summary = summarizeRoutingRule(rule, { t, channels, mailboxes });
-
-  return (
-    <li
-      className={`flex flex-col gap-2.5 rounded-lg border border-border bg-surface p-3 transition-colors ${
-        rule.enabled ? '' : 'opacity-70'
-      }`}
-    >
-      <div className="flex items-start justify-between gap-2">
-        <div className="flex min-w-0 items-center gap-2">
-          <span className="inline-flex size-6 shrink-0 items-center justify-center rounded-md border border-border bg-subtle font-mono text-[11px] text-fg-muted tabular-nums">
-            {index + 1}
-          </span>
-          <div className="min-w-0">
-            <p className="truncate text-[13px] font-medium text-fg">{rule.name}</p>
-            <p className="truncate text-[11px] text-fg-muted">{summary.extras.join(' · ')}</p>
-          </div>
-        </div>
-        <div className="flex shrink-0 items-center gap-0.5">
-          <Switch
-            checked={rule.enabled}
-            disabled={busy}
-            onCheckedChange={onToggle}
-            aria-label={`${rule.name} ${t('hub.routing.field.enabled')}`}
-          />
-        </div>
-      </div>
-
-      <dl className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
-        <div className="flex min-w-0 flex-col gap-0.5">
-          <dt className="text-[10px] font-medium tracking-wide text-fg-subtle uppercase">
-            {t('hub.routing.card.messages')}
-          </dt>
-          <dd className="text-xs break-words text-fg">{summary.messages}</dd>
-        </div>
-        <div className="flex min-w-0 flex-col gap-0.5">
-          <dt className="text-[10px] font-medium tracking-wide text-fg-subtle uppercase">
-            {t('hub.routing.card.how')}
-          </dt>
-          <dd>
-            <Badge tone={rule.mode === 'direct' ? 'neutral' : 'accent'}>{summary.mode}</Badge>
-          </dd>
-        </div>
-        <div className="flex min-w-0 flex-col gap-0.5">
-          <dt className="text-[10px] font-medium tracking-wide text-fg-subtle uppercase">
-            {t('hub.routing.card.format')}
-          </dt>
-          <dd>
-            <Badge tone="neutral">{summary.format}</Badge>
-          </dd>
-        </div>
-        <div className="flex min-w-0 flex-col gap-0.5">
-          <dt className="text-[10px] font-medium tracking-wide text-fg-subtle uppercase">
-            {t('hub.routing.card.destination')}
-          </dt>
-          <dd className="flex flex-col gap-1">
-            <div className="flex flex-wrap items-center gap-1.5">
-              <Badge tone="accent" mono>
-                {summary.destination}
-              </Badge>
-              {summary.upgradable ? (
-                <Badge tone="warning">{t('hub.routing.card.legacyTemplate')}</Badge>
-              ) : null}
-            </div>
-            {summary.targets.length > 0 ? (
-              <ul
-                className="flex flex-col gap-0.5 text-[11px] text-fg-muted"
-                aria-label={t('hub.routing.card.targets')}
-              >
-                {summary.targets.map((target) => (
-                  <li key={target} className="truncate">
-                    {target}
-                  </li>
-                ))}
-              </ul>
-            ) : null}
-          </dd>
-        </div>
-      </dl>
-
-      <div className="flex flex-wrap items-center justify-between gap-1 border-t border-border/70 pt-2">
-        <div className="flex items-center gap-0.5">
-          <Button
-            size="icon"
-            variant="ghost"
-            disabled={index === 0}
-            aria-label={t('hub.routing.moveUp')}
-            onClick={() => onMove(-1)}
-          >
-            <ArrowUp className="size-3.5" />
-          </Button>
-          <Button
-            size="icon"
-            variant="ghost"
-            disabled={index === total - 1}
-            aria-label={t('hub.routing.moveDown')}
-            onClick={() => onMove(1)}
-          >
-            <ArrowDown className="size-3.5" />
-          </Button>
-          <span className="ml-1 font-mono text-[11px] text-fg-subtle tabular-nums">
-            {t('hub.routing.field.priorityShort')} {rule.priority}
-          </span>
-        </div>
-        <div className="flex items-center gap-1">
-          <Button
-            size="sm"
-            variant="ghost"
-            leadingIcon={<Pencil className="size-3.5" />}
-            onClick={onEdit}
-          >
-            {t('common.action.edit')}
-          </Button>
-          <Button
-            size="icon"
-            variant="ghost"
-            aria-label={t('common.action.delete')}
-            onClick={onDelete}
-          >
-            <Trash2 className="size-3.5" />
-          </Button>
-        </div>
-      </div>
-    </li>
-  );
-}
-
-export function RoutingPage() {
+export function RoutingPage({ initialRuleId }: { initialRuleId?: string } = {}) {
   const { t } = useI18n();
   const toast = useToast();
+  const { ready: aiReady, readiness } = useAiReadiness();
   const [rules, setRules] = useState<RoutingRule[]>([]);
   const [channels, setChannels] = useState<ChannelAliasSummary[]>([]);
   const [mailboxes, setMailboxes] = useState<InternalMailbox[]>([]);
+  const [sources, setSources] = useState<AdminSource[]>([]);
   const [gatewayPaired, setGatewayPaired] = useState(false);
   const [stale, setStale] = useState(false);
   const [syncError, setSyncError] = useState<string | undefined>(undefined);
@@ -212,27 +58,46 @@ export function RoutingPage() {
     let active = true;
     Promise.all([
       hubApi.listRoutingRules(),
-      // A channel sync failure must not blank the page: it becomes an explicit, retryable notice.
-      hubApi.listGatewayChannels().catch((err: unknown) => ({
-        ok: true as const,
-        channels: [],
-        fetchedAt: null,
-        stale: true,
-        error: err instanceof Error ? err.message : String(err),
-      })),
+      hubApi
+        .listDestinations()
+        .then((res) => ({
+          ok: true as const,
+          channels: res.destinations,
+          fetchedAt: null,
+          stale: res.stale,
+          error: res.error,
+        }))
+        .catch(() =>
+          hubApi.listGatewayChannels().catch((err: unknown) => ({
+            ok: true as const,
+            channels: [],
+            fetchedAt: null,
+            stale: true,
+            error: err instanceof Error ? err.message : String(err),
+          })),
+        ),
       hubApi.listMailboxes(),
+      hubApi.listSources().catch(() => ({ ok: true as const, sources: [] as AdminSource[] })),
       hubApi.getSettings().catch(() => null),
       hubApi.getRoutingPushLocale().catch(() => null),
     ])
-      .then(([list, sync, mailboxDiscovery, settings, pushCopy]) => {
+      .then(([list, sync, mailboxDiscovery, sourceList, settings, pushCopy]) => {
         if (!active) return;
         setRules(list.rules);
         setChannels(sync.channels);
         setStale(sync.stale);
         setSyncError(sync.stale ? sync.error : undefined);
         setMailboxes(mailboxDiscovery.mailboxes);
+        setSources(sourceList.sources);
         setGatewayPaired(settings?.gatewayPaired ?? false);
         if (pushCopy) setPushLocale(pushCopy.pushLocale);
+        if (initialRuleId) {
+          const target = list.rules.find((r) => r.id === initialRuleId);
+          if (target) {
+            setEditing(target);
+            setDrawerOpen(true);
+          }
+        }
       })
       .catch((err: unknown) => {
         if (active) {
@@ -249,7 +114,7 @@ export function RoutingPage() {
     return () => {
       active = false;
     };
-  }, [t]);
+  }, [t, initialRuleId]);
 
   const syncChannels = async () => {
     setSyncing(true);
@@ -279,7 +144,10 @@ export function RoutingPage() {
   const toggleRule = async (rule: RoutingRule, enabled: boolean) => {
     setBusyId(rule.id);
     try {
-      const response = await hubApi.updateRoutingRule(rule.id, { enabled });
+      const response = await hubApi.updateRoutingRule(rule.id, {
+        enabled,
+        expectedVersion: rule.version,
+      });
       setRules((prev) => prev.map((row) => (row.id === rule.id ? response.rule : row)));
       toast.notify({ tone: 'success', title: t('hub.routing.toggleToast') });
     } catch (err) {
@@ -374,6 +242,7 @@ export function RoutingPage() {
 
   const upgradable = countUpgradableRules(rules);
   const channelNotice = channelSyncNotice({ channels, stale, error: syncError }, t);
+  const groups = groupRulesBySource(rules, { mailboxes, sources, t });
 
   return (
     <div className="flex flex-col gap-4">
@@ -384,9 +253,11 @@ export function RoutingPage() {
             <Badge tone="neutral" mono>
               {t('hub.routing.ruleCount', { count: rules.length })}
             </Badge>
-            <Badge tone={channelNotice.tone} dot>
-              {channelNotice.message}
-            </Badge>
+            {channelNotice.retry ? null : (
+              <Badge tone={channelNotice.tone} dot>
+                {channelNotice.message}
+              </Badge>
+            )}
           </>
         }
         actions={
@@ -429,10 +300,12 @@ export function RoutingPage() {
         sticky
       />
 
-      <p className="flex items-center gap-1.5 text-xs text-fg-muted">
-        <Route className="size-3.5 shrink-0" aria-hidden="true" />
-        {t('hub.routing.subtitle')}
-      </p>
+      {rules.length > 0 ? (
+        <p className="flex items-center gap-1.5 text-xs text-fg-muted">
+          <Route className="size-3.5 shrink-0" aria-hidden="true" />
+          {t('hub.routing.subtitle')}
+        </p>
+      ) : null}
 
       {channelNotice.retry ? (
         <div
@@ -440,20 +313,17 @@ export function RoutingPage() {
           className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-warning/30 bg-warning-soft px-3 py-2 text-xs text-warning"
         >
           <span className="min-w-0 flex-1">{channelNotice.message}</span>
-          <span className="flex items-center gap-2">
-            <span className="text-[11px] text-fg-muted">{t('hub.routing.syncRetryHint')}</span>
-            <Button
-              size="sm"
-              variant="outline"
-              loading={syncing}
-              leadingIcon={<RefreshCw className="size-3.5" />}
-              onClick={() => {
-                void syncChannels();
-              }}
-            >
-              {t('hub.routing.syncRetry')}
-            </Button>
-          </span>
+          <Button
+            size="sm"
+            variant="outline"
+            loading={syncing}
+            leadingIcon={<RefreshCw className="size-3.5" />}
+            onClick={() => {
+              void syncChannels();
+            }}
+          >
+            {t('hub.routing.syncRetry')}
+          </Button>
         </div>
       ) : null}
 
@@ -466,7 +336,7 @@ export function RoutingPage() {
       {loading ? (
         <div className="flex flex-col gap-2">
           {[0, 1, 2].map((index) => (
-            <Skeleton key={index} className="h-36 w-full rounded-lg" />
+            <Skeleton key={index} className="h-24 w-full rounded-lg" />
           ))}
         </div>
       ) : rules.length === 0 ? (
@@ -474,44 +344,42 @@ export function RoutingPage() {
           icon={<Route className="size-4" aria-hidden="true" />}
           title={t('hub.routing.emptyTitle')}
           description={t('hub.routing.emptyDesc')}
-          action={
-            <Button
-              variant="primary"
-              leadingIcon={<Plus className="size-3.5" />}
-              onClick={() => {
-                setEditing(null);
-                setDrawerOpen(true);
-              }}
-            >
-              {t('hub.routing.add')}
-            </Button>
-          }
         />
       ) : (
-        <ul className="flex flex-col gap-2" aria-label={t('hub.routing.title')}>
-          {rules.map((rule, index) => (
-            <RuleCard
-              key={rule.id}
-              rule={rule}
-              index={index}
-              total={rules.length}
-              channels={channels}
-              mailboxes={mailboxes}
-              busy={busyId === rule.id}
-              onToggle={(enabled) => {
-                void toggleRule(rule, enabled);
-              }}
-              onMove={(direction) => {
-                void moveRule(index, direction);
-              }}
-              onEdit={() => {
-                setEditing(rule);
-                setDrawerOpen(true);
-              }}
-              onDelete={() => setDeleting(rule)}
-            />
+        <div className="flex flex-col gap-3" aria-label={t('hub.routing.title')}>
+          {groups.map((group) => (
+            <section key={group.key} className="flex flex-col gap-2">
+              <header className="flex items-center gap-2 px-0.5">
+                <h2 className="truncate text-xs font-semibold text-fg">{group.label}</h2>
+                <Badge tone="neutral">{group.rules.length}</Badge>
+              </header>
+              <ul className="flex flex-col gap-2" aria-label={group.label}>
+                {group.rules.map(({ rule, index }) => (
+                  <RuleCard
+                    key={rule.id}
+                    rule={rule}
+                    index={index}
+                    total={rules.length}
+                    channels={channels}
+                    mailboxes={mailboxes}
+                    busy={busyId === rule.id}
+                    onToggle={(enabled) => {
+                      void toggleRule(rule, enabled);
+                    }}
+                    onMove={(direction) => {
+                      void moveRule(index, direction);
+                    }}
+                    onEdit={() => {
+                      setEditing(rule);
+                      setDrawerOpen(true);
+                    }}
+                    onDelete={() => setDeleting(rule)}
+                  />
+                ))}
+              </ul>
+            </section>
           ))}
-        </ul>
+        </div>
       )}
 
       <details className="group rounded-md border border-border bg-subtle/40">
@@ -537,6 +405,10 @@ export function RoutingPage() {
         </div>
       </details>
 
+      {!drawerOpen && !aiReady && (readiness?.affectedRuleCount ?? 0) > 0 ? (
+        <AiDisabledNotice hint={t('hub.ai.affectedRulesDesc')} />
+      ) : null}
+
       {drawerOpen ? (
         <RoutingRuleDrawer
           key={editing?.id ?? 'new'}
@@ -544,7 +416,11 @@ export function RoutingPage() {
           rule={editing}
           channels={channels}
           mailboxes={mailboxes}
+          sources={sources}
           gatewayPaired={gatewayPaired}
+          onDestinationCreated={(created) => {
+            setChannels((prev) => [...prev.filter((c) => c.id !== created.id), created]);
+          }}
           onOpenChange={setDrawerOpen}
           onSaved={(saved) => {
             setRules((prev) => {

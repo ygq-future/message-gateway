@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import { canonicalEventSchema, type CanonicalEvent } from '@mg/shared';
-import { createAiProvider, listAiProviders, setAiMasterSwitch, setAiPolicy } from '../ai/providers';
+import { listAiProviders, setAiPolicy } from '../ai/providers';
 import type { FetchLike } from '../ai/types';
 import { runAuditRetentionPass } from '../audit/retention';
 import { findEventAudit, listEventAudits, readAuditRawPayload } from '../audit/store';
@@ -8,7 +8,13 @@ import { createRoutingRule } from '../routing/store';
 import { routingRuleInputSchema, type RoutingRuleInput } from '../routing/types';
 import { setAuditRetentionDays, setInternalMailRetention } from '../settings';
 import type { DetectedSpan, RedactionDetector } from '../redaction/types';
-import { createTestRuntime, FakeGuardController, seedSource, TEST_ENCRYPT_KEY } from '../testing';
+import {
+  createTestRuntime,
+  FakeGuardController,
+  seedQualifiedAiProvider,
+  seedSource,
+  TEST_ENCRYPT_KEY,
+} from '../testing';
 
 const NOW_MS = 1_700_000_000_000;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -90,6 +96,7 @@ function seedRule(
     routingRuleInputSchema.parse({
       name: 'Alert route',
       targetChannelAlias: 'alerts',
+      ...(overrides.aiPolicy === 'skip_fast_path' ? {} : { mode: 'ai_organize' }),
       messageTemplate: '{{event.title}}\n\n{{event.content}}',
       ...overrides,
     }),
@@ -98,21 +105,7 @@ function seedRule(
 }
 
 function seedAi(runtime: ReturnType<typeof createTestRuntime>) {
-  createAiProvider(
-    runtime.db,
-    {
-      name: 'Mock provider',
-      baseUrl: 'https://ai.test/v1',
-      model: 'mock-1',
-      apiKey: 'provider-secret',
-      timeoutMs: 2000,
-      priority: 10,
-      enabled: true,
-    },
-    TEST_ENCRYPT_KEY,
-    NOW_MS,
-  );
-  setAiMasterSwitch(runtime.db, true, NOW_MS);
+  seedQualifiedAiProvider(runtime, { timeoutMs: 2000 }, { enableMaster: true, nowMs: NOW_MS });
 }
 
 interface Harness {
@@ -207,7 +200,11 @@ describe('hub event processor', () => {
       seedAi(runtime);
       createRoutingRule(
         runtime.db,
-        routingRuleInputSchema.parse({ name: 'Mail', targetChannelAlias: 'alerts' }),
+        routingRuleInputSchema.parse({
+          name: 'Mail',
+          targetChannelAlias: 'alerts',
+          mode: 'ai_organize',
+        }),
         NOW_MS,
       );
       const event = makeEvent({

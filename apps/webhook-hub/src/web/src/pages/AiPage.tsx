@@ -13,8 +13,15 @@ import {
   useToast,
   type TableColumn,
 } from '@mg/ui';
-import { Bot, Pencil, Plus, RefreshCw, Settings2, Trash2 } from 'lucide-react';
-import { hubApi, type AiPolicy, type AiProviderAdmin, type AiProviderTestResult } from '../api';
+import { Bot, FlaskConical, Pencil, Plus, RefreshCw, Settings2, Trash2 } from 'lucide-react';
+import {
+  formatTimestamp,
+  hubApi,
+  type AiPolicy,
+  type AiProviderAdmin,
+  type AiProviderTestResult,
+} from '../api';
+import { useAiReadiness } from '../ai-readiness-context';
 import { providerStatsView } from '../presentation';
 import { AiProviderDrawer } from '../components/AiProviderDrawer';
 import { AiPolicyDrawer } from '../components/AiPolicyDrawer';
@@ -56,6 +63,7 @@ function languageLabel(responseLanguage: string, t: ReturnType<typeof useI18n>['
 export function AiPage() {
   const { t, locale } = useI18n();
   const toast = useToast();
+  const { readiness, canEnableMaster, refresh: refreshReadiness } = useAiReadiness();
   const [activeTab, setActiveTab] = useState<string>('nodes');
   const [providers, setProviders] = useState<AiProviderAdmin[]>([]);
   const [masterEnabled, setMasterEnabled] = useState(false);
@@ -64,6 +72,7 @@ export function AiPage() {
   const [switching, setSwitching] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [testingId, setTestingId] = useState<string | null>(null);
+  const [testingAll, setTestingAll] = useState(false);
   const [diagnostic, setDiagnostic] = useState<{
     provider: AiProviderAdmin;
     result: AiProviderTestResult;
@@ -128,6 +137,7 @@ export function AiPage() {
     try {
       const response = await hubApi.updateAiSettings(enabled);
       setMasterEnabled(response.enabled);
+      await refreshReadiness();
       toast.notify({ tone: 'success', title: t('hub.ai.masterUpdated') });
     } catch (err) {
       toast.notify({ tone: 'error', title: err instanceof Error ? err.message : String(err) });
@@ -141,6 +151,7 @@ export function AiPage() {
     try {
       const response = await hubApi.updateAiProvider(provider.id, { enabled });
       setProviders((prev) => prev.map((row) => (row.id === provider.id ? response.provider : row)));
+      await refreshReadiness();
       toast.notify({ tone: 'success', title: t('hub.ai.savedToast') });
     } catch (err) {
       toast.notify({ tone: 'error', title: err instanceof Error ? err.message : String(err) });
@@ -153,7 +164,14 @@ export function AiPage() {
     setTestingId(provider.id);
     try {
       const result = await hubApi.testAiProvider(provider.id);
-      setDiagnostic({ provider, result });
+      if (result.provider) {
+        const updated = result.provider;
+        setProviders((prev) => prev.map((row) => (row.id === provider.id ? updated : row)));
+      } else {
+        loadProviders();
+      }
+      await refreshReadiness();
+      setDiagnostic({ provider: result.provider ?? provider, result });
       toast.notify({
         tone: result.ok ? 'success' : 'error',
         title: result.ok
@@ -167,12 +185,30 @@ export function AiPage() {
     }
   };
 
+  const testAll = async () => {
+    setTestingAll(true);
+    try {
+      const response = await hubApi.testAllAiProviders();
+      setProviders(response.providers);
+      await refreshReadiness();
+      toast.notify({
+        tone: 'info',
+        title: t('hub.ai.testAllDone', { tested: response.results.length }),
+      });
+    } catch (err) {
+      toast.notify({ tone: 'error', title: err instanceof Error ? err.message : String(err) });
+    } finally {
+      setTestingAll(false);
+    }
+  };
+
   const handleDelete = async () => {
     if (!deleting) return;
     setDeleteBusy(true);
     try {
       await hubApi.deleteAiProvider(deleting.id);
       setProviders((prev) => prev.filter((row) => row.id !== deleting.id));
+      await refreshReadiness();
       toast.notify({ tone: 'success', title: t('hub.ai.deletedToast') });
       setDeleting(null);
     } catch (err) {
@@ -190,12 +226,40 @@ export function AiPage() {
       key: 'name',
       header: t('hub.ai.col.name'),
       mobilePrimary: true,
-      cell: (provider) => (
-        <div className="flex min-w-0 flex-col gap-0.5">
-          <span className="truncate text-[13px] font-medium text-fg">{provider.name}</span>
-          <span className="truncate font-mono text-[11px] text-fg-muted">{provider.model}</span>
-        </div>
-      ),
+      cell: (provider) => {
+        const testTone =
+          provider.testState === 'passed'
+            ? 'success'
+            : provider.testState === 'failed'
+              ? 'danger'
+              : provider.testState === 'stale'
+                ? 'warning'
+                : 'neutral';
+        return (
+          <div className="flex min-w-0 flex-col gap-0.5">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="truncate text-[13px] font-medium text-fg">{provider.name}</span>
+              <Badge tone={testTone} dot>
+                {t(`hub.ai.testState.${provider.testState}`)}
+              </Badge>
+            </div>
+            <span className="truncate font-mono text-[11px] text-fg-muted">{provider.model}</span>
+            {provider.lastTestAt ? (
+              <span className="truncate text-[11px] text-fg-subtle">
+                {provider.lastTestStatus === 'ok'
+                  ? t('hub.ai.lastTestMeta', {
+                      time: formatTimestamp(provider.lastTestAt, locale),
+                      latencyMs: provider.lastTestLatencyMs ?? 0,
+                    })
+                  : t('hub.ai.lastTestFailedMeta', {
+                      time: formatTimestamp(provider.lastTestAt, locale),
+                      error: provider.lastTestError ?? provider.lastTestStatus ?? 'error',
+                    })}
+              </span>
+            ) : null}
+          </div>
+        );
+      },
     },
     {
       key: 'endpoint',
@@ -316,6 +380,18 @@ export function AiPage() {
             <Button
               size="sm"
               variant="outline"
+              leadingIcon={<FlaskConical className="size-3.5" />}
+              loading={testingAll}
+              disabled={providers.every((p) => !p.enabled)}
+              onClick={() => {
+                void testAll();
+              }}
+            >
+              {testingAll ? t('hub.ai.testingAll') : t('hub.ai.testAll')}
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
               leadingIcon={<RefreshCw className="size-3.5" />}
               loading={loading}
               onClick={loadProviders}
@@ -344,6 +420,38 @@ export function AiPage() {
         </p>
       ) : null}
 
+      {readiness && readiness.affectedRuleCount > 0 && !readiness.canEnableMaster ? (
+        <section
+          role="status"
+          className="flex flex-col gap-1.5 rounded-lg border border-warning/40 bg-warning-soft/45 p-3.5 text-xs"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="font-semibold text-fg">
+              {t('hub.ai.affectedRulesTitle', { count: readiness.affectedRuleCount })}
+            </span>
+            <Button
+              size="sm"
+              variant="outline"
+              loading={testingAll}
+              disabled={providers.every((p) => !p.enabled)}
+              onClick={() => {
+                void testAll();
+              }}
+            >
+              {t('hub.ai.testAll')}
+            </Button>
+          </div>
+          <p className="text-[11px] text-fg-muted">{t('hub.ai.affectedRulesDesc')}</p>
+          <div className="flex flex-wrap gap-1.5 pt-0.5">
+            {readiness.affectedRules.map((rule) => (
+              <Badge key={rule.id} tone="warning">
+                {rule.name}
+              </Badge>
+            ))}
+          </div>
+        </section>
+      ) : null}
+
       <section className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-surface p-4">
         <div className="flex min-w-0 items-start gap-3">
           <span className="inline-flex size-9 shrink-0 items-center justify-center rounded-md border border-border bg-subtle text-fg-muted">
@@ -356,12 +464,16 @@ export function AiPage() {
                 {masterEnabled ? t('hub.overview.aiSwitchOn') : t('hub.overview.aiSwitchOff')}
               </Badge>
             </div>
-            <p className="mt-1 text-xs text-fg-muted">{t('hub.ai.masterHint')}</p>
+            <p className="mt-1 text-xs text-fg-muted">
+              {!masterEnabled && !canEnableMaster
+                ? t('hub.ai.masterBlockedHint')
+                : t('hub.ai.masterHint')}
+            </p>
           </div>
         </div>
         <Switch
           checked={masterEnabled}
-          disabled={switching}
+          disabled={switching || (!masterEnabled && !canEnableMaster)}
           onCheckedChange={(checked) => {
             void toggleMaster(checked);
           }}
@@ -490,6 +602,7 @@ export function AiPage() {
               if (index === -1) return [...prev, saved];
               return prev.map((row) => (row.id === saved.id ? saved : row));
             });
+            void refreshReadiness();
             setDrawerOpen(false);
           }}
         />

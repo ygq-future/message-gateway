@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'bun:test';
 import type { FetchLike } from '../ai/types';
-import { adminCookieHeader, createTestAdminApp, createTestRuntime } from '../testing';
+import {
+  adminCookieHeader,
+  createTestAdminApp,
+  createTestRuntime,
+  seedQualifiedAiProvider,
+} from '../testing';
 
 const NOW_MS = 1_700_000_000_000;
 
@@ -233,6 +238,7 @@ describe('routing admin API', () => {
   it('upgrades only rules still on the default template', async () => {
     const runtime = createTestRuntime({ now: () => NOW_MS });
     try {
+      seedQualifiedAiProvider(runtime, {}, { enableMaster: true, nowMs: NOW_MS });
       const app = createTestAdminApp(runtime);
       const create = (body: Record<string, unknown>) =>
         app.request('/api/routing/rules', {
@@ -257,7 +263,7 @@ describe('routing admin API', () => {
         })
       ).json()) as RuleEnvelope;
       const alreadySmart = (await (
-        await create({ name: 'Smart', targetChannelAlias: 'news' })
+        await create({ name: 'Smart', targetChannelAlias: 'news', mode: 'ai_organize' })
       ).json()) as RuleEnvelope;
       expect(alreadySmart.rule.contentPreset).toBe('smart');
       expect(alreadySmart.rule.mode).toBe('ai_organize');
@@ -327,6 +333,7 @@ describe('routing admin API', () => {
   it('keeps mode and the stored template when only the preset is patched', async () => {
     const runtime = createTestRuntime({ now: () => NOW_MS });
     try {
+      seedQualifiedAiProvider(runtime, {}, { enableMaster: true, nowMs: NOW_MS });
       const app = createTestAdminApp(runtime);
       const created = (await (
         await app.request('/api/routing/rules', {

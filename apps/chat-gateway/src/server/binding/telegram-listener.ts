@@ -257,10 +257,22 @@ export async function runTelegramBindingPoller(
             ? 'edited_message'
             : 'message';
 
+        const rawChatType = readNonEmptyString(msg.chat?.type)?.toLowerCase();
+        const chatIdStr = String(rawChatId);
+        const chatKind: 'private' | 'group' =
+          rawChatType === 'private'
+            ? 'private'
+            : rawChatType === 'group' || rawChatType === 'supergroup' || rawChatType === 'channel'
+              ? 'group'
+              : chatIdStr.startsWith('-')
+                ? 'group'
+                : 'private';
+
         ctx.markMatched({
           targetType: 'chat',
-          targetId: String(rawChatId),
+          targetId: chatIdStr,
           senderName: extractTelegramSenderLabel(msg),
+          chatKind,
           rawEventType,
           capturedAt: new Date(ctx.now()).toISOString(),
         });

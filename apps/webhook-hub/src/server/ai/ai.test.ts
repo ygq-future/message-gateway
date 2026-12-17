@@ -3,15 +3,15 @@ import { canonicalEventSchema, type CanonicalEvent } from '@mg/shared';
 import { eq } from 'drizzle-orm';
 import { aiProviders } from '../db';
 import type { AiSafeEvent } from '../redaction/ai-safe-event';
-import { createTestRuntime, TEST_ENCRYPT_KEY } from '../testing';
+import {
+  createTestRuntime,
+  qualifyAiProvider,
+  seedQualifiedAiProvider,
+  TEST_ENCRYPT_KEY,
+} from '../testing';
 import { extractJsonObject, parseAiPatch, stripMarkdownFence } from './parsing';
 import { runAiPipeline } from './pipeline';
-import {
-  createAiProvider,
-  listAiProviders,
-  setAiMasterSwitch,
-  updateAiProvider,
-} from './providers';
+import { listAiProviders, setAiMasterSwitch, updateAiProvider } from './providers';
 import { requestChatCompletion } from './openai-client';
 import { truncateForAi } from './text';
 import { triageModule } from './triage';
@@ -66,20 +66,7 @@ function makeEvent(content: string): CanonicalEvent {
 }
 
 function seedProvider(runtime: ReturnType<typeof createTestRuntime>): void {
-  createAiProvider(
-    runtime.db,
-    {
-      name: 'Mock provider',
-      baseUrl: 'https://ai.test/v1',
-      model: 'mock-1',
-      apiKey: 'provider-secret',
-      timeoutMs: 8000,
-      priority: 10,
-      enabled: true,
-    },
-    TEST_ENCRYPT_KEY,
-    NOW_MS,
-  );
+  seedQualifiedAiProvider(runtime, { timeoutMs: 8000 }, { enableMaster: false, nowMs: NOW_MS });
 }
 
 describe('OpenAI-compatible client', () => {
@@ -350,6 +337,7 @@ describe('bypass AI pipeline', () => {
       const provider = listAiProviders(runtime.db)[0];
       if (!provider) throw new Error('Expected a seeded AI provider');
       updateAiProvider(runtime.db, provider.id, { timeoutMs: 40 }, TEST_ENCRYPT_KEY, NOW_MS);
+      qualifyAiProvider(runtime, provider.id, NOW_MS);
       const aborting: FetchLike = (_input, init) => {
         const { promise, reject } = Promise.withResolvers<Response>();
         init?.signal?.addEventListener('abort', () => reject(new Error('aborted')));

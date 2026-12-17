@@ -82,6 +82,7 @@ export interface AuditRouteOutcome {
   ruleId: string;
   ruleName: string;
   channelAlias: string;
+  channelAliases?: string[];
   status: 'dispatched' | 'deduplicated' | 'dropped' | 'failed';
   dispatchId?: string;
   acceptedCount?: number;

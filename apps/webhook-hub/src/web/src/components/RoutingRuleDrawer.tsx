@@ -12,8 +12,14 @@ import {
 } from '@mg/ui';
 import type { ChannelAliasSummary } from '@mg/shared/contracts';
 import { DEFAULT_PAGE_SIZE } from '../../../defaults';
-import { hubApi, type AuditListItem, type RoutingRule, type SourceType } from '../api';
-import { RoutingRuleForm, type RoutingPreviewState } from './RoutingRuleForm';
+import { HubApiError, hubApi, type AuditListItem, type RoutingRule, type SourceType } from '../api';
+import { draftHasSourceConstraint, hasExplicitSourceChoice } from './routing/selection';
+import { useAiReadiness } from '../ai-readiness-context';
+import {
+  RoutingRuleForm,
+  type RoutingPreviewState,
+  type RoutingSourceOption,
+} from './RoutingRuleForm';
 import {
   SOURCE_TYPE_KEYS,
   buildRoutingPayload,
@@ -32,16 +38,13 @@ function sourceTypeLabel(value: string | null, t: TranslateFn): string {
   return t(SOURCE_TYPE_KEYS[type]);
 }
 
-/** Advanced keyword/AI filters start expanded only when the rule actually uses one. */
+/** Local filter inputs start expanded only when the rule actually uses one. */
 function hasExtraConditions(draft: RoutingDraft): boolean {
   return Boolean(
-    draft.sourceKeys.trim() ||
+    draft.sourceTypes.length > 0 ||
     draft.sender.enabled ||
     draft.title.enabled ||
-    draft.content.enabled ||
-    draft.aiCategories.length > 0 ||
-    draft.aiUrgencies.length > 0 ||
-    draft.notify !== 'any',
+    draft.content.enabled,
   );
 }
 
@@ -50,7 +53,9 @@ export interface RoutingRuleDrawerProps {
   rule: RoutingRule | null;
   channels: ReadonlyArray<ChannelAliasSummary>;
   mailboxes?: ReadonlyArray<{ id: string; name: string; emailAddress: string }>;
+  sources?: ReadonlyArray<RoutingSourceOption>;
   gatewayPaired?: boolean;
+  onDestinationCreated?: (created: ChannelAliasSummary) => void;
   onOpenChange: (open: boolean) => void;
   onSaved: (rule: RoutingRule) => void;
 }
@@ -60,16 +65,21 @@ export function RoutingRuleDrawer({
   rule,
   channels,
   mailboxes = [],
+  sources = [],
   gatewayPaired = false,
+  onDestinationCreated,
   onOpenChange,
   onSaved,
 }: RoutingRuleDrawerProps) {
   const { t, locale } = useI18n();
   const toast = useToast();
+  const { ready: aiReady } = useAiReadiness();
   const [draft, setDraft] = useState<RoutingDraft>(() => toRoutingDraft(rule));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [versionConflictRule, setVersionConflictRule] = useState<RoutingRule | null>(null);
   const [filtersOpen, setFiltersOpen] = useState(false);
+  const [allSourcesExplicit, setAllSourcesExplicit] = useState(false);
   // Audit options load lazily per open drawer; `loadedKey` derives the loading state so the
   // effect never sets state synchronously.
   const [auditsState, setAuditsState] = useState<{
@@ -79,7 +89,6 @@ export function RoutingRuleDrawer({
   }>({ key: '', items: [], error: null });
   const [previewAuditId, setPreviewAuditId] = useState('');
   const previewRevision = useRef(0);
-  const [aiEnabled, setAiEnabled] = useState(false);
   const [previewing, setPreviewing] = useState(false);
   const [preview, setPreview] = useState<RoutingPreviewState | null>(null);
   const formRef = useRef<HTMLFormElement>(null);
@@ -107,23 +116,17 @@ export function RoutingRuleDrawer({
     const restored = formDraft.restoredValue ?? formDraft.baselineValue;
     setDraft(restored);
     setError(null);
+    setVersionConflictRule(null);
     setPreview(null);
     setPreviewing(false);
     setPreviewAuditId('');
     setFiltersOpen(hasExtraConditions(restored));
-  }, [open, draftKey, formDraft.baselineValue, formDraft.restoredValue]);
+    setAllSourcesExplicit(rule !== null && !draftHasSourceConstraint(restored));
+  }, [open, draftKey, rule, formDraft.baselineValue, formDraft.restoredValue]);
 
   useEffect(() => {
     if (!open) return;
     let active = true;
-    hubApi
-      .getAiSettings()
-      .then((settings) => {
-        if (active) setAiEnabled(settings.enabled);
-      })
-      .catch(() => {
-        if (active) setAiEnabled(false);
-      });
     hubApi
       .listAudits({ limit: PREVIEW_AUDIT_LIMIT })
       .then((response) => {
@@ -181,7 +184,7 @@ export function RoutingRuleDrawer({
       });
       const result = await hubApi.runDryRun({
         auditId: previewAuditId,
-        aiMode: previewAiMode(draft, aiEnabled),
+        aiMode: previewAiMode(draft, aiReady),
         draftRule: { ...payload, id: rule?.id },
       });
       if (revision !== previewRevision.current) return;
@@ -213,6 +216,13 @@ export function RoutingRuleDrawer({
     event.preventDefault();
     if (saving) return;
     setError(null);
+    if (!hasExplicitSourceChoice(draft, allSourcesExplicit)) {
+      setError(t('hub.routing.error.sourceRequired'));
+      if (!focusDrawerField(formRef.current, 'routing-source-all')) {
+        focusFirstInvalid(formRef.current);
+      }
+      return;
+    }
     const invalid = validateRoutingDraft(draft);
     if (invalid) {
       setError(
@@ -239,10 +249,16 @@ export function RoutingRuleDrawer({
         ? await hubApi.updateRoutingRule(rule.id, payload)
         : await hubApi.createRoutingRule(payload);
       toast.notify({ tone: 'success', title: t('hub.routing.savedToast') });
+      setVersionConflictRule(null);
       formDraft.markSaved(toRoutingDraft(saved.rule));
       onSaved(saved.rule);
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      if (err instanceof HubApiError && err.code === 'version_conflict') {
+        const latest = (err.data?.currentRule as RoutingRule | undefined) ?? null;
+        setVersionConflictRule(latest);
+      } else {
+        setError(err instanceof Error ? err.message : String(err));
+      }
     } finally {
       setSaving(false);
     }
@@ -263,12 +279,16 @@ export function RoutingRuleDrawer({
         patch={patch}
         channels={channels}
         mailboxes={mailboxes}
+        sources={sources}
         gatewayPaired={gatewayPaired}
+        isNewRule={rule === null}
         filtersOpen={filtersOpen}
         onFiltersOpenChange={setFiltersOpen}
+        allSourcesExplicit={allSourcesExplicit}
+        onAllSourcesExplicitChange={setAllSourcesExplicit}
         previewOptions={previewOptions}
         previewAuditsLoading={auditsLoading}
-        previewAuditsError={auditsError}
+        previewAuditsError={auditsError ?? undefined}
         previewAuditId={previewAuditId}
         onPreviewAuditChange={(id) => {
           setPreviewAuditId(id);
@@ -276,6 +296,17 @@ export function RoutingRuleDrawer({
         }}
         onRunPreview={() => {
           void runPreview();
+        }}
+        onDestinationCreated={onDestinationCreated}
+        versionConflict={versionConflictRule !== null}
+        onRefreshConflict={() => {
+          if (versionConflictRule) {
+            const next = toRoutingDraft(versionConflictRule);
+            setDraft(next);
+            setAllSourcesExplicit(!draftHasSourceConstraint(next));
+            setVersionConflictRule(null);
+            setError(null);
+          }
         }}
         previewing={previewing}
         preview={preview}

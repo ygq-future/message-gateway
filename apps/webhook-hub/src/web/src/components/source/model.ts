@@ -7,6 +7,7 @@ import {
 import type {
   AdminSource,
   GenericMapping,
+  RoutingMode,
   SourceAdapter,
   SourceAdapterType,
   SourceAuth,
@@ -14,6 +15,20 @@ import type {
   SourceMode,
   SourceType,
 } from '../../api';
+
+export interface SourceNotificationDraft {
+  enableNotify: boolean;
+  mode: RoutingMode;
+  targetChannelAliases: string[];
+  ruleId?: string;
+  expectedVersion?: number;
+}
+
+export const INITIAL_SOURCE_NOTIFICATION_DRAFT: SourceNotificationDraft = {
+  enableNotify: true,
+  mode: 'direct',
+  targetChannelAliases: [],
+};
 
 export const ANDROID_SAMPLE =
   '{\n  "from": "95588",\n  "text": "验证码 482913，请勿泄露",\n  "sentStamp": 1765000000000\n}';
@@ -265,4 +280,108 @@ export function buildSourcePayload(draft: SourceDraft, replyBody: unknown): Sour
     retainRawPayload: draft.retainRawPayload,
     rawRetentionDays: Number(draft.rawRetentionDays),
   };
+}
+
+const SOURCE_KEY_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/;
+function randomHex(bytes: number): string {
+  const buffer = new Uint8Array(bytes);
+  crypto.getRandomValues(buffer);
+  return Array.from(buffer, (byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
+export function sourceKeyIsValid(key: string): boolean {
+  return SOURCE_KEY_PATTERN.test(key.trim());
+}
+
+function slugifySourceKey(name: string): string {
+  return name
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9._-]+/g, '-')
+    .replace(/^[-._]+|[-._]+$/g, '')
+    .slice(0, 48)
+    .replace(/[-._]+$/g, '');
+}
+
+/** Legal, collision-free source key derived from the display name. */
+export function generateSourceKey(
+  name: string,
+  existingKeys: Iterable<string> = [],
+  suffix: string = randomHex(4),
+): string {
+  const taken = new Set(existingKeys);
+  const base = slugifySourceKey(name) || 'hook';
+  const first = `${base}-${suffix}`.slice(0, 64);
+  if (!taken.has(first)) return first;
+  for (let n = 2; n < 100; n += 1) {
+    const next = `${base}-${suffix}-${n}`.slice(0, 64);
+    if (!taken.has(next)) return next;
+  }
+  return `hook-${randomHex(8)}`;
+}
+
+/** New sources start with a generated key and secure Bearer authentication. */
+export function createSourceDraft(): SourceDraft {
+  return {
+    ...emptyDraft(),
+    key: generateSourceKey(''),
+    adapterType: 'generic_json',
+    authType: 'bearer',
+  };
+}
+
+/** One-line credential hint shown after creation so the sender can be configured. */
+export function sourceAuthInfo(auth: SourceAuth, secret: string | null): string | null {
+  if (auth.type === 'none') return null;
+  const value = secret?.trim() || '<secret>';
+  switch (auth.type) {
+    case 'bearer':
+      return `Authorization: Bearer ${value}`;
+    case 'header_token':
+      return `${auth.headerName || 'x-webhook-token'}: ${value}`;
+    case 'query_token':
+      return `?${auth.queryParam || 'token'}=${value}`;
+    case 'hmac':
+      return `${auth.signatureHeader || 'x-signature'}: <hmac signature> · secret: ${value}`;
+    default:
+      return null;
+  }
+}
+
+const MAIL_DOMAIN_PRESETS: Record<string, string> = {
+  'qq.com': 'qq',
+  'vip.qq.com': 'qq',
+  'foxmail.com': 'qq',
+  '163.com': 'mail_163',
+  'vip.163.com': 'mail_163',
+  'gmail.com': 'gmail',
+  'googlemail.com': 'gmail',
+  'icloud.com': 'icloud',
+  'me.com': 'icloud',
+  'mac.com': 'icloud',
+  'outlook.com': 'outlook',
+  'hotmail.com': 'outlook',
+  'live.com': 'outlook',
+  'msn.com': 'outlook',
+  'outlook.co.uk': 'outlook',
+  'outlook.de': 'outlook',
+  'outlook.fr': 'outlook',
+};
+
+export function emailDomain(email: string): string {
+  const at = email.lastIndexOf('@');
+  return at < 0
+    ? ''
+    : email
+        .slice(at + 1)
+        .trim()
+        .toLowerCase();
+}
+
+/** Maps an email domain to a real provider preset id; unknown domains map to `custom`. */
+export function detectMailboxPresetId(email: string): string | null {
+  const domain = emailDomain(email);
+  if (!domain) return null;
+  return MAIL_DOMAIN_PRESETS[domain] ?? 'custom';
 }

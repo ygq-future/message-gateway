@@ -4,6 +4,13 @@ import type { Hono } from 'hono';
 import { defaultGuardSettings } from '../defaults';
 import type { GuardInstallation, GuardSettings, GuardStatus, GuardTestResult } from '../guard';
 import { createWebhookHubAdminApp, createWebhookHubPublicApp } from './index';
+import {
+  beginAiProviderProbe,
+  createAiProvider,
+  recordAiProviderProbeResult,
+  setAiMasterSwitch,
+  type CreateAiProviderInput,
+} from './ai/providers';
 import type { FetchLike } from './ai/types';
 import { PlaceholderVault } from './redaction/placeholder-vault';
 import type { RedactionDetector } from './redaction/types';
@@ -260,6 +267,50 @@ export class FakeGuardController implements GuardController {
  */
 export async function flushMailQueue(runtime: WebhookHubRuntime): Promise<void> {
   await runtime.mailQueue.flush();
+}
+
+export function qualifyAiProvider(
+  runtime: WebhookHubRuntime,
+  providerId: string,
+  nowMs = runtime.now(),
+): void {
+  const token = beginAiProviderProbe(runtime.db, providerId);
+  if (!token) throw new Error(`AI provider "${providerId}" not found`);
+  recordAiProviderProbeResult(runtime.db, providerId, {
+    probeSeq: token.probeSeq,
+    configVersion: token.configVersion,
+    status: 'ok',
+    latencyMs: 5,
+    testedAtMs: nowMs,
+  });
+}
+
+export function seedQualifiedAiProvider(
+  runtime: WebhookHubRuntime,
+  overrides: Partial<CreateAiProviderInput> = {},
+  options?: { enableMaster?: boolean; nowMs?: number },
+) {
+  const nowMs = options?.nowMs ?? runtime.now();
+  const provider = createAiProvider(
+    runtime.db,
+    {
+      name: 'Mock provider',
+      baseUrl: 'https://ai.test/v1',
+      model: 'mock-1',
+      apiKey: 'provider-secret',
+      timeoutMs: 8000,
+      priority: 10,
+      enabled: true,
+      ...overrides,
+    },
+    runtime.secrets.encryptKey,
+    nowMs,
+  );
+  qualifyAiProvider(runtime, provider.id, nowMs);
+  if (options?.enableMaster !== false) {
+    setAiMasterSwitch(runtime.db, true, nowMs);
+  }
+  return provider;
 }
 
 export function seedSource(

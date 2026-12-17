@@ -3,6 +3,7 @@ import type { Hono } from 'hono';
 import { z } from 'zod';
 import { DEFAULT_OVERVIEW_HOURS, MAX_OVERVIEW_HOURS } from '../../defaults';
 import { getAiMasterSwitch } from '../ai/providers';
+import { getAiReadiness } from '../ai/readiness';
 import { aiProviders, eventAudits, redactionRules, routingRules, sources } from '../db/schema';
 import type { WebhookHubRuntime } from '../runtime';
 import { getAuditRetentionDays, resolveGatewayBaseUrl } from '../settings';
@@ -63,6 +64,7 @@ export function registerAdminOverviewRoutes(app: Hono, runtime: WebhookHubRuntim
         unrouted: byStatus.unrouted ?? 0,
       },
       aiMasterEnabled: getAiMasterSwitch(runtime.db),
+      aiReadiness: getAiReadiness(runtime.db),
       /** Durable internal-mail queue depth; `callbacksPending` means Mail has not confirmed yet. */
       mailQueue: runtime.mailQueue.stats(),
       counts: {

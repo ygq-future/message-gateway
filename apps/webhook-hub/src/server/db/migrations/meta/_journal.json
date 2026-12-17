@@ -85,6 +85,13 @@
       "when": 1797354000000,
       "tag": "0011_ai_failure_history",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "6",
+      "when": 1797357600000,
+      "tag": "0012_personal_notifications",
+      "breakpoints": true
     }
   ]
 }

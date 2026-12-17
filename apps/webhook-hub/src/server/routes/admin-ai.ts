@@ -22,6 +22,7 @@ import {
 import { probeAiModels, probeAiProvider } from '../ai/probe';
 import {
   BASE_URL_RE,
+  beginAiProviderProbe,
   createAiProvider,
   createAiProviderSchema,
   deleteAiProvider,
@@ -30,12 +31,14 @@ import {
   getAiPolicy,
   listAiProviders,
   loadAiProviderConfig,
+  recordAiProviderProbeResult,
   setAiMasterSwitch,
   setAiPolicy,
   updateAiPolicySchema,
   updateAiProvider,
   updateAiProviderSchema,
 } from '../ai/providers';
+import { aiNotReadyErrorMessage, getAiReadiness } from '../ai/readiness';
 import type { WebhookHubRuntime } from '../runtime';
 
 const masterSwitchSchema = z.object({ enabled: z.boolean() });
@@ -65,6 +68,10 @@ const failureQuerySchema = z.object({
 
 const failureRetentionSchema = z.object({ retentionDays: z.number().int() });
 
+const batchTestSchema = z.object({
+  providerIds: z.array(z.string().trim().min(1).max(128)).max(50).optional(),
+});
+
 function formatIssues(error: z.ZodError) {
   return error.issues.map((issue) => ({
     path: issue.path.join('.'),
@@ -73,11 +80,16 @@ function formatIssues(error: z.ZodError) {
 }
 
 export function registerAdminAiRoutes(app: Hono, runtime: WebhookHubRuntime): void {
+  app.get('/api/ai/readiness', (c) => {
+    return c.json({ ok: true, readiness: getAiReadiness(runtime.db) });
+  });
+
   app.get('/api/ai/settings', (c) => {
     return c.json({
       ok: true,
       enabled: getAiMasterSwitch(runtime.db),
       probeTimeoutMs: AI_DEFAULTS.probeTimeoutMs,
+      readiness: getAiReadiness(runtime.db),
     });
   });
 
@@ -95,8 +107,24 @@ export function registerAdminAiRoutes(app: Hono, runtime: WebhookHubRuntime): vo
         400,
       );
     }
+    if (parsed.data.enabled) {
+      const readiness = getAiReadiness(runtime.db);
+      if (!readiness.canEnableMaster) {
+        return c.json(
+          {
+            ok: false,
+            code: 'ai_not_ready',
+            reason: readiness.reason,
+            error: aiNotReadyErrorMessage(readiness),
+            readiness,
+          },
+          409,
+        );
+      }
+    }
     setAiMasterSwitch(runtime.db, parsed.data.enabled, runtime.now());
-    return c.json({ ok: true, enabled: parsed.data.enabled });
+    const readiness = getAiReadiness(runtime.db);
+    return c.json({ ok: true, enabled: parsed.data.enabled, readiness });
   });
 
   app.get('/api/ai/policy', (c) => {
@@ -117,12 +145,40 @@ export function registerAdminAiRoutes(app: Hono, runtime: WebhookHubRuntime): vo
         400,
       );
     }
+    const currentPolicy = getAiPolicy(runtime.db);
+    const promptChanged =
+      (parsed.data.urgency !== undefined && parsed.data.urgency !== currentPolicy.urgency) ||
+      (parsed.data.notification !== undefined &&
+        parsed.data.notification !== currentPolicy.notification) ||
+      (parsed.data.classification !== undefined &&
+        parsed.data.classification !== currentPolicy.classification) ||
+      (parsed.data.summary !== undefined && parsed.data.summary !== currentPolicy.summary) ||
+      (parsed.data.extra !== undefined && parsed.data.extra !== currentPolicy.extra);
+    if (promptChanged) {
+      const readiness = getAiReadiness(runtime.db);
+      if (!readiness.ready) {
+        return c.json(
+          {
+            ok: false,
+            code: 'ai_not_ready',
+            reason: readiness.reason,
+            error: aiNotReadyErrorMessage(readiness),
+            readiness,
+          },
+          409,
+        );
+      }
+    }
     const policy = setAiPolicy(runtime.db, parsed.data, runtime.now());
     return c.json({ ok: true, policy, defaults: AI_POLICY_DEFAULTS });
   });
 
   app.get('/api/ai/providers', (c) => {
-    return c.json({ ok: true, providers: listAiProviders(runtime.db) });
+    return c.json({
+      ok: true,
+      providers: listAiProviders(runtime.db),
+      readiness: getAiReadiness(runtime.db),
+    });
   });
 
   app.post('/api/ai/models', async (c) => {
@@ -230,12 +286,11 @@ export function registerAdminAiRoutes(app: Hono, runtime: WebhookHubRuntime): vo
   });
 
   app.post('/api/ai/providers/:id/test', async (c) => {
-    const provider = loadAiProviderConfig(
-      runtime.db,
-      c.req.param('id'),
-      runtime.secrets.encryptKey,
-    );
+    const id = c.req.param('id');
+    const provider = loadAiProviderConfig(runtime.db, id, runtime.secrets.encryptKey);
     if (!provider) return c.json({ ok: false, error: 'AI provider not found' }, 404);
+    const probeToken = beginAiProviderProbe(runtime.db, id);
+    if (!probeToken) return c.json({ ok: false, error: 'AI provider not found' }, 404);
 
     const result = await probeAiProvider(provider, {
       fetchImpl: runtime.outboundFetch,
@@ -264,7 +319,94 @@ export function registerAdminAiRoutes(app: Hono, runtime: WebhookHubRuntime): vo
         }
       },
     });
-    return c.json(result);
+    const recorded = recordAiProviderProbeResult(runtime.db, id, {
+      probeSeq: probeToken.probeSeq,
+      configVersion: probeToken.configVersion,
+      status: result.status,
+      ...(result.error ? { error: result.error } : {}),
+      latencyMs: result.latencyMs,
+      testedAtMs: runtime.now(),
+    });
+    return c.json({
+      ...result,
+      stale: !recorded.applied,
+      provider: findAiProviderById(runtime.db, id),
+      readiness: getAiReadiness(runtime.db),
+    });
+  });
+
+  app.post('/api/ai/providers/test-all', async (c) => {
+    let rawBody: unknown = {};
+    const rawText = await c.req.text();
+    if (rawText.trim().length > 0) {
+      try {
+        rawBody = JSON.parse(rawText);
+      } catch {
+        return c.json({ ok: false, error: 'Invalid JSON request body' }, 400);
+      }
+    }
+    const parsed = batchTestSchema.safeParse(rawBody);
+    if (!parsed.success) {
+      return c.json(
+        { ok: false, error: 'Invalid batch test payload', issues: formatIssues(parsed.error) },
+        400,
+      );
+    }
+    const allProviders = listAiProviders(runtime.db);
+    const targetIds = parsed.data.providerIds
+      ? allProviders
+          .filter((item) => parsed.data.providerIds?.includes(item.id))
+          .map((item) => item.id)
+      : allProviders.filter((item) => item.enabled).map((item) => item.id);
+
+    const results = [];
+    for (const id of targetIds) {
+      const provider = loadAiProviderConfig(runtime.db, id, runtime.secrets.encryptKey);
+      const probeToken = provider ? beginAiProviderProbe(runtime.db, id) : undefined;
+      if (!provider || !probeToken) continue;
+      const result = await probeAiProvider(provider, {
+        fetchImpl: runtime.outboundFetch,
+        now: runtime.now,
+        onFailure: (failure) => {
+          try {
+            recordAiFailure(runtime.db, {
+              kind: 'probe',
+              status: failure.status,
+              provider: { id: provider.id, name: provider.name, model: provider.model },
+              ...(failure.rawResponse ? { httpStatus: failure.rawResponse.status } : {}),
+              latencyMs: failure.latencyMs,
+              error: failure.error,
+              systemPrompt: failure.systemPrompt,
+              userMessage: failure.userMessage,
+              ...(failure.rawResponse ? { rawResponse: failure.rawResponse.body } : {}),
+              providerApiKey: provider.apiKey,
+              encryptKey: runtime.secrets.encryptKey,
+              nowMs: runtime.now(),
+            });
+          } catch (err) {
+            runtime.logger.warn('ai', 'Unable to store AI probe failure', {
+              providerId: provider.id,
+              code: err instanceof Error ? err.name : 'storage error',
+            });
+          }
+        },
+      });
+      const recorded = recordAiProviderProbeResult(runtime.db, id, {
+        probeSeq: probeToken.probeSeq,
+        configVersion: probeToken.configVersion,
+        status: result.status,
+        ...(result.error ? { error: result.error } : {}),
+        latencyMs: result.latencyMs,
+        testedAtMs: runtime.now(),
+      });
+      results.push({ id, name: provider.name, ...result, stale: !recorded.applied });
+    }
+    return c.json({
+      ok: true,
+      results,
+      providers: listAiProviders(runtime.db),
+      readiness: getAiReadiness(runtime.db),
+    });
   });
 
   app.get('/api/ai/failures/settings', (c) => {

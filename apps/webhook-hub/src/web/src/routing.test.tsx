@@ -2,8 +2,10 @@ import { describe, expect, it } from 'bun:test';
 import { MgUiProvider, createTranslator } from '@mg/ui';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { ChannelAliasSummary } from '@mg/shared/contracts';
-import type { RoutingRule } from './api';
+import { AiReadinessProvider } from './ai-readiness';
+import type { AiReadinessState, RoutingRule } from './api';
 import { RoutingRuleForm } from './components/RoutingRuleForm';
+import { RoutingTargetPicker } from './components/routing/RoutingTargetPicker';
 import { AI_CATEGORIES } from '../../ai-policy';
 import { DEFAULT_MESSAGE_TEMPLATE } from '../../defaults';
 import {
@@ -16,13 +18,20 @@ import {
   describeChannelTarget,
   isLegacyDefaultTemplate,
   previewAiMode,
+  ruleDraftUsesAi,
   removeCategoryValue,
   summarizeRoutingRule,
   syncAiPolicy,
   toRoutingDraft,
   validateRoutingDraft,
 } from './components/routing/model';
-import { RoutingPage, RuleCard } from './pages/RoutingPage';
+import {
+  draftHasSourceConstraint,
+  hasExplicitSourceChoice,
+  groupRulesBySource,
+} from './components/routing/selection';
+import { RuleCard } from './components/routing/RuleCard';
+import { RoutingPage } from './pages/RoutingPage';
 
 const BASE_RULE: RoutingRule = {
   id: 'rule-1',
@@ -35,13 +44,32 @@ const BASE_RULE: RoutingRule = {
   contentPreset: 'smart',
   aiPolicy: 'inherit',
   aiFailureFallback: 'forward_original',
+  aiFailureFallbackExplicit: true,
   targetChannelAlias: 'qq-work',
+  targetChannelAliases: ['qq-work'],
   messageTemplate: DEFAULT_MESSAGE_TEMPLATE,
+  version: 1,
   createdAt: '2026-12-15T00:00:00.000Z',
   updatedAt: '2026-12-15T00:00:00.000Z',
 };
 
-describe('Routing rule plain-language summary', () => {
+const READY_AI: AiReadinessState = {
+  ready: true,
+  canEnableMaster: true,
+  masterEnabled: true,
+  reason: 'ready',
+  totalProviderCount: 1,
+  enabledProviderCount: 1,
+  qualifiedProviderCount: 1,
+  qualifiedProviderIds: ['p1'],
+  untestedEnabledCount: 0,
+  staleEnabledCount: 0,
+  failedEnabledCount: 0,
+  affectedRuleCount: 0,
+  affectedRules: [],
+};
+
+describe('Notification rule plain-language summary', () => {
   it('describes which messages, how, where and what for a filtered mail rule', () => {
     const rule: RoutingRule = {
       ...BASE_RULE,
@@ -93,6 +121,10 @@ describe('Routing rule plain-language summary', () => {
 });
 
 describe('Routing drawer draft handling', () => {
+  it('starts with local forwarding and preserves saved smart templates', () => {
+    expect(ruleDraftUsesAi(toRoutingDraft(null))).toBe(false);
+    expect(toRoutingDraft(BASE_RULE).contentPreset).toBe('smart');
+  });
   it('keeps filter exclusions scoped to AI screening', () => {
     const draft = toRoutingDraft({
       ...BASE_RULE,
@@ -102,35 +134,38 @@ describe('Routing drawer draft handling', () => {
     expect(buildConditions(draft)).toEqual({ aiExcludedCategories: ['social', 'promo'] });
     expect(buildConditions({ ...draft, mode: 'direct' })).toEqual({});
   });
-  it('round-trips a legacy rule into the new four-section draft defaults', () => {
+  it('defaults new rules to direct forwarding with safe pause fallback and optional name', () => {
     const draft = toRoutingDraft(null);
-    expect(draft.mode).toBe('ai_organize');
-    expect(draft.contentPreset).toBe('smart');
+    expect(draft.mode).toBe('direct');
+    expect(draft.fallback).toBe('pause');
     expect(draft.template).toBe(DEFAULT_MESSAGE_TEMPLATE);
 
     const payload = buildRoutingPayload({
       ...draft,
-      name: '  OTP  ',
+      name: '  ',
       channel: 'tg',
+      channels: ['tg'],
       priority: '5',
     });
     expect(payload).toMatchObject({
-      name: 'OTP',
-      mode: 'ai_organize',
-      contentPreset: 'smart',
+      mode: 'direct',
       targetChannelAlias: 'tg',
+      targetChannelAliases: ['tg'],
       priority: 5,
       messageTemplate: DEFAULT_MESSAGE_TEMPLATE,
     });
+    expect(payload.name).toBeUndefined();
   });
 
-  it('takes the alias from the channel picker and reports the first invalid field', () => {
+  it('allows blank name (auto-generated) and validates destinations, priority, and custom template', () => {
     const draft = toRoutingDraft(BASE_RULE);
     expect(draft.channel).toBe('qq-work');
-    expect(buildRoutingPayload({ ...draft, channel: '  tg  ' }).targetChannelAlias).toBe('tg');
+    expect(
+      buildRoutingPayload({ ...draft, channel: '  tg  ', channels: [] }).targetChannelAlias,
+    ).toBe('tg');
 
-    expect(validateRoutingDraft({ ...draft, name: '  ' })).toBe('name');
-    expect(validateRoutingDraft({ ...draft, channel: '   ' })).toBe('channel');
+    expect(validateRoutingDraft({ ...draft, name: '  ' })).toBeNull();
+    expect(validateRoutingDraft({ ...draft, channel: '   ', channels: [] })).toBe('channel');
     expect(validateRoutingDraft({ ...draft, priority: '-1' })).toBe('priority');
     expect(validateRoutingDraft(draft)).toBeNull();
   });
@@ -170,7 +205,9 @@ describe('Routing drawer draft handling', () => {
     const organize = { ...toRoutingDraft(BASE_RULE), mode: 'ai_organize' as const };
     expect(previewAiMode(organize, true)).toBe('live');
     expect(previewAiMode(organize, false)).toBe('skip');
-    expect(previewAiMode({ ...organize, mode: 'direct' }, true)).toBe('skip');
+    expect(previewAiMode({ ...organize, mode: 'direct', contentPreset: 'original' }, true)).toBe(
+      'skip',
+    );
     expect(previewAiMode({ ...organize, mode: 'ai_filter', contentPreset: 'original' }, true)).toBe(
       'live',
     );
@@ -241,40 +278,37 @@ describe('Routing AI category selection', () => {
     expect(removeCategoryValue(['otp', 'finance'], 'verification')).toEqual(['finance']);
   });
 
-  it('renders the category multi-select and the legacy chip in the drawer', () => {
+  it('summarizes single-entry category filters including legacy aliases under mode controls', () => {
     const html = renderToStaticMarkup(
       <MgUiProvider defaultLocale="zh-CN" defaultTheme="light">
-        <RoutingRuleForm
-          draft={{
-            ...toRoutingDraft({
-              ...BASE_RULE,
-              mode: 'ai_filter',
-              conditions: { aiCategories: ['otp'] },
-            }),
-            aiExcludedCategories: ['promo', 'custom-bucket'],
-          }}
-          patch={() => {}}
-          channels={[]}
-          filtersOpen
-          onFiltersOpenChange={() => {}}
-          previewOptions={[]}
-          previewAuditId=""
-          onPreviewAuditChange={() => {}}
-          onRunPreview={() => {}}
-          previewing={false}
-          preview={null}
-          saving={false}
-          error={null}
-          onSubmit={() => {}}
-          onClose={() => {}}
-        />
+        <AiReadinessProvider initialReadiness={READY_AI}>
+          <RoutingRuleForm
+            draft={{
+              ...toRoutingDraft({
+                ...BASE_RULE,
+                mode: 'ai_filter',
+                conditions: { aiCategories: ['otp', 'custom-bucket'] },
+              }),
+            }}
+            patch={() => {}}
+            channels={[]}
+            filtersOpen
+            onFiltersOpenChange={() => {}}
+            previewOptions={[]}
+            previewAuditId=""
+            onPreviewAuditChange={() => {}}
+            onRunPreview={() => {}}
+            previewing={false}
+            preview={null}
+            saving={false}
+            error={null}
+            onSubmit={() => {}}
+            onClose={() => {}}
+          />
+        </AiReadinessProvider>
       </MgUiProvider>,
     );
-    for (const label of ['验证码', '营销推广', '垃圾消息', '资讯简报']) {
-      expect(html).toContain(label);
-    }
-    // A known alias shows as its canonical label, so only the unknown value keeps a raw chip.
-    expect(html).toContain('请改选标准分类');
+    expect(html).toContain('验证码');
     expect(html).toContain('custom-bucket');
     expect(html).not.toContain('>otp<');
   });
@@ -335,37 +369,37 @@ describe('Routing channel discovery', () => {
   it('reports an unreachable gateway as retryable instead of "no channels"', () => {
     expect(channelSyncNotice({ channels: [], stale: false }, t)).toEqual({
       tone: 'success',
-      message: '已同步 0 个频道',
+      message: '0 个接收位置',
       retry: false,
     });
     expect(channelSyncNotice({ channels: [CHANNEL], stale: true }, t)).toEqual({
       tone: 'warning',
-      message: '推送频道暂不可用，展示上次同步结果',
+      message: '接收位置暂不可用，展示上次同步结果',
       retry: true,
     });
     expect(
       channelSyncNotice({ channels: [], stale: true, error: 'Gateway request timed out' }, t),
     ).toEqual({
       tone: 'danger',
-      message: '无法获取推送频道：Gateway request timed out',
+      message: '无法获取接收位置：Gateway request timed out',
       retry: true,
     });
   });
 });
 
 describe('Routing UI surfaces', () => {
-  it('renders the rules page as an ordered list with a plain-language subtitle', () => {
+  it('offers one rule creation action while the list loads', () => {
     const html = renderToStaticMarkup(
       <MgUiProvider defaultLocale="zh-CN" defaultTheme="light">
         <RoutingPage />
       </MgUiProvider>,
     );
-    expect(html).toContain('路由规则');
-    expect(html).toContain('按从上到下的顺序匹配消息');
+    expect(html).toContain('通知规则');
+    expect(html.match(/新建通知规则/g)).toHaveLength(1);
     expect(html).not.toMatch(/<select[\s>]/i);
   });
 
-  it('renders a compact rule card with the four plain-language facts', () => {
+  it('renders a compact rule card with one natural-language summary sentence', () => {
     const html = renderToStaticMarkup(
       <MgUiProvider defaultLocale="zh-CN" defaultTheme="light">
         <RuleCard
@@ -419,62 +453,68 @@ describe('Routing UI surfaces', () => {
         />
       </MgUiProvider>,
     );
-    for (const label of ['哪些消息', '如何处理', '发到哪里', '发送内容']) {
-      expect(html).toContain(label);
-    }
+    // One sentence reads source → mode → destination; secondary facts stay compact.
     expect(html).toContain('工作邮箱');
     expect(html).toContain('AI 智能筛选');
-    expect(html).toContain('摘要与原文');
     expect(html).toContain('QQ 工作群 (qq-work)');
+    expect(html).toContain('摘要与原文');
     expect(html).toContain('运维群 · Telegram Bot（运维 TG Bot）');
     expect(html).toContain('命中后停止');
     // Disabled move-up is reflected in the first card's ordering controls.
     expect(html).toContain('aria-label="上移"');
     expect(html).not.toMatch(/<select[\s>]/i);
+    for (const label of ['哪些消息', '如何处理', '发到哪里', '发送内容']) {
+      expect(html).not.toContain(label);
+    }
   });
 
-  it('renders the drawer in four sections with advanced controls collapsed', () => {
+  it('renders single-page three-section layout with advanced settings collapsed, AI readiness gate, and conflict alert', () => {
     const html = renderToStaticMarkup(
       <MgUiProvider defaultLocale="zh-CN" defaultTheme="light">
-        <RoutingRuleForm
-          draft={toRoutingDraft(BASE_RULE)}
-          patch={() => {}}
-          channels={[]}
-          filtersOpen={false}
-          onFiltersOpenChange={() => {}}
-          previewOptions={[]}
-          previewAuditId=""
-          onPreviewAuditChange={() => {}}
-          onRunPreview={() => {}}
-          previewing={false}
-          preview={null}
-          saving={false}
-          error={null}
-          onSubmit={() => {}}
-          onClose={() => {}}
-        />
+        <AiReadinessProvider initialReadiness={READY_AI}>
+          <RoutingRuleForm
+            draft={toRoutingDraft(BASE_RULE)}
+            patch={() => {}}
+            channels={[]}
+            filtersOpen={false}
+            onFiltersOpenChange={() => {}}
+            previewOptions={[]}
+            previewAuditId=""
+            onPreviewAuditChange={() => {}}
+            onRunPreview={() => {}}
+            previewing={false}
+            preview={null}
+            saving={false}
+            error={null}
+            versionConflict
+            onSubmit={() => {}}
+            onClose={() => {}}
+          />
+        </AiReadinessProvider>
       </MgUiProvider>,
     );
-    for (const heading of ['① 哪些消息', '② 如何处理', '③ 发到哪里', '④ 发送内容']) {
+    for (const heading of ['1. 消息来源', '2. 通知方式', '3. 发送到']) {
       expect(html).toContain(heading);
     }
-    expect(html).toContain('AI 智能整理');
-    expect(html).toContain('智能摘要');
-    expect(html).toContain('效果预览');
-    // Advanced settings and keyword filters stay collapsed until opened.
+    expect(html).toContain('AI 摘要');
+    expect(html).not.toContain('全部转发');
+    expect(html).toContain('规则效果预览');
+    expect(html).toContain('刷新最新配置');
+    // Advanced settings stay collapsed until opened.
     expect(html).not.toMatch(/<details[^>]*\bopen\b/);
-    // A smart preset hides the raw template editor.
     expect(html).not.toContain('消息模板');
-    // The alias is picked from discovered channels only; there is no free-text alias field.
-    expect(html).not.toContain('手动填写别名');
   });
 
-  it('lists the selected channel targets and warns when the channel is gone', () => {
+  it('lists destination targets with group badges and warns when an alias is missing', () => {
     const channels: ChannelAliasSummary[] = [
       {
+        id: 'ch-1',
         alias: 'qq-work',
         displayName: 'QQ 工作群',
         enabled: true,
+        kind: 'destination',
+        hasGroupTarget: true,
+        status: 'active',
         bindingCount: 1,
         providers: ['qq_official'],
         targets: [
@@ -491,10 +531,63 @@ describe('Routing UI surfaces', () => {
     const render = (draft: Parameters<typeof toRoutingDraft>[0], list = channels) =>
       renderToStaticMarkup(
         <MgUiProvider defaultLocale="zh-CN" defaultTheme="light">
+          <AiReadinessProvider initialReadiness={READY_AI}>
+            <RoutingRuleForm
+              draft={toRoutingDraft(draft)}
+              patch={() => {}}
+              channels={list}
+              filtersOpen={false}
+              onFiltersOpenChange={() => {}}
+              previewOptions={[]}
+              previewAuditId=""
+              onPreviewAuditChange={() => {}}
+              onRunPreview={() => {}}
+              previewing={false}
+              preview={null}
+              saving={false}
+              error={null}
+              onSubmit={() => {}}
+              onClose={() => {}}
+            />
+          </AiReadinessProvider>
+        </MgUiProvider>,
+      );
+
+    const available = render(BASE_RULE);
+    expect(available).toContain('QQ 工作群');
+    expect(available).toContain('群聊');
+    expect(available).toContain('研发群 · QQ 官方 Bot（主用 QQ Bot）');
+    expect(available).not.toContain('绑定异常');
+
+    const missing = render({
+      ...BASE_RULE,
+      targetChannelAlias: 'deleted',
+      targetChannelAliases: ['deleted'],
+    });
+    expect(missing).toContain('deleted');
+    expect(missing).toContain('绑定异常');
+  });
+
+  it('shows AI lock notice and preserves existing AI config in mixed forms when AI is not ready', () => {
+    const unreadyAi: AiReadinessState = {
+      ...READY_AI,
+      ready: false,
+      canEnableMaster: false,
+      masterEnabled: false,
+      reason: 'untested_providers',
+    };
+    const html = renderToStaticMarkup(
+      <MgUiProvider defaultLocale="zh-CN" defaultTheme="light">
+        <AiReadinessProvider initialReadiness={unreadyAi}>
           <RoutingRuleForm
-            draft={toRoutingDraft(draft)}
+            draft={toRoutingDraft({
+              ...BASE_RULE,
+              mode: 'ai_organize',
+              contentPreset: 'custom',
+              messageTemplate: '{{ai.summary}}',
+            })}
             patch={() => {}}
-            channels={list}
+            channels={[]}
             filtersOpen={false}
             onFiltersOpenChange={() => {}}
             previewOptions={[]}
@@ -508,71 +601,235 @@ describe('Routing UI surfaces', () => {
             onSubmit={() => {}}
             onClose={() => {}}
           />
-        </MgUiProvider>,
-      );
-
-    const available = render(BASE_RULE);
-    expect(available).toContain('推送目标');
-    expect(available).toContain('研发群 · QQ 官方 Bot（主用 QQ Bot）');
-    expect(available).not.toContain('当前频道不可用');
-
-    const missing = render({ ...BASE_RULE, targetChannelAlias: 'deleted' });
-    expect(missing).toContain('当前频道不可用');
-  });
-
-  it('warns that direct forwarding ignores AI settings and degrades smart presets', () => {
-    const html = renderToStaticMarkup(
-      <MgUiProvider defaultLocale="zh-CN" defaultTheme="light">
-        <RoutingRuleForm
-          draft={{ ...toRoutingDraft(BASE_RULE), mode: 'direct' }}
-          patch={() => {}}
-          channels={[]}
-          filtersOpen={false}
-          onFiltersOpenChange={() => {}}
-          previewOptions={[]}
-          previewAuditId=""
-          onPreviewAuditChange={() => {}}
-          onRunPreview={() => {}}
-          previewing={false}
-          preview={null}
-          saving={false}
-          error={null}
-          onSubmit={() => {}}
-          onClose={() => {}}
-        />
+        </AiReadinessProvider>
       </MgUiProvider>,
     );
-    expect(html).toContain('直接转发不会调用 AI');
-    expect(html).toContain('直接转发时智能摘要会退化为原始消息');
-  });
-
-  it('reveals the template editor only for the custom preset', () => {
-    const html = renderToStaticMarkup(
-      <MgUiProvider defaultLocale="zh-CN" defaultTheme="light">
-        <RoutingRuleForm
-          draft={toRoutingDraft({
-            ...BASE_RULE,
-            contentPreset: 'custom',
-            messageTemplate: '{{ai.summary}}',
-          })}
-          patch={() => {}}
-          channels={[]}
-          filtersOpen={false}
-          onFiltersOpenChange={() => {}}
-          previewOptions={[]}
-          previewAuditId=""
-          onPreviewAuditChange={() => {}}
-          onRunPreview={() => {}}
-          previewing={false}
-          preview={null}
-          saving={false}
-          error={null}
-          onSubmit={() => {}}
-          onClose={() => {}}
-        />
-      </MgUiProvider>,
-    );
-    expect(html).toContain('消息模板');
+    expect(html).toContain('前往 AI 设置');
+    expect(html).toContain('AI 摘要');
     expect(html).toContain('{{ai.summary}}');
+    // One readiness notice per form, not one per section.
+    expect((html.match(/前往 AI 设置/g) ?? []).length).toBe(1);
+  });
+});
+
+describe('Notification rules grouped by source', () => {
+  const t = createTranslator('zh-CN');
+  const mailboxes = [
+    { id: 'mbx-1', name: '工作邮箱' },
+    { id: 'mbx-2', name: '个人邮箱' },
+  ];
+  const sources = [
+    { key: 'github', name: 'GitHub' },
+    { key: 'stripe', name: 'Stripe' },
+  ];
+
+  it('places single-source rules under their source and everything else in shared rules', () => {
+    const rules: RoutingRule[] = [
+      { ...BASE_RULE, id: 'r-mailbox', name: '工作邮件', conditions: { mailboxIds: ['mbx-1'] } },
+      {
+        ...BASE_RULE,
+        id: 'r-shared',
+        name: '多来源',
+        conditions: { sourceKeys: ['github', 'stripe'] },
+      },
+      {
+        ...BASE_RULE,
+        id: 'r-webhook',
+        name: 'GitHub 通知',
+        conditions: { sourceKeys: ['github'] },
+      },
+      { ...BASE_RULE, id: 'r-all', name: '全部来源', conditions: {} },
+    ];
+    const groups = groupRulesBySource(rules, { mailboxes, sources, t });
+    expect(groups.map((group) => [group.key, group.label, group.kind])).toEqual([
+      ['mailbox:mbx-1', '工作邮箱', 'mailbox'],
+      ['shared', '共享规则', 'shared'],
+      ['webhook:github', 'GitHub', 'webhook'],
+    ]);
+    expect(groups[0]!.rules.map((entry) => [entry.rule.id, entry.index])).toEqual([
+      ['r-mailbox', 0],
+    ]);
+    expect(groups[1]!.rules.map((entry) => entry.rule.id)).toEqual(['r-shared', 'r-all']);
+    expect(groups[2]!.rules.map((entry) => [entry.rule.id, entry.index])).toEqual([
+      ['r-webhook', 2],
+    ]);
+  });
+
+  it('ignores the internal mail key and keeps unknown source names readable', () => {
+    const rules: RoutingRule[] = [
+      {
+        ...BASE_RULE,
+        id: 'r-mail',
+        conditions: { mailboxIds: ['mbx-1'], sourceKeys: ['mail-collector'] },
+      },
+      { ...BASE_RULE, id: 'r-gone', conditions: { sourceKeys: ['deleted-source'] } },
+    ];
+    const groups = groupRulesBySource(rules, { mailboxes, sources, t });
+    expect(groups.map((group) => group.key)).toEqual(['mailbox:mbx-1', 'webhook:deleted-source']);
+    expect(groups[1]!.label).toBe('deleted-source');
+  });
+});
+
+describe('Routing form simplification', () => {
+  const renderForm = (
+    overrides: Partial<Parameters<typeof RoutingRuleForm>[0]> = {},
+    readiness: AiReadinessState = READY_AI,
+  ) =>
+    renderToStaticMarkup(
+      <MgUiProvider defaultLocale="zh-CN" defaultTheme="light">
+        <AiReadinessProvider initialReadiness={readiness}>
+          <RoutingRuleForm
+            draft={toRoutingDraft(BASE_RULE)}
+            patch={() => {}}
+            channels={[]}
+            previewOptions={[]}
+            previewAuditId=""
+            onPreviewAuditChange={() => {}}
+            onRunPreview={() => {}}
+            previewing={false}
+            preview={null}
+            saving={false}
+            error={null}
+            onSubmit={() => {}}
+            onClose={() => {}}
+            {...overrides}
+          />
+        </AiReadinessProvider>
+      </MgUiProvider>,
+    );
+
+  it('requires an explicit source choice for new rules while old unrestricted rules stay valid', () => {
+    const empty = toRoutingDraft(null);
+    expect(draftHasSourceConstraint(empty)).toBe(false);
+    expect(hasExplicitSourceChoice(empty, false)).toBe(false);
+    expect(hasExplicitSourceChoice(empty, true)).toBe(true);
+    expect(hasExplicitSourceChoice({ ...empty, mailboxIds: ['mbx-1'] }, false)).toBe(true);
+    expect(hasExplicitSourceChoice({ ...empty, sourceKeys: 'github' }, false)).toBe(true);
+    expect(hasExplicitSourceChoice({ ...empty, sourceTypes: ['email'] }, false)).toBe(true);
+
+    // An existing rule without source constraints keeps its "all sources" meaning.
+    const existing = toRoutingDraft(BASE_RULE);
+    expect(draftHasSourceConstraint(existing)).toBe(false);
+    expect(hasExplicitSourceChoice(existing, true)).toBe(true);
+  });
+
+  it('offers real mailbox and webhook sources and keeps filters, advanced and preview collapsed', () => {
+    const html = renderForm({
+      draft: { ...toRoutingDraft(null), channel: 'qq-work', channels: ['qq-work'] },
+      isNewRule: true,
+      mailboxes: [{ id: 'mbx-1', name: '工作邮箱', emailAddress: 'work@example.com' }],
+      sources: [{ key: 'github', name: 'GitHub', sourceType: 'webhook' }],
+    });
+    expect(html).toContain('1. 消息来源');
+    expect(html).toContain('2. 通知方式');
+    expect(html).toContain('3. 发送到');
+    expect(html).toContain('所有来源');
+    expect(html).toContain('工作邮箱 (work@example.com)');
+    expect(html).toContain('GitHub');
+    expect(html).toContain('github · Webhook');
+    const selected = renderForm({
+      draft: { ...toRoutingDraft(null), sourceKeys: 'github' },
+      sources: [{ key: 'github', name: 'GitHub', sourceType: 'webhook' }],
+    });
+    expect(selected).toContain('接入源 GitHub');
+    expect(selected).not.toContain('已配置：原始消息');
+    // Name editing is not a fourth top-level block; it lives behind advanced settings.
+    expect(html).not.toMatch(/<details[^>]*\bopen\b/);
+  });
+
+  it('keeps legacy event-type conditions visible instead of dropping them', () => {
+    const html = renderForm({
+      draft: toRoutingDraft({ ...BASE_RULE, conditions: { sourceTypes: ['email'] } }),
+    });
+    expect(html).toContain('同时按事件类型匹配：邮件');
+  });
+
+  it('shows one AI condition area with a single edit toggle and a combined summary', () => {
+    const html = renderForm({
+      draft: toRoutingDraft({
+        ...BASE_RULE,
+        mode: 'ai_filter',
+        conditions: {
+          aiCategories: ['verification', 'finance'],
+          aiUrgencies: ['high', 'critical'],
+          aiShouldNotify: true,
+        },
+      }),
+    });
+    expect(html).toContain('AI 条件');
+    expect(html).toContain('仅接收所选分类: 验证码, 资金交易');
+    expect(html).toContain('至少达到 高');
+    expect(html).toContain('仅在 AI 建议「需要通知」时发送');
+    expect((html.match(/>调整</g) ?? []).length).toBe(1);
+  });
+
+  it('locks the AI condition toggle when AI is not ready', () => {
+    const unreadyAi: AiReadinessState = {
+      ...READY_AI,
+      ready: false,
+      canEnableMaster: false,
+      masterEnabled: false,
+      reason: 'untested_providers',
+    };
+    const html = renderForm(
+      {
+        draft: toRoutingDraft({
+          ...BASE_RULE,
+          mode: 'ai_organize',
+          contentPreset: 'smart',
+        }),
+      },
+      unreadyAi,
+    );
+    expect(html).toContain('AI 条件');
+    expect(html).toMatch(/disabled=""[^>]*>调整<|>调整<[^>]*disabled=""/);
+  });
+});
+
+describe('RoutingTargetPicker compact layout', () => {
+  const destination: ChannelAliasSummary = {
+    id: 'dest-1',
+    alias: 'qq-work',
+    displayName: 'QQ 工作群',
+    enabled: true,
+    kind: 'destination',
+    hasGroupTarget: true,
+    status: 'active',
+    bindingCount: 1,
+    providers: ['qq_official'],
+    targets: [
+      {
+        targetType: 'group',
+        targetId: 'GROUP_1',
+        label: '研发群',
+        providerType: 'qq_official',
+        accountName: '主用 QQ Bot',
+      },
+    ],
+  };
+  const renderPicker = (compact: boolean) =>
+    renderToStaticMarkup(
+      <MgUiProvider defaultLocale="zh-CN" defaultTheme="light">
+        <RoutingTargetPicker
+          compact={compact}
+          selectedAliases={['qq-work']}
+          onChange={() => {}}
+          destinations={[destination]}
+        />
+      </MgUiProvider>,
+    );
+
+  it('collapses to a single summary trigger until expanded while full mode lists destinations', () => {
+    const full = renderPicker(false);
+    const compact = renderPicker(true);
+    // Full mode shows the destination list, group marker and real targets.
+    expect(full).toContain('QQ 工作群');
+    expect(full).toContain('群聊');
+    expect(full).toContain('研发群 · QQ 官方 Bot（主用 QQ Bot）');
+    // Compact mode starts as one trigger that reports the selection and expands in place.
+    expect(compact).toContain('QQ 工作群');
+    expect(compact).toContain('aria-expanded="false"');
+    expect(compact).toContain('研发群 · QQ 官方 Bot（主用 QQ Bot）');
+    expect(compact).not.toContain('role="checkbox"');
   });
 });

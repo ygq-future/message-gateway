@@ -11,8 +11,9 @@ import {
   createTestAdminApp,
   createTestRuntime,
   FakeGuardController,
+  qualifyAiProvider,
+  seedQualifiedAiProvider,
   seedSource,
-  TEST_ENCRYPT_KEY,
 } from '../testing';
 
 const NOW_MS = 1_700_000_000_000;
@@ -228,7 +229,7 @@ describe('Dry-Run AstrLink Guard integration', () => {
     }
   });
 
-  it('does not run the model when live AI has no active provider', async () => {
+  it('blocks live AI when no qualified provider is configured and keeps the model idle', async () => {
     const detector = new CountingGuardDetector();
     const runtime = createTestRuntime({
       now: () => NOW_MS,
@@ -238,14 +239,19 @@ describe('Dry-Run AstrLink Guard integration', () => {
       seedHarness(runtime);
       const app = createTestAdminApp(runtime);
 
-      const result = await requestDryRun(app, {
-        sourceKey: 'android-sms',
-        rawBody: RAW_BODY,
-        aiMode: 'live',
+      const response = await app.request('/api/dry-run', {
+        method: 'POST',
+        headers: adminHeaders(),
+        body: JSON.stringify({
+          sourceKey: 'android-sms',
+          rawBody: RAW_BODY,
+          aiMode: 'live',
+        }),
       });
 
-      expect(result.stages.ai.status).toBe('skipped');
-      expect(result.stages.redaction.aiSafePayload.content).toContain(NAME);
+      expect(response.status).toBe(409);
+      const body = (await response.json()) as { code?: string };
+      expect(body.code).toBe('ai_not_ready');
       expect(detector.calls).toBe(0);
     } finally {
       runtime.close();
@@ -262,7 +268,7 @@ describe('Dry-Run AstrLink Guard integration', () => {
     try {
       seedHarness(runtime);
       // Encrypted with a foreign key so resolution throws, exactly like a corrupted row.
-      createAiProvider(
+      const unreadable = createAiProvider(
         runtime.db,
         {
           name: 'Mock provider',
@@ -276,6 +282,7 @@ describe('Dry-Run AstrLink Guard integration', () => {
         'x'.repeat(64),
         NOW_MS,
       );
+      qualifyAiProvider(runtime, unreadable.id, NOW_MS);
       setAiMasterSwitch(runtime.db, true, NOW_MS);
       const app = createTestAdminApp(runtime);
 
@@ -338,21 +345,7 @@ describe('Dry-Run AstrLink Guard integration', () => {
     });
     try {
       seedHarness(runtime);
-      createAiProvider(
-        runtime.db,
-        {
-          name: 'Mock provider',
-          baseUrl: 'https://ai.test/v1',
-          model: 'mock-1',
-          apiKey: 'provider-secret',
-          timeoutMs: 2000,
-          priority: 10,
-          enabled: true,
-        },
-        TEST_ENCRYPT_KEY,
-        NOW_MS,
-      );
-      setAiMasterSwitch(runtime.db, true, NOW_MS);
+      seedQualifiedAiProvider(runtime, { timeoutMs: 2000 }, { enableMaster: true, nowMs: NOW_MS });
       const app = createTestAdminApp(runtime);
 
       const result = await requestDryRun(app, {

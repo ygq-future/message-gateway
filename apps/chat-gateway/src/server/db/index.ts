@@ -11,12 +11,14 @@ import {
 } from '../../defaults';
 import initSql from './migrations/0000_init.sql' with { type: 'text' };
 import providerProxySql from './migrations/0001_provider_proxy.sql' with { type: 'text' };
+import destinationMetadataSql from './migrations/0002_destination_metadata.sql' with { type: 'text' };
 import journal from './migrations/meta/_journal.json';
 import { chatGatewaySchema, quotaCounters, systemSettings, type ChatGatewaySchema } from './schema';
 
 export const CHAT_GATEWAY_MIGRATIONS = buildEmbeddedMigrations(journal, {
   '0000_init': initSql,
   '0001_provider_proxy': providerProxySql,
+  '0002_destination_metadata': destinationMetadataSql,
 });
 
 export type ChatGatewayDbHandle = SqliteDatabaseHandle<ChatGatewaySchema>;

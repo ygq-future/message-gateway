@@ -32,9 +32,11 @@ import {
   matchesStaticConditions,
   renderRulePush,
   resolveRoutingAiPolicy,
+  resolveRuleDeliveryAction,
   selectRoutes,
 } from '../routing/engine';
 import { getPushLocale } from '../routing/locale';
+import { isSourceNotificationPaused, sourceRefFromEvent } from '../routing/source-binding';
 import { listEnabledRoutingRules } from '../routing/store';
 import type { RoutingAiPolicy } from '../routing/types';
 import { findSourceByKey } from '../sources/repository';
@@ -167,6 +169,62 @@ export async function processEvent(
     rawPayloadState = 'omitted';
   }
 
+  const sourceRef = sourceRefFromEvent(event, context.origin);
+  if (isSourceNotificationPaused(deps.db, sourceRef)) {
+    insertEventAudit(deps.db, {
+      id: auditId,
+      eventId: event.eventId,
+      sourceKey: event.sourceKey,
+      sourceType: event.sourceType,
+      origin: context.origin,
+      status: 'suppressed',
+      aiStatus: 'skipped',
+      occurredAt: event.occurredAt,
+      receivedAt: event.receivedAt,
+      ingress: {
+        origin: context.origin,
+        sourceKey: context.sourceKey,
+        ...(context.sourceId ? { sourceId: context.sourceId } : {}),
+        ...(context.clientIp ? { clientIp: context.clientIp } : {}),
+        contentType: context.contentType ?? null,
+        ...(context.dedupKey ? { dedupKey: context.dedupKey } : {}),
+        receivedAt: context.receivedAt,
+        bodyBytes,
+        headers: sanitizeAuditHeaders(context.headers),
+        rawPayload: rawPayloadState,
+        rawPayloadTruncated,
+      },
+      normalized: { event: snapshot.event },
+      redaction: { ...hitSummary, hits: snapshot.hits },
+      ai: buildAiStage(
+        {
+          status: 'skipped',
+          policy: 'skip_fast_path',
+          aiEnabled: false,
+          externalRequestMade: false,
+          latencyMs: 0,
+        },
+        false,
+      ),
+      routing: {
+        suppressed: true,
+        suppressionReason: 'source_notifications_paused',
+        matchedRules: [],
+        routes: [],
+      },
+      rawPayloadEnc,
+      rawPayloadExpiresAt,
+      createdAt: nowMs,
+    });
+    return {
+      auditId,
+      status: 'suppressed',
+      aiStatus: 'skipped',
+      matchedRuleCount: 0,
+      routeCount: 0,
+    };
+  }
+
   const rules = listEnabledRoutingRules(deps.db);
   const matchOptions = { internal: context.origin === 'internal' };
   const pushLocale = getPushLocale(deps.db);
@@ -190,38 +248,51 @@ export async function processEvent(
       : await analyzeSafely(deps, event, aiPolicy, promptPolicy);
 
   const patch = aiResult.status === 'ok' ? aiResult.patch : undefined;
-  const aiFailed = aiResult.status !== 'ok' && aiResult.status !== 'skipped';
+  const aiSucceeded = aiResult.status === 'ok';
+  const aiFailed = !aiSucceeded && aiResult.status !== 'skipped';
   const { suppressed, suppressionReason, matchedRules } = selectRoutes(
     candidates,
     event,
-    aiResult.status === 'ok' ? 'ok' : aiResult.status === 'skipped' ? 'skipped' : 'failed',
+    aiSucceeded ? 'ok' : aiResult.status === 'skipped' ? 'skipped' : 'failed',
     patch ?? aiResult.rawPatch,
     { ...matchOptions, literalMatch, hasIgnoreTerms: terms.length > 0 },
   );
 
   const outcomes: AuditRouteOutcome[] = [];
-  const dispatchedAliases = new Set<string>();
+  const dispatchedRuleKeys = new Set<string>();
+  let aiFallbackTriggered = false;
   for (const rule of matchedRules) {
-    if (dispatchedAliases.has(rule.targetChannelAlias)) continue;
-    dispatchedAliases.add(rule.targetChannelAlias);
-
-    if (aiFailed && rule.aiFailureFallback === 'drop') {
+    const action = resolveRuleDeliveryAction(rule, aiSucceeded);
+    if (action === 'drop' || action === 'pause') {
       outcomes.push({
         ruleId: rule.id,
         ruleName: rule.name,
         channelAlias: rule.targetChannelAlias,
+        channelAliases: rule.targetChannelAliases,
         status: 'dropped',
-        reason: 'ai_failure_fallback_drop',
+        reason: action === 'drop' ? 'ai_failure_fallback_drop' : 'ai_unavailable_paused',
       });
       continue;
     }
 
+    const aliasKey = [...rule.targetChannelAliases].sort().join(',');
+    if (dispatchedRuleKeys.has(aliasKey)) continue;
+    dispatchedRuleKeys.add(aliasKey);
+
+    if (action === 'fallback_original') aiFallbackTriggered = true;
+
     const rendered = renderRulePush(rule, event, patch, renderContext);
-    const dispatchId = deterministicDispatchId(event.idempotencyKey, rule.targetChannelAlias);
+    const dispatchId =
+      rule.targetChannelAliases.length <= 1
+        ? deterministicDispatchId(event.idempotencyKey, rule.targetChannelAlias)
+        : deterministicDispatchId(event.idempotencyKey, `${rule.id}:${aliasKey}`);
     const request = pushDispatchRequestSchema.parse({
       dispatchId,
       eventId: event.eventId,
       channelAlias: rule.targetChannelAlias,
+      ...(rule.targetChannelAliases.length > 1
+        ? { channelAliases: rule.targetChannelAliases }
+        : {}),
       content: rendered.content,
       format: DEFAULT_PUSH.format,
       urgency: rendered.urgency,
@@ -231,7 +302,7 @@ export async function processEvent(
         ruleId: rule.id,
         aiStatus: aiResult.status,
         ...(patch ? { aiCategory: patch.category, aiUrgency: patch.urgency } : {}),
-        ...(aiFailed ? { aiFallback: rule.aiFailureFallback } : {}),
+        ...(action === 'fallback_original' ? { aiFallback: rule.aiFailureFallback } : {}),
       },
     });
 
@@ -241,6 +312,7 @@ export async function processEvent(
         ruleId: rule.id,
         ruleName: rule.name,
         channelAlias: rule.targetChannelAlias,
+        channelAliases: rule.targetChannelAliases,
         status:
           response.acceptedCount > 0
             ? 'dispatched'
@@ -260,6 +332,7 @@ export async function processEvent(
         ruleId: rule.id,
         ruleName: rule.name,
         channelAlias: rule.targetChannelAlias,
+        channelAliases: rule.targetChannelAliases,
         status: 'failed',
         dispatchId,
         urgency: rendered.urgency,
@@ -301,7 +374,7 @@ export async function processEvent(
     },
     normalized: { event: snapshot.event },
     redaction: { ...hitSummary, hits: snapshot.hits },
-    ai: buildAiStage(aiResult, aiFailed && !suppressed),
+    ai: buildAiStage(aiResult, (aiFailed || aiFallbackTriggered) && !suppressed),
     routing: {
       suppressed,
       ...(suppressionReason ? { suppressionReason } : {}),

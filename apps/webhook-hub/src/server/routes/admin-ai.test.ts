@@ -7,7 +7,9 @@ import {
   adminCookieHeader,
   createTestAdminApp,
   createTestRuntime,
+  qualifyAiProvider,
   readProxyFromInit,
+  seedQualifiedAiProvider,
   TEST_ENCRYPT_KEY,
 } from '../testing';
 import type { FetchLike } from '../ai/types';
@@ -54,13 +56,22 @@ function chatResponse(content: string): Response {
 }
 
 describe('AI admin API', () => {
-  it('toggles the global master switch and defaults to OFF', async () => {
+  it('toggles the global master switch and defaults to OFF, gating enablement on a qualified node', async () => {
     const runtime = createTestRuntime({ now: () => NOW_MS });
     try {
       const app = createTestAdminApp(runtime);
       const initial = await app.request('/api/ai/settings', { headers: adminHeaders() });
       expect(initial.status).toBe(200);
       expect(((await initial.json()) as SettingsEnvelope).enabled).toBe(false);
+
+      const blocked = await app.request('/api/ai/settings', {
+        method: 'PUT',
+        headers: adminHeaders(),
+        body: JSON.stringify({ enabled: true }),
+      });
+      expect(blocked.status).toBe(409);
+
+      seedQualifiedAiProvider(runtime, {}, { enableMaster: false, nowMs: NOW_MS });
 
       const enable = await app.request('/api/ai/settings', {
         method: 'PUT',
@@ -544,6 +555,7 @@ describe('AI node lifetime stats API', () => {
           }),
         })
       ).json()) as ProviderEnvelope;
+      qualifyAiProvider(runtime, created.provider.id, NOW_MS);
       setAiMasterSwitch(runtime.db, true, NOW_MS);
 
       const result = await runtime.analyzeEvent(
@@ -588,16 +600,19 @@ describe('AI node lifetime stats API', () => {
     try {
       const app = createTestAdminApp(runtime);
       const headers = adminHeaders();
-      await app.request('/api/ai/providers', {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({
-          name: 'Broken',
-          baseUrl: 'https://ai.test/v1',
-          model: 'mock-1',
-          apiKey: 'key',
-        }),
-      });
+      const created = (await (
+        await app.request('/api/ai/providers', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            name: 'Broken',
+            baseUrl: 'https://ai.test/v1',
+            model: 'mock-1',
+            apiKey: 'key',
+          }),
+        })
+      ).json()) as ProviderEnvelope;
+      qualifyAiProvider(runtime, created.provider.id, NOW_MS);
       setAiMasterSwitch(runtime.db, true, NOW_MS);
       const result = await runtime.analyzeEvent(
         canonicalEventSchema.parse({

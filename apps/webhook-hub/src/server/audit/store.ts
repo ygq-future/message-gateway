@@ -291,6 +291,90 @@ function buildAuditFilter(filter: AuditListFilter): SQL | undefined {
   return conditions.length > 0 ? and(...conditions) : undefined;
 }
 
+function mapAuditListRow(row: {
+  id: string;
+  eventId: string;
+  sourceKey: string;
+  sourceType: string | null;
+  origin: string;
+  status: string;
+  aiStatus: string;
+  occurredAt: string;
+  receivedAt: string;
+  createdAt: number;
+  hasRawPayload: number;
+  subject: string | null;
+  senderName: string | null;
+  senderAddress: string | null;
+  sourceMailbox: string | null;
+  sourceFolder: string | null;
+}): EventAuditListItem {
+  return {
+    id: row.id,
+    eventId: row.eventId,
+    sourceKey: row.sourceKey,
+    sourceType: row.sourceType,
+    origin: row.origin === 'internal' ? ('internal' as const) : ('hook' as const),
+    status: row.status as AuditStatus,
+    aiStatus: row.aiStatus as AiPipelineStatus,
+    occurredAt: row.occurredAt,
+    receivedAt: row.receivedAt,
+    createdAt: row.createdAt,
+    hasRawPayload: row.hasRawPayload !== 0,
+    ...previewFromRaw(row),
+  };
+}
+
+export function listEventAuditsWithRouting(
+  handle: WebhookHubDbHandle,
+  filter: AuditListFilter,
+): { items: Array<EventAuditListItem & { routing: AuditRoutingStage }>; total: number } {
+  const where = buildAuditFilter(filter);
+  const items = handle.db
+    .select({
+      id: eventAudits.id,
+      eventId: eventAudits.eventId,
+      sourceKey: eventAudits.sourceKey,
+      sourceType: eventAudits.sourceType,
+      origin: eventAudits.origin,
+      status: eventAudits.status,
+      aiStatus: eventAudits.aiStatus,
+      occurredAt: eventAudits.occurredAt,
+      receivedAt: eventAudits.receivedAt,
+      createdAt: eventAudits.createdAt,
+      hasRawPayload: sql<number>`case when ${eventAudits.rawPayloadEnc} is null then 0 else 1 end`,
+      subject: sql<
+        string | null
+      >`json_extract(${eventAudits.stageNormalizedJson}, '$.event.title')`,
+      senderName: sql<
+        string | null
+      >`json_extract(${eventAudits.stageNormalizedJson}, '$.event.sender.name')`,
+      senderAddress: sql<
+        string | null
+      >`json_extract(${eventAudits.stageNormalizedJson}, '$.event.sender.address')`,
+      sourceMailbox: sql<
+        string | null
+      >`json_extract(${eventAudits.stageNormalizedJson}, '$.event.metadata.accountName')`,
+      sourceFolder: sql<
+        string | null
+      >`json_extract(${eventAudits.stageNormalizedJson}, '$.event.metadata.folder')`,
+      stageRoutingJson: eventAudits.stageRoutingJson,
+    })
+    .from(eventAudits)
+    .where(where)
+    .orderBy(desc(eventAudits.createdAt), desc(eventAudits.id))
+    .limit(filter.limit)
+    .offset(filter.offset)
+    .all()
+    .map((row) => ({
+      ...mapAuditListRow(row),
+      routing: parseJsonColumn<AuditRoutingStage>(row.stageRoutingJson, 'stage_routing_json'),
+    }));
+
+  const totalRow = handle.db.select({ value: count() }).from(eventAudits).where(where).get();
+  return { items, total: Number(totalRow?.value ?? 0) };
+}
+
 export function listEventAudits(
   handle: WebhookHubDbHandle,
   filter: AuditListFilter,
@@ -331,20 +415,7 @@ export function listEventAudits(
     .limit(filter.limit)
     .offset(filter.offset)
     .all()
-    .map((row) => ({
-      id: row.id,
-      eventId: row.eventId,
-      sourceKey: row.sourceKey,
-      sourceType: row.sourceType,
-      origin: row.origin === 'internal' ? ('internal' as const) : ('hook' as const),
-      status: row.status as AuditStatus,
-      aiStatus: row.aiStatus as AiPipelineStatus,
-      occurredAt: row.occurredAt,
-      receivedAt: row.receivedAt,
-      createdAt: row.createdAt,
-      hasRawPayload: row.hasRawPayload !== 0,
-      ...previewFromRaw(row),
-    }));
+    .map(mapAuditListRow);
 
   const totalRow = handle.db.select({ value: count() }).from(eventAudits).where(where).get();
   return { items, total: Number(totalRow?.value ?? 0) };

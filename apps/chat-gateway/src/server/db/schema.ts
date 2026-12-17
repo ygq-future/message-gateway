@@ -30,6 +30,8 @@ export const channelAliases = sqliteTable('channel_aliases', {
   alias: text('alias').notNull().unique(),
   displayName: text('display_name').notNull(),
   description: text('description'),
+  /** `auto` | `destination` | `group`. */
+  kind: text('kind').notNull().default('auto'),
   enabled: integer('enabled', { mode: 'boolean' }).notNull().default(RECORD_DEFAULTS.enabled),
   createdAt: text('created_at').notNull(),
   updatedAt: text('updated_at').notNull(),
@@ -48,6 +50,8 @@ export const channelBindings = sqliteTable(
     targetType: text('target_type').notNull(),
     targetId: text('target_id').notNull(),
     targetLabel: text('target_label'),
+    /** `auto` | `private` | `group`. */
+    chatKind: text('chat_kind').notNull().default('auto'),
     enabled: integer('enabled', { mode: 'boolean' }).notNull().default(RECORD_DEFAULTS.enabled),
     createdAt: text('created_at').notNull(),
     updatedAt: text('updated_at').notNull(),

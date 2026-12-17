@@ -1,4 +1,5 @@
 import type { Hono } from 'hono';
+import { aiNotReadyErrorMessage, getAiReadiness } from '../ai/readiness';
 import { DryRunError, dryRunRequestSchema, runDryRun } from '../dry-run/simulator';
 import type { WebhookHubRuntime } from '../runtime';
 import { formatZodIssues } from './validation';
@@ -19,6 +20,19 @@ export function registerAdminDryRunRoutes(app: Hono, runtime: WebhookHubRuntime)
       );
     }
     if (parsed.data.aiMode === 'live') {
+      const readiness = getAiReadiness(runtime.db);
+      if (!readiness.ready) {
+        return c.json(
+          {
+            ok: false,
+            code: 'ai_not_ready',
+            reason: readiness.reason,
+            error: aiNotReadyErrorMessage(readiness),
+            readiness,
+          },
+          409,
+        );
+      }
       // Once the authenticated body is validated, the provider deadline governs the wait.
       const server = c.env as Pick<Bun.Server<undefined>, 'timeout'> | undefined;
       server?.timeout?.(c.req.raw, 0);

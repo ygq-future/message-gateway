@@ -28,6 +28,8 @@ import {
   type AiPolicyValidation,
 } from '../ai-policy-model';
 import { hubApi, type AiPolicy } from '../api';
+import { AiDisabledNotice } from '../ai-readiness';
+import { useAiReadiness } from '../ai-readiness-context';
 
 const POLICY_DRAFT_KEY = 'hub:ai-policy';
 
@@ -71,6 +73,7 @@ export function AiPolicyDrawer({
 }: AiPolicyDrawerProps) {
   const { t } = useI18n();
   const toast = useToast();
+  const { ready: aiReady } = useAiReadiness();
   const [draft, setDraft] = useState<AiPolicyDraft>(() => toPolicyDraft(policy));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -130,7 +133,8 @@ export function AiPolicyDrawer({
     setValidation(undefined);
     setSaving(true);
     try {
-      const response = await hubApi.updateAiPolicy(toPolicyPayload(draft));
+      const payload = aiReady ? toPolicyPayload(draft) : { ignoreWords: draft.ignoreWords.trim() };
+      const response = await hubApi.updateAiPolicy(payload);
       toast.notify({ tone: 'success', title: t('hub.ai.policy.savedToast') });
       formDraft.markSaved(toPolicyDraft(response.policy));
       onSaved(response.policy);
@@ -164,9 +168,11 @@ export function AiPolicyDrawer({
         }}
       >
         <AiPolicyFixedConstraints />
+        {!aiReady ? <AiDisabledNotice hint={t('hub.ai.policy.aiSectionLocked')} /> : null}
 
         {AI_POLICY_SECTIONS.map((section) => {
           const value = draft[section];
+          const sectionLocked = !aiReady && section !== 'ignoreWords';
           const sectionError =
             validation?.section === section
               ? t(validation.errorKey, { max: AI_POLICY_MAX_CHARS })
@@ -186,6 +192,7 @@ export function AiPolicyDrawer({
                     id={id}
                     rows={defaults[section] === '' ? 3 : 6}
                     value={value}
+                    disabled={sectionLocked}
                     invalid={Boolean(sectionError)}
                     onChange={(event) => {
                       const next = event.target.value;
@@ -214,7 +221,7 @@ export function AiPolicyDrawer({
             variant="outline"
             leadingIcon={<RotateCcw className="size-3.5" />}
             onClick={restoreDefaults}
-            disabled={saving}
+            disabled={saving || !aiReady}
           >
             {t('hub.ai.policy.reset')}
           </Button>

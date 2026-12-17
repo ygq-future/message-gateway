@@ -6,7 +6,7 @@ import {
   type MailHubFinalStatus,
   type MailHubRouteSummary,
 } from '@mg/shared';
-import { and, asc, eq, inArray, lte, ne, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, lte, ne, sql } from 'drizzle-orm';
 import {
   MAIL_CALLBACK_BACKOFF_MS,
   MAIL_CALLBACK_MAX_ATTEMPTS,
@@ -545,6 +545,19 @@ export function listMailJobFailures(handle: WebhookHubDbHandle, limit: number): 
     .orderBy(asc(mailJobs.createdAt))
     .limit(limit)
     .all();
+}
+
+/** Returns the latest mail job row for an internal event ID, if retained. */
+export function findMailJobByEventId(
+  handle: WebhookHubDbHandle,
+  eventId: string,
+): MailJobRow | undefined {
+  return handle.db
+    .select()
+    .from(mailJobs)
+    .where(eq(mailJobs.eventId, eventId))
+    .orderBy(desc(mailJobs.attempt), desc(mailJobs.createdAt))
+    .get();
 }
 
 export function deleteFinishedMailJobs(

@@ -2,6 +2,7 @@ import { DEFAULT_PUSH } from '../defaults';
 import { z } from 'zod';
 import { CANONICAL_EVENT_SCHEMA_VERSION } from './mail-jobs';
 
+export * from './deliveries';
 export * from './internal';
 export * from './mail-jobs';
 
@@ -123,12 +124,7 @@ export const eventIngestAcceptedResponseSchema = eventIngestResponseSchema.exten
 );
 export type EventIngestAcceptedResponse = z.infer<typeof eventIngestAcceptedResponseSchema>;
 
-export const pushProviderTypeSchema = z.enum(['qq_official', 'telegram', 'onebot_v11']);
-export type PushProviderType = z.infer<typeof pushProviderTypeSchema>;
-
-/** Delivery target kind of one channel binding: QQ direct chat, QQ group, Telegram chat. */
-export const pushTargetTypeSchema = z.enum(['c2c', 'group', 'chat']);
-export type PushTargetType = z.infer<typeof pushTargetTypeSchema>;
+import { pushProviderTypeSchema, pushTargetTypeSchema } from './deliveries';
 
 export const pushFormatSchema = z.enum(['markdown', 'text']);
 export type PushFormat = z.infer<typeof pushFormatSchema>;
@@ -141,6 +137,8 @@ export const pushDispatchRequestSchema = z.object({
   dispatchId: z.string().min(1),
   eventId: z.string().min(1).optional(),
   channelAlias: z.string().min(1),
+  /** Optional multi-target channel/group list dispatched atomically with physical-binding dedup. */
+  channelAliases: z.array(z.string().min(1)).max(20).optional(),
   title: z.string().optional(),
   content: z.string().min(1),
   format: pushFormatSchema.default(DEFAULT_PUSH.format),
@@ -169,8 +167,24 @@ export const pushDispatchResponseSchema = z.object({
 export type PushDispatchResponse = z.infer<typeof pushDispatchResponseSchema>;
 export type PushDispatchResponseInput = z.input<typeof pushDispatchResponseSchema>;
 
-/** One active delivery target of a channel alias, so Hub can show where a push really lands. */
+export const targetBindingStatusSchema = z.enum([
+  'active',
+  'disabled',
+  'provider_disabled',
+  'invalid',
+]);
+export type TargetBindingStatus = z.infer<typeof targetBindingStatusSchema>;
+
+export const channelKindSchema = z.enum(['destination', 'group', 'empty']);
+export type ChannelKind = z.infer<typeof channelKindSchema>;
+
+export const channelStatusSchema = z.enum(['active', 'disabled', 'empty', 'invalid']);
+export type ChannelStatus = z.infer<typeof channelStatusSchema>;
+
+/** One delivery target of a channel alias, so Hub can show where a push really lands. */
 export const channelTargetSummarySchema = z.object({
+  bindingId: z.string().min(1).optional(),
+  providerAccountId: z.string().min(1).optional(),
   targetType: pushTargetTypeSchema,
   targetId: z.string().min(1),
   /** Operator-authored binding label; null when the binding has none. */
@@ -178,19 +192,30 @@ export const channelTargetSummarySchema = z.object({
   providerType: pushProviderTypeSchema,
   /** Push account that delivers to this target. */
   accountName: z.string().min(1),
+  isGroup: z.boolean().optional(),
+  enabled: z.boolean().optional(),
+  providerEnabled: z.boolean().optional(),
+  status: targetBindingStatusSchema.optional(),
 });
 export type ChannelTargetSummary = z.infer<typeof channelTargetSummarySchema>;
 export type ChannelTargetSummaryInput = z.input<typeof channelTargetSummarySchema>;
 
 export const channelAliasSummarySchema = z.object({
+  id: z.string().min(1).optional(),
   alias: z.string().min(1),
   displayName: z.string().min(1),
   description: z.string().optional(),
   enabled: z.boolean(),
   bindingCount: z.number().int().nonnegative(),
+  activeBindingCount: z.number().int().nonnegative().optional(),
   providers: z.array(pushProviderTypeSchema).default([]),
+  kind: channelKindSchema.optional(),
+  hasGroupTarget: z.boolean().optional(),
+  status: channelStatusSchema.optional(),
   /** Active bindings; empty when the alias has no reachable target yet. */
   targets: z.array(channelTargetSummarySchema).default([]),
+  /** All bindings (including disabled or invalid) when requested for destination management. */
+  allTargets: z.array(channelTargetSummarySchema).optional(),
 });
 export type ChannelAliasSummary = z.infer<typeof channelAliasSummarySchema>;
 export type ChannelAliasSummaryInput = z.input<typeof channelAliasSummarySchema>;

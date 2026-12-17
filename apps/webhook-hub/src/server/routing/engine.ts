@@ -3,9 +3,11 @@ import type { CanonicalEvent } from '@mg/shared';
 import { knownAiCategory } from '../../ai-policy';
 import { FILTER_URGENCIES } from '../../defaults';
 import type { AiPatch } from '../ai/types';
+import { ruleUsesAi } from '../ai/readiness';
 import { compileSafePattern, RedactionRuleError } from '../redaction/regex-safety';
 import {
   hasAiConditions,
+  type RoutingAiFailureFallback,
   type RoutingAiPolicy,
   type RoutingConditions,
   type RoutingContentPreset,
@@ -87,6 +89,11 @@ export function matchesAiConditions(conditions: RoutingConditions, patch: AiPatc
       return false;
     }
   }
+  if (conditions.aiExcludedCategories?.length) {
+    if (conditions.aiExcludedCategories.some((entry) => categoryMatches(entry, patch.category))) {
+      return false;
+    }
+  }
   if (conditions.aiUrgencies && !conditions.aiUrgencies.includes(patch.urgency)) return false;
   if (conditions.aiShouldNotify !== undefined && conditions.aiShouldNotify !== patch.shouldNotify) {
     return false;
@@ -95,13 +102,11 @@ export function matchesAiConditions(conditions: RoutingConditions, patch: AiPatc
 }
 
 /**
- * Per-rule AI need. `direct` rules never call the model, except when their own conditions are
- * AI-derived (they cannot be evaluated without a patch). Legacy `aiPolicy` overrides remain.
+ * Per-rule AI need. Pure direct rules never call the model, except when their own conditions,
+ * preset, or template consume AI output. Legacy `aiPolicy` overrides remain.
  */
 export function resolveRuleAiPolicy(rule: RoutingRule): RoutingAiPolicy {
-  if (rule.mode === 'direct') {
-    return hasAiConditions(rule.conditions) ? 'inherit' : 'skip_fast_path';
-  }
+  if (!ruleUsesAi(rule)) return 'skip_fast_path';
   return rule.aiPolicy === 'force_on' ? 'force_on' : 'inherit';
 }
 
@@ -217,7 +222,7 @@ export function selectRoutes(
   if (options?.literalMatch || (options?.hasIgnoreTerms && patch?.ignoredTopic)) {
     return { suppressed: true, suppressionReason: 'ignored_topic', matchedRules: [] };
   }
-  if (aiStatus === 'failed') {
+  if (aiStatus === 'failed' || (aiStatus === 'skipped' && candidates.some(ruleUsesAi))) {
     return { suppressed: false, matchedRules: matchRoutingRulesOnAiFailure(candidates) };
   }
   const analysis = aiStatus === 'ok' ? patch : undefined;
@@ -234,6 +239,27 @@ export function selectRoutes(
   return { suppressed: false, matchedRules };
 }
 
+export type ResolvedAiUnavailableAction = 'dispatch' | 'fallback_original' | 'drop' | 'pause';
+
+/**
+ * Resolves how a matched rule behaves given the AI stage result:
+ * - Non-AI rules always dispatch normally.
+ * - AI-dependent rules dispatch normally only when AI succeeded (`aiSucceeded`).
+ * - When AI did not succeed (`no_provider`, `skipped`, or failure), only an explicitly confirmed
+ *   `forward_original` forwards raw content; `drop` drops; unconfirmed or `pause` pauses safely.
+ */
+export function resolveRuleDeliveryAction(
+  rule: RoutingRule,
+  aiSucceeded: boolean,
+): ResolvedAiUnavailableAction {
+  if (!ruleUsesAi(rule) || aiSucceeded) return 'dispatch';
+  if (rule.aiFailureFallback === 'drop') return 'drop';
+  if (rule.aiFailureFallback === 'forward_original' && rule.aiFailureFallbackExplicit) {
+    return 'fallback_original';
+  }
+  return 'pause';
+}
+
 export interface MatchedRuleSummary {
   id: string;
   name: string;
@@ -241,8 +267,9 @@ export interface MatchedRuleSummary {
   stopOnMatch: boolean;
   mode: RoutingMode;
   aiPolicy: RoutingAiPolicy;
-  aiFailureFallback: 'forward_original' | 'drop';
+  aiFailureFallback: RoutingAiFailureFallback;
   channelAlias: string;
+  channelAliases?: string[];
   contentPreset: RoutingContentPreset;
 }
 
@@ -256,6 +283,7 @@ export function describeMatchedRule(rule: RoutingRule): MatchedRuleSummary {
     aiPolicy: rule.aiPolicy,
     aiFailureFallback: rule.aiFailureFallback,
     channelAlias: rule.targetChannelAlias,
+    channelAliases: rule.targetChannelAliases,
     contentPreset: rule.contentPreset,
   };
 }

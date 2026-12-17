@@ -128,11 +128,11 @@ export const ROUTING_RULE_DEFAULTS = {
   /** Reordering rewrites priorities in steps so single rules stay insertable. */
   priorityStep: 10,
   stopOnMatch: true,
-  mode: 'ai_organize',
+  mode: 'direct',
   aiPolicy: 'inherit',
   /** A `direct` rule never consumes AI output. */
   directAiPolicy: 'skip_fast_path',
-  aiFailureFallback: 'forward_original',
+  aiFailureFallback: 'pause',
   contentPreset: 'smart',
   directContentPreset: 'original',
   /** Legacy column fallback; every rule written through the API carries an explicit preset. */

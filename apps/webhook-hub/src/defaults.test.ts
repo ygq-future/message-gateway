@@ -33,17 +33,17 @@ describe('centralized configuration defaults', () => {
     expect(rule.priority).toBe(ROUTING_RULE_DEFAULTS.priority);
     expect(rule.stopOnMatch).toBe(ROUTING_RULE_DEFAULTS.stopOnMatch);
     expect(rule.mode).toBe(ROUTING_RULE_DEFAULTS.mode);
-    expect(rule.contentPreset).toBe(ROUTING_RULE_DEFAULTS.contentPreset);
+    expect(rule.contentPreset).toBe(ROUTING_RULE_DEFAULTS.directContentPreset);
     expect(rule.aiFailureFallback).toBe(ROUTING_RULE_DEFAULTS.aiFailureFallback);
     expect(rule.messageTemplate).toBe(DEFAULT_MESSAGE_TEMPLATE);
 
-    const direct = routingRuleInputSchema.parse({
-      name: 'direct',
+    const organize = routingRuleInputSchema.parse({
+      name: 'organize',
       targetChannelAlias: 'alerts',
-      mode: 'direct',
+      mode: 'ai_organize',
     });
-    expect(direct.aiPolicy).toBe(ROUTING_RULE_DEFAULTS.directAiPolicy);
-    expect(direct.contentPreset).toBe(ROUTING_RULE_DEFAULTS.directContentPreset);
+    expect(organize.aiPolicy).toBe(ROUTING_RULE_DEFAULTS.aiPolicy);
+    expect(organize.contentPreset).toBe(ROUTING_RULE_DEFAULTS.contentPreset);
   });
 
   it('fills a new source with the documented source, auth and reply defaults', () => {

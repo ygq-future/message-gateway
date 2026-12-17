@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import { canonicalEventSchema, type CanonicalEvent } from '@mg/shared';
-import { createAiProvider, setAiMasterSwitch, setAiPolicy } from '../ai/providers';
+import { setAiPolicy } from '../ai/providers';
 import type { FetchLike } from '../ai/types';
 import { countRedactionMappings } from '../audit/redaction-mappings';
 import { listEventAudits } from '../audit/store';
@@ -10,8 +10,8 @@ import {
   adminCookieHeader,
   createTestAdminApp,
   createTestRuntime,
+  seedQualifiedAiProvider,
   seedSource,
-  TEST_ENCRYPT_KEY,
 } from '../testing';
 
 const NOW_MS = 1_700_000_000_000;
@@ -53,12 +53,16 @@ function seedSourceWith(runtime: ReturnType<typeof createTestRuntime>, overrides
   });
 }
 
-function seedRule(runtime: ReturnType<typeof createTestRuntime>, overrides = {}) {
+function seedRule(
+  runtime: ReturnType<typeof createTestRuntime>,
+  overrides: Record<string, unknown> = {},
+) {
   return createRoutingRule(
     runtime.db,
     routingRuleInputSchema.parse({
       name: 'Alert route',
       targetChannelAlias: 'alerts',
+      ...(overrides.aiPolicy === 'skip_fast_path' ? {} : { mode: 'ai_organize' }),
       messageTemplate: '{{event.content}}',
       ...overrides,
     }),
@@ -97,6 +101,7 @@ interface DryRunResponse {
         mode: string;
         contentPreset: string;
         fallbackApplied?: boolean;
+        reason?: string;
       }>;
     };
   };
@@ -127,9 +132,16 @@ async function requestDryRun(
 
 describe('Dry-Run simulator', () => {
   it('extends the listener idle window only for validated live analysis', async () => {
-    const runtime = createTestRuntime({ now: () => NOW_MS });
+    const runtime = createTestRuntime({
+      now: () => NOW_MS,
+      fetchImpl: () =>
+        Promise.resolve(
+          jsonResponse({ choices: [{ message: { content: '{"shouldNotify":true}' } }] }),
+        ),
+    });
     try {
       seedSourceWith(runtime);
+      seedQualifiedAiProvider(runtime, {}, { enableMaster: true, nowMs: NOW_MS });
       const app = createTestAdminApp(runtime);
       const deadlines: number[] = [];
       const env = { timeout: (_request: Request, seconds: number) => deadlines.push(seconds) };
@@ -255,21 +267,7 @@ describe('Dry-Run simulator', () => {
     try {
       seedSourceWith(runtime);
       seedRule(runtime, { messageTemplate: '{{ai.summary}}' });
-      createAiProvider(
-        runtime.db,
-        {
-          name: 'Mock provider',
-          baseUrl: 'https://ai.test/v1',
-          model: 'mock-1',
-          apiKey: 'provider-secret',
-          timeoutMs: 2000,
-          priority: 10,
-          enabled: true,
-        },
-        TEST_ENCRYPT_KEY,
-        NOW_MS,
-      );
-      setAiMasterSwitch(runtime.db, true, NOW_MS);
+      seedQualifiedAiProvider(runtime, { timeoutMs: 2000 }, { enableMaster: true, nowMs: NOW_MS });
       setAiPolicy(runtime.db, { summary: '保留金额、交易币种及付款期限' }, NOW_MS);
       const before = listEventAudits(runtime.db, { limit: 10, offset: 0 }).total;
       const app = createTestAdminApp(runtime);
@@ -304,6 +302,7 @@ describe('Dry-Run simulator', () => {
     try {
       seedSourceWith(runtime);
       seedRule(runtime, { mode: 'direct' });
+      seedQualifiedAiProvider(runtime, {}, { enableMaster: true, nowMs: NOW_MS });
       setAiPolicy(runtime.db, { ignoreWords: '团购' }, NOW_MS);
       const result = await requestDryRun(createTestAdminApp(runtime), {
         sourceKey: 'android-sms',
@@ -318,7 +317,7 @@ describe('Dry-Run simulator', () => {
     }
   });
 
-  it('skips live AI without any outbound call when the global switch is off', async () => {
+  it('rejects live dry-run when the global switch is off or no provider is qualified', async () => {
     let aiCalls = 0;
     const fetchImpl: FetchLike = () => {
       aiCalls += 1;
@@ -328,32 +327,21 @@ describe('Dry-Run simulator', () => {
     try {
       seedSourceWith(runtime);
       seedRule(runtime);
-      createAiProvider(
-        runtime.db,
-        {
-          name: 'Mock provider',
-          baseUrl: 'https://ai.test/v1',
-          model: 'mock-1',
-          apiKey: 'provider-secret',
-          timeoutMs: 2000,
-          priority: 10,
-          enabled: true,
-        },
-        TEST_ENCRYPT_KEY,
-        NOW_MS,
-      );
-      setAiMasterSwitch(runtime.db, false, NOW_MS);
+      seedQualifiedAiProvider(runtime, { timeoutMs: 2000 }, { enableMaster: false, nowMs: NOW_MS });
       const app = createTestAdminApp(runtime);
 
-      const result = await requestDryRun(app, {
-        sourceKey: 'android-sms',
-        rawBody: JSON.stringify({ text: 'Your verification code is 654321' }),
-        aiMode: 'live',
+      const response = await app.request('/api/dry-run', {
+        method: 'POST',
+        headers: adminHeaders(),
+        body: JSON.stringify({
+          sourceKey: 'android-sms',
+          rawBody: JSON.stringify({ text: 'Your verification code is 654321' }),
+          aiMode: 'live',
+        }),
       });
-
-      expect(result.stages.ai.status).toBe('skipped');
-      expect(result.stages.ai.externalRequestMade).toBe(false);
-      expect(result.stages.ai.error).toContain('master switch');
+      expect(response.status).toBe(409);
+      const body = (await response.json()) as { code?: string };
+      expect(body.code).toBe('ai_not_ready');
       expect(aiCalls).toBe(0);
     } finally {
       runtime.close();
@@ -526,7 +514,7 @@ describe('Dry-Run simulator', () => {
     }
   });
 
-  it('reports fallbackApplied when a smart draft has no AI output', async () => {
+  it('reports fallbackApplied when a smart draft explicitly forwards original, and pauses otherwise', async () => {
     const runtime = createTestRuntime({
       now: () => NOW_MS,
       fetchImpl: () => Promise.resolve(new Response('not found', { status: 404 })),
@@ -535,7 +523,7 @@ describe('Dry-Run simulator', () => {
       seedSourceWith(runtime);
       const app = createTestAdminApp(runtime);
 
-      const result = await requestDryRun(app, {
+      const paused = await requestDryRun(app, {
         sourceKey: 'android-sms',
         body: { text: 'Your verification code is 654321' },
         aiMode: 'skip',
@@ -546,8 +534,24 @@ describe('Dry-Run simulator', () => {
           mode: 'direct',
         },
       });
+      expect(paused.stages.routing.previews[0]?.wouldDispatch).toBe(false);
+      expect(paused.stages.routing.previews[0]?.reason).toBe('ai_unavailable_paused');
+
+      const result = await requestDryRun(app, {
+        sourceKey: 'android-sms',
+        body: { text: 'Your verification code is 654321' },
+        aiMode: 'skip',
+        draftRule: {
+          name: 'Draft',
+          targetChannelAlias: 'draft-channel',
+          contentPreset: 'smart',
+          mode: 'direct',
+          aiFailureFallback: 'forward_original',
+        },
+      });
 
       const preview = result.stages.routing.previews[0];
+      expect(preview?.wouldDispatch).toBe(true);
       expect(preview?.fallbackApplied).toBe(true);
       expect(preview?.content).toContain('Your verification code is 654321');
       expect(preview?.content).toContain('Android SMS');

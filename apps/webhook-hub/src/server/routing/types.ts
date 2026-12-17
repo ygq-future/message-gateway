@@ -5,7 +5,7 @@ import { DEFAULT_MESSAGE_TEMPLATE, ROUTING_RULE_DEFAULTS } from '../../defaults'
 export const ROUTING_AI_POLICIES = ['inherit', 'force_on', 'skip_fast_path'] as const;
 export type RoutingAiPolicy = (typeof ROUTING_AI_POLICIES)[number];
 
-export const ROUTING_AI_FAILURE_FALLBACKS = ['forward_original', 'drop'] as const;
+export const ROUTING_AI_FAILURE_FALLBACKS = ['pause', 'forward_original', 'drop'] as const;
 export type RoutingAiFailureFallback = (typeof ROUTING_AI_FAILURE_FALLBACKS)[number];
 
 export const ROUTING_TEXT_MATCH_MODES = ['contains', 'equals', 'regex'] as const;
@@ -47,8 +47,10 @@ export const routingConditionsSchema = z.object({
 });
 export type RoutingConditions = z.infer<typeof routingConditionsSchema>;
 
+const channelAliasEntrySchema = z.string().trim().min(1).max(120);
+
 const routingRuleFields = {
-  name: z.string().trim().min(1).max(120),
+  name: z.string().trim().max(120).optional(),
   enabled: z.boolean().default(ROUTING_RULE_DEFAULTS.enabled),
   priority: z.number().int().min(0).max(10_000).default(ROUTING_RULE_DEFAULTS.priority),
   stopOnMatch: z.boolean().default(ROUTING_RULE_DEFAULTS.stopOnMatch),
@@ -56,35 +58,63 @@ const routingRuleFields = {
   /** Omitted by legacy clients; derived from `aiPolicy` so their behaviour is unchanged. */
   mode: z.enum(ROUTING_MODES).optional(),
   aiPolicy: z.enum(ROUTING_AI_POLICIES).optional(),
-  aiFailureFallback: z
-    .enum(ROUTING_AI_FAILURE_FALLBACKS)
-    .default(ROUTING_RULE_DEFAULTS.aiFailureFallback),
-  targetChannelAlias: z.string().trim().min(1).max(120),
+  aiFailureFallback: z.enum(ROUTING_AI_FAILURE_FALLBACKS).optional(),
+  targetChannelAlias: channelAliasEntrySchema.optional(),
+  targetChannelAliases: z.array(channelAliasEntrySchema).min(1).max(20).optional(),
   contentPreset: z.enum(ROUTING_CONTENT_PRESETS).optional(),
   messageTemplate: z.string().min(1).max(8000).optional(),
 };
 
 interface RulePolicyFields {
+  name?: string;
   mode?: RoutingMode;
   aiPolicy?: RoutingAiPolicy;
+  aiFailureFallback?: RoutingAiFailureFallback;
+  targetChannelAlias?: string;
+  targetChannelAliases?: string[];
   contentPreset?: RoutingContentPreset;
   messageTemplate?: string;
 }
 
 interface ResolvedRulePolicy {
+  name: string;
   mode: RoutingMode;
   aiPolicy: RoutingAiPolicy;
+  aiFailureFallback: RoutingAiFailureFallback;
+  aiFailureFallbackExplicit: boolean;
+  targetChannelAlias: string;
+  targetChannelAliases: string[];
   contentPreset: RoutingContentPreset;
   messageTemplate: string;
 }
 
+export function normalizeTargetChannelAliases(
+  aliases?: readonly string[],
+  single?: string,
+): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of [...(aliases ?? []), ...(single ? [single] : [])]) {
+    const trimmed = raw.trim();
+    if (!trimmed || seen.has(trimmed)) continue;
+    seen.add(trimmed);
+    out.push(trimmed);
+  }
+  return out;
+}
+
 /**
- * New rules default to `ai_organize` + `smart`, so mail is organized without letting AI drop it.
+ * New rules default to `direct` + `original` so AI is opt-in.
  * A legacy client that still sends `aiPolicy` keeps its old behaviour (`skip_fast_path` → direct,
  * anything else → ai_filter), and any explicitly supplied template stays a `custom` preset so
  * legacy rendering is byte-identical.
  */
 function resolveRulePolicy(input: RulePolicyFields): ResolvedRulePolicy {
+  const targetChannelAliases = normalizeTargetChannelAliases(
+    input.targetChannelAliases,
+    input.targetChannelAlias,
+  );
+  const targetChannelAlias = targetChannelAliases[0] ?? '';
   const mode: RoutingMode =
     input.mode ??
     (input.aiPolicy
@@ -95,6 +125,9 @@ function resolveRulePolicy(input: RulePolicyFields): ResolvedRulePolicy {
   const aiPolicy: RoutingAiPolicy =
     input.aiPolicy ??
     (mode === 'direct' ? ROUTING_RULE_DEFAULTS.directAiPolicy : ROUTING_RULE_DEFAULTS.aiPolicy);
+  const aiFailureFallbackExplicit = input.aiFailureFallback !== undefined;
+  const aiFailureFallback: RoutingAiFailureFallback =
+    input.aiFailureFallback ?? ROUTING_RULE_DEFAULTS.aiFailureFallback;
   const messageTemplate = input.messageTemplate ?? DEFAULT_MESSAGE_TEMPLATE;
   // A `direct` rule never receives AI output, so its implicit preset is the original message
   // rather than a smart preset that would always report a fallback.
@@ -105,17 +138,51 @@ function resolveRulePolicy(input: RulePolicyFields): ResolvedRulePolicy {
       : mode === 'direct'
         ? ROUTING_RULE_DEFAULTS.directContentPreset
         : ROUTING_RULE_DEFAULTS.contentPreset);
-  return { mode, aiPolicy, contentPreset, messageTemplate };
+  const trimmedName = input.name?.trim();
+  const name =
+    trimmedName && trimmedName.length > 0
+      ? trimmedName
+      : targetChannelAlias
+        ? `${mode === 'direct' ? '转发' : mode === 'ai_organize' ? 'AI 摘要' : '仅重要消息'} → ${targetChannelAliases.join(', ')}`
+        : '通知规则';
+  return {
+    name,
+    mode,
+    aiPolicy,
+    aiFailureFallback,
+    aiFailureFallbackExplicit,
+    targetChannelAlias,
+    targetChannelAliases,
+    contentPreset,
+    messageTemplate,
+  };
+}
+
+function validateTargetChannels(
+  value: { targetChannelAlias?: string; targetChannelAliases?: string[] },
+  ctx: z.RefinementCtx,
+): void {
+  if (
+    normalizeTargetChannelAliases(value.targetChannelAliases, value.targetChannelAlias).length === 0
+  ) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['targetChannelAlias'],
+      message: 'At least one target channel is required',
+    });
+  }
 }
 
 export const routingRuleInputSchema = z
   .object(routingRuleFields)
+  .superRefine(validateTargetChannels)
   .transform((value) => ({ ...value, ...resolveRulePolicy(value) }));
 export type RoutingRuleInput = z.infer<typeof routingRuleInputSchema>;
 
 /** Same payload as a rule input plus an optional id, used to preview an unsaved drawer draft. */
 export const routingRuleDraftSchema = z
   .object({ ...routingRuleFields, id: z.string().trim().min(1).max(128).optional() })
+  .superRefine(validateTargetChannels)
   .transform((value) => ({ ...value, ...resolveRulePolicy(value) }));
 export type RoutingRuleDraft = z.infer<typeof routingRuleDraftSchema>;
 
@@ -128,9 +195,11 @@ export const routingRulePatchSchema = z.object({
   mode: z.enum(ROUTING_MODES).optional(),
   aiPolicy: z.enum(ROUTING_AI_POLICIES).optional(),
   aiFailureFallback: z.enum(ROUTING_AI_FAILURE_FALLBACKS).optional(),
-  targetChannelAlias: z.string().trim().min(1).max(120).optional(),
+  targetChannelAlias: channelAliasEntrySchema.optional(),
+  targetChannelAliases: z.array(channelAliasEntrySchema).min(1).max(20).optional(),
   contentPreset: z.enum(ROUTING_CONTENT_PRESETS).optional(),
   messageTemplate: z.string().min(1).max(8000).optional(),
+  expectedVersion: z.number().int().positive().optional(),
 });
 export type RoutingRulePatch = z.infer<typeof routingRulePatchSchema>;
 
@@ -149,9 +218,12 @@ export interface RoutingRule {
   mode: RoutingMode;
   aiPolicy: RoutingAiPolicy;
   aiFailureFallback: RoutingAiFailureFallback;
+  aiFailureFallbackExplicit: boolean;
   targetChannelAlias: string;
+  targetChannelAliases: string[];
   contentPreset: RoutingContentPreset;
   messageTemplate: string;
+  version: number;
   createdAt: string;
   updatedAt: string;
 }
@@ -159,8 +231,9 @@ export interface RoutingRule {
 /** True when the rule needs AI output (category/urgency/shouldNotify) to be evaluated. */
 export function hasAiConditions(conditions: RoutingConditions): boolean {
   return (
-    conditions.aiCategories !== undefined ||
-    conditions.aiUrgencies !== undefined ||
+    (conditions.aiCategories?.length ?? 0) > 0 ||
+    (conditions.aiExcludedCategories?.length ?? 0) > 0 ||
+    (conditions.aiUrgencies?.length ?? 0) > 0 ||
     conditions.aiShouldNotify !== undefined
   );
 }

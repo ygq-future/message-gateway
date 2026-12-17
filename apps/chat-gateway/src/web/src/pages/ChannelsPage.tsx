@@ -187,11 +187,22 @@ export function ChannelsPage() {
       key: 'targetType',
       header: t('gateway.channels.col.targetType'),
       mobileBadge: true,
-      cell: (row) => (
-        <Badge tone="neutral" mono>
-          {row.targetType}
-        </Badge>
-      ),
+      cell: (row) => {
+        const isGroup = row.targetType === 'group' || row.chatKind === 'group';
+        return (
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Badge tone="neutral" mono>
+              {row.targetType}
+            </Badge>
+            <Badge tone={isGroup ? 'warning' : 'neutral'}>
+              {isGroup ? t('gateway.channels.kind.group') : t('gateway.channels.kind.personal')}
+            </Badge>
+            {!row.providerAccountEnabled ? (
+              <Badge tone="danger">{t('gateway.channels.status.invalid')}</Badge>
+            ) : null}
+          </div>
+        );
+      },
     },
     {
       key: 'targetId',
@@ -321,6 +332,17 @@ export function ChannelsPage() {
                       <Badge tone="neutral" mono>
                         {channel.alias}
                       </Badge>
+                      {channel.chatKind === 'group' ||
+                      channel.bindings.some(
+                        (b) => b.targetType === 'group' || b.chatKind === 'group',
+                      ) ? (
+                        <Badge tone="warning">{t('gateway.channels.kind.group')}</Badge>
+                      ) : null}
+                      {channel.bindingCount === 0 && channel.kind !== 'group' ? (
+                        <Badge tone="warning">{t('gateway.channels.status.empty')}</Badge>
+                      ) : channel.activeBindingCount === 0 && channel.kind !== 'group' ? (
+                        <Badge tone="danger">{t('gateway.channels.status.invalid')}</Badge>
+                      ) : null}
                       <Badge tone={channel.activeBindingCount > 0 ? 'success' : 'neutral'} mono>
                         {t('gateway.channels.bindingsCount', {
                           active: channel.activeBindingCount,

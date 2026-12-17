@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'bun:test';
 import { canonicalEventSchema, type CanonicalEvent } from '@mg/shared';
-import { createAiProvider, setAiMasterSwitch } from '../ai/providers';
 import { runAiPipeline } from '../ai/pipeline';
 import type { AiModule, AiPatch, FetchLike } from '../ai/types';
 import {
@@ -21,6 +20,7 @@ import {
   adminCookieHeader,
   createTestAdminApp,
   createTestRuntime,
+  seedQualifiedAiProvider,
   TEST_ENCRYPT_KEY,
 } from '../testing';
 
@@ -73,21 +73,7 @@ function echoModule(override?: Partial<AiPatch>): AiModule {
 }
 
 function seedProvider(runtime: ReturnType<typeof createTestRuntime>): void {
-  createAiProvider(
-    runtime.db,
-    {
-      name: 'Mock provider',
-      baseUrl: 'https://ai.test/v1',
-      model: 'mock-1',
-      apiKey: 'provider-secret',
-      timeoutMs: 2000,
-      priority: 10,
-      enabled: true,
-    },
-    TEST_ENCRYPT_KEY,
-    NOW_MS,
-  );
-  setAiMasterSwitch(runtime.db, true, NOW_MS);
+  seedQualifiedAiProvider(runtime, { timeoutMs: 2000 }, { enableMaster: true, nowMs: NOW_MS });
 }
 
 describe('redaction mapping history', () => {
@@ -303,7 +289,11 @@ describe('redaction mapping history', () => {
       seedProvider(runtime);
       createRoutingRule(
         runtime.db,
-        routingRuleInputSchema.parse({ name: 'Alerts', targetChannelAlias: 'alerts' }),
+        routingRuleInputSchema.parse({
+          name: 'Alerts',
+          targetChannelAlias: 'alerts',
+          mode: 'ai_organize',
+        }),
         NOW_MS,
       );
       const result = await runtime.processEvent(makeEvent(), {

@@ -20,6 +20,8 @@ import {
   type DryRunResult,
   type SourceAdapterType,
 } from '../api';
+import { AiDisabledNotice } from '../ai-readiness';
+import { useAiReadiness } from '../ai-readiness-context';
 import { StageTimeline } from '../components/dry-run/StageTimeline';
 
 const SAMPLES: Partial<Record<SourceAdapterType, string>> = {
@@ -57,22 +59,24 @@ export interface DryRunPageProps {
 
 export function DryRunPage({ seed }: DryRunPageProps) {
   const { t } = useI18n();
+  const { ready: aiReady } = useAiReadiness();
   const [sources, setSources] = useState<AdminSource[]>([]);
   const [sourcesLoading, setSourcesLoading] = useState(true);
   const [sourceError, setSourceError] = useState<string>();
   const [loadAttempt, retrySources] = useState(0);
   const [sourceKey, setSourceKey] = useState(seed?.sourceKey ?? '');
   const [payload, setPayload] = useState('');
-  const [aiMode, setAiMode] = useState<AiMode>(DEFAULT_DRY_RUN_AI_MODE);
+  const [aiMode, setAiMode] = useState<AiMode>(aiReady ? DEFAULT_DRY_RUN_AI_MODE : 'skip');
   const [importedAuditId, setImportedAuditId] = useState<string | null>(seed?.auditId ?? null);
   const [running, setRunning] = useState(Boolean(seed));
   const [result, setResult] = useState<DryRunResult | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const aiModeRef = useRef<AiMode>(aiMode);
+  const effectiveAiMode: AiMode = !aiReady && aiMode === 'live' ? 'skip' : aiMode;
+  const aiModeRef = useRef<AiMode>(effectiveAiMode);
 
   useEffect(() => {
-    aiModeRef.current = aiMode;
-  }, [aiMode]);
+    aiModeRef.current = effectiveAiMode;
+  }, [effectiveAiMode]);
 
   useEffect(() => {
     let active = true;
@@ -134,7 +138,7 @@ export function DryRunPage({ seed }: DryRunPageProps) {
       const response = await hubApi.runDryRun({
         sourceKey,
         ...(importedAuditId ? { auditId: importedAuditId } : { rawBody: payload }),
-        aiMode,
+        aiMode: effectiveAiMode,
       });
       setResult(response);
     } catch (err) {
@@ -268,16 +272,19 @@ export function DryRunPage({ seed }: DryRunPageProps) {
             </div>
             <FormField label={t('hub.dryRun.aiMode')}>
               {() => (
-                <RadioGroup
-                  value={aiMode}
-                  options={[
-                    { value: 'live', label: t('hub.dryRun.mode.live') },
-                    { value: 'mock', label: t('hub.dryRun.mode.mock') },
-                    { value: 'skip', label: t('hub.dryRun.mode.skip') },
-                  ]}
-                  onValueChange={(value) => setAiMode(value)}
-                  aria-label={t('hub.dryRun.aiMode')}
-                />
+                <div className="flex flex-col gap-2">
+                  <RadioGroup
+                    value={effectiveAiMode}
+                    options={[
+                      { value: 'live', label: t('hub.dryRun.mode.live'), disabled: !aiReady },
+                      { value: 'mock', label: t('hub.dryRun.mode.mock') },
+                      { value: 'skip', label: t('hub.dryRun.mode.skip') },
+                    ]}
+                    onValueChange={(value) => setAiMode(value)}
+                    aria-label={t('hub.dryRun.aiMode')}
+                  />
+                  {!aiReady ? <AiDisabledNotice compact /> : null}
+                </div>
               )}
             </FormField>
             {error ? (

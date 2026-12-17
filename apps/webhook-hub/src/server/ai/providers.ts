@@ -59,6 +59,8 @@ export const updateAiProviderSchema = z.object({
 });
 export type UpdateAiProviderInput = z.infer<typeof updateAiProviderSchema>;
 
+export type AiProviderTestState = 'passed' | 'untested' | 'failed' | 'stale';
+
 /** Lifetime counters shown per node; they survive audit retention by living on the node row. */
 export interface AiProviderStats {
   analysisCount: number;
@@ -81,6 +83,14 @@ export interface AiProviderAdminView {
   priority: number;
   enabled: boolean;
   hasApiKey: boolean;
+  configVersion: number;
+  testState: AiProviderTestState;
+  qualified: boolean;
+  lastTestStatus: string | null;
+  lastTestAt: string | null;
+  lastTestError: string | null;
+  lastTestConfigVersion: number | null;
+  lastTestLatencyMs: number | null;
   createdAt: string;
   updatedAt: string;
   stats: AiProviderStats;
@@ -90,7 +100,18 @@ function providerAad(id: string): string {
   return `webhook-hub:ai-provider:${id}`;
 }
 
+export function deriveProviderTestState(row: {
+  configVersion: number;
+  lastTestStatus: string | null;
+  lastTestConfigVersion: number | null;
+}): AiProviderTestState {
+  if (!row.lastTestStatus) return 'untested';
+  if (row.lastTestConfigVersion !== row.configVersion) return 'stale';
+  return row.lastTestStatus === 'ok' ? 'passed' : 'failed';
+}
+
 function rowToAdminView(row: AiProviderRow): AiProviderAdminView {
+  const testState = deriveProviderTestState(row);
   return {
     id: row.id,
     name: row.name,
@@ -101,6 +122,14 @@ function rowToAdminView(row: AiProviderRow): AiProviderAdminView {
     priority: row.priority,
     enabled: row.enabled,
     hasApiKey: row.apiKeyEnc.length > 0,
+    configVersion: row.configVersion,
+    testState,
+    qualified: row.enabled && testState === 'passed',
+    lastTestStatus: row.lastTestStatus ?? null,
+    lastTestAt: row.lastTestAt ?? null,
+    lastTestError: row.lastTestError ?? null,
+    lastTestConfigVersion: row.lastTestConfigVersion ?? null,
+    lastTestLatencyMs: row.lastTestLatencyMs ?? null,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
     stats: {
@@ -253,18 +282,31 @@ export function loadAiProviderConfig(
   return row ? rowToProviderConfig(row, encryptKey) : undefined;
 }
 
-/** Selects the highest-priority enabled provider for the modular AI pipeline. */
-export function resolveActiveAiProvider(
+/**
+ * Resolves all enabled, persisted-test-passed AI providers matching their current config version,
+ * ordered by priority. Never falls back to untested or failed nodes.
+ */
+export function resolveQualifiedAiProviders(
   handle: WebhookHubDbHandle,
   encryptKey: string,
-): AiProviderConfig | undefined {
-  const row = handle.db
+): AiProviderConfig[] {
+  const rows = handle.db
     .select()
     .from(aiProviders)
     .where(eq(aiProviders.enabled, true))
     .orderBy(asc(aiProviders.priority), asc(aiProviders.createdAt))
-    .get();
-  return row ? rowToProviderConfig(row, encryptKey) : undefined;
+    .all();
+  return rows
+    .filter((row) => deriveProviderTestState(row) === 'passed')
+    .map((row) => rowToProviderConfig(row, encryptKey));
+}
+
+/** Selects the highest-priority enabled and test-qualified provider for the AI pipeline. */
+export function resolveActiveAiProvider(
+  handle: WebhookHubDbHandle,
+  encryptKey: string,
+): AiProviderConfig | undefined {
+  return resolveQualifiedAiProviders(handle, encryptKey)[0];
 }
 
 export function createAiProvider(
@@ -304,6 +346,25 @@ export function updateAiProvider(
   const existing = handle.db.select().from(aiProviders).where(eq(aiProviders.id, id)).get();
   if (!existing) return undefined;
 
+  const trimmedKey = patch.apiKey?.trim();
+  const nextBaseUrl = patch.baseUrl ?? existing.baseUrl;
+  const nextModel = patch.model ?? existing.model;
+  const nextTimeoutMs = patch.timeoutMs ?? existing.timeoutMs;
+  let apiKeyChanged = false;
+  if (trimmedKey && trimmedKey.length > 0) {
+    try {
+      const currentKey = decryptSecret(existing.apiKeyEnc, encryptKey, providerAad(id));
+      apiKeyChanged = trimmedKey !== currentKey;
+    } catch {
+      apiKeyChanged = true;
+    }
+  }
+  const connectionChanged =
+    nextBaseUrl !== existing.baseUrl ||
+    nextModel !== existing.model ||
+    nextTimeoutMs !== existing.timeoutMs ||
+    apiKeyChanged;
+
   const apiKeyEnc =
     resolveOptionalUpdatedSecret(patch.apiKey, existing.apiKeyEnc, encryptKey, providerAad(id)) ??
     existing.apiKeyEnc;
@@ -312,18 +373,79 @@ export function updateAiProvider(
     .update(aiProviders)
     .set({
       name: patch.name ?? existing.name,
-      baseUrl: patch.baseUrl ?? existing.baseUrl,
+      baseUrl: nextBaseUrl,
       apiKeyEnc,
-      model: patch.model ?? existing.model,
+      model: nextModel,
       responseLanguage: patch.responseLanguage ?? existing.responseLanguage,
-      timeoutMs: patch.timeoutMs ?? existing.timeoutMs,
+      timeoutMs: nextTimeoutMs,
       priority: patch.priority ?? existing.priority,
       enabled: patch.enabled ?? existing.enabled,
+      configVersion: connectionChanged ? existing.configVersion + 1 : existing.configVersion,
       updatedAt: new Date(nowMs).toISOString(),
     })
     .where(eq(aiProviders.id, id))
     .run();
   return findAiProviderById(handle, id);
+}
+
+export interface StartedAiProbe {
+  probeSeq: number;
+  configVersion: number;
+}
+
+/** Claims a monotonic probe slot for the node's current config version before sending the probe. */
+export function beginAiProviderProbe(
+  handle: WebhookHubDbHandle,
+  id: string,
+): StartedAiProbe | undefined {
+  return handle.client.transaction(() => {
+    const row = handle.db
+      .select({
+        id: aiProviders.id,
+        probeSeq: aiProviders.probeSeq,
+        configVersion: aiProviders.configVersion,
+      })
+      .from(aiProviders)
+      .where(eq(aiProviders.id, id))
+      .get();
+    if (!row) return undefined;
+    const probeSeq = row.probeSeq + 1;
+    handle.db.update(aiProviders).set({ probeSeq }).where(eq(aiProviders.id, id)).run();
+    return { probeSeq, configVersion: row.configVersion };
+  })();
+}
+
+/**
+ * Persists a probe result only if it belongs to the latest probe sequence and current config
+ * version. Stale/out-of-order responses never qualify or overwrite a newer configuration.
+ */
+export function recordAiProviderProbeResult(
+  handle: WebhookHubDbHandle,
+  id: string,
+  input: {
+    probeSeq: number;
+    configVersion: number;
+    status: string;
+    error?: string;
+    latencyMs: number;
+    testedAtMs: number;
+  },
+): { applied: boolean } {
+  const result = handle.db
+    .update(aiProviders)
+    .set({
+      lastTestStatus: input.status,
+      lastTestAt: new Date(input.testedAtMs).toISOString(),
+      lastTestError: input.status === 'ok' ? null : (input.error ?? input.status),
+      lastTestConfigVersion: input.configVersion,
+      lastTestLatencyMs: Math.max(0, Math.round(input.latencyMs)),
+    })
+    .where(
+      sql`${aiProviders.id} = ${id} AND ${aiProviders.probeSeq} = ${input.probeSeq} AND ${aiProviders.configVersion} = ${input.configVersion}`,
+    )
+    .returning({ id: aiProviders.id })
+    .all();
+  return { applied: result.length > 0 };
 }
 
 export function deleteAiProvider(handle: WebhookHubDbHandle, id: string): boolean {

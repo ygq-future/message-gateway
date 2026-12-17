@@ -1,6 +1,33 @@
 import { DEFAULT_LISTEN_HOST, DEFAULT_PORTS } from '@mg/shared/defaults';
 import type { DiffSegment } from '@mg/ui';
-import { hubApi, type AiProviderStats, type RestoredSpan } from './api';
+import {
+  hubApi,
+  type AiProviderStats,
+  type AuditListItem,
+  type MessageOutcome,
+  type RestoredSpan,
+} from './api';
+
+export function auditOutcome(item: AuditListItem): MessageOutcome {
+  if (item.deliveryOutcome) return item.deliveryOutcome.outcome;
+  if (item.status === 'unrouted') return 'collected_only';
+  if (item.status === 'dispatch_failed') return 'failed';
+  return item.status === 'dispatched' ? 'dispatched' : 'ignored';
+}
+
+export const OUTCOME_TONE: Record<
+  MessageOutcome,
+  'success' | 'warning' | 'neutral' | 'danger' | 'info'
+> = {
+  collected_only: 'neutral',
+  ignored: 'warning',
+  dispatched: 'info',
+  delivered: 'success',
+  partial_delivered: 'warning',
+  retrying: 'warning',
+  failed: 'danger',
+  result_unavailable: 'warning',
+};
 
 const PLACEHOLDER_RE = /\{\{[A-Z_]+_[0-9a-f]+\}\}/g;
 const FALLBACK_PUBLIC_ORIGIN = `http://${DEFAULT_LISTEN_HOST}:${DEFAULT_PORTS.webhookHubPublic}`;

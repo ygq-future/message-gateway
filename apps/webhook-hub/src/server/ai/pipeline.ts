@@ -21,7 +21,7 @@ import {
   getAiMasterSwitch,
   getAiPolicy,
   recordAiNodeUsage,
-  resolveActiveAiProvider,
+  resolveQualifiedAiProviders,
 } from './providers';
 import { includeVerificationCode, restoreAiPatch } from './restore';
 import { triageModule } from './triage';
@@ -30,6 +30,7 @@ import {
   type AiExchangeRecorder,
   type AiModule,
   type AiPatch,
+  type AiProviderConfig,
   type AiTokenUsage,
   type FetchLike,
 } from './types';
@@ -118,9 +119,9 @@ export async function runAiPipeline(
   }
   const aiEnabled = true;
 
-  let provider;
+  let providers: AiProviderConfig[];
   try {
-    provider = resolveActiveAiProvider(handle, options.encryptKey);
+    providers = resolveQualifiedAiProviders(handle, options.encryptKey);
   } catch (err) {
     return {
       ...base,
@@ -129,7 +130,7 @@ export async function runAiPipeline(
       error: `AI provider configuration is unreadable: ${describeError(err)}`,
     };
   }
-  if (!provider) {
+  if (providers.length === 0) {
     return { ...base, status: 'no_provider', aiEnabled: true };
   }
 
@@ -148,11 +149,11 @@ export async function runAiPipeline(
 
   // Lifetime counters are attributed to the node that actually ran, whichever priority slot it
   // holds. A node only counts when a request left the host.
-  const recordUsage = (success: boolean): void => {
+  const recordUsage = (providerId: string, success: boolean, ranExternal: boolean): void => {
     try {
       recordAiNodeUsage(handle, {
-        providerId: provider.id,
-        externalRequestMade,
+        providerId,
+        externalRequestMade: ranExternal,
         success,
         ...(tokenUsage ? { tokenUsage } : {}),
         nowMs: now(),
@@ -160,20 +161,18 @@ export async function runAiPipeline(
     } catch (error) {
       console.warn(
         'Unable to record AI node usage',
-        provider.id,
+        providerId,
         error instanceof Error ? error.name : 'storage error',
       );
     }
   };
 
-  const failure = (
+  const recordCandidateFailure = (
+    provider: AiProviderConfig,
     status: AiPipelineStatus,
     latencyMs: number,
     error: string,
-    rawPatch?: AiPatch,
-  ): AiPipelineResult => {
-    // Local failures (`provider_error`, `redaction_error`) never left the host, so they carry no
-    // exchange to diagnose and are not stored. Successes never reach this branch.
+  ): void => {
     if (capture && externalRequestMade && isRecordableFailure(status)) {
       try {
         recordAiFailure(handle, {
@@ -200,21 +199,28 @@ export async function runAiPipeline(
         );
       }
     }
-    recordUsage(false);
-    return {
-      ...base,
-      status,
-      aiEnabled,
-      externalRequestMade,
-      latencyMs,
-      aiSafeEvent,
-      reports,
-      providerId: provider.id,
-      tokenUsage,
-      rawPatch,
-      error,
-    };
+    recordUsage(provider.id, false, externalRequestMade);
   };
+
+  const failureResult = (
+    providerId: string | undefined,
+    status: AiPipelineStatus,
+    latencyMs: number,
+    error: string,
+    rawPatch?: AiPatch,
+  ): AiPipelineResult => ({
+    ...base,
+    status,
+    aiEnabled,
+    externalRequestMade,
+    latencyMs,
+    aiSafeEvent,
+    reports,
+    ...(providerId ? { providerId } : {}),
+    tokenUsage,
+    rawPatch,
+    error,
+  });
 
   try {
     const detector = options.detector ?? new RegexDetector(listEnabledRedactionRules(handle));
@@ -245,71 +251,97 @@ export async function runAiPipeline(
       );
     }
 
-    const policy = options.promptPolicy ?? getAiPolicy(handle);
-    externalRequestMade = true;
-    let patch: AiPatch;
-    try {
-      patch = await (options.module ?? triageModule).run(aiSafeEvent, {
-        provider,
-        policy,
-        fetchImpl: options.fetchImpl ?? fetch,
-        now,
-        onUsage: captureUsage,
-        ...(capture ? { capture } : {}),
-      });
-    } catch (err) {
-      return failure(classifyAiError(err), now() - startedAt, describeError(err));
-    }
+    const promptPolicy = options.promptPolicy ?? getAiPolicy(handle);
+    let lastErrorStatus: AiPipelineStatus = 'provider_error';
+    let lastErrorText = 'All qualified AI providers failed';
+    let lastProviderId: string | undefined;
+    let lastRawPatch: AiPatch | undefined;
 
-    const forDelivery = includeVerificationCode(patch, built.reports);
-    const restored = restoreAiPatch(activeVault, forDelivery);
-    const latencyMs = now() - startedAt;
-    try {
-      if (recorded > 0)
-        markRedactionMappingsRestored(
-          handle,
+    for (const provider of providers) {
+      lastProviderId = provider.id;
+      tokenUsage = undefined;
+      if (capture) {
+        capture.systemPrompt = '';
+        capture.userMessage = '';
+        capture.rawResponse = undefined;
+      }
+      externalRequestMade = true;
+      let patch: AiPatch;
+      try {
+        patch = await (options.module ?? triageModule).run(aiSafeEvent, {
+          provider,
+          policy: promptPolicy,
+          fetchImpl: options.fetchImpl ?? fetch,
+          now,
+          onUsage: captureUsage,
+          ...(capture ? { capture } : {}),
+        });
+      } catch (err) {
+        const status = classifyAiError(err);
+        const errorText = describeError(err);
+        recordCandidateFailure(provider, status, now() - startedAt, errorText);
+        lastErrorStatus = status;
+        lastErrorText = errorText;
+        continue;
+      }
+
+      const forDelivery = includeVerificationCode(patch, built.reports);
+      const restored = restoreAiPatch(activeVault, forDelivery);
+      const latencyMs = now() - startedAt;
+      try {
+        if (recorded > 0) {
+          markRedactionMappingsRestored(
+            handle,
+            options.event.eventId,
+            restored.corrupted.length > 0 ? 'corrupted' : 'restored',
+            forDelivery,
+          );
+        }
+      } catch (error) {
+        console.warn(
+          'Unable to update redaction history',
           options.event.eventId,
-          restored.corrupted.length > 0 ? 'corrupted' : 'restored',
-          forDelivery,
+          error instanceof Error ? error.name : 'storage error',
         );
-    } catch (error) {
-      console.warn(
-        'Unable to update redaction history',
-        options.event.eventId,
-        error instanceof Error ? error.name : 'storage error',
-      );
-    }
-    if (restored.corrupted.length > 0) {
-      return failure(
-        'corrupted_placeholder',
+      }
+      if (restored.corrupted.length > 0) {
+        const errorText = `AI corrupted ${restored.corrupted.length} placeholder token(s)`;
+        recordCandidateFailure(provider, 'corrupted_placeholder', latencyMs, errorText);
+        lastErrorStatus = 'corrupted_placeholder';
+        lastErrorText = errorText;
+        lastRawPatch = patch;
+        continue;
+      }
+
+      recordUsage(provider.id, true, true);
+      return {
+        ...base,
+        status: 'ok',
+        aiEnabled,
+        externalRequestMade,
         latencyMs,
-        `AI corrupted ${restored.corrupted.length} placeholder token(s)`,
-        patch,
-      );
+        aiSafeEvent,
+        reports,
+        providerId: provider.id,
+        tokenUsage,
+        rawPatch: patch,
+        patch: restored.patch,
+      };
     }
 
-    recordUsage(true);
-    return {
-      ...base,
-      status: 'ok',
-      aiEnabled,
-      externalRequestMade,
-      latencyMs,
-      aiSafeEvent,
-      reports,
-      providerId: provider.id,
-      tokenUsage,
-      rawPatch: patch,
-      patch: restored.patch,
-    };
-  } catch (err) {
-    return failure(
-      'redaction_error',
+    return failureResult(
+      lastProviderId,
+      lastErrorStatus,
       now() - startedAt,
+      lastErrorText,
+      lastRawPatch,
+    );
+  } catch (err) {
+    const errorText =
       err instanceof RedactionInputTooLargeError
         ? err.message
-        : `Local redaction failed: ${describeError(err)}`,
-    );
+        : `Local redaction failed: ${describeError(err)}`;
+    return failureResult(providers[0]?.id, 'redaction_error', now() - startedAt, errorText);
   } finally {
     vault?.destroy();
   }

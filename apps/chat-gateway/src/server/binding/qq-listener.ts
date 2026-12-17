@@ -339,6 +339,7 @@ export async function runQqGatewayBindingListener(
         targetType: 'c2c',
         targetId,
         senderName,
+        chatKind: 'private',
         rawEventType: eventType,
         capturedAt: new Date(ctx.now()).toISOString(),
       });
@@ -371,6 +372,7 @@ export async function runQqGatewayBindingListener(
         targetType: 'group',
         targetId,
         senderName,
+        chatKind: 'group',
         rawEventType: eventType,
         capturedAt: new Date(ctx.now()).toISOString(),
       });

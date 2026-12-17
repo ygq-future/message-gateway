@@ -1,8 +1,12 @@
 import {
   INTERNAL_REQUEST_ID_HEADER,
   channelAliasListResponseSchema,
+  gatewayDeliveryLookupResponseSchema,
+  gatewayOverviewSummarySchema,
   pushDispatchResponseSchema,
   type ChannelAliasSummary,
+  type GatewayDeliveryStatusItem,
+  type GatewayOverviewSummary,
   type PushDispatchRequest,
   type PushDispatchResponse,
 } from '@mg/shared';
@@ -195,5 +199,156 @@ export class GatewayClient {
       throw new GatewayRequestError('Gateway dispatch returned an invalid payload');
     }
     return parsed.data;
+  }
+
+  private async requestJson(
+    path: string,
+    init: RequestInit = { method: 'GET' },
+  ): Promise<
+    | { ok: true; status: number; data: Record<string, unknown> }
+    | { ok: false; status: number; data: Record<string, unknown> }
+  > {
+    const response = await this.request(path, init);
+    let data: Record<string, unknown> = {};
+    try {
+      const parsed: unknown = await response.json();
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        data = parsed as Record<string, unknown>;
+      }
+    } catch {
+      data = {};
+    }
+    if (!response.ok) {
+      return { ok: false, status: response.status, data };
+    }
+    return { ok: true, status: response.status, data };
+  }
+
+  async listDestinations(): Promise<{
+    ok: boolean;
+    destinations: ChannelAliasSummary[];
+    stale: boolean;
+    error?: string;
+    offline?: boolean;
+  }> {
+    try {
+      const res = await this.requestJson('/internal/v1/destinations', { method: 'GET' });
+      if (!res.ok) {
+        return {
+          ok: false,
+          destinations: this.cache?.channels ?? [],
+          stale: true,
+          offline: res.status >= 500 || res.status === 401 || res.status === 403,
+          error:
+            typeof res.data.error === 'string'
+              ? res.data.error
+              : `Gateway returned HTTP ${res.status}`,
+        };
+      }
+      const list = Array.isArray(res.data.destinations)
+        ? (res.data.destinations as ChannelAliasSummary[])
+        : [];
+      return { ok: true, destinations: list, stale: false };
+    } catch (err) {
+      return {
+        ok: false,
+        destinations: this.cache?.channels ?? [],
+        stale: true,
+        offline: true,
+        error: describeError(err),
+      };
+    }
+  }
+
+  async forwardJson(
+    method: 'GET' | 'POST' | 'PATCH' | 'DELETE',
+    path: string,
+    body?: unknown,
+  ): Promise<{ status: number; data: Record<string, unknown> }> {
+    try {
+      const init: RequestInit =
+        body !== undefined
+          ? {
+              method,
+              headers: { 'content-type': 'application/json' },
+              body: JSON.stringify(body),
+            }
+          : { method };
+      const res = await this.requestJson(path, init);
+      return { status: res.status, data: res.data };
+    } catch (err) {
+      return {
+        status: 503,
+        data: {
+          ok: false,
+          code: 'gateway_offline',
+          error: describeError(err),
+        },
+      };
+    }
+  }
+
+  async lookupDeliveries(params: {
+    dispatchIds?: string[];
+    eventIds?: string[];
+  }): Promise<
+    | { ok: true; deliveries: GatewayDeliveryStatusItem[] }
+    | { ok: false; offline: boolean; error: string }
+  > {
+    const query = new URLSearchParams();
+    if (params.dispatchIds?.length) query.set('dispatchIds', params.dispatchIds.join(','));
+    if (params.eventIds?.length) query.set('eventIds', params.eventIds.join(','));
+    const qs = query.toString();
+    if (!qs) return { ok: true, deliveries: [] };
+
+    try {
+      const res = await this.requestJson(`/internal/v1/deliveries?${qs}`, { method: 'GET' });
+      if (!res.ok) {
+        return {
+          ok: false,
+          offline: true,
+          error:
+            typeof res.data.error === 'string'
+              ? res.data.error
+              : `Gateway returned HTTP ${res.status}`,
+        };
+      }
+      const parsed = gatewayDeliveryLookupResponseSchema.safeParse(res.data);
+      if (!parsed.success) {
+        return {
+          ok: false,
+          offline: true,
+          error: 'Gateway returned invalid delivery lookup payload',
+        };
+      }
+      return { ok: true, deliveries: parsed.data.deliveries };
+    } catch (err) {
+      return { ok: false, offline: true, error: describeError(err) };
+    }
+  }
+
+  async getOverview(): Promise<
+    { ok: true; overview: GatewayOverviewSummary } | { ok: false; offline: boolean; error: string }
+  > {
+    try {
+      const res = await this.requestJson('/internal/v1/overview', { method: 'GET' });
+      if (!res.ok) {
+        return {
+          ok: false,
+          offline: true,
+          error:
+            typeof res.data.error === 'string'
+              ? res.data.error
+              : `Gateway returned HTTP ${res.status}`,
+        };
+      }
+      const parsed = gatewayOverviewSummarySchema.safeParse(res.data);
+      if (!parsed.success) {
+        return { ok: false, offline: true, error: 'Gateway returned invalid overview payload' };
+      }
+      return { ok: true, overview: parsed.data };
+    } catch (err) {
+      return { ok: false, offline: true, error: describeError(err) };
+    }
   }
 }

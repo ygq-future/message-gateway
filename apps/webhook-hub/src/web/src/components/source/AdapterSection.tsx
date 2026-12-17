@@ -1,6 +1,30 @@
-import { CodeBlock, FormField, Input, Select, useI18n, type SelectOption } from '@mg/ui';
+import { CodeBlock, FormField, Input, RadioGroup, useI18n, type RadioOption } from '@mg/ui';
 import type { SourceAdapterType } from '../../api';
 import { ANDROID_SAMPLE, type SourceDraft } from './model';
+
+export interface AdapterPickerProps {
+  value: SourceAdapterType;
+  onChange: (value: SourceAdapterType) => void;
+}
+
+/** Compact payload-format selector for the primary create flow. */
+export function AdapterPicker({ value, onChange }: AdapterPickerProps) {
+  const { t } = useI18n();
+  const options: RadioOption<SourceAdapterType>[] = [
+    { value: 'android_income_sms_gateway_webhook', label: t('hub.sources.format.android') },
+    { value: 'generic_json', label: t('hub.sources.format.json') },
+    { value: 'generic_form', label: t('hub.sources.format.form') },
+    { value: 'generic_text', label: t('hub.sources.format.text') },
+  ];
+  return (
+    <RadioGroup
+      value={value}
+      options={options}
+      aria-label={t('hub.sources.field.format')}
+      onValueChange={onChange}
+    />
+  );
+}
 
 export interface AdapterSectionProps {
   draft: SourceDraft;
@@ -9,29 +33,14 @@ export interface AdapterSectionProps {
   hookUrl: string;
 }
 
-export function AdapterSection({ draft, patch, patchMapping, hookUrl }: AdapterSectionProps) {
+/** Adapter-specific guide and field mapping, shown inside the technical panel. */
+export function AdapterSection({ draft, patchMapping, hookUrl }: AdapterSectionProps) {
   const { t } = useI18n();
-  const adapterOptions: SelectOption<SourceAdapterType>[] = [
-    { value: 'android_income_sms_gateway_webhook', label: t('hub.sources.adapter.android') },
-    { value: 'generic_json', label: t('hub.sources.adapter.genericJson') },
-    { value: 'generic_form', label: t('hub.sources.adapter.genericForm') },
-    { value: 'generic_text', label: t('hub.sources.adapter.genericText') },
-  ];
   const showMapping = draft.adapterType === 'generic_json' || draft.adapterType === 'generic_form';
+  if (draft.adapterType !== 'android_income_sms_gateway_webhook' && !showMapping) return null;
 
   return (
-    <section className="flex flex-col gap-3 rounded-lg border border-border bg-surface p-3">
-      <FormField label={t('hub.sources.field.adapter')} hint={t('hub.sources.field.adapterHint')}>
-        {({ id }) => (
-          <Select
-            id={id}
-            value={draft.adapterType}
-            options={adapterOptions}
-            onValueChange={(value) => patch({ adapterType: value })}
-          />
-        )}
-      </FormField>
-
+    <section className="flex flex-col gap-3">
       {draft.adapterType === 'android_income_sms_gateway_webhook' ? (
         <CodeBlock
           label={t('hub.sources.guide.title')}
@@ -41,10 +50,10 @@ export function AdapterSection({ draft, patch, patchMapping, hookUrl }: AdapterS
       ) : null}
 
       {showMapping ? (
-        <div className="flex flex-col gap-3 border-t border-border/70 pt-3">
+        <div className="flex flex-col gap-3">
           <div>
-            <h3 className="text-sm font-semibold text-fg">{t('hub.sources.mapping.title')}</h3>
-            <p className="mt-0.5 text-xs text-fg-muted">{t('hub.sources.mapping.hint')}</p>
+            <h3 className="text-xs font-semibold text-fg">{t('hub.sources.mapping.title')}</h3>
+            <p className="mt-0.5 text-[11px] text-fg-muted">{t('hub.sources.mapping.hint')}</p>
           </div>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <FormField
@@ -58,7 +67,7 @@ export function AdapterSection({ draft, patch, patchMapping, hookUrl }: AdapterS
                   value={draft.mapping.contentPath}
                   onChange={(event) => patchMapping({ contentPath: event.target.value })}
                   placeholder={t('hub.sources.mapping.placeholder')}
-                  className="font-mono"
+                  mono
                 />
               )}
             </FormField>
@@ -69,7 +78,7 @@ export function AdapterSection({ draft, patch, patchMapping, hookUrl }: AdapterS
                   value={draft.mapping.titlePath ?? ''}
                   onChange={(event) => patchMapping({ titlePath: event.target.value })}
                   placeholder={t('hub.sources.mapping.placeholder')}
-                  className="font-mono"
+                  mono
                 />
               )}
             </FormField>
@@ -80,7 +89,7 @@ export function AdapterSection({ draft, patch, patchMapping, hookUrl }: AdapterS
                   value={draft.mapping.senderNamePath ?? ''}
                   onChange={(event) => patchMapping({ senderNamePath: event.target.value })}
                   placeholder={t('hub.sources.mapping.placeholder')}
-                  className="font-mono"
+                  mono
                 />
               )}
             </FormField>
@@ -91,7 +100,7 @@ export function AdapterSection({ draft, patch, patchMapping, hookUrl }: AdapterS
                   value={draft.mapping.senderAddressPath ?? ''}
                   onChange={(event) => patchMapping({ senderAddressPath: event.target.value })}
                   placeholder={t('hub.sources.mapping.placeholder')}
-                  className="font-mono"
+                  mono
                 />
               )}
             </FormField>
@@ -102,7 +111,7 @@ export function AdapterSection({ draft, patch, patchMapping, hookUrl }: AdapterS
                   value={draft.mapping.senderPlatformIdPath ?? ''}
                   onChange={(event) => patchMapping({ senderPlatformIdPath: event.target.value })}
                   placeholder={t('hub.sources.mapping.placeholder')}
-                  className="font-mono"
+                  mono
                 />
               )}
             </FormField>
@@ -113,7 +122,7 @@ export function AdapterSection({ draft, patch, patchMapping, hookUrl }: AdapterS
                   value={draft.mapping.occurredAtPath ?? ''}
                   onChange={(event) => patchMapping({ occurredAtPath: event.target.value })}
                   placeholder={t('hub.sources.mapping.placeholder')}
-                  className="font-mono"
+                  mono
                 />
               )}
             </FormField>
@@ -124,7 +133,7 @@ export function AdapterSection({ draft, patch, patchMapping, hookUrl }: AdapterS
                   value={draft.mapping.tagsPath ?? ''}
                   onChange={(event) => patchMapping({ tagsPath: event.target.value })}
                   placeholder={t('hub.sources.mapping.placeholder')}
-                  className="font-mono"
+                  mono
                 />
               )}
             </FormField>
@@ -135,7 +144,7 @@ export function AdapterSection({ draft, patch, patchMapping, hookUrl }: AdapterS
                   value={draft.mapping.metadataPath ?? ''}
                   onChange={(event) => patchMapping({ metadataPath: event.target.value })}
                   placeholder={t('hub.sources.mapping.placeholder')}
-                  className="font-mono"
+                  mono
                 />
               )}
             </FormField>

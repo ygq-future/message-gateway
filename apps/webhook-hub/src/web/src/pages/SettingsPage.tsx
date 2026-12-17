@@ -16,18 +16,45 @@ import {
   SecretInput,
   Select,
   Skeleton,
+  Tabs,
   ThemeToggle,
+  openModule,
   useI18n,
   useToast,
 } from '@mg/ui';
-import { Globe, KeyRound, Network, Palette, RefreshCw, ShieldCheck } from 'lucide-react';
-import { hubApi, type GatewayTestResult, type HubSettings } from '../api';
+import {
+  ExternalLink,
+  FlaskConical,
+  Globe,
+  KeyRound,
+  Network,
+  Palette,
+  RefreshCw,
+  ShieldCheck,
+} from 'lucide-react';
+import {
+  hubApi,
+  type GatewayOverviewSummary,
+  type GatewayTestResult,
+  type HubSettings,
+} from '../api';
 import { MailDedupSettings } from '../components/MailDedupSettings';
 import { NetworkSettings } from '../components/network/NetworkSettings';
+import { RedactionPage } from './RedactionPage';
 
-export function SettingsPage() {
+export function SettingsPage({
+  initialTab = 'privacy',
+  onOpenDryRun,
+  onOpenStatus,
+}: {
+  initialTab?: 'privacy' | 'network' | 'diagnostics';
+  onOpenDryRun?: () => void;
+  onOpenStatus?: () => void;
+} = {}) {
   const { t } = useI18n();
   const toast = useToast();
+  const [activeTab, setActiveTab] = useState<string>(initialTab);
+  const [gatewayOverview, setGatewayOverview] = useState<GatewayOverviewSummary | null>(null);
   const [loading, setLoading] = useState(true);
   const [settings, setSettings] = useState<HubSettings | null>(null);
   const [proxyUrl, setProxyUrl] = useState('');
@@ -69,6 +96,12 @@ export function SettingsPage() {
       .finally(() => {
         if (active) setLoading(false);
       });
+    hubApi
+      .getGatewayOverview()
+      .then((res) => {
+        if (active) setGatewayOverview(res);
+      })
+      .catch(() => undefined);
     return () => {
       active = false;
     };
@@ -181,273 +214,378 @@ export function SettingsPage() {
   }
 
   return (
-    <div className="flex max-w-3xl flex-col gap-4">
+    <div className="flex max-w-4xl flex-col gap-4">
       <PageHeader title={t('hub.settings.title')} sticky />
 
-      <NetworkSettings />
+      <Tabs
+        value={activeTab}
+        onValueChange={setActiveTab}
+        items={[
+          {
+            value: 'privacy',
+            label: t('hub.settings.tab.privacy'),
+            content: (
+              <div className="flex flex-col gap-4">
+                <section className="flex flex-col gap-3 rounded-lg border border-border bg-surface p-4">
+                  <div className="flex items-center gap-2">
+                    <ShieldCheck className="size-4 text-fg-muted" aria-hidden="true" />
+                    <h2 className="text-sm font-semibold text-fg">
+                      {t('hub.settings.retentionTitle')}
+                    </h2>
+                  </div>
+                  <p className="text-xs text-fg-muted">{t('hub.settings.retentionDesc')}</p>
+                  <RadioGroup
+                    value={String(settings?.auditRetentionDays ?? DEFAULT_AUDIT_RETENTION_DAYS)}
+                    options={AUDIT_RETENTION_OPTIONS.map((days) => ({
+                      value: String(days),
+                      label: t('hub.settings.retentionDays', { days }),
+                    }))}
+                    onValueChange={(value) => {
+                      void changeRetention({ auditRetentionDays: Number(value) });
+                    }}
+                    aria-label={t('hub.settings.retentionTitle')}
+                    className={retentionSaving ? 'pointer-events-none opacity-60' : undefined}
+                  />
+                  {settings && (
+                    <FormField
+                      label={t('hub.settings.mailRetention')}
+                      hint={t('hub.settings.mailRetentionHint')}
+                    >
+                      {({ id, describedBy }) => (
+                        <Select
+                          id={id}
+                          aria-describedby={describedBy}
+                          disabled={retentionSaving}
+                          value={
+                            settings.internalMailRetention.sourceSpecific
+                              ? 'specific'
+                              : settings.internalMailRetention.retainRawPayload
+                                ? String(settings.internalMailRetention.rawRetentionDays)
+                                : '0'
+                          }
+                          options={[
+                            ...(settings.internalMailRetention.sourceSpecific
+                              ? [
+                                  {
+                                    value: 'specific',
+                                    label: t('hub.settings.mailRetentionSpecific'),
+                                    disabled: true,
+                                  },
+                                ]
+                              : []),
+                            { value: '0', label: t('hub.settings.mailRetentionOff') },
+                            ...Array.from({ length: INTERNAL_MAIL_RETENTION_DAYS_MAX }, (_, i) => ({
+                              value: String(i + 1),
+                              label: t('hub.settings.retentionDays', { days: i + 1 }),
+                            })),
+                          ]}
+                          onValueChange={(value) =>
+                            void changeRetention({
+                              internalMailRetention: {
+                                retainRawPayload: value !== '0',
+                                rawRetentionDays:
+                                  Number(value) || settings.internalMailRetention.rawRetentionDays,
+                              },
+                            })
+                          }
+                        />
+                      )}
+                    </FormField>
+                  )}
+                </section>
 
-      <section className="flex flex-col gap-3 rounded-lg border border-border bg-surface p-4">
-        <div className="flex items-center gap-2">
-          <Network className="size-4 text-fg-muted" aria-hidden="true" />
-          <h2 className="text-sm font-semibold text-fg">{t('hub.settings.proxyTitle')}</h2>
-        </div>
-        <p className="text-xs text-fg-muted">{t('hub.settings.proxyDesc')}</p>
-        <form
-          className="flex flex-col gap-3"
-          onSubmit={(event) => {
-            void saveProxy(event);
-          }}
-        >
-          <FormField label={t('hub.settings.proxyUrl')} hint={t('hub.settings.proxyHint')}>
-            {({ id, describedBy }) => (
-              <Input
-                id={id}
-                type="url"
-                aria-describedby={describedBy}
-                value={proxyUrl}
-                onChange={(event) => setProxyUrl(event.target.value)}
-                placeholder={t('hub.settings.proxyUrlPlaceholder')}
-                autoCorrect="off"
-                autoCapitalize="none"
-                spellCheck={false}
-                className="font-mono"
-              />
-            )}
-          </FormField>
-          {proxyError ? (
-            <p role="alert" className="text-xs text-danger">
-              {proxyError}
-            </p>
-          ) : null}
-          <div>
-            <Button type="submit" size="sm" loading={savingProxy}>
-              {t('hub.settings.proxySave')}
-            </Button>
-          </div>
-        </form>
-      </section>
+                <MailDedupSettings />
 
-      <section className="flex flex-col gap-3 rounded-lg border border-border bg-surface p-4">
-        <div className="flex flex-wrap items-center gap-2">
-          <Globe className="size-4 text-fg-muted" aria-hidden="true" />
-          <h2 className="text-sm font-semibold text-fg">{t('hub.settings.gatewayTitle')}</h2>
-          {settings?.gatewayPaired ? (
-            <Badge tone="success" dot>
-              {t('hub.settings.gatewayPaired')}
-            </Badge>
-          ) : null}
-        </div>
-        <p className="text-xs text-fg-muted">
-          {settings?.gatewayPaired
-            ? t('hub.settings.gatewayPairedHint')
-            : t('hub.settings.gatewayDesc')}
-        </p>
-        <form
-          className="flex flex-col gap-3"
-          onSubmit={(event) => {
-            void saveGateway(event);
-          }}
-        >
-          <FormField label={t('hub.settings.gatewayUrl')}>
-            {({ id }) => (
-              <Input
-                id={id}
-                value={gatewayUrl}
-                disabled={settings?.gatewayPaired ?? false}
-                onChange={(event) => setGatewayUrl(event.target.value)}
-                placeholder={t('hub.settings.gatewayUrlPlaceholder')}
-                className="font-mono"
-              />
-            )}
-          </FormField>
-          {gatewayError ? (
-            <p role="alert" className="text-xs text-danger">
-              {gatewayError}
-            </p>
-          ) : null}
-          <div className="flex flex-wrap items-center gap-2">
-            <Button
-              type="submit"
-              size="sm"
-              loading={savingGateway}
-              disabled={settings?.gatewayPaired ?? false}
-            >
-              {t('hub.settings.gatewaySave')}
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              leadingIcon={<RefreshCw className="size-3.5" />}
-              loading={testing}
-              onClick={() => {
-                void testGateway();
-              }}
-            >
-              {testing ? t('hub.settings.gatewayTesting') : t('hub.settings.gatewayTest')}
-            </Button>
-          </div>
-        </form>
-        {testResult ? (
-          <div className="flex flex-wrap items-center gap-1.5">
-            <Badge tone={testResult.reachable ? 'success' : 'warning'} dot>
-              {testResult.reachable
-                ? t('hub.settings.gatewayReachable')
-                : t('hub.settings.gatewayStale')}
-            </Badge>
-            <Badge tone="neutral" mono>
-              {t('hub.settings.gatewayLatency', { ms: testResult.latencyMs })}
-            </Badge>
-            <Badge tone="neutral">
-              {t('hub.settings.gatewayChannels', { count: testResult.channels.length })}
-            </Badge>
-            {testResult.error ? (
-              <span className="truncate text-xs text-danger">{testResult.error}</span>
-            ) : null}
-          </div>
-        ) : null}
-        {testError ? (
-          <p role="alert" className="text-xs text-danger">
-            {testError}
-          </p>
-        ) : null}
-      </section>
+                <RedactionPage />
+              </div>
+            ),
+          },
+          {
+            value: 'network',
+            label: t('hub.settings.tab.network'),
+            content: (
+              <div className="flex flex-col gap-4">
+                <NetworkSettings />
 
-      <section className="flex flex-col gap-3 rounded-lg border border-border bg-surface p-4">
-        <div className="flex items-center gap-2">
-          <ShieldCheck className="size-4 text-fg-muted" aria-hidden="true" />
-          <h2 className="text-sm font-semibold text-fg">{t('hub.settings.retentionTitle')}</h2>
-        </div>
-        <p className="text-xs text-fg-muted">{t('hub.settings.retentionDesc')}</p>
-        <RadioGroup
-          value={String(settings?.auditRetentionDays ?? DEFAULT_AUDIT_RETENTION_DAYS)}
-          options={AUDIT_RETENTION_OPTIONS.map((days) => ({
-            value: String(days),
-            label: t('hub.settings.retentionDays', { days }),
-          }))}
-          onValueChange={(value) => {
-            void changeRetention({ auditRetentionDays: Number(value) });
-          }}
-          aria-label={t('hub.settings.retentionTitle')}
-          className={retentionSaving ? 'pointer-events-none opacity-60' : undefined}
-        />
-        {settings && (
-          <FormField
-            label={t('hub.settings.mailRetention')}
-            hint={t('hub.settings.mailRetentionHint')}
-          >
-            {({ id, describedBy }) => (
-              <Select
-                id={id}
-                aria-describedby={describedBy}
-                disabled={retentionSaving}
-                value={
-                  settings.internalMailRetention.sourceSpecific
-                    ? 'specific'
-                    : settings.internalMailRetention.retainRawPayload
-                      ? String(settings.internalMailRetention.rawRetentionDays)
-                      : '0'
-                }
-                options={[
-                  ...(settings.internalMailRetention.sourceSpecific
-                    ? [
-                        {
-                          value: 'specific',
-                          label: t('hub.settings.mailRetentionSpecific'),
-                          disabled: true,
-                        },
-                      ]
-                    : []),
-                  { value: '0', label: t('hub.settings.mailRetentionOff') },
-                  ...Array.from({ length: INTERNAL_MAIL_RETENTION_DAYS_MAX }, (_, i) => ({
-                    value: String(i + 1),
-                    label: t('hub.settings.retentionDays', { days: i + 1 }),
-                  })),
-                ]}
-                onValueChange={(value) =>
-                  void changeRetention({
-                    internalMailRetention: {
-                      retainRawPayload: value !== '0',
-                      rawRetentionDays:
-                        Number(value) || settings.internalMailRetention.rawRetentionDays,
-                    },
-                  })
-                }
-              />
-            )}
-          </FormField>
-        )}
-      </section>
+                <section className="flex flex-col gap-3 rounded-lg border border-border bg-surface p-4">
+                  <div className="flex items-center gap-2">
+                    <Network className="size-4 text-fg-muted" aria-hidden="true" />
+                    <h2 className="text-sm font-semibold text-fg">
+                      {t('hub.settings.proxyTitle')}
+                    </h2>
+                  </div>
+                  <p className="text-xs text-fg-muted">{t('hub.settings.proxyDesc')}</p>
+                  <form
+                    className="flex flex-col gap-3"
+                    onSubmit={(event) => {
+                      void saveProxy(event);
+                    }}
+                  >
+                    <FormField
+                      label={t('hub.settings.proxyUrl')}
+                      hint={t('hub.settings.proxyHint')}
+                    >
+                      {({ id, describedBy }) => (
+                        <Input
+                          id={id}
+                          type="url"
+                          aria-describedby={describedBy}
+                          value={proxyUrl}
+                          onChange={(event) => setProxyUrl(event.target.value)}
+                          placeholder={t('hub.settings.proxyUrlPlaceholder')}
+                          autoCorrect="off"
+                          autoCapitalize="none"
+                          spellCheck={false}
+                          className="font-mono"
+                        />
+                      )}
+                    </FormField>
+                    {proxyError ? (
+                      <p role="alert" className="text-xs text-danger">
+                        {proxyError}
+                      </p>
+                    ) : null}
+                    <div>
+                      <Button type="submit" size="sm" loading={savingProxy}>
+                        {t('hub.settings.proxySave')}
+                      </Button>
+                    </div>
+                  </form>
+                </section>
 
-      <MailDedupSettings />
+                <section className="flex flex-col gap-3 rounded-lg border border-border bg-surface p-4">
+                  <div className="flex items-center gap-2">
+                    <KeyRound className="size-4 text-fg-muted" aria-hidden="true" />
+                    <h2 className="text-sm font-semibold text-fg">
+                      {t('hub.settings.securityTitle')}
+                    </h2>
+                  </div>
+                  <p className="text-xs text-fg-muted">{t('hub.settings.securityDesc')}</p>
+                  <form
+                    className="flex flex-col gap-3"
+                    onSubmit={(event) => {
+                      void changePassword(event);
+                    }}
+                  >
+                    <FormField label={t('hub.settings.currentPassword')} required>
+                      {({ id }) => (
+                        <SecretInput
+                          id={id}
+                          value={currentPassword}
+                          onChange={(event) => setCurrentPassword(event.target.value)}
+                        />
+                      )}
+                    </FormField>
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                      <FormField label={t('hub.settings.newPassword')} required>
+                        {({ id }) => (
+                          <SecretInput
+                            id={id}
+                            value={newPassword}
+                            minLength={MIN_ADMIN_PASSWORD_LENGTH}
+                            onChange={(event) => setNewPassword(event.target.value)}
+                          />
+                        )}
+                      </FormField>
+                      <FormField label={t('hub.settings.confirmPassword')} required>
+                        {({ id }) => (
+                          <SecretInput
+                            id={id}
+                            value={confirmPassword}
+                            onChange={(event) => setConfirmPassword(event.target.value)}
+                          />
+                        )}
+                      </FormField>
+                    </div>
+                    {passwordError ? (
+                      <p role="alert" className="text-xs text-danger">
+                        {passwordError}
+                      </p>
+                    ) : null}
+                    <Button type="submit" size="sm" loading={changingPassword}>
+                      {t('hub.settings.changePassword')}
+                    </Button>
+                  </form>
+                </section>
 
-      <section className="flex flex-col gap-3 rounded-lg border border-border bg-surface p-4">
-        <div className="flex items-center gap-2">
-          <KeyRound className="size-4 text-fg-muted" aria-hidden="true" />
-          <h2 className="text-sm font-semibold text-fg">{t('hub.settings.securityTitle')}</h2>
-        </div>
-        <p className="text-xs text-fg-muted">{t('hub.settings.securityDesc')}</p>
-        <form
-          className="flex flex-col gap-3"
-          onSubmit={(event) => {
-            void changePassword(event);
-          }}
-        >
-          <FormField label={t('hub.settings.currentPassword')} required>
-            {({ id }) => (
-              <SecretInput
-                id={id}
-                value={currentPassword}
-                onChange={(event) => setCurrentPassword(event.target.value)}
-              />
-            )}
-          </FormField>
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <FormField label={t('hub.settings.newPassword')} required>
-              {({ id }) => (
-                <SecretInput
-                  id={id}
-                  value={newPassword}
-                  minLength={MIN_ADMIN_PASSWORD_LENGTH}
-                  onChange={(event) => setNewPassword(event.target.value)}
-                />
-              )}
-            </FormField>
-            <FormField label={t('hub.settings.confirmPassword')} required>
-              {({ id }) => (
-                <SecretInput
-                  id={id}
-                  value={confirmPassword}
-                  onChange={(event) => setConfirmPassword(event.target.value)}
-                />
-              )}
-            </FormField>
-          </div>
-          {passwordError ? (
-            <p role="alert" className="text-xs text-danger">
-              {passwordError}
-            </p>
-          ) : null}
-          <Button type="submit" size="sm" loading={changingPassword}>
-            {t('hub.settings.changePassword')}
-          </Button>
-        </form>
-      </section>
+                <section className="flex flex-col gap-3 rounded-lg border border-border bg-surface p-4">
+                  <div className="flex items-center gap-2">
+                    <Palette className="size-4 text-fg-muted" aria-hidden="true" />
+                    <h2 className="text-sm font-semibold text-fg">
+                      {t('hub.settings.appearanceTitle')}
+                    </h2>
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <span className="text-xs font-medium text-fg">{t('common.theme.label')}</span>
+                    <ThemeToggle variant="segmented" />
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <span className="text-xs font-medium text-fg">{t('common.locale.label')}</span>
+                    <LocaleToggle variant="segmented" />
+                  </div>
+                </section>
+              </div>
+            ),
+          },
+          {
+            value: 'diagnostics',
+            label: t('hub.settings.tab.diagnostics'),
+            content: (
+              <div className="flex flex-col gap-4">
+                <section className="flex flex-col gap-3 rounded-lg border border-border bg-surface p-4">
+                  <div className="flex flex-wrap items-center gap-2">
+                    {onOpenStatus ? (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="order-last ml-auto"
+                        onClick={onOpenStatus}
+                      >
+                        {t('hub.overview.title')}
+                      </Button>
+                    ) : null}
+                    <Globe className="size-4 text-fg-muted" aria-hidden="true" />
+                    <h2 className="text-sm font-semibold text-fg">
+                      {t('hub.settings.gatewayTitle')}
+                    </h2>
+                    {settings?.gatewayPaired ? (
+                      <Badge tone="success" dot>
+                        {t('hub.settings.gatewayPaired')}
+                      </Badge>
+                    ) : null}
+                  </div>
+                  <p className="text-xs text-fg-muted">
+                    {settings?.gatewayPaired
+                      ? t('hub.settings.gatewayPairedHint')
+                      : t('hub.settings.gatewayDesc')}
+                  </p>
+                  <form
+                    className="flex flex-col gap-3"
+                    onSubmit={(event) => {
+                      void saveGateway(event);
+                    }}
+                  >
+                    <FormField label={t('hub.settings.gatewayUrl')}>
+                      {({ id }) => (
+                        <Input
+                          id={id}
+                          value={gatewayUrl}
+                          disabled={settings?.gatewayPaired ?? false}
+                          onChange={(event) => setGatewayUrl(event.target.value)}
+                          placeholder={t('hub.settings.gatewayUrlPlaceholder')}
+                          className="font-mono"
+                        />
+                      )}
+                    </FormField>
+                    {gatewayError ? (
+                      <p role="alert" className="text-xs text-danger">
+                        {gatewayError}
+                      </p>
+                    ) : null}
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Button
+                        type="submit"
+                        size="sm"
+                        loading={savingGateway}
+                        disabled={settings?.gatewayPaired ?? false}
+                      >
+                        {t('hub.settings.gatewaySave')}
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        leadingIcon={<RefreshCw className="size-3.5" />}
+                        loading={testing}
+                        onClick={() => {
+                          void testGateway();
+                        }}
+                      >
+                        {testing ? t('hub.settings.gatewayTesting') : t('hub.settings.gatewayTest')}
+                      </Button>
+                    </div>
+                  </form>
+                  {testResult ? (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <Badge tone={testResult.reachable ? 'success' : 'warning'} dot>
+                        {testResult.reachable
+                          ? t('hub.settings.gatewayReachable')
+                          : t('hub.settings.gatewayStale')}
+                      </Badge>
+                      <Badge tone="neutral" mono>
+                        {t('hub.settings.gatewayLatency', { ms: testResult.latencyMs })}
+                      </Badge>
+                      <Badge tone="neutral">
+                        {t('hub.settings.gatewayChannels', { count: testResult.channels.length })}
+                      </Badge>
+                    </div>
+                  ) : null}
+                  {testError ? (
+                    <p role="alert" className="text-xs text-danger">
+                      {testError}
+                    </p>
+                  ) : null}
+                </section>
 
-      <section className="flex flex-col gap-3 rounded-lg border border-border bg-surface p-4">
-        <div className="flex items-center gap-2">
-          <Palette className="size-4 text-fg-muted" aria-hidden="true" />
-          <h2 className="text-sm font-semibold text-fg">{t('hub.settings.appearanceTitle')}</h2>
-        </div>
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <span className="text-xs font-medium text-fg">{t('common.theme.label')}</span>
-          <ThemeToggle variant="segmented" />
-        </div>
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <span className="text-xs font-medium text-fg">{t('common.locale.label')}</span>
-          <LocaleToggle variant="segmented" />
-        </div>
-      </section>
+                <section className="flex flex-col gap-3 rounded-lg border border-border bg-surface p-4 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h2 className="text-sm font-semibold text-fg">
+                      {t('hub.settings.gatewaySummaryTitle')}
+                    </h2>
+                    {onOpenDryRun ? (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        leadingIcon={<FlaskConical className="size-3.5" />}
+                        onClick={onOpenDryRun}
+                      >
+                        {t('hub.nav.dryRun')}
+                      </Button>
+                    ) : null}
+                  </div>
+                  {gatewayOverview ? (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Badge tone="neutral" mono>
+                        {t('hub.settings.gatewayRetrying', {
+                          count: gatewayOverview.deliveries.retrying,
+                        })}
+                      </Badge>
+                      <Badge
+                        tone={gatewayOverview.deliveries.deadLetter > 0 ? 'danger' : 'neutral'}
+                        mono
+                      >
+                        {t('hub.settings.gatewayDeadLetter', {
+                          count: gatewayOverview.deliveries.deadLetter,
+                        })}
+                      </Badge>
+                    </div>
+                  ) : (
+                    <p className="text-fg-muted">{t('hub.dest.gatewayOffline')}</p>
+                  )}
+                  <div className="flex flex-wrap gap-2 pt-1">
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      trailingIcon={<ExternalLink className="size-3.5" />}
+                      onClick={() => openModule('mail-collector')}
+                    >
+                      {t('hub.overview.module.mail')}
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      trailingIcon={<ExternalLink className="size-3.5" />}
+                      onClick={() => openModule('gateway')}
+                    >
+                      {t('hub.overview.module.gateway')}
+                    </Button>
+                  </div>
+                </section>
+              </div>
+            ),
+          },
+        ]}
+      />
     </div>
   );
 }

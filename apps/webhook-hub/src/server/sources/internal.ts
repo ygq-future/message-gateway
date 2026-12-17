@@ -1,6 +1,8 @@
 import {
   INTERNAL_MAIL_SOURCE_KEY,
+  mailOutboxLookupResponseSchema,
   mailboxListResponseSchema,
+  type MailOutboxLookupItem,
   type MailboxSummary,
 } from '@mg/shared';
 import { DEFAULT_MAIL_SOURCE_TIMEOUT_MS, MAIL_SOURCE_CACHE_TTL_MS } from '../../defaults';
@@ -150,5 +152,85 @@ export class MailSourceClient {
     } finally {
       clearTimeout(timer);
     }
+  }
+
+  async forwardJson(
+    method: 'GET' | 'POST' | 'PATCH' | 'DELETE',
+    path: string,
+    body?: unknown,
+  ): Promise<{ status: number; data: Record<string, unknown> }> {
+    const peer = this.resolvePeer('mail-collector');
+    if (!peer) {
+      return {
+        status: 503,
+        data: {
+          ok: false,
+          code: 'module_unpaired',
+          error: 'Mail Collector is not paired with Webhook Hub',
+        },
+      };
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), this.timeoutMs);
+    try {
+      const response = await this.fetchImpl(`${peer.url.replace(/\/+$/, '')}${path}`, {
+        method,
+        redirect: 'error',
+        headers: {
+          authorization: `Bearer ${peer.token}`,
+          accept: 'application/json',
+          ...(body !== undefined ? { 'content-type': 'application/json' } : {}),
+        },
+        ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+        signal: controller.signal,
+      });
+      let data: Record<string, unknown> = {};
+      try {
+        const parsed: unknown = await response.json();
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          data = parsed as Record<string, unknown>;
+        }
+      } catch {
+        data = {};
+      }
+      if (response.ok && (method === 'POST' || method === 'PATCH' || method === 'DELETE')) {
+        this.cache = null;
+      }
+      return { status: response.status, data };
+    } catch (err) {
+      return {
+        status: 503,
+        data: {
+          ok: false,
+          code: 'module_offline',
+          error: describeError(err),
+        },
+      };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  async lookupOutbox(eventIds: readonly string[]): Promise<{
+    ok: boolean;
+    items: MailOutboxLookupItem[];
+    error?: string;
+  }> {
+    if (eventIds.length === 0) return { ok: true, items: [] };
+    const qs = new URLSearchParams({ eventIds: eventIds.join(',') }).toString();
+    const res = await this.forwardJson('GET', `/internal/v1/outbox?${qs}`);
+    if (res.status < 200 || res.status >= 300) {
+      return {
+        ok: false,
+        items: [],
+        error: typeof res.data.error === 'string' ? res.data.error : 'Outbox lookup failed',
+      };
+    }
+    const parsed = mailOutboxLookupResponseSchema.safeParse(res.data);
+    if (!parsed.success) {
+      return { ok: false, items: [], error: 'Invalid outbox lookup payload' };
+    }
+    return { ok: true, items: parsed.data.items };
   }
 }

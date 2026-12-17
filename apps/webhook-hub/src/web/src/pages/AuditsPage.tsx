@@ -16,18 +16,20 @@ import {
   hubApi,
   type AiPipelineStatus,
   type AuditListItem,
-  type AuditStatus,
+  type MessageOutcome,
 } from '../api';
 import { AuditDetailDrawer } from '../components/AuditDetailDrawer';
-import { auditSenderLabel, auditSourceDetail } from '../presentation';
+import { OUTCOME_TONE, auditOutcome, auditSenderLabel, auditSourceDetail } from '../presentation';
 
-const AUDIT_STATUSES: ReadonlyArray<AuditStatus> = [
+const OUTCOMES: ReadonlyArray<MessageOutcome> = [
+  'collected_only',
+  'ignored',
   'dispatched',
-  'suppressed',
-  'dropped',
-  'dispatch_failed',
-  'unrouted',
-  'deduplicated',
+  'delivered',
+  'partial_delivered',
+  'retrying',
+  'failed',
+  'result_unavailable',
 ];
 const AI_STATUSES: ReadonlyArray<AiPipelineStatus> = [
   'ok',
@@ -42,15 +44,6 @@ const AI_STATUSES: ReadonlyArray<AiPipelineStatus> = [
   'corrupted_placeholder',
 ];
 const PAGE_SIZE = DEFAULT_PAGE_SIZE;
-
-const AUDIT_STATUS_TONE: Record<AuditStatus, 'success' | 'warning' | 'neutral' | 'danger'> = {
-  dispatched: 'success',
-  suppressed: 'warning',
-  dropped: 'warning',
-  dispatch_failed: 'danger',
-  unrouted: 'neutral',
-  deduplicated: 'neutral',
-};
 
 const AI_STATUS_TONE: Record<AiPipelineStatus, 'success' | 'warning' | 'neutral' | 'danger'> = {
   ok: 'success',
@@ -73,10 +66,11 @@ export function AuditsPage({ onImportAudit }: AuditsPageProps) {
   const { t, locale } = useI18n();
   const [items, setItems] = useState<AuditListItem[]>([]);
   const [total, setTotal] = useState(0);
+  const [gatewayOnline, setGatewayOnline] = useState<boolean>(true);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [sourceFilter, setSourceFilter] = useState('');
-  const [statusFilter, setStatusFilter] = useState('');
+  const [outcomeFilter, setOutcomeFilter] = useState('');
   const [aiFilter, setAiFilter] = useState('');
   const [offset, setOffset] = useState(0);
   const [reloadToken, setReloadToken] = useState(0);
@@ -87,7 +81,7 @@ export function AuditsPage({ onImportAudit }: AuditsPageProps) {
     hubApi
       .listAudits({
         ...(sourceFilter ? { sourceKey: sourceFilter } : {}),
-        ...(statusFilter ? { status: statusFilter as AuditStatus } : {}),
+        ...(outcomeFilter ? { outcome: outcomeFilter as MessageOutcome } : {}),
         ...(aiFilter ? { aiStatus: aiFilter as AiPipelineStatus } : {}),
         limit: PAGE_SIZE,
         offset,
@@ -96,6 +90,7 @@ export function AuditsPage({ onImportAudit }: AuditsPageProps) {
         if (!active) return;
         setItems(response.items);
         setTotal(response.total);
+        setGatewayOnline(response.gatewayState?.online ?? true);
         setError(null);
       })
       .catch((err: unknown) => {
@@ -113,7 +108,7 @@ export function AuditsPage({ onImportAudit }: AuditsPageProps) {
     return () => {
       active = false;
     };
-  }, [sourceFilter, statusFilter, aiFilter, offset, reloadToken, t]);
+  }, [sourceFilter, outcomeFilter, aiFilter, offset, reloadToken, t]);
 
   const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
   const page = Math.floor(offset / PAGE_SIZE) + 1;
@@ -165,11 +160,25 @@ export function AuditsPage({ onImportAudit }: AuditsPageProps) {
       key: 'status',
       header: t('hub.audits.col.status'),
       mobileBadge: true,
-      cell: (item) => (
-        <Badge tone={AUDIT_STATUS_TONE[item.status]} dot>
-          {t(`hub.audits.status.${item.status}`)}
-        </Badge>
-      ),
+      cell: (item) => {
+        const summary = item.deliveryOutcome;
+        const outcome = auditOutcome(item);
+        return (
+          <div className="flex min-w-0 flex-col gap-0.5">
+            <Badge tone={OUTCOME_TONE[outcome]} dot>
+              {t(`hub.audits.outcome.${outcome}`)}
+            </Badge>
+            {summary && summary.totalTargets > 1 ? (
+              <span className="text-[11px] text-fg-muted">
+                {t('hub.audits.outcome.summaryTargets', {
+                  delivered: summary.deliveredCount,
+                  total: summary.totalTargets,
+                })}
+              </span>
+            ) : null}
+          </div>
+        );
+      },
     },
     {
       key: 'aiStatus',
@@ -256,16 +265,16 @@ export function AuditsPage({ onImportAudit }: AuditsPageProps) {
             {t('hub.audits.filters.status')}
           </span>
           <Select
-            value={statusFilter || 'all'}
+            value={outcomeFilter || 'all'}
             options={[
-              { value: 'all', label: t('hub.audits.filters.all') },
-              ...AUDIT_STATUSES.map((status) => ({
-                value: status,
-                label: t(`hub.audits.status.${status}`),
+              { value: 'all', label: t('hub.audits.outcomeFilter.all') },
+              ...OUTCOMES.map((outcome) => ({
+                value: outcome,
+                label: t(`hub.audits.outcome.${outcome}`),
               })),
             ]}
             onValueChange={(value) => {
-              setStatusFilter(value === 'all' ? '' : value);
+              setOutcomeFilter(value === 'all' ? '' : value);
               setOffset(0);
             }}
             aria-label={t('hub.audits.filters.status')}
@@ -297,7 +306,7 @@ export function AuditsPage({ onImportAudit }: AuditsPageProps) {
           className="col-span-2 sm:col-span-1"
           onClick={() => {
             setSourceFilter('');
-            setStatusFilter('');
+            setOutcomeFilter('');
             setAiFilter('');
             setOffset(0);
           }}
@@ -306,6 +315,15 @@ export function AuditsPage({ onImportAudit }: AuditsPageProps) {
         </Button>
       </section>
 
+      {!gatewayOnline ? (
+        <div
+          role="status"
+          className="mb-2 shrink-0 rounded-md border border-warning/40 bg-warning-soft/45 px-3 py-2 text-xs text-fg"
+        >
+          {t('hub.audits.gatewayOfflineBanner')}
+        </div>
+      ) : null}
+
       {error ? (
         <p role="alert" className="mb-2 shrink-0 text-xs text-danger">
           {error}
@@ -313,7 +331,7 @@ export function AuditsPage({ onImportAudit }: AuditsPageProps) {
       ) : null}
 
       <ResponsiveTable
-        key={`${sourceFilter}|${statusFilter}|${aiFilter}|${offset}`}
+        key={`${sourceFilter}|${outcomeFilter}|${aiFilter}|${offset}`}
         fill
         columns={columns}
         rows={items}

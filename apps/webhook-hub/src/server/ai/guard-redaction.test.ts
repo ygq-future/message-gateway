@@ -1,10 +1,14 @@
 import { describe, expect, it } from 'bun:test';
 import { canonicalEventSchema, createServiceLogger, type CanonicalEvent } from '@mg/shared';
-import { createAiProvider, setAiMasterSwitch } from './providers';
 import { runAiPipeline } from './pipeline';
 import type { AiModule, AiPatch } from './types';
 import type { DetectedSpan, RedactionDetector } from '../redaction/types';
-import { createTestRuntime, FakeGuardController, TEST_ENCRYPT_KEY } from '../testing';
+import {
+  createTestRuntime,
+  FakeGuardController,
+  seedQualifiedAiProvider,
+  TEST_ENCRYPT_KEY,
+} from '../testing';
 import type { WebhookHubRuntime } from '../runtime';
 
 const NOW_MS = 1_700_000_000_000;
@@ -100,21 +104,7 @@ function echoModule(): AiModule {
 }
 
 function seedProvider(runtime: WebhookHubRuntime): void {
-  createAiProvider(
-    runtime.db,
-    {
-      name: 'Mock provider',
-      baseUrl: 'https://ai.test/v1',
-      model: 'mock-1',
-      apiKey: 'provider-secret',
-      timeoutMs: 2000,
-      priority: 10,
-      enabled: true,
-    },
-    TEST_ENCRYPT_KEY,
-    NOW_MS,
-  );
-  setAiMasterSwitch(runtime.db, true, NOW_MS);
+  seedQualifiedAiProvider(runtime, { timeoutMs: 2000 }, { enableMaster: true, nowMs: NOW_MS });
 }
 
 describe('AstrLink Guard in the AI redaction path', () => {

@@ -25,15 +25,21 @@ import {
   Webhook,
 } from 'lucide-react';
 import { hubApi, type OverviewResponse } from '../api';
+import { useAiReadiness } from '../ai-readiness-context';
 
 export interface OverviewPageProps {
-  onNavigate: (section: 'sources' | 'redaction' | 'ai' | 'routing' | 'audits' | 'settings') => void;
+  onNavigate: (
+    section: 'sources' | 'destinations' | 'redaction' | 'ai' | 'routing' | 'audits' | 'settings',
+  ) => void;
 }
 
 export function OverviewPage({ onNavigate }: OverviewPageProps) {
   const { t } = useI18n();
   const toast = useToast();
+  const { canEnableMaster, refresh: refreshReadiness } = useAiReadiness();
   const [data, setData] = useState<OverviewResponse | null>(null);
+  const [mailOnline, setMailOnline] = useState<boolean | null>(null);
+  const [gatewayOnline, setGatewayOnline] = useState<boolean | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [switching, setSwitching] = useState(false);
@@ -44,7 +50,14 @@ export function OverviewPage({ onNavigate }: OverviewPageProps) {
     setLoading(true);
     setError(null);
     try {
-      setData(await hubApi.getOverview());
+      const [overview, mailboxesRes, destRes] = await Promise.all([
+        hubApi.getOverview(),
+        hubApi.listMailboxes().catch(() => null),
+        hubApi.listDestinations().catch(() => null),
+      ]);
+      setData(overview);
+      setMailOnline(mailboxesRes ? mailboxesRes.paired && !mailboxesRes.stale : false);
+      setGatewayOnline(destRes ? destRes.ok && !destRes.offline : false);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -64,11 +77,16 @@ export function OverviewPage({ onNavigate }: OverviewPageProps) {
       .catch(() => {
         // The overview still renders with the default ingress port when settings are unavailable.
       });
-    hubApi
-      .getOverview()
-      .then((response) => {
+    Promise.all([
+      hubApi.getOverview(),
+      hubApi.listMailboxes().catch(() => null),
+      hubApi.listDestinations().catch(() => null),
+    ])
+      .then(([response, mailboxesRes, destRes]) => {
         if (!active) return;
         setData(response);
+        setMailOnline(mailboxesRes ? mailboxesRes.paired && !mailboxesRes.stale : false);
+        setGatewayOnline(destRes ? destRes.ok && !destRes.offline : false);
         setError(null);
       })
       .catch((err: unknown) => {
@@ -88,6 +106,7 @@ export function OverviewPage({ onNavigate }: OverviewPageProps) {
     try {
       const response = await hubApi.updateAiSettings(enabled);
       setData((prev) => (prev ? { ...prev, aiMasterEnabled: response.enabled } : prev));
+      await refreshReadiness();
       toast.notify({ tone: 'success', title: t('hub.overview.aiSwitchUpdated') });
     } catch (err) {
       toast.notify({
@@ -176,6 +195,42 @@ export function OverviewPage({ onNavigate }: OverviewPageProps) {
   return (
     <div className="flex flex-col gap-4">
       {header}
+      <section className="flex flex-col gap-2 rounded-lg border border-border bg-surface p-4">
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="text-sm font-semibold text-fg">{t('hub.overview.moduleHealthTitle')}</h2>
+          <Button size="sm" variant="ghost" onClick={() => onNavigate('settings')}>
+            {t('hub.nav.settings')}
+          </Button>
+        </div>
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+          <div className="flex flex-col gap-1 rounded-md border border-border bg-canvas/40 px-3 py-2 text-xs">
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-medium text-fg">{t('hub.overview.module.mail')}</span>
+              <Badge tone={mailOnline ? 'success' : 'warning'} dot>
+                {mailOnline ? t('hub.overview.module.online') : t('hub.overview.module.offline')}
+              </Badge>
+            </div>
+            {mailOnline === false ? (
+              <span className="text-[11px] text-fg-muted">
+                {t('hub.overview.module.mailOfflineImpact')}
+              </span>
+            ) : null}
+          </div>
+          <div className="flex flex-col gap-1 rounded-md border border-border bg-canvas/40 px-3 py-2 text-xs">
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-medium text-fg">{t('hub.overview.module.gateway')}</span>
+              <Badge tone={gatewayOnline ? 'success' : 'warning'} dot>
+                {gatewayOnline ? t('hub.overview.module.online') : t('hub.overview.module.offline')}
+              </Badge>
+            </div>
+            {gatewayOnline === false ? (
+              <span className="text-[11px] text-fg-muted">
+                {t('hub.overview.module.gatewayOfflineImpact')}
+              </span>
+            ) : null}
+          </div>
+        </div>
+      </section>
 
       <div className="grid grid-cols-2 gap-2.5 sm:gap-3 lg:grid-cols-4">
         <StatCard
@@ -245,7 +300,7 @@ export function OverviewPage({ onNavigate }: OverviewPageProps) {
         </div>
         <Switch
           checked={data?.aiMasterEnabled ?? false}
-          disabled={switching}
+          disabled={switching || (!data?.aiMasterEnabled && !canEnableMaster)}
           onCheckedChange={(checked) => {
             void toggleAi(checked);
           }}

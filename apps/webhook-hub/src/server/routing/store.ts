@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { and, asc, eq } from 'drizzle-orm';
+import { and, asc, eq, sql } from 'drizzle-orm';
 import type { WebhookHubDbHandle } from '../db';
 import { routingRules, type RoutingRuleInsert, type RoutingRuleRow } from '../db/schema';
 import { DEFAULT_MESSAGE_TEMPLATE, ROUTING_RULE_DEFAULTS } from '../../defaults';
@@ -9,6 +9,7 @@ import {
   ROUTING_AI_POLICIES,
   ROUTING_CONTENT_PRESETS,
   ROUTING_MODES,
+  normalizeTargetChannelAliases,
   routingConditionsSchema,
   type RoutingAiPolicy,
   type RoutingConditions,
@@ -22,6 +23,16 @@ export class RoutingValidationError extends Error {
   constructor(message: string, options?: ErrorOptions) {
     super(message, options);
     this.name = 'RoutingValidationError';
+  }
+}
+
+export class RoutingConflictError extends Error {
+  readonly currentRule: RoutingRule;
+
+  constructor(currentRule: RoutingRule, message = 'Routing rule was modified elsewhere') {
+    super(message);
+    this.name = 'RoutingConflictError';
+    this.currentRule = currentRule;
   }
 }
 
@@ -69,7 +80,24 @@ function aiPolicyForMode(mode: RoutingMode): RoutingAiPolicy {
   return mode === 'direct' ? ROUTING_RULE_DEFAULTS.directAiPolicy : ROUTING_RULE_DEFAULTS.aiPolicy;
 }
 
+function parseStoredTargetAliases(raw: string | null, primary: string): string[] {
+  if (!raw) return primary ? [primary] : [];
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return primary ? [primary] : [];
+    const list = parsed.filter((item): item is string => typeof item === 'string');
+    const normalized = normalizeTargetChannelAliases(list, primary);
+    return normalized.length > 0 ? normalized : primary ? [primary] : [];
+  } catch {
+    return primary ? [primary] : [];
+  }
+}
+
 function rowToRoutingRule(row: RoutingRuleRow): RoutingRule {
+  const targetChannelAliases = parseStoredTargetAliases(
+    row.targetChannelAliasesJson,
+    row.targetChannelAlias,
+  );
   return {
     id: row.id,
     name: row.name,
@@ -84,9 +112,12 @@ function rowToRoutingRule(row: RoutingRuleRow): RoutingRule {
       ROUTING_AI_FAILURE_FALLBACKS,
       'ai_failure_fallback',
     ),
-    targetChannelAlias: row.targetChannelAlias,
+    aiFailureFallbackExplicit: row.aiFailureFallbackExplicit,
+    targetChannelAlias: targetChannelAliases[0] ?? row.targetChannelAlias,
+    targetChannelAliases,
     contentPreset: parseEnum(row.contentPreset, ROUTING_CONTENT_PRESETS, 'content_preset'),
     messageTemplate: row.messageTemplate,
+    version: row.version,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   };
@@ -125,6 +156,14 @@ export function createRoutingRule(
   nowMs = Date.now(),
 ): RoutingRule {
   assertSafeTextConditions(input.conditions);
+  const targetChannelAliases = normalizeTargetChannelAliases(
+    input.targetChannelAliases,
+    input.targetChannelAlias,
+  );
+  const targetChannelAlias = targetChannelAliases[0] ?? '';
+  if (!targetChannelAlias) {
+    throw new RoutingValidationError('At least one target channel is required');
+  }
   const id = randomUUID();
   const nowIso = new Date(nowMs).toISOString();
   const values: RoutingRuleInsert = {
@@ -137,7 +176,10 @@ export function createRoutingRule(
     mode: input.mode,
     aiPolicy: input.aiPolicy ?? aiPolicyForMode(input.mode),
     aiFailureFallback: input.aiFailureFallback,
-    targetChannelAlias: input.targetChannelAlias,
+    aiFailureFallbackExplicit: input.aiFailureFallbackExplicit,
+    targetChannelAlias,
+    targetChannelAliasesJson: JSON.stringify(targetChannelAliases),
+    version: 1,
     contentPreset: input.contentPreset,
     messageTemplate: input.messageTemplate,
     createdAt: nowIso,
@@ -158,6 +200,10 @@ export function updateRoutingRule(
   const existing = findRoutingRuleById(handle, id);
   if (!existing) return undefined;
 
+  if (patch.expectedVersion !== undefined && existing.version !== patch.expectedVersion) {
+    throw new RoutingConflictError(existing);
+  }
+
   if (patch.conditions) assertSafeTextConditions(patch.conditions);
   // A legacy client that only PATCHes `aiPolicy` keeps its old semantics.
   const mode =
@@ -169,6 +215,18 @@ export function updateRoutingRule(
       : existing.mode);
   const contentPreset = patch.contentPreset ?? existing.contentPreset;
   const messageTemplate = patch.messageTemplate ?? existing.messageTemplate;
+  const nextAliases =
+    patch.targetChannelAliases !== undefined || patch.targetChannelAlias !== undefined
+      ? normalizeTargetChannelAliases(patch.targetChannelAliases, patch.targetChannelAlias)
+      : existing.targetChannelAliases;
+  const nextPrimaryAlias = nextAliases[0] ?? existing.targetChannelAlias;
+  if (!nextPrimaryAlias) {
+    throw new RoutingValidationError('At least one target channel is required');
+  }
+  const aiFailureFallback = patch.aiFailureFallback ?? existing.aiFailureFallback;
+  const aiFailureFallbackExplicit =
+    patch.aiFailureFallback !== undefined ? true : existing.aiFailureFallbackExplicit;
+
   handle.db
     .update(routingRules)
     .set({
@@ -179,8 +237,11 @@ export function updateRoutingRule(
       conditionsJson: JSON.stringify(patch.conditions ?? existing.conditions),
       mode,
       aiPolicy: patch.aiPolicy ?? (patch.mode ? aiPolicyForMode(mode) : existing.aiPolicy),
-      aiFailureFallback: patch.aiFailureFallback ?? existing.aiFailureFallback,
-      targetChannelAlias: patch.targetChannelAlias ?? existing.targetChannelAlias,
+      aiFailureFallback,
+      aiFailureFallbackExplicit,
+      targetChannelAlias: nextPrimaryAlias,
+      targetChannelAliasesJson: JSON.stringify(nextAliases),
+      version: existing.version + 1,
       contentPreset,
       messageTemplate,
       updatedAt: new Date(nowMs).toISOString(),
@@ -224,7 +285,11 @@ export function upgradeDefaultTemplateRules(
       for (const row of candidates) {
         handle.db
           .update(routingRules)
-          .set({ contentPreset: ROUTING_RULE_DEFAULTS.contentPreset, updatedAt: nowIso })
+          .set({
+            contentPreset: ROUTING_RULE_DEFAULTS.contentPreset,
+            version: sql`${routingRules.version} + 1`,
+            updatedAt: nowIso,
+          })
           .where(eq(routingRules.id, row.id))
           .run();
       }

@@ -16,6 +16,7 @@ export interface CapturedBindingTarget {
   targetType: ProviderTargetType;
   targetId: string;
   senderName: string | null;
+  chatKind?: 'private' | 'group';
   rawEventType?: string;
   capturedAt: string;
 }

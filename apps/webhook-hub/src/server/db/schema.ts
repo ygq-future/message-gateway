@@ -128,6 +128,15 @@ export const aiProviders = sqliteTable(
     totalTokens: integer('total_tokens').notNull().default(0),
     /** ISO timestamp of the last recorded attempt, or the migration backfill marker. */
     statsUpdatedAt: text('stats_updated_at'),
+    /** Monotonic version incremented whenever call-affecting provider fields change. */
+    configVersion: integer('config_version').notNull().default(1),
+    /** Monotonic probe sequence preventing stale out-of-order probe responses from qualifying a node. */
+    probeSeq: integer('probe_seq').notNull().default(0),
+    lastTestStatus: text('last_test_status'),
+    lastTestAt: text('last_test_at'),
+    lastTestError: text('last_test_error'),
+    lastTestConfigVersion: integer('last_test_config_version'),
+    lastTestLatencyMs: integer('last_test_latency_ms'),
   },
   (table) => [
     index('idx_ai_providers_enabled').on(table.enabled),
@@ -157,6 +166,12 @@ export const routingRules = sqliteTable(
       .notNull()
       .default(ROUTING_RULE_DEFAULTS.storedContentPreset),
     targetChannelAlias: text('target_channel_alias').notNull(),
+    /** JSON array of target channel aliases; null for legacy single-target rows. */
+    targetChannelAliasesJson: text('target_channel_aliases_json'),
+    version: integer('version').notNull().default(1),
+    aiFailureFallbackExplicit: integer('ai_failure_fallback_explicit', { mode: 'boolean' })
+      .notNull()
+      .default(false),
     messageTemplate: text('message_template').notNull(),
     createdAt: text('created_at').notNull(),
     updatedAt: text('updated_at').notNull(),
@@ -194,6 +209,13 @@ export const eventAudits = sqliteTable(
   ],
 );
 
+export const sourceNotificationStates = sqliteTable('source_notification_states', {
+  sourceRef: text('source_ref').primaryKey(),
+  paused: integer('paused', { mode: 'boolean' }).notNull().default(false),
+  pausedAt: text('paused_at'),
+  updatedAt: text('updated_at').notNull(),
+});
+
 export type SourceRow = typeof sources.$inferSelect;
 export type SourceInsert = typeof sources.$inferInsert;
 export type RedactionRuleRow = typeof redactionRules.$inferSelect;
@@ -204,3 +226,4 @@ export type RoutingRuleRow = typeof routingRules.$inferSelect;
 export type RoutingRuleInsert = typeof routingRules.$inferInsert;
 export type EventAuditRow = typeof eventAudits.$inferSelect;
 export type EventAuditInsert = typeof eventAudits.$inferInsert;
+export type SourceNotificationStateRow = typeof sourceNotificationStates.$inferSelect;

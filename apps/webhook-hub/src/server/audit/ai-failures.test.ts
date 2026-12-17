@@ -5,7 +5,7 @@ import path from 'node:path';
 import { canonicalEventSchema, openSqliteDatabase, type CanonicalEvent } from '@mg/shared';
 import { eq } from 'drizzle-orm';
 import { aiFailures, openWebhookHubDatabase, WEBHOOK_HUB_MIGRATIONS } from '../db';
-import { createAiProvider, setAiMasterSwitch, setAiPolicy } from '../ai/providers';
+import { setAiMasterSwitch, setAiPolicy } from '../ai/providers';
 import { runAiPipeline } from '../ai/pipeline';
 import type { AiModule, AiPatch, FetchLike } from '../ai/types';
 import type { WebhookHubRuntime } from '../runtime';
@@ -26,6 +26,8 @@ import {
   adminCookieHeader,
   createTestAdminApp,
   createTestRuntime,
+  qualifyAiProvider,
+  seedQualifiedAiProvider,
   seedSource,
   TEST_ENCRYPT_KEY,
 } from '../testing';
@@ -64,20 +66,7 @@ function chatResponse(content: string, status = 200): Response {
 }
 
 function seedProvider(runtime: WebhookHubRuntime): void {
-  createAiProvider(
-    runtime.db,
-    {
-      name: 'Mock provider',
-      baseUrl: 'https://ai.test/v1',
-      model: 'mock-1',
-      apiKey: 'provider-secret',
-      timeoutMs: 8000,
-      priority: 10,
-      enabled: true,
-    },
-    TEST_ENCRYPT_KEY,
-    NOW_MS,
-  );
+  seedQualifiedAiProvider(runtime, { timeoutMs: 8000 }, { enableMaster: false, nowMs: NOW_MS });
 }
 
 interface FailureListEnvelope {
@@ -628,6 +617,7 @@ describe('AI failure history admin API', () => {
         headers: adminHeaders(),
       });
       expect(probe.status).toBe(200);
+      qualifyAiProvider(runtime, providerId, NOW_MS);
 
       await runAiPipeline(runtime.db, {
         event: makeEvent(),

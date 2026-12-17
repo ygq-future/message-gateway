@@ -1,5 +1,6 @@
 import type { Hono } from 'hono';
 import type { WebhookHubRuntime } from '../runtime';
+import { getAiReadiness, validateRuleAiChange } from '../ai/readiness';
 import { getPushLocale, PushLocaleError, setPushLocale } from '../routing/locale';
 import {
   createRoutingRule,
@@ -7,6 +8,7 @@ import {
   findRoutingRuleById,
   listRoutingRules,
   reorderRoutingRules,
+  RoutingConflictError,
   RoutingValidationError,
   updateRoutingRule,
   upgradeDefaultTemplateRules,
@@ -24,6 +26,19 @@ export function registerAdminRoutingRoutes(app: Hono, runtime: WebhookHubRuntime
   });
 
   app.post('/api/routing/rules/upgrade-defaults', (c) => {
+    const readiness = getAiReadiness(runtime.db);
+    if (!readiness.ready) {
+      return c.json(
+        {
+          ok: false,
+          code: 'ai_not_ready',
+          reason: readiness.reason,
+          error: 'AI must be ready before upgrading legacy templates to AI smart summaries',
+          readiness,
+        },
+        409,
+      );
+    }
     const { rules, upgraded } = upgradeDefaultTemplateRules(runtime.db, runtime.now());
     return c.json({ ok: true, rules, upgraded });
   });
@@ -71,6 +86,19 @@ export function registerAdminRoutingRoutes(app: Hono, runtime: WebhookHubRuntime
         400,
       );
     }
+    const aiCheck = validateRuleAiChange(null, parsed.data, null, getAiReadiness(runtime.db));
+    if (!aiCheck.ok) {
+      return c.json(
+        {
+          ok: false,
+          code: aiCheck.code,
+          reason: aiCheck.readiness.reason,
+          error: aiCheck.error,
+          readiness: aiCheck.readiness,
+        },
+        409,
+      );
+    }
     try {
       const rule = createRoutingRule(runtime.db, parsed.data, runtime.now());
       return c.json({ ok: true, rule }, 201);
@@ -113,7 +141,8 @@ export function registerAdminRoutingRoutes(app: Hono, runtime: WebhookHubRuntime
 
   app.patch('/api/routing/rules/:id', async (c) => {
     const id = c.req.param('id');
-    if (!findRoutingRuleById(runtime.db, id)) {
+    const existing = findRoutingRuleById(runtime.db, id);
+    if (!existing) {
       return c.json({ ok: false, error: 'Routing rule not found' }, 404);
     }
     let rawBody: unknown;
@@ -129,11 +158,62 @@ export function registerAdminRoutingRoutes(app: Hono, runtime: WebhookHubRuntime
         400,
       );
     }
+    const nextMode =
+      parsed.data.mode ??
+      (parsed.data.aiPolicy
+        ? parsed.data.aiPolicy === 'skip_fast_path'
+          ? 'direct'
+          : 'ai_filter'
+        : existing.mode);
+    const nextAiPolicy =
+      parsed.data.aiPolicy ??
+      (parsed.data.mode
+        ? parsed.data.mode === 'direct'
+          ? 'skip_fast_path'
+          : 'inherit'
+        : existing.aiPolicy);
+    const aiCheck = validateRuleAiChange(
+      existing,
+      {
+        enabled: parsed.data.enabled ?? existing.enabled,
+        mode: nextMode,
+        aiPolicy: nextAiPolicy,
+        conditions: parsed.data.conditions ?? existing.conditions,
+        contentPreset: parsed.data.contentPreset ?? existing.contentPreset,
+        messageTemplate: parsed.data.messageTemplate ?? existing.messageTemplate,
+        aiFailureFallback: parsed.data.aiFailureFallback ?? existing.aiFailureFallback,
+      },
+      parsed.data,
+      getAiReadiness(runtime.db),
+    );
+    if (!aiCheck.ok) {
+      return c.json(
+        {
+          ok: false,
+          code: aiCheck.code,
+          reason: aiCheck.readiness.reason,
+          error: aiCheck.error,
+          readiness: aiCheck.readiness,
+        },
+        409,
+      );
+    }
     try {
       const rule = updateRoutingRule(runtime.db, id, parsed.data, runtime.now());
       if (!rule) return c.json({ ok: false, error: 'Routing rule not found' }, 404);
       return c.json({ ok: true, rule });
     } catch (err) {
+      if (err instanceof RoutingConflictError) {
+        return c.json(
+          {
+            ok: false,
+            code: 'version_conflict',
+            error: err.message,
+            currentRule: err.currentRule,
+          },
+          409,
+        );
+      }
       if (err instanceof RoutingValidationError) {
         return c.json({ ok: false, error: err.message }, 400);
       }

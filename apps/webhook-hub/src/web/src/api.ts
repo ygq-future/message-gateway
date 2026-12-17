@@ -1,8 +1,12 @@
 import type {
   CanonicalEvent,
   ChannelAliasSummary,
+  GatewayDeliveryStatusItem,
+  GatewayOverviewSummary,
   MailDedupMatch,
   MailDedupSettings,
+  PushProviderType,
+  PushTargetType,
   PushUrgency,
 } from '@mg/shared/contracts';
 import type { AiPolicy } from '../../ai-policy';
@@ -14,9 +18,22 @@ import type {
   AiFailureListItem as AiFailureItem,
   AiFailureStatus,
 } from '../../server/audit/ai-failures';
+import type {
+  MessageDeliveryOutcomeSummary,
+  MessageOutcome,
+} from '../../server/audit/delivery-status';
 import type { PlaceholderType } from '../../server/redaction/types';
 
-export type { MailDedupMatch, PlaceholderType };
+export type {
+  GatewayDeliveryStatusItem,
+  GatewayOverviewSummary,
+  MailDedupMatch,
+  MessageDeliveryOutcomeSummary,
+  MessageOutcome,
+  PlaceholderType,
+  PushProviderType,
+  PushTargetType,
+};
 export type SourceType = 'email' | 'sms' | 'webhook' | 'custom';
 export type SourceMode = 'pipeline' | 'reply';
 export type RedactionCategory = 'gitleaks' | 'cn_privacy' | 'custom';
@@ -34,7 +51,36 @@ export type AiPipelineStatus =
   | 'corrupted_placeholder';
 export type AiPipelinePolicy = 'inherit' | 'force_on' | 'skip_fast_path';
 export type AiUrgency = PushUrgency;
-export type AiFailureFallback = 'forward_original' | 'drop';
+export type AiFailureFallback = 'pause' | 'forward_original' | 'drop';
+export type AiProviderTestState = 'passed' | 'untested' | 'failed' | 'stale';
+export type AiReadinessReason =
+  | 'ready'
+  | 'master_off'
+  | 'no_providers'
+  | 'no_enabled_providers'
+  | 'untested_providers'
+  | 'all_tests_failed';
+
+export interface AiReadinessState {
+  ready: boolean;
+  canEnableMaster: boolean;
+  masterEnabled: boolean;
+  reason: AiReadinessReason;
+  totalProviderCount: number;
+  enabledProviderCount: number;
+  qualifiedProviderCount: number;
+  qualifiedProviderIds: string[];
+  untestedEnabledCount: number;
+  staleEnabledCount: number;
+  failedEnabledCount: number;
+  affectedRuleCount: number;
+  affectedRules: Array<{
+    id: string;
+    name: string;
+    enabled: boolean;
+    mode: RoutingMode;
+  }>;
+}
 /** How a rule treats the message: plain forward, AI organizing, or AI deciding to suppress. */
 export type RoutingMode = 'direct' | 'ai_organize' | 'ai_filter';
 /** Rendered push body: smart summary, summary plus original, plain original, or a template. */
@@ -66,6 +112,7 @@ export interface OverviewResponse {
     unrouted: number;
   };
   aiMasterEnabled: boolean;
+  aiReadiness?: AiReadinessState;
   /** Durable internal-mail queue depth and callbacks Mail has not confirmed yet. */
   mailQueue: {
     queued: number;
@@ -324,6 +371,14 @@ export interface AiProviderAdmin {
   priority: number;
   enabled: boolean;
   hasApiKey: boolean;
+  configVersion: number;
+  testState: AiProviderTestState;
+  qualified: boolean;
+  lastTestStatus: string | null;
+  lastTestAt: string | null;
+  lastTestError: string | null;
+  lastTestConfigVersion: number | null;
+  lastTestLatencyMs: number | null;
   createdAt: string;
   updatedAt: string;
   /** Lifetime counters recorded by the hub, independent of audit retention. */
@@ -418,14 +473,17 @@ export interface RoutingRule {
   contentPreset: RoutingContentPreset;
   aiPolicy: AiPipelinePolicy;
   aiFailureFallback: AiFailureFallback;
+  aiFailureFallbackExplicit: boolean;
   targetChannelAlias: string;
+  targetChannelAliases: string[];
   messageTemplate: string;
+  version: number;
   createdAt: string;
   updatedAt: string;
 }
 
 export interface RoutingRuleInput {
-  name: string;
+  name?: string;
   enabled: boolean;
   priority: number;
   stopOnMatch: boolean;
@@ -434,8 +492,75 @@ export interface RoutingRuleInput {
   contentPreset?: RoutingContentPreset;
   aiPolicy?: AiPipelinePolicy;
   aiFailureFallback?: AiFailureFallback;
-  targetChannelAlias: string;
+  targetChannelAlias?: string;
+  targetChannelAliases?: string[];
   messageTemplate?: string;
+  expectedVersion?: number;
+}
+
+export interface SourceRuleReference {
+  id: string;
+  name: string;
+  enabled: boolean;
+  version: number;
+  mode: RoutingMode;
+  targetChannelAliases: string[];
+  shared: boolean;
+  impactedSourceCount: number;
+  hasExtraConditions: boolean;
+}
+
+export interface SourceNotificationSummary {
+  sourceRef: string;
+  paused: boolean;
+  pausedAt: string | null;
+  kind: 'none' | 'simple' | 'complex';
+  mode: RoutingMode | null;
+  targetChannelAliases: string[];
+  ruleId: string | null;
+  ruleVersion: number | null;
+  rules: SourceRuleReference[];
+  activeRuleCount: number;
+}
+
+export interface GatewayProviderAccount {
+  id: string;
+  name: string;
+  providerType: PushProviderType;
+  enabled: boolean;
+  appId?: string | null;
+  sandbox?: boolean;
+  apiBaseUrl?: string | null;
+  proxyMode?: string;
+  proxyUrl?: string | null;
+  bindingCount?: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface BindingSessionSnapshot {
+  id: string;
+  providerAccountId: string;
+  providerType: PushProviderType;
+  command: string;
+  status: 'listening' | 'matched' | 'expired' | 'cancelled' | 'failed';
+  expiresAt: number;
+  remainingSeconds: number;
+  capturedTargetType?: PushTargetType | null;
+  capturedTargetId?: string | null;
+  capturedTargetLabel?: string | null;
+  capturedSender?: string | null;
+  capturedChatKind?: 'auto' | 'private' | 'group' | null;
+  error?: string | null;
+}
+
+export interface MailProviderPreset {
+  id: string;
+  label: string;
+  host: string;
+  port: number;
+  secure: boolean;
+  hint: string;
 }
 
 export interface ChannelSync {
@@ -457,6 +582,13 @@ export interface InternalMailbox {
   lastPolledAt: string | null;
   lastPollStatus: string | null;
   lastError: string | null;
+  imapHost?: string;
+  imapPort?: number;
+  imapSecure?: boolean;
+  username?: string;
+  proxyMode?: string;
+  proxyUrl?: string | null;
+  firstSyncPolicy?: 'future_only' | 'latest_n';
   createdAt: string;
   updatedAt: string;
 }
@@ -489,6 +621,7 @@ export interface AuditListItem {
   senderAddress: string | null;
   sourceMailbox: string | null;
   sourceFolder: string | null;
+  deliveryOutcome?: MessageDeliveryOutcomeSummary;
 }
 
 export interface AuditSpanHit {
@@ -543,6 +676,7 @@ export interface AuditRecord extends AuditListItem {
       ruleId: string;
       ruleName: string;
       channelAlias: string;
+      channelAliases?: string[];
       status: 'dispatched' | 'deduplicated' | 'dropped' | 'failed';
       dispatchId?: string;
       acceptedCount?: number;
@@ -564,6 +698,7 @@ export interface MatchedRuleSummary {
   aiPolicy: AiPipelinePolicy;
   aiFailureFallback: AiFailureFallback;
   channelAlias: string;
+  channelAliases?: string[];
   contentPreset?: RoutingContentPreset;
 }
 
@@ -761,13 +896,23 @@ export interface GatewayTestResult {
 
 export class HubApiError extends Error {
   readonly status: number;
+  readonly code?: string;
   readonly issues?: Array<{ path: string; message: string }>;
+  readonly data?: Record<string, unknown>;
 
-  constructor(message: string, status: number, issues?: Array<{ path: string; message: string }>) {
+  constructor(
+    message: string,
+    status: number,
+    issues?: Array<{ path: string; message: string }>,
+    code?: string,
+    data?: Record<string, unknown>,
+  ) {
     super(message);
     this.name = 'HubApiError';
     this.status = status;
+    this.code = code;
     this.issues = issues;
+    this.data = data;
   }
 }
 
@@ -820,7 +965,12 @@ async function requestJson<T>(
       parsed && typeof parsed === 'object' && 'issues' in parsed && Array.isArray(parsed.issues)
         ? (parsed.issues as Array<{ path: string; message: string }>)
         : undefined;
-    throw new HubApiError(errorMessage, response.status, issues);
+    const data =
+      parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+        ? (parsed as Record<string, unknown>)
+        : undefined;
+    const code = data && typeof data.code === 'string' ? data.code : undefined;
+    throw new HubApiError(errorMessage, response.status, issues, code, data);
   }
 
   return parsed as T;
@@ -938,9 +1088,11 @@ export const hubApi = {
     requestJson<{ ok: true; deleted: number }>('/api/redaction/mappings', { method: 'DELETE' }),
 
   // AI
-  getAiSettings: () => requestJson<{ ok: true; enabled: boolean }>('/api/ai/settings'),
+  getAiReadiness: () => requestJson<{ ok: true; readiness: AiReadinessState }>('/api/ai/readiness'),
+  getAiSettings: () =>
+    requestJson<{ ok: true; enabled: boolean; readiness?: AiReadinessState }>('/api/ai/settings'),
   updateAiSettings: (enabled: boolean) =>
-    requestJson<{ ok: true; enabled: boolean }>('/api/ai/settings', {
+    requestJson<{ ok: true; enabled: boolean; readiness?: AiReadinessState }>('/api/ai/settings', {
       method: 'PUT',
       body: JSON.stringify({ enabled }),
     }),
@@ -951,30 +1103,47 @@ export const hubApi = {
       body: JSON.stringify(policy),
     }),
   listAiProviders: () =>
-    requestJson<{ ok: true; providers: AiProviderAdmin[] }>('/api/ai/providers'),
+    requestJson<{ ok: true; providers: AiProviderAdmin[]; readiness?: AiReadinessState }>(
+      '/api/ai/providers',
+    ),
   listAiModels: (input: { providerId?: string; baseUrl?: string; apiKey?: string }) =>
     requestJson<AiModelListResult>('/api/ai/models', {
       method: 'POST',
       body: JSON.stringify(input),
     }),
   createAiProvider: (payload: AiProviderInput) =>
-    requestJson<{ ok: true; provider: AiProviderAdmin }>('/api/ai/providers', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    }),
+    requestJson<{ ok: true; provider: AiProviderAdmin; readiness?: AiReadinessState }>(
+      '/api/ai/providers',
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      },
+    ),
   updateAiProvider: (id: string, payload: Partial<AiProviderInput>) =>
-    requestJson<{ ok: true; provider: AiProviderAdmin }>(
+    requestJson<{ ok: true; provider: AiProviderAdmin; readiness?: AiReadinessState }>(
       `/api/ai/providers/${encodeURIComponent(id)}`,
       { method: 'PATCH', body: JSON.stringify(payload) },
     ),
   deleteAiProvider: (id: string) =>
-    requestJson<{ ok: true }>(`/api/ai/providers/${encodeURIComponent(id)}`, {
-      method: 'DELETE',
-    }),
+    requestJson<{ ok: true; readiness?: AiReadinessState }>(
+      `/api/ai/providers/${encodeURIComponent(id)}`,
+      {
+        method: 'DELETE',
+      },
+    ),
   testAiProvider: (id: string) =>
-    requestJson<AiProviderTestResult>(`/api/ai/providers/${encodeURIComponent(id)}/test`, {
+    requestJson<
+      AiProviderTestResult & { provider?: AiProviderAdmin; readiness?: AiReadinessState }
+    >(`/api/ai/providers/${encodeURIComponent(id)}/test`, {
       method: 'POST',
     }),
+  testAllAiProviders: () =>
+    requestJson<{
+      ok: true;
+      results: Array<AiProviderTestResult & { providerId: string }>;
+      providers: AiProviderAdmin[];
+      readiness: AiReadinessState;
+    }>('/api/ai/providers/test-all', { method: 'POST' }),
 
   // AI failure history (failed exchanges only; successes are never stored)
   listAiFailures: (params: AiFailureQuery) =>
@@ -1036,10 +1205,191 @@ export const hubApi = {
       `/api/discovery/mailboxes${queryString({ refresh: refresh ? 1 : undefined })}`,
     ),
 
+  // Destinations & Gateway proxy
+  listDestinations: () =>
+    requestJson<{
+      ok: boolean;
+      destinations: ChannelAliasSummary[];
+      stale: boolean;
+      offline?: boolean;
+      error?: string;
+    }>('/api/destinations'),
+  createDestination: (payload: {
+    providerAccountId: string;
+    targetType: PushTargetType;
+    targetId: string;
+    targetLabel?: string | null;
+    chatKind?: 'auto' | 'private' | 'group';
+    displayName?: string;
+    enabled?: boolean;
+    reuseExisting?: boolean;
+  }) =>
+    requestJson<{ ok: true; destination: ChannelAliasSummary }>('/api/destinations', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateDestination: (
+    id: string,
+    payload: { displayName?: string; targetLabel?: string | null; enabled?: boolean },
+  ) =>
+    requestJson<{ ok: true; destination: ChannelAliasSummary }>(
+      `/api/destinations/${encodeURIComponent(id)}`,
+      { method: 'PATCH', body: JSON.stringify(payload) },
+    ),
+  deleteDestination: (id: string) =>
+    requestJson<{ ok: true }>(`/api/destinations/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  testDestination: (
+    id: string,
+    payload?: {
+      bindingId?: string;
+      title?: string;
+      content?: string;
+      format?: 'markdown' | 'text';
+    },
+  ) =>
+    requestJson<{
+      ok: boolean;
+      delivered?: boolean;
+      latencyMs?: number;
+      error?: string;
+    }>(`/api/destinations/${encodeURIComponent(id)}/test`, {
+      method: 'POST',
+      body: JSON.stringify(payload ?? {}),
+    }),
+  createDestinationGroup: (payload: {
+    displayName: string;
+    description?: string | null;
+    enabled?: boolean;
+    memberAliases: string[];
+  }) =>
+    requestJson<{ ok: true; group: ChannelAliasSummary }>('/api/destination-groups', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateDestinationGroup: (
+    id: string,
+    payload: {
+      displayName?: string;
+      description?: string | null;
+      enabled?: boolean;
+      memberAliases?: string[];
+    },
+  ) =>
+    requestJson<{ ok: true; group: ChannelAliasSummary }>(
+      `/api/destination-groups/${encodeURIComponent(id)}`,
+      { method: 'PATCH', body: JSON.stringify(payload) },
+    ),
+  listGatewayProviders: (providerType?: PushProviderType) =>
+    requestJson<{ ok: true; accounts: GatewayProviderAccount[] }>(
+      `/api/gateway/providers${queryString({ providerType })}`,
+    ),
+  createGatewayProvider: (payload: Record<string, unknown>) =>
+    requestJson<{ ok: true; account: GatewayProviderAccount }>('/api/gateway/providers', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  verifyGatewayProvider: (payload: Record<string, unknown>) =>
+    requestJson<{ ok: boolean; latencyMs?: number; identity?: string; error?: string }>(
+      '/api/gateway/providers/verify',
+      { method: 'POST', body: JSON.stringify(payload) },
+    ),
+  createBindingSession: (providerAccountId: string) =>
+    requestJson<{ ok: true; session: BindingSessionSnapshot }>('/api/gateway/binding-sessions', {
+      method: 'POST',
+      body: JSON.stringify({ providerAccountId }),
+    }),
+  getBindingSession: (id: string) =>
+    requestJson<{ ok: true; session: BindingSessionSnapshot }>(
+      `/api/gateway/binding-sessions/${encodeURIComponent(id)}`,
+    ),
+  cancelBindingSession: (id: string) =>
+    requestJson<{ ok: true }>(`/api/gateway/binding-sessions/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+  switchBindingProvider: (
+    bindingId: string,
+    payload: {
+      newProviderAccountId: string;
+      targetType?: PushTargetType;
+      targetId?: string;
+      targetLabel?: string | null;
+      dryRun?: boolean;
+      sendTestMessage?: boolean;
+    },
+  ) =>
+    requestJson<{ ok: boolean; error?: string }>(
+      `/api/gateway/bindings/${encodeURIComponent(bindingId)}/switch-provider`,
+      { method: 'POST', body: JSON.stringify(payload) },
+    ),
+  getGatewayOverview: () => requestJson<GatewayOverviewSummary>('/api/gateway/overview'),
+
+  // Source Notifications & Mailbox proxy
+  listSourceNotifications: () =>
+    requestJson<{ ok: true; notifications: Record<string, SourceNotificationSummary> }>(
+      '/api/sources/notifications',
+    ),
+  setSourceNotificationPaused: (sourceRef: string, paused: boolean) =>
+    requestJson<{ ok: true; state: { sourceRef: string; paused: boolean } }>(
+      '/api/sources/notifications/pause',
+      { method: 'PUT', body: JSON.stringify({ sourceRef, paused }) },
+    ),
+  upsertQuickSourceNotification: (payload: {
+    resume?: boolean;
+    sourceRef: string;
+    sourceLabel?: string;
+    mode: RoutingMode;
+    targetChannelAliases: string[];
+    ruleId?: string;
+    expectedVersion?: number;
+  }) =>
+    requestJson<{ ok: true; rule: RoutingRule }>('/api/sources/notifications/quick', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+  getMailboxPresets: () =>
+    requestJson<{ ok: true; presets: MailProviderPreset[] }>('/api/mailboxes/presets'),
+  probeMailbox: (payload: {
+    providerPreset: string;
+    imapHost: string;
+    imapPort: number;
+    imapSecure: boolean;
+    username: string;
+    password: string;
+    proxyMode?: string;
+    proxyUrl?: string | null;
+  }) =>
+    requestJson<{ ok: boolean; folders?: string[]; error?: string }>('/api/mailboxes/probe', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  createMailbox: (payload: Record<string, unknown>) =>
+    requestJson<{ ok: true; account: InternalMailbox }>('/api/mailboxes', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateMailbox: (id: string, payload: Record<string, unknown>) =>
+    requestJson<{ ok: true; account: InternalMailbox }>(
+      `/api/mailboxes/${encodeURIComponent(id)}`,
+      { method: 'PATCH', body: JSON.stringify(payload) },
+    ),
+  deleteMailbox: (id: string) =>
+    requestJson<{ ok: true }>(`/api/mailboxes/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  probeSavedMailbox: (id: string, payload?: Record<string, unknown>) =>
+    requestJson<{ ok: boolean; folders?: string[]; error?: string }>(
+      `/api/mailboxes/${encodeURIComponent(id)}/probe`,
+      { method: 'POST', body: JSON.stringify(payload ?? {}) },
+    ),
+  pollMailbox: (id: string) =>
+    requestJson<{ ok: boolean; accepted?: number; error?: string }>(
+      `/api/mailboxes/${encodeURIComponent(id)}/poll`,
+      { method: 'POST' },
+    ),
+
   // Audits
   listAudits: (params: {
     sourceKey?: string;
     status?: AuditStatus;
+    outcome?: MessageOutcome;
     aiStatus?: AiPipelineStatus;
     eventId?: string;
     from?: number;
@@ -1053,9 +1403,30 @@ export const hubApi = {
       total: number;
       limit: number;
       offset: number;
+      gatewayState?: { online: boolean; error?: string };
     }>(`/api/audits${queryString(params)}`),
   getAudit: (id: string) =>
-    requestJson<{ ok: true; audit: AuditRecord }>(`/api/audits/${encodeURIComponent(id)}`),
+    requestJson<{
+      ok: true;
+      audit: AuditRecord;
+      deliveryOutcome?: MessageDeliveryOutcomeSummary;
+      deliveries?: GatewayDeliveryStatusItem[];
+      gatewayState?: { online: boolean; error?: string };
+      mailCallback?: {
+        mailJobStatus: string;
+        callbackStatus: string;
+        callbackAttempts: number;
+        callbackError: string | null;
+        mailCollectorOnline: boolean;
+        outboxStatus: string | null;
+        outboxError: string | null;
+      };
+    }>(`/api/audits/${encodeURIComponent(id)}`),
+  retryAuditDelivery: (auditId: string, deliveryId: string) =>
+    requestJson<{ ok: boolean; delivery?: GatewayDeliveryStatusItem; error?: string }>(
+      `/api/audits/${encodeURIComponent(auditId)}/deliveries/${encodeURIComponent(deliveryId)}/retry`,
+      { method: 'POST' },
+    ),
 
   // Dry-run
   runDryRun: (payload: DryRunInput) =>

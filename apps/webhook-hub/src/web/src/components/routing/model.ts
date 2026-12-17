@@ -289,7 +289,17 @@ function describeConditions(
 export function summarizeRoutingRule(rule: RoutingRule, context: RuleSummaryContext): RuleSummary {
   const { t, channels = [] } = context;
   const parts = describeConditions(rule.conditions, context);
-  const channel = channels.find((entry) => entry.alias === rule.targetChannelAlias);
+  const aliases =
+    rule.targetChannelAliases && rule.targetChannelAliases.length > 0
+      ? rule.targetChannelAliases
+      : [rule.targetChannelAlias];
+  const resolvedNames = aliases.map((alias) => {
+    const found = channels.find((entry) => entry.alias === alias);
+    return found ? `${found.displayName} (${found.alias})` : alias;
+  });
+  const matchedChannels = aliases
+    .map((alias) => channels.find((entry) => entry.alias === alias))
+    .filter((ch): ch is NonNullable<typeof ch> => Boolean(ch));
   const extras: string[] = [
     rule.stopOnMatch
       ? t('hub.routing.summary.stopOnMatch')
@@ -301,8 +311,10 @@ export function summarizeRoutingRule(rule: RoutingRule, context: RuleSummaryCont
         ? parts.join(t('hub.routing.summary.separator'))
         : t('hub.routing.summary.allMessages'),
     mode: t(ROUTING_MODE_KEYS[rule.mode]),
-    destination: channel ? `${channel.displayName} (${channel.alias})` : rule.targetChannelAlias,
-    targets: (channel?.targets ?? []).map((target) => describeChannelTarget(target, t)),
+    destination: resolvedNames.join(', '),
+    targets: matchedChannels.flatMap((ch) =>
+      (ch.targets ?? []).map((target) => describeChannelTarget(target, t)),
+    ),
     format: t(ROUTING_PRESET_KEYS[rule.contentPreset]),
     extras,
     upgradable: isLegacyDefaultTemplate(rule),
@@ -317,6 +329,8 @@ export interface RoutingDraft {
   mode: RoutingMode;
   contentPreset: RoutingContentPreset;
   channel: string;
+  channels: string[];
+  version?: number;
   aiPolicy: AiPipelinePolicy;
   fallback: AiFailureFallback;
   sourceKeys: string;
@@ -359,14 +373,22 @@ export function textDraft(condition: TextCondition | undefined): TextConditionDr
 
 export function toRoutingDraft(rule: RoutingRule | null): RoutingDraft {
   const conditions = rule?.conditions ?? {};
+  const channels =
+    rule?.targetChannelAliases && rule.targetChannelAliases.length > 0
+      ? [...rule.targetChannelAliases]
+      : rule?.targetChannelAlias
+        ? [rule.targetChannelAlias]
+        : [];
   return {
     name: rule?.name ?? '',
     enabled: rule?.enabled ?? true,
     priority: String(rule?.priority ?? ROUTING_RULE_DEFAULTS.priority),
     stopOnMatch: rule?.stopOnMatch ?? ROUTING_RULE_DEFAULTS.stopOnMatch,
     mode: rule?.mode ?? ROUTING_RULE_DEFAULTS.mode,
-    contentPreset: rule?.contentPreset ?? ROUTING_RULE_DEFAULTS.contentPreset,
-    channel: rule?.targetChannelAlias ?? '',
+    contentPreset: rule?.contentPreset ?? ROUTING_RULE_DEFAULTS.directContentPreset,
+    channel: channels[0] ?? '',
+    channels,
+    ...(rule?.version !== undefined ? { version: rule.version } : {}),
     aiPolicy: rule?.aiPolicy ?? ROUTING_RULE_DEFAULTS.aiPolicy,
     fallback: rule?.aiFailureFallback ?? ROUTING_RULE_DEFAULTS.aiFailureFallback,
     sourceKeys: conditions.sourceKeys?.join(', ') ?? '',
@@ -413,10 +435,17 @@ export function buildConditions(draft: RoutingDraft): RoutingConditions {
     ...(title ? { title } : {}),
     ...(content ? { content } : {}),
     ...(aiCategories.length > 0 ? { aiCategories } : {}),
-    ...(draft.mode === 'ai_filter' && aiExcludedCategories.length ? { aiExcludedCategories } : {}),
+    ...(draft.mode !== 'direct' && aiExcludedCategories.length > 0 ? { aiExcludedCategories } : {}),
     ...(draft.aiUrgencies.length > 0 ? { aiUrgencies: draft.aiUrgencies } : {}),
     ...(draft.notify === 'any' ? {} : { aiShouldNotify: draft.notify === 'yes' }),
   };
+}
+
+export function resolveDraftChannels(draft: RoutingDraft): string[] {
+  const list = draft.channels.map((c) => c.trim()).filter(Boolean);
+  if (list.length > 0) return Array.from(new Set(list));
+  const single = draft.channel.trim();
+  return single ? [single] : [];
 }
 
 /**
@@ -435,8 +464,10 @@ export function syncAiPolicy(mode: RoutingMode, aiPolicy: AiPipelinePolicy): AiP
  */
 export function buildRoutingPayload(draft: RoutingDraft): RoutingRuleInput {
   const priority = Number(draft.priority);
+  const aliases = resolveDraftChannels(draft);
+  const trimmedName = draft.name.trim();
   return {
-    name: draft.name.trim(),
+    ...(trimmedName ? { name: trimmedName } : {}),
     enabled: draft.enabled,
     priority,
     stopOnMatch: draft.stopOnMatch,
@@ -445,8 +476,10 @@ export function buildRoutingPayload(draft: RoutingDraft): RoutingRuleInput {
     contentPreset: draft.contentPreset,
     aiPolicy: syncAiPolicy(draft.mode, draft.aiPolicy),
     aiFailureFallback: draft.fallback,
-    targetChannelAlias: draft.channel.trim(),
+    targetChannelAlias: aliases[0] ?? '',
+    targetChannelAliases: aliases,
     messageTemplate: draft.template,
+    ...(draft.version !== undefined ? { expectedVersion: draft.version } : {}),
   };
 }
 
@@ -454,18 +487,117 @@ export type RoutingDraftErrorKey = 'name' | 'channel' | 'priority' | 'template';
 
 /** Validates the draft and returns the offending field so the drawer can focus it. */
 export function validateRoutingDraft(draft: RoutingDraft): RoutingDraftErrorKey | null {
-  if (!draft.name.trim()) return 'name';
-  if (!draft.channel.trim()) return 'channel';
+  if (resolveDraftChannels(draft).length === 0) return 'channel';
   const priority = Number(draft.priority);
   if (!Number.isInteger(priority) || priority < 0 || priority > 10_000) return 'priority';
-  // The server rejects an empty template, and only `custom` renders one; other presets keep the
-  // stored text verbatim so switching back restores the operator's own template.
   if (draft.contentPreset === 'custom' && !draft.template.trim()) return 'template';
   return null;
 }
 
+const AI_TEMPLATE_RE = /\{\{\s*ai\./;
+
+export function ruleDraftUsesAi(draft: RoutingDraft): boolean {
+  if (draft.mode !== 'direct') return true;
+  if (draft.aiPolicy === 'force_on') return true;
+  if (draft.contentPreset === 'smart' || draft.contentPreset === 'summary_original') return true;
+  if (draft.contentPreset === 'custom' && AI_TEMPLATE_RE.test(draft.template)) return true;
+  return (
+    draft.aiCategories.length > 0 ||
+    draft.aiExcludedCategories.length > 0 ||
+    draft.aiUrgencies.length > 0 ||
+    draft.notify !== 'any'
+  );
+}
+
+export function summarizeDraftEffect(
+  draft: RoutingDraft,
+  channels: ReadonlyArray<Pick<ChannelAliasSummary, 'alias' | 'displayName'>>,
+  mailboxes: ReadonlyArray<{ id: string; name: string }>,
+  sources: ReadonlyArray<{ key: string; name: string }>,
+  t: TranslateFn,
+): string {
+  const conditions = buildConditions(draft);
+  if (conditions.sourceKeys) {
+    conditions.sourceKeys = conditions.sourceKeys.map(
+      (key) => sources.find((source) => source.key === key)?.name ?? key,
+    );
+  }
+  const parts = describeConditions(conditions, { t, mailboxes });
+  const sourceDesc =
+    parts.length > 0
+      ? parts.join(t('hub.routing.summary.separator'))
+      : t('hub.routing.summary.allMessages');
+  const aliases = resolveDraftChannels(draft);
+  const targetDesc =
+    aliases.length > 0
+      ? aliases
+          .map((alias) => channels.find((c) => c.alias === alias)?.displayName ?? alias)
+          .join(', ')
+      : t('common.form.selectPlaceholder');
+  const modeDesc =
+    draft.mode === 'direct'
+      ? t('hub.routing.modeOption.direct')
+      : draft.mode === 'ai_organize'
+        ? t('hub.routing.modeOption.ai_organize')
+        : t('hub.routing.modeOption.ai_filter');
+  return `${sourceDesc} · ${modeDesc} → ${targetDesc}`;
+}
+
+export function summarizeAdvancedSettings(draft: RoutingDraft, t: TranslateFn): string {
+  const items: string[] = [];
+  const defaultPreset =
+    draft.mode === 'direct'
+      ? ROUTING_RULE_DEFAULTS.directContentPreset
+      : ROUTING_RULE_DEFAULTS.contentPreset;
+  if (draft.contentPreset !== defaultPreset) {
+    items.push(t(ROUTING_PRESET_KEYS[draft.contentPreset]));
+  }
+  const priorityNum = Number(draft.priority);
+  if (priorityNum !== ROUTING_RULE_DEFAULTS.priority) {
+    items.push(`${t('hub.routing.field.priorityShort')} ${priorityNum}`);
+  }
+  if (!draft.stopOnMatch) {
+    items.push(t('hub.routing.summary.continueMatching'));
+  }
+  if (draft.fallback === 'forward_original') {
+    items.push(t('hub.routing.fallback.forward_original'));
+  } else if (draft.fallback === 'drop') {
+    items.push(t('hub.routing.fallback.drop'));
+  }
+  return items.join(' · ');
+}
+
 /** A filtering rule needs the model's verdict even when the output uses the original text. */
 export function previewAiMode(draft: RoutingDraft, aiEnabled: boolean): 'live' | 'mock' | 'skip' {
-  if (draft.mode === 'direct') return 'skip';
+  if (!ruleDraftUsesAi(draft)) return 'skip';
   return aiEnabled ? 'live' : 'skip';
+}
+
+export function isGroupDestination(dest: ChannelAliasSummary): boolean {
+  if (dest.hasGroupTarget === true) return true;
+  return (dest.targets ?? []).some(
+    (target) => target.targetType === 'group' || target.isGroup === true,
+  );
+}
+
+export function isActivePersonalDestination(dest: ChannelAliasSummary): boolean {
+  return (
+    dest.enabled &&
+    dest.kind === 'destination' &&
+    (!dest.status || dest.status === 'active') &&
+    Boolean(dest.targets?.length) &&
+    !isGroupDestination(dest)
+  );
+}
+
+export function isSinglePersonalDestinationAutoSelectable(
+  destinations: readonly ChannelAliasSummary[],
+): ChannelAliasSummary | null {
+  let candidate: ChannelAliasSummary | null = null;
+  for (const destination of destinations) {
+    if (!isActivePersonalDestination(destination)) continue;
+    if (candidate) return null;
+    candidate = destination;
+  }
+  return candidate;
 }

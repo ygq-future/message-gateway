@@ -443,10 +443,10 @@ describe('Webhook Hub Slice 08 Web UI contracts', () => {
   it('renders every console page with bilingual headers', () => {
     const zhTitles = [
       'Webhook 中枢总览',
-      '接入源',
+      '我的消息源',
       '隐私脱敏',
       'AI 节点',
-      '路由规则',
+      '通知规则',
       'Dry-Run 模拟台',
       '审计日志',
       '系统设置',
