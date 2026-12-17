@@ -69,7 +69,7 @@ export function SourcesPage({
     proxy: string | null;
   } | null>(null);
   const [resetting, setResetting] = useState(false);
-  const [resettingAccount, setResettingAccount] = useState<InternalMailbox | null>(null);
+  const [resettingAccount, setResettingAccount] = useState<MailAccount | null>(null);
   const [deletingMailbox, setDeletingMailbox] = useState<InternalMailbox | null>(null);
   const [mailboxDeleteBusy, setMailboxDeleteBusy] = useState(false);
   const [deleting, setDeleting] = useState<AdminSource | null>(null);
@@ -506,9 +506,14 @@ export function SourcesPage({
           if (!open) setResettingAccount(null);
         }}
         title={t('collector.accounts.resetCursorsTitle')}
-        description={t('collector.accounts.resetCursorsDesc', {
-          name: resettingAccount?.name ?? '',
-        })}
+        description={
+          resettingAccount?.firstSyncPolicy === 'latest_n'
+            ? t('collector.accounts.resetCursorsLatest', {
+                name: resettingAccount.name,
+                count: resettingAccount.latestN,
+              })
+            : t('collector.accounts.resetCursorsDesc', { name: resettingAccount?.name ?? '' })
+        }
         confirmLabel={t('collector.accounts.resetCursors')}
         loading={resetting}
         onConfirm={handleResetCursors}

@@ -1,6 +1,7 @@
 import { AI_DEFAULTS } from '../../ai-config';
 import { describe, expect, it } from 'bun:test';
 import {
+  canFetchProviderModels,
   languageChoice,
   toProviderDraft,
   toProviderPayload,
@@ -101,5 +102,23 @@ describe('AI provider draft model', () => {
       field: 'name',
       errorKey: 'hub.ai.error.nameRequired',
     });
+  });
+
+  it('gates model discovery on endpoint and key while honoring a stored key when editing', () => {
+    expect(canFetchProviderModels({ baseUrl: '', apiKey: 'key' }, null)).toBe(false);
+    expect(canFetchProviderModels({ baseUrl: '  ', apiKey: 'key' }, null)).toBe(false);
+    expect(canFetchProviderModels({ baseUrl: 'https://ai.test/v1', apiKey: '  ' }, null)).toBe(
+      false,
+    );
+    expect(canFetchProviderModels({ baseUrl: 'https://ai.test/v1', apiKey: 'key' }, null)).toBe(
+      true,
+    );
+    // Editing may leave the key blank and rely on the stored provider secret.
+    expect(
+      canFetchProviderModels({ baseUrl: 'https://ai.test/v1', apiKey: '' }, { hasApiKey: true }),
+    ).toBe(true);
+    expect(
+      canFetchProviderModels({ baseUrl: 'https://ai.test/v1', apiKey: '' }, { hasApiKey: false }),
+    ).toBe(false);
   });
 });

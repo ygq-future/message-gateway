@@ -19,6 +19,7 @@ import {
 } from '@mg/ui';
 import {
   LANGUAGE_LABEL_KEYS,
+  canFetchProviderModels,
   toProviderDraft,
   toProviderPayload,
   validateProviderDraft,
@@ -99,15 +100,18 @@ export function AiProviderDrawer({ open, provider, onOpenChange, onSaved }: AiPr
   }, [open]);
 
   const patch = (next: Partial<ProviderDraft>) => setDraft((prev) => ({ ...prev, ...next }));
+  const canFetchModels = canFetchProviderModels(draft, provider);
 
   const fetchModels = async () => {
+    if (!canFetchModels) return;
     setModelsLoading(true);
     setModelsError(null);
     try {
+      const apiKey = draft.apiKey.trim();
       const result = await hubApi.listAiModels({
         baseUrl: draft.baseUrl.trim(),
         ...(provider ? { providerId: provider.id } : {}),
-        ...(!provider && draft.apiKey.trim() ? { apiKey: draft.apiKey.trim() } : {}),
+        ...(apiKey ? { apiKey } : {}),
         proxyMode: draft.proxyMode,
         proxyUrl: draft.proxyMode === 'custom' ? draft.proxyUrl.trim() : null,
       });
@@ -263,6 +267,7 @@ export function AiProviderDrawer({ open, provider, onOpenChange, onSaved }: AiPr
                 type="button"
                 variant="outline"
                 loading={modelsLoading}
+                disabled={!canFetchModels || modelsLoading}
                 onClick={() => {
                   void fetchModels();
                 }}

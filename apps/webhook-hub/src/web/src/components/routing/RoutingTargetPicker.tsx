@@ -266,13 +266,15 @@ export function RoutingTargetPicker({
                                 >
                                   <button
                                     type="button"
-                                    className="cursor-help rounded focus-visible:outline-accent"
+                                    className="group inline-flex cursor-help items-center rounded-md transition-colors hover:bg-subtle focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-1 focus-visible:ring-offset-surface focus-visible:outline-none"
                                     aria-label={targets
                                       .map((target) => describeChannelTarget(target, t))
                                       .join('、')}
                                   >
-                                    {' '}
-                                    <Badge tone="neutral">
+                                    <Badge
+                                      tone="neutral"
+                                      className="transition-colors group-hover:border-border-strong group-hover:bg-elevated group-hover:text-fg group-focus-visible:border-accent group-focus-visible:text-accent"
+                                    >
                                       {t('hub.routing.destKindCollection', {
                                         count: dest.bindingCount ?? targets.length,
                                       })}

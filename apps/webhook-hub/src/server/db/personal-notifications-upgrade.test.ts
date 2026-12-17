@@ -107,8 +107,11 @@ describe('Webhook Hub personal-notifications SQLite upgrade & rollback drill', (
         expect(legacyRule.targetChannelAliases).toEqual(['tg-legacy']);
         expect(legacyRule.pushLocale).toBe('inherit');
         expect(legacyRule.aiFailureFallbackExplicit).toBe(false);
-        // Unconfirmed legacy AI rule safely pauses instead of silently widening/leaking raw text!
-        expect(resolveRuleDeliveryAction(legacyRule, false)).toBe('pause');
+        // Legacy forward_original is the default and now actually forwards; saved pause still pauses.
+        expect(resolveRuleDeliveryAction(legacyRule, false)).toBe('fallback_original');
+        expect(
+          resolveRuleDeliveryAction({ ...legacyRule, aiFailureFallback: 'pause' }, false),
+        ).toBe('pause');
 
         // In-flight mail job preserved
         const jobRow = upgraded.client

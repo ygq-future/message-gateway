@@ -332,7 +332,10 @@ export async function runDryRun(deps: DryRunDeps, input: DryRunRequest) {
       }
       if (dispatchedAliasKeys.has(aliasKey)) continue;
       dispatchedAliasKeys.add(aliasKey);
-      const rendered = renderRulePush(rule, event, renderPatch, renderContext);
+      const rendered = renderRulePush(rule, event, renderPatch, {
+        ...renderContext,
+        ...(action === 'fallback_original' ? { forceOriginal: true } : {}),
+      });
       previews.push({
         ...base,
         wouldDispatch: true,

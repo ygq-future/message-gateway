@@ -178,6 +178,24 @@ describe('routing preset renderer', () => {
     expect(rendered.content).toContain(`📥 Mailbox · 工作邮箱 ${sourceSuffix}`);
   });
 
+  it('forces the original message on AI failure fallback even with custom or smart presets', () => {
+    const event = makeEvent({ content: 'Your verification code is 654321 and key sk-raw' });
+    for (const rule of [
+      makeRule({ contentPreset: 'custom', messageTemplate: 'Prefix {{ai.summary}}' }),
+      makeRule({ contentPreset: 'smart' }),
+    ]) {
+      const rendered = renderRulePush(rule, event, undefined, {
+        ...renderOptions,
+        forceOriginal: true,
+      });
+      expect(rendered.fallbackApplied).toBe(true);
+      expect(rendered.content).toContain('Your verification code is 654321 and key sk-raw');
+      expect(rendered.content).not.toContain('Prefix');
+      expect(rendered.content).not.toContain('{{OTP_');
+      expect(rendered.content).not.toContain('{{SECRET_');
+    }
+  });
+
   it('keeps legacy custom templates byte-identical and localizes urgency labels', () => {
     const custom = renderRulePush(
       makeRule({ contentPreset: 'custom', messageTemplate: '{{event.title}}: {{ai.summary}}' }),

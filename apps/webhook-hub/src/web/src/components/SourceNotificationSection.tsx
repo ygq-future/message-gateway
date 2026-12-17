@@ -34,7 +34,8 @@ export function NotificationModePicker({
       align="start"
       open={open}
       onOpenChange={setOpen}
-      className="w-48 p-1!"
+      width={inline ? 'content' : 'trigger'}
+      className="p-1!"
       trigger={
         <Button
           type="button"
@@ -45,7 +46,7 @@ export function NotificationModePicker({
           className={`max-w-full min-w-0 justify-between ${inline ? 'px-1.5' : 'w-full'} ${locked(value) ? 'text-warning' : ''}`}
           trailingIcon={<ChevronDown className="size-3.5 shrink-0 text-fg-muted" />}
         >
-          <span className="truncate">{text(value)}</span>
+          <span className="min-w-0 flex-1 truncate text-left">{text(value)}</span>
         </Button>
       }
     >
@@ -73,14 +74,24 @@ export function NotificationModePicker({
                 }}
               >
                 <Icon className="size-3.5 shrink-0" aria-hidden="true" />
-                <span className="flex-1">{text(mode)}</span>
-                {mode === value ? <Check className="size-3.5" aria-hidden="true" /> : null}
+                <span
+                  className="min-w-0 grow truncate text-left whitespace-nowrap"
+                  title={text(mode)}
+                >
+                  {text(mode)}
+                </span>
+                <span
+                  className="flex size-3.5 shrink-0 items-center justify-center"
+                  aria-hidden="true"
+                >
+                  {mode === value ? <Check className="size-3.5" /> : null}
+                </span>
               </button>
             );
           },
         )}
         {!ready ? (
-          <div className="mt-1 border-t border-border px-2 pt-2 text-xs text-fg-muted">
+          <div className="mt-1 w-0 min-w-full border-t border-border px-2 pt-2 text-xs whitespace-normal text-fg-muted">
             {reasonText || t('hub.ai.readiness.unknown')}{' '}
             <a
               href={sectionPath('ai')}

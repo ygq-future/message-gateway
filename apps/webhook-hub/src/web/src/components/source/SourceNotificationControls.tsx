@@ -156,11 +156,11 @@ export function SourceNotificationControls({
                     size="sm"
                     variant="ghost"
                     disabled={busy || (needsAi && !ready)}
-                    className="max-w-full px-1.5"
+                    className="max-w-full min-w-0 justify-between px-1.5"
                     aria-label={`${sourceLabel} · ${t('hub.home.target')} · ${targetLabel}`}
                     trailingIcon={<ChevronDown className="size-3.5 shrink-0 text-fg-muted" />}
                   >
-                    <span className="truncate" title={targetLabel}>
+                    <span className="min-w-0 flex-1 truncate text-left" title={targetLabel}>
                       {targetLabel}
                     </span>
                   </Button>

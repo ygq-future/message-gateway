@@ -56,6 +56,26 @@ export interface AuditNormalizedStage {
   event: AuditEventSnapshot;
 }
 
+export const AUDIT_RESTORATION_STATUSES = [
+  'none',
+  'complete',
+  'partial',
+  'expired',
+  'unavailable',
+] as const;
+export type AuditRestorationStatus = (typeof AUDIT_RESTORATION_STATUSES)[number];
+
+/** Operator-facing summary of automatic placeholder restoration for one audit display copy. */
+export interface AuditRestorationSummary {
+  status: AuditRestorationStatus;
+  /** Placeholder occurrences replaced with their decrypted source value in this response. */
+  restored: number;
+  /** Placeholder occurrences left redacted because the mapping retention window closed. */
+  expired: number;
+  /** Placeholder occurrences left redacted because no usable mapping exists. */
+  unavailable: number;
+}
+
 export interface AuditRedactionStage {
   totalHits: number;
   byType: Record<string, number>;
@@ -118,6 +138,7 @@ export interface EventAuditRecord {
   hasRawPayload: boolean;
   rawPayloadExpiresAt: number | null;
   createdAt: number;
+  restoration?: AuditRestorationSummary;
 }
 
 export interface EventAuditListItem {
@@ -139,4 +160,5 @@ export interface EventAuditListItem {
   /** Source mailbox/folder metadata from the redacted normalized snapshot. */
   sourceMailbox: string | null;
   sourceFolder: string | null;
+  restoration?: AuditRestorationSummary;
 }

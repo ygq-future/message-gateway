@@ -15,7 +15,7 @@ import {
 import { ChevronDown } from 'lucide-react';
 import { AiDisabledNotice } from '../ai-readiness';
 import { useAiReadiness } from '../ai-readiness-context';
-import type { RoutingContentPreset, RoutingMode, SourceType, TextCondition } from '../api';
+import type { RoutingMode, SourceType, TextCondition } from '../api';
 import { RoutingOptions } from './routing/RoutingOptions';
 import { NotificationModePicker } from './SourceNotificationSection';
 import { RoutingAiControls } from './routing/RoutingAiControls';
@@ -297,35 +297,7 @@ export function RoutingRuleForm({
 
   const selectMode = (mode: RoutingMode) => {
     if (mode !== 'direct' && !aiReady) return;
-    const nextPreset: RoutingContentPreset =
-      mode === 'direct'
-        ? draft.contentPreset === 'smart' || draft.contentPreset === 'summary_original'
-          ? 'original'
-          : draft.contentPreset
-        : draft.contentPreset === 'original'
-          ? 'smart'
-          : draft.contentPreset;
-    const nextUrgencies =
-      mode === 'ai_filter' && draft.aiUrgencies.length === 0
-        ? ['high' as const, 'critical' as const]
-        : mode === 'direct'
-          ? []
-          : draft.aiUrgencies;
-    const nextNotify =
-      mode === 'ai_filter' && draft.notify === 'any'
-        ? 'yes'
-        : mode === 'direct'
-          ? 'any'
-          : draft.notify;
-    patch({
-      mode,
-      contentPreset: nextPreset,
-      aiUrgencies: nextUrgencies,
-      notify: nextNotify,
-      ...(mode === 'direct'
-        ? { aiCategories: [], aiExcludedCategories: [], aiPolicy: 'skip_fast_path' }
-        : {}),
-    });
+    patch(applyRoutingModeChange(draft, mode));
   };
 
   return (
@@ -344,30 +316,28 @@ export function RoutingRuleForm({
         </div>
       ) : null}
 
-      <div className="flex items-center justify-between gap-2">
-        <span className="truncate text-xs font-medium">{draft.name.trim()}</span>
-        <Switch
-          checked={draft.enabled}
-          onCheckedChange={(enabled) => patch({ enabled })}
-          label={t('hub.routing.field.enabled')}
-        />
-      </div>
       <section className="flex flex-col gap-2">
-        <div>
+        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
           <h3 className="text-xs font-semibold text-fg">{t('hub.routing.section.sources')}</h3>
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <Checkbox
+              id="routing-source-all"
+              checked={allSourcesChecked}
+              onCheckedChange={(checked) => {
+                setAllSources(checked);
+                if (checked) patch({ mailboxIds: [], sourceKeys: '', sourceTypes: [] });
+              }}
+              label={t('hub.routing.sources.all')}
+            />
+            <Switch
+              checked={draft.enabled}
+              onCheckedChange={(enabled) => patch({ enabled })}
+              label={t('hub.routing.field.enabled')}
+            />
+          </div>
         </div>
 
         <div className="flex flex-col gap-2">
-          <Checkbox
-            id="routing-source-all"
-            checked={allSourcesChecked}
-            onCheckedChange={(checked) => {
-              setAllSources(checked);
-              if (checked) patch({ mailboxIds: [], sourceKeys: '', sourceTypes: [] });
-            }}
-            label={t('hub.routing.sources.all')}
-          />
-
           {mailboxes.length > 0 ||
           sources.length > 0 ||
           unknownSourceKeys.length > 0 ||
@@ -471,6 +441,31 @@ export function RoutingRuleForm({
             if (mode !== 'collect_only') selectMode(mode);
           }}
         />
+        {hasNotifyCondition(draft) ? (
+          <div
+            role="note"
+            className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-warning/40 bg-warning-soft/40 px-3 py-2 text-xs text-fg"
+          >
+            <span className="min-w-0 flex-1">
+              {t('hub.routing.legacyNotify.desc', {
+                condition: t(
+                  draft.notify === 'yes'
+                    ? 'hub.routing.advice.notifyOnly'
+                    : 'hub.routing.advice.includeMuted',
+                ),
+              })}
+            </span>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={!aiReady}
+              onClick={() => patch({ notify: 'any' })}
+            >
+              {t('hub.routing.legacyNotify.reset')}
+            </Button>
+          </div>
+        ) : null}
         {hasLockedAiConfig ? (
           <AiDisabledNotice compact hint={t('hub.routing.mixedFormNotice')} />
         ) : null}

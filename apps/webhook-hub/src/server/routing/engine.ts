@@ -245,8 +245,9 @@ export type ResolvedAiUnavailableAction = 'dispatch' | 'fallback_original' | 'dr
  * Resolves how a matched rule behaves given the AI stage result:
  * - Non-AI rules always dispatch normally.
  * - AI-dependent rules dispatch normally only when AI succeeded (`aiSucceeded`).
- * - When AI did not succeed (`no_provider`, `skipped`, or failure), only an explicitly confirmed
- *   `forward_original` forwards raw content; `drop` drops; unconfirmed or `pause` pauses safely.
+ * - When AI did not succeed (`no_provider`, `skipped`, or failure), the rule's saved fallback
+ *   decides: `forward_original` (the fresh-rule default) forwards the original message, `pause`
+ *   stops delivery, and `drop` discards it.
  */
 export function resolveRuleDeliveryAction(
   rule: RoutingRule,
@@ -254,10 +255,8 @@ export function resolveRuleDeliveryAction(
 ): ResolvedAiUnavailableAction {
   if (!ruleUsesAi(rule) || aiSucceeded) return 'dispatch';
   if (rule.aiFailureFallback === 'drop') return 'drop';
-  if (rule.aiFailureFallback === 'forward_original' && rule.aiFailureFallbackExplicit) {
-    return 'fallback_original';
-  }
-  return 'pause';
+  if (rule.aiFailureFallback === 'pause') return 'pause';
+  return 'fallback_original';
 }
 
 export interface MatchedRuleSummary {

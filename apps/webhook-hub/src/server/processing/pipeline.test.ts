@@ -520,7 +520,7 @@ describe('hub event processor', () => {
     }
   });
 
-  it('drops AI-failed routes that request drop and forwards the original otherwise', async () => {
+  it('forwards the original by default on AI failure, keeps placeholders out, and honors drop/pause', async () => {
     const dropHarness = createHarness({ aiStatus: 500 });
     const dropRuntime = createTestRuntime({
       now: () => NOW_MS,
@@ -540,6 +540,27 @@ describe('hub event processor', () => {
       dropRuntime.close();
     }
 
+    const pauseHarness = createHarness({ aiStatus: 500 });
+    const pauseRuntime = createTestRuntime({
+      now: () => NOW_MS,
+      fetchImpl: pauseHarness.fetchImpl,
+      gateway: pauseHarness.gateway,
+    });
+    try {
+      seedSourceWith(pauseRuntime);
+      seedRule(pauseRuntime, { aiFailureFallback: 'pause' });
+      seedAi(pauseRuntime);
+
+      const paused = await process(pauseRuntime, makeEvent());
+      expect(paused.status).toBe('dropped');
+      expect(pauseHarness.dispatchCalls).toHaveLength(0);
+      expect(findEventAudit(pauseRuntime.db, paused.auditId)?.routing.routes[0]?.reason).toBe(
+        'ai_unavailable_paused',
+      );
+    } finally {
+      pauseRuntime.close();
+    }
+
     const forwardHarness = createHarness({ aiStatus: 500 });
     const forwardRuntime = createTestRuntime({
       now: () => NOW_MS,
@@ -548,13 +569,21 @@ describe('hub event processor', () => {
     });
     try {
       seedSourceWith(forwardRuntime);
-      seedRule(forwardRuntime, { aiFailureFallback: 'forward_original' });
+      // No aiFailureFallback: fresh AI rules default to forwarding the original message.
+      seedRule(forwardRuntime, { contentPreset: 'smart' });
       seedAi(forwardRuntime);
 
-      const forwarded = await process(forwardRuntime, makeEvent());
+      const forwarded = await process(
+        forwardRuntime,
+        makeEvent({ content: `Your verification code is 654321 and key ${SYNTHETIC_KEY}` }),
+      );
       expect(forwarded.status).toBe('dispatched');
       expect(forwardHarness.dispatchCalls).toHaveLength(1);
-      expect(String(forwardHarness.dispatchCalls[0]?.content)).toContain('654321');
+      const content = String(forwardHarness.dispatchCalls[0]?.content);
+      expect(content).toContain('654321');
+      expect(content).toContain(SYNTHETIC_KEY);
+      expect(content).not.toContain('{{OTP_');
+      expect(content).not.toContain('{{SECRET_');
       const audit = findEventAudit(forwardRuntime.db, forwarded.auditId);
       expect(audit?.ai.fallbackApplied).toBe(true);
     } finally {

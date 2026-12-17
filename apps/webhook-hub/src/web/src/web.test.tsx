@@ -45,9 +45,11 @@ import {
 } from './components/redaction-history-list';
 import type { RedactionMappingItem } from './api';
 import {
+  aiTokenTotal,
   auditSenderLabel,
   auditSourceDetail,
   formatCounter,
+  formatTokenCount,
   placeholderSegments,
   providerStatsView,
   restorationSegments,
@@ -495,6 +497,26 @@ describe('Webhook Hub Slice 08 Web UI contracts', () => {
     expect(formatCounter(-3, 'en-US')).toBe('0');
     expect(formatCounter(Number.NaN, 'en-US')).toBe('0');
 
+    expect(formatTokenCount(0, 'en-US')).toEqual({ compact: '0', exact: '0' });
+    expect(formatTokenCount(999, 'en-US')).toEqual({ compact: '999', exact: '999' });
+    expect(formatTokenCount(1000, 'en-US')).toEqual({ compact: '1K', exact: '1,000' });
+    expect(formatTokenCount(1_234, 'en-US')).toEqual({ compact: '1.2K', exact: '1,234' });
+    expect(formatTokenCount(123_456, 'en-US')).toEqual({ compact: '123.5K', exact: '123,456' });
+    expect(formatTokenCount(999_950, 'en-US')).toEqual({ compact: '1M', exact: '999,950' });
+    expect(formatTokenCount(1_234_567, 'en-US')).toEqual({
+      compact: '1.2M',
+      exact: '1,234,567',
+    });
+    expect(formatTokenCount(1_234_567_890, 'en-US')).toEqual({
+      compact: '1.2B',
+      exact: '1,234,567,890',
+    });
+    expect(formatTokenCount(-3, 'en-US')).toEqual({ compact: '0', exact: '0' });
+    expect(formatTokenCount(Number.NaN, 'en-US')).toEqual({ compact: '0', exact: '0' });
+    expect(aiTokenTotal(undefined)).toBe(0);
+    expect(aiTokenTotal({ promptTokens: 120, completionTokens: 30 })).toBe(150);
+    expect(aiTokenTotal({ promptTokens: 120, completionTokens: 30, totalTokens: 100 })).toBe(100);
+
     const unused = providerStatsView(
       {
         analysisCount: 0,
@@ -510,6 +532,7 @@ describe('Webhook Hub Slice 08 Web UI contracts', () => {
     expect(unused).toEqual({
       analysisCount: '0',
       totalTokens: '0',
+      totalTokensExact: '0',
       successPercent: undefined,
       successTone: undefined,
       empty: true,
@@ -529,10 +552,28 @@ describe('Webhook Hub Slice 08 Web UI contracts', () => {
       'en-US',
     );
     expect(used.analysisCount).toBe('2');
-    expect(used.totalTokens).toBe('1,000');
+    expect(used.totalTokens).toBe('1K');
+    expect(used.totalTokensExact).toBe('1,000');
     expect(used.successPercent).toBe('50%');
     expect(used.successTone).toBe('warning');
     expect(used.empty).toBe(false);
+
+    const large = providerStatsView(
+      {
+        analysisCount: 3,
+        successCount: 3,
+        failureCount: 0,
+        promptTokens: 1_000_000,
+        completionTokens: 234_567,
+        totalTokens: 1_234_567,
+        updatedAt: '2026-12-11T00:00:00.000Z',
+      },
+      'en-US',
+    );
+    expect(large.totalTokens).toBe('1.2M');
+    expect(large.totalTokensExact).toBe('1,234,567');
+    expect(large.successPercent).toBe('100%');
+    expect(large.successTone).toBe('success');
   });
 
   it('splits protected and restored text at placeholder boundaries', () => {

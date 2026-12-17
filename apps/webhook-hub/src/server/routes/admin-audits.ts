@@ -9,6 +9,7 @@ import {
   MESSAGE_OUTCOMES,
   type GatewayDeliveryLookupOutcome,
 } from '../audit/delivery-status';
+import { restoreAuditDetail, restoreAuditListItems } from '../audit/restoration';
 import { findEventAudit, listEventAuditsWithRouting } from '../audit/store';
 import { AUDIT_STATUSES, type AuditRoutingStage } from '../audit/types';
 import { findMailJobByEventId } from '../mail-queue/store';
@@ -96,9 +97,15 @@ export function registerAdminAuditRoutes(app: Hono, runtime: WebhookHubRuntime):
 
     if (outcome) {
       const filtered = enriched.filter((item) => item.deliveryOutcome.outcome === outcome);
+      const restored = restoreAuditListItems(
+        runtime.db,
+        filtered.slice(offset, offset + limit),
+        runtime.secrets.encryptKey,
+        runtime.now(),
+      );
       return c.json({
         ok: true,
-        items: filtered.slice(offset, offset + limit),
+        items: restored,
         total: filtered.length,
         limit,
         offset,
@@ -106,9 +113,15 @@ export function registerAdminAuditRoutes(app: Hono, runtime: WebhookHubRuntime):
       });
     }
 
+    const restored = restoreAuditListItems(
+      runtime.db,
+      enriched,
+      runtime.secrets.encryptKey,
+      runtime.now(),
+    );
     return c.json({
       ok: true,
-      items: enriched,
+      items: restored,
       total: rawTotal,
       limit,
       offset,
@@ -174,9 +187,15 @@ export function registerAdminAuditRoutes(app: Hono, runtime: WebhookHubRuntime):
       };
     }
 
+    const restored = restoreAuditDetail(
+      runtime.db,
+      audit,
+      runtime.secrets.encryptKey,
+      runtime.now(),
+    );
     return c.json({
       ok: true,
-      audit,
+      audit: restored,
       deliveryOutcome,
       deliveries,
       gatewayState,

@@ -83,7 +83,7 @@ function nullablePreviewText(value: unknown, maxChars: number): string | null {
   return text.length > 0 ? text : null;
 }
 
-interface AuditListPreview {
+export interface AuditListPreview {
   subject: string;
   senderName: string | null;
   senderAddress: string | null;
@@ -107,7 +107,9 @@ function previewFromRaw(raw: {
   };
 }
 
-function previewFromEvent(event: Partial<AuditEventSnapshot> | undefined): AuditListPreview {
+export function auditPreviewFromEvent(
+  event: Partial<AuditEventSnapshot> | undefined,
+): AuditListPreview {
   const metadata = event?.metadata;
   const accountName =
     metadata && typeof metadata.accountName === 'string' ? metadata.accountName : null;
@@ -144,7 +146,7 @@ function rowToRecord(row: EventAuditRow): EventAuditRecord {
   );
   return {
     ...rowToListItem(row),
-    ...previewFromEvent(normalized.event),
+    ...auditPreviewFromEvent(normalized.event),
     ingress: parseJsonColumn<AuditIngressStage>(row.stageIngressJson, 'stage_ingress_json'),
     normalized,
     redaction: parseJsonColumn<AuditRedactionStage>(row.stageRedactionJson, 'stage_redaction_json'),

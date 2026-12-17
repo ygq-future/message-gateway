@@ -371,20 +371,20 @@ describe('golden corpus routing & AI fail-safe invariants', () => {
     expect(matched.map((r) => r.id)).toEqual(['sms-high', 'sms-all']);
   });
 
-  it('pauses unconfirmed or pause-configured AI rules when AI is unavailable instead of widening or leaking raw text', () => {
-    const unconfirmedFallback = makeRule({
+  it('forwards the original by default on AI failure while respecting explicit pause and drop', () => {
+    const defaultForward = makeRule({
       mode: 'ai_filter',
       aiFailureFallback: 'forward_original',
       aiFailureFallbackExplicit: false,
     });
-    expect(resolveRuleDeliveryAction(unconfirmedFallback, false)).toBe('pause');
+    expect(resolveRuleDeliveryAction(defaultForward, false)).toBe('fallback_original');
 
-    const explicitForward = makeRule({
+    const explicitPause = makeRule({
       mode: 'ai_filter',
-      aiFailureFallback: 'forward_original',
+      aiFailureFallback: 'pause',
       aiFailureFallbackExplicit: true,
     });
-    expect(resolveRuleDeliveryAction(explicitForward, false)).toBe('fallback_original');
+    expect(resolveRuleDeliveryAction(explicitPause, false)).toBe('pause');
 
     const explicitDrop = makeRule({
       mode: 'ai_filter',

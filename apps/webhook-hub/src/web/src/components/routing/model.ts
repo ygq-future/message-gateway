@@ -563,10 +563,16 @@ export function summarizeAdvancedSettings(draft: RoutingDraft, t: TranslateFn): 
   if (!draft.stopOnMatch) {
     items.push(t('hub.routing.summary.continueMatching'));
   }
-  if (draft.fallback === 'forward_original') {
-    items.push(t('hub.routing.fallback.forward_original'));
-  } else if (draft.fallback === 'drop') {
-    items.push(t('hub.routing.fallback.drop'));
+  if (draft.fallback !== ROUTING_RULE_DEFAULTS.aiFailureFallback) {
+    items.push(
+      t(
+        draft.fallback === 'pause'
+          ? 'hub.routing.fallback.pause'
+          : draft.fallback === 'drop'
+            ? 'hub.routing.fallback.drop'
+            : 'hub.routing.fallback.forward_original',
+      ),
+    );
   }
   return items.join(' · ');
 }

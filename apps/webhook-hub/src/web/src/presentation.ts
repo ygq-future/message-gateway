@@ -153,9 +153,51 @@ export function formatCounter(value: number, locale: string): string {
   return new Intl.NumberFormat(locale, { maximumFractionDigits: 0 }).format(safe);
 }
 
+export interface TokenCountDisplay {
+  /** Compact K/M/B value for tables and badges. */
+  compact: string;
+  /** Locale-grouped exact value for tooltips and assistive labels. */
+  exact: string;
+}
+
+const TOKEN_UNITS = [
+  { threshold: 1_000_000_000, suffix: 'B' },
+  { threshold: 1_000_000, suffix: 'M' },
+  { threshold: 1_000, suffix: 'K' },
+] as const;
+
+/**
+ * Formats an AI token total with K/M/B thresholds while keeping the exact value available.
+ * Rounding that would reach 1000 of a unit is promoted to the next unit instead of showing
+ * `1000K` or `1000M`.
+ */
+export function formatTokenCount(value: number, locale: string): TokenCountDisplay {
+  const safe = Number.isFinite(value) && value > 0 ? Math.trunc(value) : 0;
+  const exact = formatCounter(safe, locale);
+  if (safe < TOKEN_UNITS[TOKEN_UNITS.length - 1]!.threshold) return { compact: exact, exact };
+  const startIndex = TOKEN_UNITS.findIndex((unit) => safe >= unit.threshold);
+  const compactAt = (index: number): string => {
+    const unit = TOKEN_UNITS[index]!;
+    const scaled = Math.round((safe / unit.threshold) * 10) / 10;
+    if (scaled >= 1000 && index > 0) return compactAt(index - 1);
+    return `${scaled.toFixed(1).replace(/\.0$/, '')}${unit.suffix}`;
+  };
+  return { compact: compactAt(startIndex), exact };
+}
+
+/** Total token usage, deriving the total from input + output only when the provider omitted it. */
+export function aiTokenTotal(
+  usage:
+    { promptTokens?: number; completionTokens?: number; totalTokens?: number } | null | undefined,
+): number {
+  if (!usage) return 0;
+  return usage.totalTokens ?? (usage.promptTokens ?? 0) + (usage.completionTokens ?? 0);
+}
+
 export interface ProviderStatsView {
   analysisCount: string;
   totalTokens: string;
+  totalTokensExact: string;
   successPercent: string | undefined;
   successTone: 'success' | 'warning' | 'danger' | undefined;
   /** True when the node has never received a counted request. */
@@ -169,9 +211,11 @@ export interface ProviderStatsView {
 export function providerStatsView(stats: AiProviderStats, locale: string): ProviderStatsView {
   const rate =
     stats.analysisCount > 0 ? Math.round((stats.successCount / stats.analysisCount) * 100) : null;
+  const tokens = formatTokenCount(stats.totalTokens, locale);
   return {
     analysisCount: formatCounter(stats.analysisCount, locale),
-    totalTokens: formatCounter(stats.totalTokens, locale),
+    totalTokens: tokens.compact,
+    totalTokensExact: tokens.exact,
     successPercent: rate === null ? undefined : `${rate}%`,
     successTone:
       rate === null ? undefined : rate >= 90 ? 'success' : rate >= 50 ? 'warning' : 'danger',

@@ -513,7 +513,7 @@ describe('Dry-Run simulator', () => {
     }
   });
 
-  it('reports fallbackApplied when a smart draft explicitly forwards original, and pauses otherwise', async () => {
+  it('forwards original on AI failure by default, respects explicit pause, and keeps placeholders out', async () => {
     const runtime = createTestRuntime({
       now: () => NOW_MS,
       fetchImpl: () => Promise.resolve(new Response('not found', { status: 404 })),
@@ -531,6 +531,7 @@ describe('Dry-Run simulator', () => {
           targetChannelAlias: 'draft-channel',
           contentPreset: 'smart',
           mode: 'direct',
+          aiFailureFallback: 'pause',
         },
       });
       expect(paused.stages.routing.previews[0]?.wouldDispatch).toBe(false);
@@ -545,7 +546,6 @@ describe('Dry-Run simulator', () => {
           targetChannelAlias: 'draft-channel',
           contentPreset: 'smart',
           mode: 'direct',
-          aiFailureFallback: 'forward_original',
         },
       });
 
@@ -553,6 +553,7 @@ describe('Dry-Run simulator', () => {
       expect(preview?.wouldDispatch).toBe(true);
       expect(preview?.fallbackApplied).toBe(true);
       expect(preview?.content).toContain('Your verification code is 654321');
+      expect(preview?.content).not.toContain('{{OTP_');
       expect(preview?.content).toContain('Android SMS');
     } finally {
       runtime.close();

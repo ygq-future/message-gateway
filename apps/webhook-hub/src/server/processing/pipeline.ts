@@ -281,7 +281,11 @@ export async function processEvent(
 
     if (action === 'fallback_original') aiFallbackTriggered = true;
 
-    const rendered = renderRulePush(rule, event, patch, renderContext);
+    // Forward the original event (never the placeholder-redacted AI-safe copy) on fallback.
+    const rendered = renderRulePush(rule, event, patch, {
+      ...renderContext,
+      ...(action === 'fallback_original' ? { forceOriginal: true } : {}),
+    });
     const dispatchId =
       rule.targetChannelAliases.length <= 1
         ? deterministicDispatchId(event.idempotencyKey, rule.targetChannelAlias)

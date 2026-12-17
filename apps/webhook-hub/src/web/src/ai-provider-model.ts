@@ -117,6 +117,15 @@ export function validateProviderDraft(
   return undefined;
 }
 
+/** Model discovery needs an endpoint plus either a freshly typed key or the stored key. */
+export function canFetchProviderModels(
+  draft: Pick<ProviderDraft, 'baseUrl' | 'apiKey'>,
+  provider: Pick<AiProviderAdmin, 'hasApiKey'> | null,
+): boolean {
+  if (!draft.baseUrl.trim()) return false;
+  return draft.apiKey.trim().length > 0 || (provider?.hasApiKey ?? false);
+}
+
 export function toProviderPayload(draft: ProviderDraft): AiProviderInput {
   return {
     name: draft.name.trim(),

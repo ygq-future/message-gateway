@@ -99,7 +99,7 @@ export function setRedactionMappingRetentionDays(
   return days;
 }
 
-function redactionMappingAad(id: string): string {
+export function redactionMappingAad(id: string): string {
   return `webhook-hub:redaction-mapping:${id}`;
 }
 

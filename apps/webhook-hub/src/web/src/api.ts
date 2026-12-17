@@ -615,6 +615,15 @@ export interface MailboxDiscovery {
   error?: string;
 }
 
+export type AuditRestorationStatus = 'none' | 'complete' | 'partial' | 'expired' | 'unavailable';
+
+export interface AuditRestorationSummary {
+  status: AuditRestorationStatus;
+  restored: number;
+  expired: number;
+  unavailable: number;
+}
+
 export interface AuditListItem {
   id: string;
   eventId: string;
@@ -634,6 +643,7 @@ export interface AuditListItem {
   sourceMailbox: string | null;
   sourceFolder: string | null;
   deliveryOutcome?: MessageDeliveryOutcomeSummary;
+  restoration?: AuditRestorationSummary;
 }
 
 export interface AuditSpanHit {

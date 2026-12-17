@@ -162,6 +162,7 @@ function MessageHistory({ onImportAudit }: AuditsPageProps) {
       cell: (item) => {
         const subject = item.subject || t('hub.audits.noSubject');
         const sender = auditSenderLabel(item) || t('hub.audits.unknownSender');
+        const restoration = item.restoration;
         return (
           <div className="flex min-w-0 flex-col gap-0.5">
             <span className="truncate text-xs font-medium text-fg" title={subject}>
@@ -170,6 +171,17 @@ function MessageHistory({ onImportAudit }: AuditsPageProps) {
             <span className="truncate text-[11px] text-fg-muted" title={sender}>
               {sender}
             </span>
+            {restoration && restoration.status !== 'none' ? (
+              <span
+                className={
+                  restoration.status === 'complete'
+                    ? 'truncate text-[10px] text-fg-muted'
+                    : 'truncate text-[10px] text-warning'
+                }
+              >
+                {t(`hub.audits.restoration.status.${restoration.status}`)}
+              </span>
+            ) : null}
           </div>
         );
       },

@@ -297,7 +297,9 @@ export function AiPage() {
               {t('hub.ai.usage.analyses', { count: view.analysisCount })}
             </span>
             <span className="truncate text-[11px] text-fg-muted tabular-nums">
-              {t('hub.ai.usage.tokens', { count: view.totalTokens })}
+              <span title={view.totalTokensExact} aria-label={view.totalTokensExact}>
+                {t('hub.ai.usage.tokens', { count: view.totalTokens })}
+              </span>
               {view.successPercent
                 ? ` · ${t('hub.ai.usage.rate', { rate: view.successPercent })}`
                 : ''}

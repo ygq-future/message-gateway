@@ -113,6 +113,8 @@ export interface PushRenderContext {
   locale?: PushLocale;
   /** Source/mailbox display name resolved by the caller (`sources.name`). */
   sourceName?: string;
+  /** AI failure fallback: always render the original message, ignoring smart/custom presets. */
+  forceOriginal?: boolean;
 }
 
 /** An explicit per-rule language wins; `inherit` (or a missing legacy value) follows the global one. */
@@ -240,6 +242,9 @@ export function renderPresetContent(
 ): PresetRenderResult {
   const locale = resolveRulePushLocale(rule, context.locale);
   const renderContext = locale === context.locale ? context : { ...context, locale };
+  if (context.forceOriginal) {
+    return { content: originalMessage(event, renderContext), fallbackApplied: true };
+  }
   if (rule.contentPreset === 'custom') {
     const rendered = renderTemplate(rule.messageTemplate, {
       event: {

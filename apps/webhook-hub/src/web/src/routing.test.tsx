@@ -15,6 +15,16 @@ import { SearchableMultiSelect } from './components/routing/SearchableMultiSelec
 import { AI_CATEGORIES } from '../../ai-policy';
 import { DEFAULT_MESSAGE_TEMPLATE } from '../../defaults';
 import {
+  effectiveUrgencyLevels,
+  urgencyLevelsFromMinimum,
+  ORDERED_URGENCIES,
+  applyRoutingModeChange,
+  categoryFilterState,
+  hasNotifyCondition,
+  resolveCategoryFilterMode,
+  switchCategoryFilterMode,
+} from './components/routing/ai-filters';
+import {
   addCategoryValue,
   buildConditions,
   buildRoutingPayload,
@@ -149,10 +159,10 @@ describe('Routing drawer draft handling', () => {
     expect(buildConditions(draft)).toEqual({ aiExcludedCategories: ['social', 'promo'] });
     expect(buildConditions({ ...draft, mode: 'direct' })).toEqual({});
   });
-  it('defaults new rules to direct forwarding with safe pause fallback and optional name', () => {
+  it('defaults new rules to direct forwarding with forward-original fallback and optional name', () => {
     const draft = toRoutingDraft(null);
     expect(draft.mode).toBe('direct');
-    expect(draft.fallback).toBe('pause');
+    expect(draft.fallback).toBe('forward_original');
     expect(draft.template).toBe(DEFAULT_MESSAGE_TEMPLATE);
 
     const payload = buildRoutingPayload({
@@ -831,7 +841,7 @@ describe('Routing form simplification', () => {
     expect(html).toContain('AI 条件');
     expect(html).toContain('仅接收所选分类: 验证码, 资金交易');
     expect(html).toContain('至少达到 高');
-    expect(html).toContain('仅在 AI 建议「需要通知」时发送');
+    expect(html).toContain('只发送 AI 认为需要提醒的消息');
     expect((html.match(/>调整</g) ?? []).length).toBe(1);
   });
 
@@ -944,6 +954,140 @@ describe('RoutingTargetPicker compact layout', () => {
     expect(html).not.toContain('>个人<');
     expect(html).toContain(
       'aria-label="我 · Telegram Bot（Ops TG Bot）、家人 · Telegram Bot（Ops TG Bot）"',
+    );
+  });
+});
+
+describe('Routing editor details and AI filter behavior', () => {
+  const renderForm = (
+    draft: Parameters<typeof toRoutingDraft>[0],
+    overrides: Partial<Parameters<typeof RoutingRuleForm>[0]> = {},
+  ) =>
+    renderToStaticMarkup(
+      <MgUiProvider defaultLocale="zh-CN" defaultTheme="light">
+        <AiReadinessProvider initialReadiness={READY_AI}>
+          <RoutingRuleForm
+            draft={toRoutingDraft(draft)}
+            patch={() => {}}
+            channels={[]}
+            previewOptions={[]}
+            previewAuditId=""
+            onPreviewAuditChange={() => {}}
+            onRunPreview={() => {}}
+            previewing={false}
+            preview={null}
+            saving={false}
+            error={null}
+            onSubmit={() => {}}
+            onClose={() => {}}
+            {...overrides}
+          />
+        </AiReadinessProvider>
+      </MgUiProvider>,
+    );
+
+  it('keeps enabled and all-sources controls on the sources heading row', () => {
+    const html = renderForm(null);
+    const headingAt = html.indexOf('1. 消息来源');
+    const allSourcesAt = html.indexOf('所有来源');
+    const enabledAt = html.indexOf('启用此规则');
+    expect(headingAt).toBeGreaterThan(-1);
+    expect(allSourcesAt).toBeGreaterThan(headingAt);
+    expect(enabledAt).toBeGreaterThan(allSourcesAt);
+  });
+
+  it('allows selecting include/exclude categories before any category is checked', () => {
+    expect(categoryFilterState([], [])).toBe('any');
+    expect(categoryFilterState(['finance'], [])).toBe('include');
+    expect(categoryFilterState([], ['spam'])).toBe('exclude');
+    expect(categoryFilterState(['finance'], ['spam'])).toBe('mixed');
+    expect(resolveCategoryFilterMode('any', 'include')).toBe('include');
+    expect(resolveCategoryFilterMode('any', 'exclude')).toBe('exclude');
+    expect(resolveCategoryFilterMode('any', null)).toBe('any');
+    expect(resolveCategoryFilterMode('include', 'exclude')).toBe('include');
+    expect(
+      switchCategoryFilterMode({ aiCategories: [], aiExcludedCategories: [] }, 'include'),
+    ).toEqual({ aiCategories: [], aiExcludedCategories: [] });
+    expect(
+      switchCategoryFilterMode({ aiCategories: ['finance'], aiExcludedCategories: [] }, 'exclude'),
+    ).toEqual({ aiCategories: [], aiExcludedCategories: ['finance'] });
+    expect(
+      switchCategoryFilterMode(
+        { aiCategories: ['finance'], aiExcludedCategories: ['spam'] },
+        'include',
+      ),
+    ).toEqual({ aiCategories: ['finance', 'spam'], aiExcludedCategories: [] });
+  });
+
+  it('keeps an explicit unrestricted urgency selection through a rule round trip', () => {
+    const draft = toRoutingDraft({ ...BASE_RULE, mode: 'ai_filter', conditions: {} });
+    expect(effectiveUrgencyLevels(draft)).toEqual(['normal', 'high', 'critical']);
+    const conditions = buildConditions({
+      ...draft,
+      aiUrgencies: urgencyLevelsFromMinimum('all', draft.mode),
+    });
+    expect(conditions.aiUrgencies).toEqual(['low', 'normal', 'high', 'critical']);
+    expect(
+      effectiveUrgencyLevels(toRoutingDraft({ ...BASE_RULE, mode: 'ai_filter', conditions })),
+    ).toEqual(ORDERED_URGENCIES);
+  });
+
+  it('shows the effective minimum urgency for each mode', () => {
+    const organize = renderForm({
+      ...BASE_RULE,
+      mode: 'ai_organize',
+      conditions: {},
+    });
+    expect(organize).toContain('AI 紧急度: 不限');
+    expect(organize).not.toContain('AI 紧急度: 不限分类');
+
+    const filter = renderForm({
+      ...BASE_RULE,
+      mode: 'ai_filter',
+      conditions: {},
+    });
+    expect(filter).toContain('AI 紧急度: 至少达到 普通');
+    expect(filter).not.toContain('AI 紧急度: 不限分类');
+  });
+
+  it('explains existing recommendation filters and allows removing them', () => {
+    const plain = renderForm({ ...BASE_RULE, mode: 'ai_filter', conditions: {} });
+    expect(plain).not.toContain('移除条件');
+    const legacy = renderForm({
+      ...BASE_RULE,
+      mode: 'ai_filter',
+      conditions: { aiShouldNotify: false },
+    });
+    expect(legacy).toContain('只发送 AI 认为可以忽略的消息');
+    expect(legacy).toContain('移除条件');
+
+    const draft = toRoutingDraft({
+      ...BASE_RULE,
+      mode: 'ai_filter',
+      conditions: { aiShouldNotify: false },
+    });
+    expect(hasNotifyCondition(draft)).toBe(true);
+    expect(buildConditions(draft)).toEqual({ aiShouldNotify: false });
+    expect(buildConditions({ ...draft, notify: 'any' })).toEqual({});
+  });
+
+  it('uses smart defaults on mode switch without forcing notification advice', () => {
+    const fresh = toRoutingDraft(null);
+    const filter = applyRoutingModeChange(fresh, 'ai_filter');
+    expect(filter).toMatchObject({
+      mode: 'ai_filter',
+      contentPreset: 'smart',
+      aiUrgencies: ['high', 'critical'],
+      notify: 'any',
+    });
+
+    const customized = { ...fresh, mode: 'ai_filter' as const, aiUrgencies: ['low' as const] };
+    expect(applyRoutingModeChange(customized, 'ai_filter').aiUrgencies).toEqual(['low']);
+    expect(applyRoutingModeChange({ ...fresh, notify: 'no' as const }, 'ai_filter').notify).toBe(
+      'no',
+    );
+    expect(applyRoutingModeChange({ ...fresh, notify: 'no' as const }, 'direct').notify).toBe(
+      'any',
     );
   });
 });

@@ -1,10 +1,11 @@
 import { useState } from 'react';
 import { Button, Popover, useI18n, useToast } from '@mg/ui';
 import { Ellipsis } from 'lucide-react';
-import { hubApi, type InternalMailbox, type AdminSource } from '../../api';
+import { hubApi, type AdminSource } from '../../api';
+import type { MailAccount } from '../../mail/api';
 import { copyText, publicHookUrl } from '../../presentation';
 
-type SourceItem = { mail: InternalMailbox; hook: null } | { mail: null; hook: AdminSource };
+type SourceItem = { mail: MailAccount; hook: null } | { mail: null; hook: AdminSource };
 export function SourceActions({
   row,
   readOnly,
@@ -24,7 +25,7 @@ export function SourceActions({
   onQr: (source: AdminSource) => void;
   onUpdate: (source: AdminSource) => void;
   onPoll: () => Promise<void>;
-  onReset: (mail: InternalMailbox) => void;
+  onReset: (mail: MailAccount) => void;
 }) {
   const { mail, hook } = row;
   const item = mail ?? hook;
@@ -33,7 +34,7 @@ export function SourceActions({
   const toast = useToast();
   const [menu, setMenu] = useState(false);
   const [busy, setBusy] = useState(false);
-  const handlePollMailbox = async (mailbox: InternalMailbox) => {
+  const handlePollMailbox = async (mailbox: MailAccount) => {
     setBusy(true);
     try {
       await hubApi.pollMailbox(mailbox.id);

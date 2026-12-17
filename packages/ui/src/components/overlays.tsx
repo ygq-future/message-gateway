@@ -289,6 +289,7 @@ export interface PopoverProps {
   side?: 'top' | 'bottom' | 'left' | 'right';
   align?: 'start' | 'center' | 'end';
   sideOffset?: number;
+  width?: 'trigger' | 'content';
   className?: string;
 }
 
@@ -300,6 +301,7 @@ export function Popover({
   side = 'bottom',
   align = 'end',
   sideOffset = 6,
+  width,
   className,
 }: PopoverProps) {
   return (
@@ -309,7 +311,12 @@ export function Popover({
         <BasePopover.Positioner side={side} align={align} sideOffset={sideOffset} className="z-50">
           <BasePopover.Popup
             className={cn(
-              'min-w-44 rounded-md border border-border bg-elevated p-2 text-fg shadow-lg outline-none data-ending-style:animate-out data-ending-style:fade-out-0 data-ending-style:zoom-out-95 data-starting-style:animate-in data-starting-style:fade-in-0 data-starting-style:zoom-in-95',
+              'max-h-(--available-height) max-w-(--available-width) overflow-y-auto rounded-md border border-border bg-elevated p-2 text-fg shadow-lg outline-none data-ending-style:animate-out data-ending-style:fade-out-0 data-ending-style:zoom-out-95 data-starting-style:animate-in data-starting-style:fade-in-0 data-starting-style:zoom-in-95',
+              width === 'trigger'
+                ? 'w-(--anchor-width)'
+                : width === 'content'
+                  ? 'w-max'
+                  : 'min-w-44',
               className,
             )}
           >
@@ -343,7 +350,7 @@ export function Tooltip({ content, children, side = 'top', sideOffset = 6 }: Too
       <BaseTooltip.Trigger render={children} />
       <BaseTooltip.Portal>
         <BaseTooltip.Positioner side={side} sideOffset={sideOffset} className="z-50">
-          <BaseTooltip.Popup className="max-w-xs rounded border border-border bg-fg px-2 py-1 text-xs font-medium text-canvas shadow-md data-ending-style:animate-out data-ending-style:fade-out-0 data-starting-style:animate-in data-starting-style:fade-in-0">
+          <BaseTooltip.Popup className="max-w-[min(20rem,var(--available-width))] rounded-md border border-border bg-elevated px-2.5 py-1.5 text-xs font-medium text-fg shadow-md data-ending-style:animate-out data-ending-style:fade-out-0 data-starting-style:animate-in data-starting-style:fade-in-0">
             {content}
           </BaseTooltip.Popup>
         </BaseTooltip.Positioner>

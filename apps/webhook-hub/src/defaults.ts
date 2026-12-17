@@ -124,7 +124,8 @@ export const ROUTING_RULE_DEFAULTS = {
   aiPolicy: 'inherit',
   /** A `direct` rule never consumes AI output. */
   directAiPolicy: 'skip_fast_path',
-  aiFailureFallback: 'pause',
+  /** Fresh rules forward the original message when AI is unavailable; pause/drop are opt-in. */
+  aiFailureFallback: 'forward_original',
   contentPreset: 'smart',
   directContentPreset: 'original',
   /** Legacy column fallback; every rule written through the API carries an explicit preset. */

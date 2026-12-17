@@ -99,6 +99,34 @@ describe('source notifications binding & pause isolation', () => {
       expect(mail.kind).toBe('complex');
       expect(first.rule.version).toBe(1);
       expect(first.rule.targetChannelAliases).toEqual(['tg-me']);
+      expect(first.rule.aiFailureFallback).toBe('forward_original');
+
+      // An explicitly saved pause survives quick-setup edits of the same simple rule.
+      const pausedRule = createRoutingRule(
+        runtime.db,
+        routingRuleInputSchema.parse({
+          name: 'Paused quick rule',
+          mode: 'direct',
+          targetChannelAliases: ['tg-me'],
+          conditions: { sourceKeys: ['paused-source'] },
+          aiFailureFallback: 'pause',
+        }),
+        NOW_MS,
+      );
+      const pausedUpdate = upsertSimpleSourceNotification(
+        runtime.db,
+        {
+          sourceRef: 'webhook:paused-source',
+          ruleId: pausedRule.id,
+          mode: 'direct',
+          targetChannelAliases: ['tg-me'],
+        },
+        readiness,
+        NOW_MS,
+      );
+      expect(pausedUpdate.ok).toBe(true);
+      if (!pausedUpdate.ok) throw new Error('expected ok');
+      expect(pausedUpdate.rule.aiFailureFallback).toBe('pause');
 
       // Retry without version updates the SAME simple rule rather than duplicating it.
       const second = upsertSimpleSourceNotification(

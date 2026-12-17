@@ -1,7 +1,12 @@
 import type { ReactNode } from 'react';
 import { Badge, CodeBlock, DiffHighlight, useI18n } from '@mg/ui';
 import type { AiSafeEventPayload, DryRunResult, FieldRedactionReport } from '../../api';
-import { placeholderSegments, restorationSegments } from '../../presentation';
+import {
+  aiTokenTotal,
+  formatTokenCount,
+  placeholderSegments,
+  restorationSegments,
+} from '../../presentation';
 import { categoryLabel, suppressionLabel } from '../routing/model';
 
 const AI_STATUS_TONE: Record<
@@ -64,8 +69,11 @@ export interface StageTimelineProps {
 }
 
 export function StageTimeline({ result }: StageTimelineProps) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const stages = result.stages;
+  const aiTokens = stages.ai.tokenUsage
+    ? formatTokenCount(aiTokenTotal(stages.ai.tokenUsage), locale)
+    : null;
 
   return (
     <div className="flex flex-col gap-2.5">
@@ -203,11 +211,15 @@ export function StageTimeline({ result }: StageTimelineProps) {
               ? t('hub.dryRun.ai.externalYes')
               : t('hub.dryRun.ai.externalNo')}
           </dd>
-          {stages.ai.tokenUsage ? (
+          {aiTokens ? (
             <>
               <dt className="text-fg-muted">{t('hub.dryRun.ai.tokens')}</dt>
-              <dd className="text-right font-mono text-fg">
-                {stages.ai.tokenUsage.totalTokens ?? 0}
+              <dd
+                className="text-right font-mono text-fg tabular-nums"
+                title={aiTokens.exact}
+                aria-label={aiTokens.exact}
+              >
+                {aiTokens.compact}
               </dd>
             </>
           ) : null}

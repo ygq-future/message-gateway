@@ -16,11 +16,12 @@ import {
   hubApi,
   type AiPipelineStatus,
   type AuditRecord,
+  type AuditRestorationSummary,
   type GatewayDeliveryStatusItem,
   type MailDedupMatch,
   type MessageDeliveryOutcomeSummary,
 } from '../api';
-import { OUTCOME_TONE } from '../presentation';
+import { OUTCOME_TONE, aiTokenTotal, formatTokenCount } from '../presentation';
 
 const OUTCOME_REASON_KEYS = {
   source_notifications_paused: 'hub.audits.reason.source_notifications_paused',
@@ -38,6 +39,39 @@ const OUTCOME_REASON_KEYS = {
 
 function isKnownOutcomeReason(reason: string): reason is keyof typeof OUTCOME_REASON_KEYS {
   return Object.prototype.hasOwnProperty.call(OUTCOME_REASON_KEYS, reason);
+}
+
+export function AuditRestorationNotice({ restoration }: { restoration?: AuditRestorationSummary }) {
+  const { t } = useI18n();
+  if (!restoration || restoration.status === 'none') return null;
+  const tone: 'info' | 'warning' = restoration.status === 'complete' ? 'info' : 'warning';
+  const message =
+    restoration.status === 'complete'
+      ? t('hub.audits.restoration.complete', { count: restoration.restored })
+      : restoration.status === 'partial'
+        ? t('hub.audits.restoration.partial', {
+            restored: restoration.restored,
+            expired: restoration.expired,
+            unavailable: restoration.unavailable,
+          })
+        : restoration.status === 'expired'
+          ? t('hub.audits.restoration.expired', { count: restoration.expired })
+          : t('hub.audits.restoration.unavailable', { count: restoration.unavailable });
+  return (
+    <section
+      role="status"
+      aria-label={t('hub.audits.restoration.title')}
+      className="flex flex-col gap-1 rounded-md border border-border bg-subtle/60 px-3 py-2"
+    >
+      <div className="flex flex-wrap items-center gap-1.5">
+        <Badge tone={tone}>{t(`hub.audits.restoration.status.${restoration.status}`)}</Badge>
+        <span className="text-xs text-fg">{message}</span>
+      </div>
+      {restoration.expired > 0 || restoration.unavailable > 0 ? (
+        <p className="text-[11px] text-fg-muted">{t('hub.audits.restoration.expiredHint')}</p>
+      ) : null}
+    </section>
+  );
 }
 
 const AI_STATUS_TONE: Record<AiPipelineStatus, 'success' | 'warning' | 'neutral' | 'danger'> = {
@@ -199,6 +233,11 @@ export function AuditDetailDrawer({
     }
   };
 
+  const tokenDisplay =
+    audit?.ai.tokenUsage !== undefined
+      ? formatTokenCount(aiTokenTotal(audit.ai.tokenUsage), locale)
+      : null;
+
   return (
     <Drawer
       open={open}
@@ -252,6 +291,8 @@ export function AuditDetailDrawer({
               <Badge tone="neutral">{t('hub.audits.rawExpired')}</Badge>
             )}
           </div>
+
+          <AuditRestorationNotice restoration={audit.restoration} />
 
           {deliveryOutcome?.reason ? (
             <p className="rounded-md border border-border bg-subtle/60 px-3 py-2 text-xs text-fg">
@@ -444,6 +485,18 @@ export function AuditDetailDrawer({
                       ? t('hub.dryRun.ai.externalYes')
                       : t('hub.dryRun.ai.externalNo')}
                   </dd>
+                  {tokenDisplay ? (
+                    <>
+                      <dt className="text-fg-muted">{t('hub.audits.detail.tokens')}</dt>
+                      <dd
+                        className="text-right font-mono text-fg tabular-nums"
+                        title={tokenDisplay.exact}
+                        aria-label={tokenDisplay.exact}
+                      >
+                        {tokenDisplay.compact}
+                      </dd>
+                    </>
+                  ) : null}
                 </dl>
                 {audit.ai.output ? (
                   <div className="flex flex-wrap items-center gap-1.5">

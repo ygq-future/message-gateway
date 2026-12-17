@@ -1,8 +1,16 @@
 import { useState } from 'react';
 import { Badge, Button, Checkbox, RadioGroup, Select, useI18n } from '@mg/ui';
 import { AI_CATEGORIES, knownAiCategory, type AiCategory } from '../../../../ai-policy';
-import { FILTER_URGENCIES } from '../../../../defaults';
 import type { AiUrgency } from '../../api';
+import {
+  effectiveUrgencyLevels,
+  urgencyLevelsFromMinimum,
+  ORDERED_URGENCIES,
+  categoryFilterState,
+  resolveCategoryFilterMode,
+  switchCategoryFilterMode,
+  type CategoryFilterMode,
+} from './ai-filters';
 import {
   CATEGORY_KEYS,
   URGENCY_KEYS,
@@ -13,17 +21,10 @@ import {
   type RoutingDraft,
 } from './model';
 
-const ORDERED_URGENCIES: readonly AiUrgency[] = ['low', 'normal', 'high', 'critical'];
-
-function urgenciesFromMin(minUrgency: AiUrgency): AiUrgency[] {
-  const index = ORDERED_URGENCIES.indexOf(minUrgency);
-  return ORDERED_URGENCIES.slice(Math.max(index, 0));
-}
-
 function detectMinUrgency(urgencies: readonly AiUrgency[]): AiUrgency | null {
   if (urgencies.length === 0) return null;
   for (const candidate of ORDERED_URGENCIES) {
-    const expected = urgenciesFromMin(candidate);
+    const expected = ORDERED_URGENCIES.slice(ORDERED_URGENCIES.indexOf(candidate));
     if (
       expected.length === urgencies.length &&
       expected.every((level) => urgencies.includes(level))
@@ -40,23 +41,16 @@ export interface RoutingAiControlsProps {
   locked: boolean;
 }
 
-/**
- * One AI condition area: a single summary line with one edit toggle. The three groups (category,
- * urgency, recommendation) only appear together after expanding, and stay read-only while AI is
- * not ready.
- */
 export function RoutingAiControls({ draft, patch, locked }: RoutingAiControlsProps) {
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
 
-  const hasInclude = draft.aiCategories.length > 0;
-  const hasExclude = draft.aiExcludedCategories.length > 0;
-  const mixedCategories = hasInclude && hasExclude;
-  const catMode: 'any' | 'include' | 'exclude' = hasInclude
-    ? 'include'
-    : hasExclude
-      ? 'exclude'
-      : 'any';
+  const filterState = categoryFilterState(draft.aiCategories, draft.aiExcludedCategories);
+  const mixedCategories = filterState === 'mixed';
+  // Choosing include/exclude before picking any category must stay selected, so the radio group
+  // cannot derive its mode from non-empty lists alone.
+  const [emptyCategoryMode, setEmptyCategoryMode] = useState<CategoryFilterMode | null>(null);
+  const catMode = resolveCategoryFilterMode(filterState, emptyCategoryMode);
 
   const activeCategoryList =
     catMode === 'exclude' ? draft.aiExcludedCategories : draft.aiCategories;
@@ -64,14 +58,18 @@ export function RoutingAiControls({ draft, patch, locked }: RoutingAiControlsPro
   const legacyExcludedValues = mixedCategories
     ? legacyCategoryValues(draft.aiExcludedCategories)
     : [];
+  const excludedCategorySummary =
+    mixedCategories && draft.aiExcludedCategories.length > 0
+      ? draft.aiExcludedCategories.map((entry) => categoryLabel(entry, t)).join(', ')
+      : null;
 
-  const minUrgency = detectMinUrgency(draft.aiUrgencies);
-  const effectiveUrgencies =
-    draft.aiUrgencies.length > 0
-      ? draft.aiUrgencies
-      : draft.mode === 'ai_filter'
-        ? [...FILTER_URGENCIES]
-        : [];
+  const changeCategoryMode = (nextMode: CategoryFilterMode) => {
+    setEmptyCategoryMode(nextMode === 'any' ? null : nextMode);
+    patch(switchCategoryFilterMode(draft, nextMode));
+  };
+
+  const effectiveUrgencies = effectiveUrgencyLevels(draft);
+  const minUrgency = detectMinUrgency(effectiveUrgencies);
   const [urgencyEditorMode, setUrgencyEditorMode] = useState<'min' | 'custom'>(() =>
     draft.aiUrgencies.length > 0 && minUrgency === null ? 'custom' : 'min',
   );
@@ -88,27 +86,21 @@ export function RoutingAiControls({ draft, patch, locked }: RoutingAiControlsPro
   const categorySummary = mixedCategories
     ? `${draft.aiCategories.map((c) => categoryLabel(c, t)).join(', ')} / -${draft.aiExcludedCategories.map((c) => categoryLabel(c, t)).join(', ')}`
     : activeCategoryList.length === 0
-      ? t('hub.routing.catMode.any')
+      ? catMode === 'any'
+        ? t('hub.routing.catMode.any')
+        : t(catMode === 'exclude' ? 'hub.routing.catMode.exclude' : 'hub.routing.catMode.include')
       : `${catMode === 'exclude' ? t('hub.routing.catMode.exclude') : t('hub.routing.catMode.include')}: ${activeCategoryList.map((c) => categoryLabel(c, t)).join(', ')}`;
 
   const urgencySummary =
-    effectiveUrgencies.length === 0
-      ? t('hub.routing.catMode.any')
+    effectiveUrgencies.length === 0 || minUrgency === 'low'
+      ? t('hub.routing.urgencyMode.any')
       : minUrgency
         ? t('hub.routing.urgencyMinLabel', { level: t(URGENCY_KEYS[minUrgency]) })
         : effectiveUrgencies.map((u) => t(URGENCY_KEYS[u])).join(', ');
 
-  const adviceSummary =
-    draft.notify === 'yes'
-      ? t('hub.routing.advice.notifyOnly')
-      : draft.notify === 'no'
-        ? t('hub.routing.advice.includeMuted')
-        : t('hub.routing.advice.any');
-
   const summary = [
     `${t('hub.routing.conditions.aiCategories')}: ${categorySummary}`,
     `${t('hub.routing.conditions.aiUrgencies')}: ${urgencySummary}`,
-    `${t('hub.routing.adviceLabel')}: ${adviceSummary}`,
   ].join(' · ');
 
   const expanded = open && !locked;
@@ -139,40 +131,26 @@ export function RoutingAiControls({ draft, patch, locked }: RoutingAiControlsPro
             <span className="text-[11px] font-medium text-fg-muted">
               {t('hub.routing.conditions.aiCategories')}
             </span>
+            <RadioGroup<CategoryFilterMode>
+              value={mixedCategories ? undefined : catMode}
+              options={[
+                { value: 'any', label: t('hub.routing.catMode.any') },
+                { value: 'include', label: t('hub.routing.catMode.include') },
+                { value: 'exclude', label: t('hub.routing.catMode.exclude') },
+              ]}
+              onValueChange={changeCategoryMode}
+              aria-label={t('hub.routing.conditions.aiCategories')}
+            />
             {mixedCategories ? (
-              <p className="text-[11px] text-warning">{t('hub.routing.catMixedHint')}</p>
-            ) : (
-              <RadioGroup
-                value={catMode}
-                options={[
-                  { value: 'any', label: t('hub.routing.catMode.any') },
-                  { value: 'include', label: t('hub.routing.catMode.include') },
-                  { value: 'exclude', label: t('hub.routing.catMode.exclude') },
-                ]}
-                onValueChange={(nextMode) => {
-                  if (nextMode === 'any') {
-                    patch({ aiCategories: [], aiExcludedCategories: [] });
-                  } else if (nextMode === 'include') {
-                    patch({
-                      aiCategories:
-                        draft.aiCategories.length > 0
-                          ? draft.aiCategories
-                          : draft.aiExcludedCategories,
-                      aiExcludedCategories: [],
-                    });
-                  } else {
-                    patch({
-                      aiExcludedCategories:
-                        draft.aiExcludedCategories.length > 0
-                          ? draft.aiExcludedCategories
-                          : draft.aiCategories,
-                      aiCategories: [],
-                    });
-                  }
-                }}
-                aria-label={t('hub.routing.conditions.aiCategories')}
-              />
-            )}
+              <div className="flex flex-col gap-1">
+                <p className="text-[11px] text-warning">{t('hub.routing.catMixedHint')}</p>
+                {excludedCategorySummary ? (
+                  <p className="text-[11px] text-fg-muted">
+                    {t('hub.routing.conditions.exclude')}: {excludedCategorySummary}
+                  </p>
+                ) : null}
+              </div>
+            ) : null}
 
             {catMode !== 'any' || mixedCategories ? (
               <div className="flex flex-wrap gap-2">
@@ -224,11 +202,11 @@ export function RoutingAiControls({ draft, patch, locked }: RoutingAiControlsPro
             />
             {urgencyEditorMode === 'min' ? (
               <Select
-                value={minUrgency ?? 'all'}
+                value={minUrgency === 'low' ? 'all' : (minUrgency ?? 'all')}
                 options={
                   [
-                    { value: 'all', label: t('hub.routing.catMode.any') },
-                    ...ORDERED_URGENCIES.map((level) => ({
+                    { value: 'all', label: t('hub.routing.urgencyMode.any') },
+                    ...ORDERED_URGENCIES.slice(1).map((level) => ({
                       value: level,
                       label: t('hub.routing.urgencyMinLabel', { level: t(URGENCY_KEYS[level]) }),
                     })),
@@ -236,7 +214,7 @@ export function RoutingAiControls({ draft, patch, locked }: RoutingAiControlsPro
                 }
                 onValueChange={(val) => {
                   patch({
-                    aiUrgencies: val === 'all' ? [] : urgenciesFromMin(val),
+                    aiUrgencies: urgencyLevelsFromMinimum(val, draft.mode),
                   });
                 }}
                 aria-label={t('hub.routing.conditions.aiUrgencies')}
@@ -246,35 +224,22 @@ export function RoutingAiControls({ draft, patch, locked }: RoutingAiControlsPro
                 {ORDERED_URGENCIES.map((level) => (
                   <Checkbox
                     key={level}
-                    checked={draft.aiUrgencies.includes(level)}
+                    checked={effectiveUrgencies.includes(level)}
                     onCheckedChange={(checked) => {
                       const next = checked
-                        ? Array.from(new Set([...draft.aiUrgencies, level]))
-                        : draft.aiUrgencies.filter((u) => u !== level);
-                      patch({ aiUrgencies: next });
+                        ? [...effectiveUrgencies, level]
+                        : effectiveUrgencies.filter((u) => u !== level);
+                      patch({
+                        aiUrgencies: next.length
+                          ? next
+                          : urgencyLevelsFromMinimum('all', draft.mode),
+                      });
                     }}
                     label={t(URGENCY_KEYS[level])}
                   />
                 ))}
               </div>
             )}
-          </div>
-
-          {/* Recommendation */}
-          <div className="flex flex-col gap-2 border-t border-border/70 pt-2">
-            <span className="text-[11px] font-medium text-fg-muted">
-              {t('hub.routing.adviceLabel')}
-            </span>
-            <RadioGroup
-              value={draft.notify}
-              options={[
-                { value: 'any', label: t('hub.routing.advice.any') },
-                { value: 'yes', label: t('hub.routing.advice.notifyOnly') },
-                { value: 'no', label: t('hub.routing.advice.includeMuted') },
-              ]}
-              onValueChange={(val) => patch({ notify: val })}
-              aria-label={t('hub.routing.adviceLabel')}
-            />
           </div>
         </div>
       ) : null}
