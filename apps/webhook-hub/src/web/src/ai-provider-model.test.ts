@@ -117,6 +117,7 @@ describe('AI provider draft model', () => {
     expect(
       canFetchProviderModels({ baseUrl: 'https://ai.test/v1', apiKey: '' }, { hasApiKey: true }),
     ).toBe(true);
+    expect(canFetchProviderModels({ baseUrl: '', apiKey: '' }, { hasApiKey: true })).toBe(false);
     expect(
       canFetchProviderModels({ baseUrl: 'https://ai.test/v1', apiKey: '' }, { hasApiKey: false }),
     ).toBe(false);

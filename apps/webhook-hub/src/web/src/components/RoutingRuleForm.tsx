@@ -22,6 +22,7 @@ import { RoutingAiControls } from './routing/RoutingAiControls';
 import { RoutingTargetPicker } from './routing/RoutingTargetPicker';
 import { SearchableMultiSelect } from './routing/SearchableMultiSelect';
 import type { SearchableMultiSelectOption } from './routing/selection';
+import { applyRoutingModeChange, hasNotifyCondition } from './routing/ai-filters';
 import {
   ROUTING_MODE_KEYS,
   SOURCE_TYPE_KEYS,
