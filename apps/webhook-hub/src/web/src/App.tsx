@@ -5,12 +5,10 @@ import {
   FirstRunSetupView,
   LoginView,
   MgUiProvider,
-  ModuleConnectionsDialog,
   SessionLoader,
   clearDrawerDrafts,
   sectionPath,
   useI18n,
-  useModuleConnections,
   useSectionRoute,
   type NavItem,
 } from '@mg/ui';
@@ -21,15 +19,12 @@ import { AiPage } from './pages/AiPage';
 import { AuditsPage } from './pages/AuditsPage';
 import { DestinationsPage } from './pages/DestinationsPage';
 import { DryRunPage, type DryRunSeed } from './pages/DryRunPage';
-import { OverviewPage } from './pages/OverviewPage';
 import { RedactionPage } from './pages/RedactionPage';
 import { RoutingPage } from './pages/RoutingPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { SourcesPage } from './pages/SourcesPage';
 
 const HUB_SECTIONS = [
-  'overview',
-  'status',
   'sources',
   'destinations',
   'routing',
@@ -44,31 +39,13 @@ type HubSection = (typeof HUB_SECTIONS)[number];
 
 function HubConsole() {
   const { t } = useI18n();
-  const { section: route, navigate } = useSectionRoute(HUB_SECTIONS, 'sources');
-  const section = route === 'overview' ? 'sources' : route;
+  const { section, navigate } = useSectionRoute(HUB_SECTIONS, 'sources');
   const [authStatus, setAuthStatus] = useState<AuthStatus | null>(null);
   const [authSubmitting, setAuthSubmitting] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
   const [dryRunSeed, setDryRunSeed] = useState<DryRunSeed | null>(null);
   const [routingInitialRuleId, setRoutingInitialRuleId] = useState<string | null>(null);
-  const [settingsTab, setSettingsTab] = useState<'privacy' | 'network' | 'diagnostics'>('privacy');
-  const [connectionsOpen, setConnectionsOpen] = useState(false);
-
-  const connections = useModuleConnections({
-    currentId: 'webhook-hub',
-    enabled: authStatus?.authenticated === true,
-    onSignedOut: (result) => {
-      setAuthStatus((prev) => (prev ? { ...prev, authenticated: false } : prev));
-      setAuthError(
-        result.unreachable.length > 0
-          ? t('common.shell.signedOutPartial', { count: result.unreachable.length })
-          : null,
-      );
-    },
-    onUnauthorized: () => {
-      setAuthStatus((prev) => (prev ? { ...prev, authenticated: false } : prev));
-    },
-  });
+  const [settingsTab, setSettingsTab] = useState<'privacy' | 'network' | 'logs'>('privacy');
 
   useEffect(() => {
     setUnauthorizedListener(() => {
@@ -118,13 +95,11 @@ function HubConsole() {
   ];
 
   const activeTitle =
-    section === 'status'
-      ? t('hub.overview.title')
-      : section === 'redaction'
-        ? t('hub.nav.redaction')
-        : section === 'dryRun'
-          ? t('hub.nav.dryRun')
-          : (navItems.find((item) => item.id === section)?.label ?? t('hub.service.name'));
+    section === 'redaction'
+      ? t('hub.nav.redaction')
+      : section === 'dryRun'
+        ? t('hub.nav.dryRun')
+        : (navItems.find((item) => item.id === section)?.label ?? t('hub.service.name'));
 
   useEffect(() => {
     document.title = `${activeTitle} · ${t('hub.service.name')}`;
@@ -207,36 +182,21 @@ function HubConsole() {
   return (
     <AiReadinessProvider authenticated={authStatus?.authenticated === true}>
       <AppShell
-        serviceId="webhook-hub"
         serviceName={t('hub.service.name')}
         serviceIcon={<Webhook className="size-4" />}
         version={APP_VERSION}
         navItems={navItems}
-        activeNavId={
-          section === 'redaction' || section === 'dryRun' || section === 'status'
-            ? 'settings'
-            : section
-        }
+        activeNavId={section === 'redaction' || section === 'dryRun' ? 'settings' : section}
         onSelectNav={(id) => {
           if (id === 'routing') setRoutingInitialRuleId(null);
           navigate(id as HubSection);
         }}
-        modules={connections.modules}
-        onManageModules={() => setConnectionsOpen(true)}
         onLogout={handleLogout}
       >
-        {section === 'status' ? (
-          <OverviewPage
-            onNavigate={(target) => {
-              if (target === 'settings') setSettingsTab('diagnostics');
-              navigate(target);
-            }}
-          />
-        ) : null}
         {section === 'sources' ? (
           <SourcesPage
             onNavigate={(target) => {
-              if (target === 'settings') setSettingsTab('diagnostics');
+              if (target === 'settings') setSettingsTab('logs');
               navigate(target);
             }}
             onOpenRule={(ruleId) => {
@@ -245,14 +205,7 @@ function HubConsole() {
             }}
           />
         ) : null}
-        {section === 'destinations' ? (
-          <DestinationsPage
-            onOpenSettings={() => {
-              setSettingsTab('diagnostics');
-              navigate('settings');
-            }}
-          />
-        ) : null}
+        {section === 'destinations' ? <DestinationsPage /> : null}
         {section === 'redaction' ? <RedactionPage /> : null}
         {section === 'ai' ? <AiPage /> : null}
         {section === 'routing' ? (
@@ -277,16 +230,9 @@ function HubConsole() {
             key={settingsTab}
             initialTab={settingsTab}
             onOpenDryRun={() => navigate('dryRun')}
-            onOpenStatus={() => navigate('status')}
           />
         ) : null}
       </AppShell>
-      <ModuleConnectionsDialog
-        open={connectionsOpen}
-        onOpenChange={setConnectionsOpen}
-        currentId="webhook-hub"
-        controller={connections}
-      />
     </AiReadinessProvider>
   );
 }

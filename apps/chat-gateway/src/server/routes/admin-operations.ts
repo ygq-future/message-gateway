@@ -1,5 +1,5 @@
-import { constantTimeEqual, pushProviderTypeSchema } from '@mg/shared';
-import { PAGINATION_DEFAULTS, QUOTA_DEFAULTS, TOKEN_DEFAULTS } from '../../defaults';
+import { pushProviderTypeSchema } from '@mg/shared';
+import { PAGINATION_DEFAULTS, QUOTA_DEFAULTS } from '../../defaults';
 import { and, asc, desc, eq, gte, sql } from 'drizzle-orm';
 import type { Hono } from 'hono';
 import { z } from 'zod';
@@ -33,18 +33,6 @@ const deliveryStatusFilterSchema = z.enum([
 ]);
 
 const quotaDateSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'date must be YYYY-MM-DD');
-
-const verifyInternalTokenSchema = z.object({
-  token: z.string().min(1, 'token is required'),
-});
-
-function maskSecretToken(token: string): string {
-  if (token.length <= 8) {
-    return '••••••••';
-  }
-  const edge = TOKEN_DEFAULTS.previewEdgeChars;
-  return `${token.slice(0, edge)}${TOKEN_DEFAULTS.mask}${token.slice(-edge)}`;
-}
 
 function startOfQuotaDayIso(quotaDate: string): string {
   const offsetMinutes = QUOTA_DEFAULTS.resetOffsetMinutes;
@@ -468,60 +456,13 @@ export function registerAdminOperationRoutes(app: Hono, runtime: ChatGatewayRunt
   // ---------------------------------------------------------------------------
   app.get('/api/settings', (c) => {
     const settings = readGatewaySettings(runtime.db);
-    const token = runtime.secrets.internalApiToken;
     return c.json({
       ok: true,
       settings,
       runtime: {
         mode: runtime.secrets.mode,
-        internalApiTokenConfigured: token.length > 0,
-        internalApiTokenPreview: token.length > 0 ? maskSecretToken(token) : null,
         canChangePassword: runtime.secrets.changeAdminPassword !== undefined,
-        canRotateInternalToken: runtime.secrets.rotateInternalApiToken !== undefined,
       },
-    });
-  });
-
-  app.post('/api/settings/internal-token/reveal', (c) => {
-    const token = runtime.secrets.internalApiToken;
-    return c.json({
-      ok: true,
-      internalApiToken: token,
-      internalApiTokenPreview: maskSecretToken(token),
-    });
-  });
-
-  app.post('/api/settings/internal-token/verify', async (c) => {
-    let rawBody: unknown;
-    try {
-      rawBody = await c.req.json();
-    } catch {
-      return c.json({ ok: false, error: 'Invalid JSON request body' }, 400);
-    }
-    const parsed = verifyInternalTokenSchema.safeParse(rawBody);
-    if (!parsed.success) {
-      return c.json({ ok: false, error: 'Token is required' }, 400);
-    }
-    const matched = constantTimeEqual(parsed.data.token.trim(), runtime.secrets.internalApiToken);
-    return c.json({ ok: true, matched });
-  });
-
-  app.post('/api/settings/internal-token/rotate', (c) => {
-    if (!runtime.secrets.rotateInternalApiToken) {
-      return c.json(
-        {
-          ok: false,
-          error:
-            'Internal API token rotation is managed via environment variables in production mode',
-        },
-        400,
-      );
-    }
-    const nextToken = runtime.secrets.rotateInternalApiToken();
-    return c.json({
-      ok: true,
-      internalApiToken: nextToken,
-      internalApiTokenPreview: maskSecretToken(nextToken),
     });
   });
 

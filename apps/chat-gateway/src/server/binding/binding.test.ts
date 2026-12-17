@@ -19,7 +19,6 @@ const TEST_ENV = {
   ADMIN_PASSWORD: 'GatewayAdminPass123!',
   SESSION_SECRET: 's'.repeat(64),
   ENCRYPT_KEY: 'e'.repeat(64),
-  INTERNAL_API_TOKEN: 'i'.repeat(64),
 };
 
 class MockBindingWebSocket implements BindingWebSocketLike {
@@ -141,7 +140,7 @@ async function waitUntil(predicate: () => boolean, timeoutMs = 1500): Promise<vo
   throw new Error('Timed out waiting for condition');
 }
 
-async function createHarness(options?: {
+function createHarness(options?: {
   fetch?: FetchLike;
   createWebSocket?: (url: string, opts?: BindingWebSocketConnectOptions) => BindingWebSocketLike;
   bindingDefaultTtlMs?: number;
@@ -159,10 +158,6 @@ async function createHarness(options?: {
     env: options?.localMode ? {} : TEST_ENV,
     dataDir,
   });
-
-  if (options?.localMode && secrets.setupAdminPassword) {
-    await secrets.setupAdminPassword(TEST_ENV.ADMIN_PASSWORD);
-  }
 
   const runtime = createChatGatewayRuntime({
     dbPath: ':memory:',
@@ -182,25 +177,16 @@ async function createHarness(options?: {
   runtimes.push(runtime);
   const app = createChatGatewayApp(runtime);
 
-  const loginRes = await app.request('/api/auth/login', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ password: TEST_ENV.ADMIN_PASSWORD }),
-  });
-  expect(loginRes.status).toBe(200);
-  const cookie = (loginRes.headers.get('set-cookie') ?? '').split(';')[0] ?? '';
-
   return {
     runtime,
     app,
-    cookie,
     setNow: (ms: number) => {
       nowMs = ms;
     },
     async createAccount(payload: Record<string, unknown>): Promise<string> {
       const res = await app.request('/api/providers', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', Cookie: cookie },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
       });
       expect(res.status).toBe(201);
@@ -328,7 +314,7 @@ describe('Slice 04: Temporary binding sessions (QQ WS & Telegram getUpdates)', (
       return Promise.resolve(new Response('not found', { status: 404 }));
     };
 
-    const harness = await createHarness({
+    const harness = createHarness({
       fetch: mockFetch,
       createWebSocket: (url, opts) => {
         const sock = new MockBindingWebSocket(url, opts);
@@ -348,7 +334,7 @@ describe('Slice 04: Temporary binding sessions (QQ WS & Telegram getUpdates)', (
 
     const createRes = await harness.app.request('/api/binding-sessions', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Cookie: harness.cookie },
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ providerAccountId: accountId }),
     });
     expect(createRes.status).toBe(201);
@@ -382,9 +368,7 @@ describe('Slice 04: Temporary binding sessions (QQ WS & Telegram getUpdates)', (
       t: 'C2C_MESSAGE_CREATE',
       d: { content: 'BIND 999999', author: { user_openid: 'wrong-user', username: 'Other' } },
     });
-    const midRes = await harness.app.request(`/api/binding-sessions/${created.id}`, {
-      headers: { Cookie: harness.cookie },
-    });
+    const midRes = await harness.app.request(`/api/binding-sessions/${created.id}`, {});
     expect(sessionEnvelopeSchema.parse(await midRes.json()).session.status).toBe('listening');
 
     // Matching C2C message captures user_openid and tears down immediately
@@ -398,9 +382,7 @@ describe('Slice 04: Temporary binding sessions (QQ WS & Telegram getUpdates)', (
       },
     });
 
-    const finalRes = await harness.app.request(`/api/binding-sessions/${created.id}`, {
-      headers: { Cookie: harness.cookie },
-    });
+    const finalRes = await harness.app.request(`/api/binding-sessions/${created.id}`, {});
     const matched = sessionEnvelopeSchema.parse(await finalRes.json()).session;
     expect(matched.status).toBe('matched');
     expect(matched.matchedTarget).toEqual({
@@ -420,7 +402,7 @@ describe('Slice 04: Temporary binding sessions (QQ WS & Telegram getUpdates)', (
     // Also verify GROUP_AT_MESSAGE_CREATE capture
     const groupRes = await harness.app.request('/api/binding-sessions', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Cookie: harness.cookie },
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ providerAccountId: accountId }),
     });
     const groupSession = sessionEnvelopeSchema.parse(await groupRes.json()).session;
@@ -439,11 +421,7 @@ describe('Slice 04: Temporary binding sessions (QQ WS & Telegram getUpdates)', (
       },
     });
     const groupDone = sessionEnvelopeSchema.parse(
-      await (
-        await harness.app.request(`/api/binding-sessions/${groupSession.id}`, {
-          headers: { Cookie: harness.cookie },
-        })
-      ).json(),
+      await (await harness.app.request(`/api/binding-sessions/${groupSession.id}`, {})).json(),
     ).session;
     expect(groupDone.status).toBe('matched');
     expect(groupDone.matchedTarget).toEqual({
@@ -478,7 +456,7 @@ describe('Slice 04: Temporary binding sessions (QQ WS & Telegram getUpdates)', (
       );
     };
 
-    const harness = await createHarness({
+    const harness = createHarness({
       fetch: mockFetch,
       createWebSocket: (url, opts) => {
         const sock = new MockBindingWebSocket(url, opts);
@@ -498,7 +476,7 @@ describe('Slice 04: Temporary binding sessions (QQ WS & Telegram getUpdates)', (
     // 1. TTL expiry test
     const createRes = await harness.app.request('/api/binding-sessions', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Cookie: harness.cookie },
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ providerAccountId: accountId }),
     });
     const sess = sessionEnvelopeSchema.parse(await createRes.json()).session;
@@ -522,7 +500,7 @@ describe('Slice 04: Temporary binding sessions (QQ WS & Telegram getUpdates)', (
     // 2. Manual cancel test
     const createRes2 = await harness.app.request('/api/binding-sessions', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Cookie: harness.cookie },
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ providerAccountId: accountId, ttlSeconds: 120 }),
     });
     const sess2 = sessionEnvelopeSchema.parse(await createRes2.json()).session;
@@ -531,7 +509,6 @@ describe('Slice 04: Temporary binding sessions (QQ WS & Telegram getUpdates)', (
 
     const cancelRes = await harness.app.request(`/api/binding-sessions/${sess2.id}`, {
       method: 'DELETE',
-      headers: { Cookie: harness.cookie },
     });
     expect(cancelRes.status).toBe(200);
     expect(sessionEnvelopeSchema.parse(await cancelRes.json()).session.status).toBe('cancelled');
@@ -606,7 +583,7 @@ describe('Slice 04: Temporary binding sessions (QQ WS & Telegram getUpdates)', (
       );
     };
 
-    const harness = await createHarness({
+    const harness = createHarness({
       fetch: mockFetch,
       bindingGenerateCode: () => '778899',
     });
@@ -620,7 +597,7 @@ describe('Slice 04: Temporary binding sessions (QQ WS & Telegram getUpdates)', (
 
     const createRes = await harness.app.request('/api/binding-sessions', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Cookie: harness.cookie },
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ providerAccountId: accountId }),
     });
     const session = sessionEnvelopeSchema.parse(await createRes.json()).session;
@@ -648,7 +625,7 @@ describe('Slice 04: Temporary binding sessions (QQ WS & Telegram getUpdates)', (
     // 409 webhook conflict fails with actionable diagnostic & zero leaks
     const conflictRes = await harness.app.request('/api/binding-sessions', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Cookie: harness.cookie },
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ providerAccountId: accountId }),
     });
     const conflictSess = sessionEnvelopeSchema.parse(await conflictRes.json()).session;
@@ -666,7 +643,7 @@ describe('Slice 04: Temporary binding sessions (QQ WS & Telegram getUpdates)', (
     });
 
     // Real platform-clock TTL expiry test: verifies Telegram poller stops and leaves zero leaks.
-    const idleHarness = await createHarness({
+    const idleHarness = createHarness({
       fetch: () =>
         Promise.resolve(new Response(JSON.stringify({ ok: true, result: [] }), { status: 200 })),
       bindingDefaultTtlMs: 60,
@@ -680,7 +657,7 @@ describe('Slice 04: Temporary binding sessions (QQ WS & Telegram getUpdates)', (
     });
     const expRes = await idleHarness.app.request('/api/binding-sessions', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Cookie: idleHarness.cookie },
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ providerAccountId: idleTgId }),
     });
     const expSess = sessionEnvelopeSchema.parse(await expRes.json()).session;
@@ -721,7 +698,7 @@ describe('Slice 04: Temporary binding sessions (QQ WS & Telegram getUpdates)', (
       );
     };
 
-    const harness = await createHarness({
+    const harness = createHarness({
       fetch: mockFetch,
       createWebSocket: (url, opts) => {
         const sock = new MockBindingWebSocket(url, opts);
@@ -743,7 +720,7 @@ describe('Slice 04: Temporary binding sessions (QQ WS & Telegram getUpdates)', (
 
     const res = await harness.app.request('/api/binding-sessions', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Cookie: harness.cookie },
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ providerAccountId: accountId }),
     });
     const sess = sessionEnvelopeSchema.parse(await res.json()).session;
@@ -771,7 +748,7 @@ describe('Slice 04: Temporary binding sessions (QQ WS & Telegram getUpdates)', (
   });
 });
 
-describe('Slice 04: Credential verification, test push, overview & internal token endpoints', () => {
+describe('Slice 04: Credential verification, test push, overview & module settings', () => {
   it('verifies QQ/Telegram credentials (draft & saved) and returns bilingual diagnostics on test push errors', async () => {
     const mockFetch: FetchLike = (input) => {
       const url = String(input);
@@ -819,12 +796,12 @@ describe('Slice 04: Credential verification, test push, overview & internal toke
       return Promise.resolve(new Response('not found', { status: 404 }));
     };
 
-    const harness = await createHarness({ fetch: mockFetch });
+    const harness = createHarness({ fetch: mockFetch });
 
     // 1. Draft Telegram verify success
     const tgVerifyOk = await harness.app.request('/api/providers/verify', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Cookie: harness.cookie },
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         providerType: 'telegram',
         config: {},
@@ -843,7 +820,7 @@ describe('Slice 04: Credential verification, test push, overview & internal toke
     // 2. Draft Telegram verify failure returns bilingual diagnostic
     const tgVerifyBad = await harness.app.request('/api/providers/verify', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Cookie: harness.cookie },
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         providerType: 'telegram',
         config: {},
@@ -869,7 +846,6 @@ describe('Slice 04: Credential verification, test push, overview & internal toke
 
     const qqVerify = await harness.app.request(`/api/providers/${qqId}/verify`, {
       method: 'POST',
-      headers: { Cookie: harness.cookie },
     });
     expect(qqVerify.status).toBe(200);
     const qqVerifyBody = (await qqVerify.json()) as {
@@ -882,7 +858,7 @@ describe('Slice 04: Credential verification, test push, overview & internal toke
 
     const qqTestPush = await harness.app.request(`/api/providers/${qqId}/test-push`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Cookie: harness.cookie },
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         targetType: 'c2c',
         targetId: 'USER_OPENID_1',
@@ -911,7 +887,7 @@ describe('Slice 04: Credential verification, test push, overview & internal toke
     });
     const tgTestPush = await harness.app.request(`/api/providers/${tgId}/test-push`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Cookie: harness.cookie },
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         targetType: 'chat',
         targetId: '12345678',
@@ -928,13 +904,11 @@ describe('Slice 04: Credential verification, test push, overview & internal toke
     expect(tgTestPushBody.result?.providerMessageId).toBe('501');
   });
 
-  it('supports overview summary and internal token reveal/verify/rotate in local mode vs production mode', async () => {
-    const localHarness = await createHarness({ localMode: true });
+  it('supports overview summary and settings capabilities in local mode vs production mode', async () => {
+    const localHarness = createHarness({ localMode: true });
 
     // Overview works on clean DB
-    const overviewRes = await localHarness.app.request('/api/overview', {
-      headers: { Cookie: localHarness.cookie },
-    });
+    const overviewRes = await localHarness.app.request('/api/overview');
     expect(overviewRes.status).toBe(200);
     const overview = (await overviewRes.json()) as {
       ok: boolean;
@@ -947,75 +921,36 @@ describe('Slice 04: Credential verification, test push, overview & internal toke
     expect(overview.date).toBe('2026-12-10');
     expect(overview.deliveries.deliveredToday).toBe(0);
 
-    // Settings reports local capabilities without leaking plaintext token
-    const settingsRes = await localHarness.app.request('/api/settings', {
-      headers: { Cookie: localHarness.cookie },
-    });
+    // Settings reports local capabilities owned by the hub auth layer
+    const settingsRes = await localHarness.app.request('/api/settings');
+    expect(settingsRes.status).toBe(200);
     const settingsBody = (await settingsRes.json()) as {
       ok: boolean;
-      runtime: {
-        mode: string;
-        internalApiTokenConfigured: boolean;
-        internalApiTokenPreview: string | null;
-        canChangePassword: boolean;
-        canRotateInternalToken: boolean;
-      };
+      runtime: { mode: string; canChangePassword: boolean };
     };
-    expect(settingsBody.runtime.mode).toBe('local');
-    expect(settingsBody.runtime.canChangePassword).toBe(true);
-    expect(settingsBody.runtime.canRotateInternalToken).toBe(true);
-    expect(settingsBody.runtime.internalApiTokenPreview).toContain('••••');
+    expect(settingsBody.ok).toBe(true);
+    expect(settingsBody.runtime).toEqual({ mode: 'local', canChangePassword: true });
 
-    // Reveal token
-    const revealRes = await localHarness.app.request('/api/settings/internal-token/reveal', {
-      method: 'POST',
-      headers: { Cookie: localHarness.cookie },
-    });
-    const revealed = (await revealRes.json()) as { ok: boolean; internalApiToken: string };
-    expect(revealed.ok).toBe(true);
-    const initialToken = revealed.internalApiToken;
-    expect(initialToken.length).toBeGreaterThanOrEqual(32);
+    // The chat module no longer owns hub auth or internal token management endpoints.
+    for (const [method, path] of [
+      ['POST', '/api/settings/internal-token/reveal'],
+      ['POST', '/api/settings/internal-token/verify'],
+      ['POST', '/api/settings/internal-token/rotate'],
+      ['GET', '/internal/v1/channels'],
+    ] as const) {
+      const res = await localHarness.app.request(path, { method });
+      expect(res.status).toBe(404);
+    }
 
-    // Verify match & mismatch
-    const verifyGood = await localHarness.app.request('/api/settings/internal-token/verify', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Cookie: localHarness.cookie },
-      body: JSON.stringify({ token: initialToken }),
-    });
-    expect(((await verifyGood.json()) as { matched: boolean }).matched).toBe(true);
-
-    const verifyWrong = await localHarness.app.request('/api/settings/internal-token/verify', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Cookie: localHarness.cookie },
-      body: JSON.stringify({ token: 'wrong-token' }),
-    });
-    expect(((await verifyWrong.json()) as { matched: boolean }).matched).toBe(false);
-
-    // Rotate token in local mode updates live internal Bearer auth immediately
-    const rotateRes = await localHarness.app.request('/api/settings/internal-token/rotate', {
-      method: 'POST',
-      headers: { Cookie: localHarness.cookie },
-    });
-    expect(rotateRes.status).toBe(200);
-    const rotated = (await rotateRes.json()) as { ok: boolean; internalApiToken: string };
-    expect(rotated.internalApiToken).not.toBe(initialToken);
-
-    const oldBearerRes = await localHarness.app.request('/internal/v1/channels', {
-      headers: { Authorization: `Bearer ${initialToken}` },
-    });
-    expect(oldBearerRes.status).toBe(401);
-
-    const newBearerRes = await localHarness.app.request('/internal/v1/channels', {
-      headers: { Authorization: `Bearer ${rotated.internalApiToken}` },
-    });
-    expect(newBearerRes.status).toBe(200);
-
-    // Production mode rejects in-app rotation with 400
-    const prodHarness = await createHarness({ localMode: false });
-    const prodRotate = await prodHarness.app.request('/api/settings/internal-token/rotate', {
-      method: 'POST',
-      headers: { Cookie: prodHarness.cookie },
-    });
-    expect(prodRotate.status).toBe(400);
+    // Production mode reports read-only admin credentials
+    const prodHarness = createHarness({ localMode: false });
+    const prodSettingsRes = await prodHarness.app.request('/api/settings');
+    expect(prodSettingsRes.status).toBe(200);
+    const prodSettings = (await prodSettingsRes.json()) as {
+      ok: boolean;
+      runtime: { mode: string; canChangePassword: boolean };
+    };
+    expect(prodSettings.ok).toBe(true);
+    expect(prodSettings.runtime).toEqual({ mode: 'production', canChangePassword: false });
   });
 });

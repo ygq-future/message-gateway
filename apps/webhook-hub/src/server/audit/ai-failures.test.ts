@@ -4,7 +4,12 @@ import os from 'node:os';
 import path from 'node:path';
 import { canonicalEventSchema, openSqliteDatabase, type CanonicalEvent } from '@mg/shared';
 import { eq } from 'drizzle-orm';
-import { aiFailures, openWebhookHubDatabase, WEBHOOK_HUB_MIGRATIONS } from '../db';
+import {
+  aiFailures,
+  openWebhookHubDatabase,
+  WEBHOOK_HUB_MIGRATIONS,
+  WEBHOOK_HUB_MIGRATIONS_TABLE,
+} from '../db';
 import { setAiMasterSwitch, setAiPolicy } from '../ai/providers';
 import { runAiPipeline } from '../ai/pipeline';
 import type { AiModule, AiPatch, FetchLike } from '../ai/types';
@@ -111,7 +116,10 @@ describe('AI failure history storage', () => {
     try {
       const legacy = openSqliteDatabase({
         path: file,
-        migrations: { migrations: WEBHOOK_HUB_MIGRATIONS.slice(0, 11) },
+        migrations: {
+          migrations: WEBHOOK_HUB_MIGRATIONS.slice(0, 11),
+          migrationsTable: WEBHOOK_HUB_MIGRATIONS_TABLE,
+        },
       });
       legacy.close();
 

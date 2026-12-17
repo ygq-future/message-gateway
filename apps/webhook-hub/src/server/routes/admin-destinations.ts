@@ -1,6 +1,83 @@
 import type { Context, Hono } from 'hono';
 import type { WebhookHubRuntime } from '../runtime';
 
+interface BindingSessionLike {
+  id?: unknown;
+  providerAccountId?: unknown;
+  providerAccountName?: unknown;
+  providerType?: unknown;
+  code?: unknown;
+  command?: unknown;
+  commandText?: unknown;
+  status?: unknown;
+  ttlSeconds?: unknown;
+  createdAt?: unknown;
+  expiresAt?: unknown;
+  remainingMs?: unknown;
+  remainingSeconds?: unknown;
+  capturedTargetType?: unknown;
+  capturedTargetId?: unknown;
+  capturedTargetLabel?: unknown;
+  capturedSender?: unknown;
+  capturedChatKind?: unknown;
+  matchedTarget?: {
+    targetType?: unknown;
+    targetId?: unknown;
+    senderName?: unknown;
+    chatKind?: unknown;
+    capturedAt?: unknown;
+  } | null;
+  error?: unknown;
+  diagnostic?: unknown;
+}
+
+function normalizeBindingSession(raw: unknown): unknown {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return raw;
+  const session = raw as BindingSessionLike;
+  const matched = session.matchedTarget ?? null;
+  const remainingMs =
+    typeof session.remainingMs === 'number'
+      ? session.remainingMs
+      : typeof session.remainingSeconds === 'number'
+        ? session.remainingSeconds * 1000
+        : 0;
+  const expiresAtMs =
+    typeof session.expiresAt === 'number'
+      ? session.expiresAt
+      : typeof session.expiresAt === 'string'
+        ? Date.parse(session.expiresAt)
+        : 0;
+  const command =
+    typeof session.command === 'string'
+      ? session.command
+      : typeof session.commandText === 'string'
+        ? session.commandText
+        : '';
+  const remainingSeconds =
+    typeof session.remainingSeconds === 'number'
+      ? session.remainingSeconds
+      : Math.ceil(remainingMs / 1000);
+  return {
+    ...session,
+    command,
+    commandText: typeof session.commandText === 'string' ? session.commandText : command,
+    expiresAt: expiresAtMs,
+    expiresAtIso: typeof session.expiresAt === 'string' ? session.expiresAt : undefined,
+    remainingMs,
+    remainingSeconds,
+    capturedTargetType: session.capturedTargetType ?? matched?.targetType ?? null,
+    capturedTargetId: session.capturedTargetId ?? matched?.targetId ?? null,
+    capturedTargetLabel: session.capturedTargetLabel ?? matched?.senderName ?? null,
+    capturedSender: session.capturedSender ?? matched?.senderName ?? null,
+    capturedChatKind: session.capturedChatKind ?? matched?.chatKind ?? null,
+  };
+}
+
+function normalizeBindingResponse(data: Record<string, unknown>): Record<string, unknown> {
+  if (!('session' in data)) return data;
+  return { ...data, session: normalizeBindingSession(data.session) };
+}
+
 async function parseOptionalJson(
   c: Context,
 ): Promise<{ ok: true; body?: unknown } | { ok: false }> {
@@ -39,7 +116,6 @@ export function registerAdminDestinationRoutes(app: Hono, runtime: WebhookHubRun
       ok: result.ok,
       destinations: result.destinations,
       stale: result.stale,
-      ...(result.offline ? { offline: true } : {}),
       ...(result.error ? { error: result.error } : {}),
     });
   });
@@ -90,23 +166,30 @@ export function registerAdminDestinationRoutes(app: Hono, runtime: WebhookHubRun
     proxyWrite(c, 'POST', '/internal/v1/providers/verify'),
   );
 
-  app.post('/api/gateway/binding-sessions', (c) =>
-    proxyWrite(c, 'POST', '/internal/v1/binding-sessions'),
-  );
+  app.post('/api/gateway/binding-sessions', async (c) => {
+    const parsed = await parseOptionalJson(c);
+    if (!parsed.ok) return c.json({ ok: false, error: 'Invalid JSON request body' }, 400);
+    const res = await runtime.gateway.forwardJson(
+      'POST',
+      '/internal/v1/binding-sessions',
+      parsed.body,
+    );
+    return c.json(normalizeBindingResponse(res.data), res.status as 200);
+  });
   app.get('/api/gateway/binding-sessions/:id', async (c) => {
     const res = await runtime.gateway.forwardJson(
       'GET',
       `/internal/v1/binding-sessions/${encodeURIComponent(c.req.param('id'))}`,
     );
-    return c.json(res.data, res.status as 200);
+    return c.json(normalizeBindingResponse(res.data), res.status as 200);
   });
-  app.delete('/api/gateway/binding-sessions/:id', (c) =>
-    proxyWrite(
-      c,
+  app.delete('/api/gateway/binding-sessions/:id', async (c) => {
+    const res = await runtime.gateway.forwardJson(
       'DELETE',
       `/internal/v1/binding-sessions/${encodeURIComponent(c.req.param('id'))}`,
-    ),
-  );
+    );
+    return c.json(normalizeBindingResponse(res.data), res.status as 200);
+  });
 
   app.post('/api/gateway/bindings/:id/switch-provider', (c) =>
     proxyWrite(
@@ -120,7 +203,7 @@ export function registerAdminDestinationRoutes(app: Hono, runtime: WebhookHubRun
   app.get('/api/gateway/overview', async (c) => {
     const res = await runtime.gateway.getOverview();
     if (!res.ok) {
-      return c.json({ ok: false, offline: res.offline, error: res.error }, 503);
+      return c.json({ ok: false, error: res.error }, 503);
     }
     return c.json(res.overview, 200);
   });

@@ -54,7 +54,6 @@ export interface RoutingRuleDrawerProps {
   channels: ReadonlyArray<ChannelAliasSummary>;
   mailboxes?: ReadonlyArray<{ id: string; name: string; emailAddress: string }>;
   sources?: ReadonlyArray<RoutingSourceOption>;
-  gatewayPaired?: boolean;
   onDestinationCreated?: (created: ChannelAliasSummary) => void;
   onOpenChange: (open: boolean) => void;
   onSaved: (rule: RoutingRule) => void;
@@ -66,7 +65,6 @@ export function RoutingRuleDrawer({
   channels,
   mailboxes = [],
   sources = [],
-  gatewayPaired = false,
   onDestinationCreated,
   onOpenChange,
   onSaved,
@@ -280,7 +278,6 @@ export function RoutingRuleDrawer({
         channels={channels}
         mailboxes={mailboxes}
         sources={sources}
-        gatewayPaired={gatewayPaired}
         isNewRule={rule === null}
         filtersOpen={filtersOpen}
         onFiltersOpenChange={setFiltersOpen}

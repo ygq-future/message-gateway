@@ -3,7 +3,11 @@ import { rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { openSqliteDatabase } from '@mg/shared';
-import { WEBHOOK_HUB_MIGRATIONS, openWebhookHubDatabase } from './index';
+import {
+  WEBHOOK_HUB_MIGRATIONS,
+  WEBHOOK_HUB_MIGRATIONS_TABLE,
+  openWebhookHubDatabase,
+} from './index';
 import { getAiReadiness } from '../ai/readiness';
 import { resolveRuleDeliveryAction } from '../routing/engine';
 import { listRoutingRules } from '../routing/store';
@@ -22,6 +26,7 @@ describe('Webhook Hub personal-notifications SQLite upgrade & rollback drill', (
         schema: {},
         migrations: {
           migrations: WEBHOOK_HUB_MIGRATIONS.slice(0, -1),
+          migrationsTable: WEBHOOK_HUB_MIGRATIONS_TABLE,
         },
       });
 

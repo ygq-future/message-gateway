@@ -29,6 +29,8 @@ import {
   systemSettings,
 } from './schema';
 
+export const WEBHOOK_HUB_MIGRATIONS_TABLE = '__drizzle_migrations_webhook_hub';
+
 export const WEBHOOK_HUB_MIGRATIONS = buildEmbeddedMigrations(journal, {
   '0000_init': initSql,
   '0001_redaction_ai': redactionAiSql,
@@ -104,6 +106,7 @@ export function openWebhookHubDatabase(
     schema: webhookHubSchema,
     migrations: {
       migrations: WEBHOOK_HUB_MIGRATIONS,
+      migrationsTable: WEBHOOK_HUB_MIGRATIONS_TABLE,
     },
   });
   try {

@@ -14,7 +14,6 @@ export interface RoutingTargetPickerProps {
   onChange: (aliases: string[]) => void;
   destinations: ReadonlyArray<ChannelAliasSummary>;
   onDestinationCreated?: (created: ChannelAliasSummary) => void;
-  gatewayOffline?: boolean;
   /** True only when creating a fresh rule/binding with no explicit selection yet. */
   allowAutoPreselect?: boolean;
   /** Render a compact single-line trigger that expands the picker in place. */
@@ -32,7 +31,6 @@ export function RoutingTargetPicker({
   onChange,
   destinations,
   onDestinationCreated,
-  gatewayOffline = false,
   allowAutoPreselect = false,
   compact = false,
 }: RoutingTargetPickerProps) {
@@ -164,7 +162,6 @@ export function RoutingTargetPicker({
             variant="outline"
             aria-expanded={wizardOpen}
             aria-label={compact ? t('hub.routing.addDestinationInline') : undefined}
-            disabled={gatewayOffline}
             leadingIcon={<Plus className="size-3.5" />}
             onClick={() => {
               if (compact) setExpanded(true);
@@ -244,7 +241,7 @@ export function RoutingTargetPicker({
             <>
               {destinations.length === 0 ? (
                 <div className="rounded-md border border-dashed border-border bg-subtle/40 px-3 py-2.5 text-xs text-fg-muted">
-                  {gatewayOffline ? t('hub.dest.gatewayOffline') : t('hub.dest.emptyDesc')}
+                  {t('hub.dest.emptyDesc')}
                 </div>
               ) : (
                 <ul className="grid grid-cols-1 gap-1" aria-label={t('hub.home.target')}>

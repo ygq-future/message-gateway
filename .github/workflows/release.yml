@@ -29,7 +29,7 @@ jobs:
       - name: Package Web Artifacts into out/dist
         run: |
           mkdir -p out/dist/release
-          tar -czf "out/dist/release/message-gateway-web-${GITHUB_REF_NAME}.tar.gz" -C out/dist mail-collector webhook-hub chat-gateway
+          tar -czf "out/dist/release/message-gateway-web-${GITHUB_REF_NAME}.tar.gz" -C out/dist webhook-hub
 
       - name: Create Draft GitHub Release
         env:

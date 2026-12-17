@@ -4,7 +4,6 @@ export {
   REQUIRED_PRODUCTION_SECRET_ENV_VARS,
   isLocalMode,
   loadRuntimeSecrets,
-  localConsolePeers,
   resolveDataDir,
   type LoadRuntimeSecretsOptions,
   type RequiredProductionSecretEnvVar,

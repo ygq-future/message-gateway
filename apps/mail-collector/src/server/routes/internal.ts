@@ -1,28 +1,19 @@
 import {
-  createPeerAuthMiddleware,
-  mailEventStatusCallbackSchema,
-  mailEventStatusResponseSchema,
+  INTERNAL_MAIL_SOURCE_KEY,
   mailOutboxLookupResponseSchema,
   mailboxListResponseSchema,
+  type MailEventStatusCallback,
+  type MailOutboxLookupItem,
+  type MailboxSummary,
 } from '@mg/shared';
 import { asc, desc, inArray } from 'drizzle-orm';
-import type { Hono } from 'hono';
 import { parseFoldersJson } from '../accounts';
 import { mailAccounts, pushOutbox, type MailCollectorDbHandle, type MailAccountRow } from '../db';
 import { applyHubStatus } from '../outbox/status';
-import { MAIL_PROVIDER_PRESETS } from '../presets';
 import type { MailCollectorRuntime } from '../runtime';
-import {
-  handleCreateAccount,
-  handleDeleteAccount,
-  handleDraftProbe,
-  handlePollAccount,
-  handleStoredProbe,
-  handleUpdateAccount,
-} from './account-handlers';
 
 /** Converts a stored account into the mailbox contract consumed by Webhook Hub. */
-export function toMailboxSummary(row: MailAccountRow) {
+export function toMailboxSummary(row: MailAccountRow): MailboxSummary {
   return {
     id: row.id,
     name: row.name,
@@ -58,116 +49,66 @@ export function listMailboxSummaries(handle: MailCollectorDbHandle) {
     .map(toMailboxSummary);
 }
 
-export function registerInternalRoutes(app: Hono, runtime: MailCollectorRuntime): void {
-  const requireBearer = createPeerAuthMiddleware({
-    localToken: () => runtime.secrets.internalApiToken,
-    expectedPeerIds: 'webhook-hub',
-    realm: 'mail-collector-internal',
+export function getMailboxListPayload(runtime: MailCollectorRuntime) {
+  return mailboxListResponseSchema.parse({
+    ok: true,
+    mailboxes: listMailboxSummaries(runtime.db),
   });
+}
 
-  app.use('/internal/v1/*', requireBearer);
-
-  app.get('/internal/v1/presets', (c) => {
-    return c.json({ ok: true, presets: MAIL_PROVIDER_PRESETS }, 200);
-  });
-
-  app.get('/internal/v1/mailboxes', (c) => {
-    const payload = mailboxListResponseSchema.parse({
-      ok: true,
-      mailboxes: listMailboxSummaries(runtime.db),
-    });
-    return c.json(payload, 200);
-  });
-
-  app.post('/internal/v1/mailboxes/probe', (c) => handleDraftProbe(c, runtime));
-  app.post('/internal/v1/mailboxes', (c) => handleCreateAccount(c, runtime));
-  app.patch('/internal/v1/mailboxes/:id', (c) =>
-    handleUpdateAccount(c, runtime, c.req.param('id')),
-  );
-  app.delete('/internal/v1/mailboxes/:id', (c) =>
-    handleDeleteAccount(c, runtime, c.req.param('id')),
-  );
-  app.post('/internal/v1/mailboxes/:id/probe', (c) =>
-    handleStoredProbe(c, runtime, c.req.param('id')),
-  );
-  app.post('/internal/v1/mailboxes/:id/poll', (c) =>
-    handlePollAccount(c, runtime, c.req.param('id')),
-  );
-
-  app.get('/internal/v1/outbox', (c) => {
-    const eventIds = (c.req.query('eventIds') ?? '')
-      .split(',')
-      .map((item) => item.trim())
-      .filter(Boolean);
-    if (eventIds.length === 0) {
-      return c.json(mailOutboxLookupResponseSchema.parse({ ok: true, items: [] }), 200);
-    }
-    const rows = runtime.db.db
+export function lookupMailOutbox(
+  handle: MailCollectorDbHandle,
+  eventIds: readonly string[],
+): { ok: true; items: MailOutboxLookupItem[] } | { ok: false; items: []; error: string } {
+  const ids = eventIds.map((item) => item.trim()).filter(Boolean);
+  if (ids.length === 0) return { ok: true, items: [] };
+  try {
+    const rows = handle.db
       .select()
       .from(pushOutbox)
-      .where(inArray(pushOutbox.eventId, eventIds))
+      .where(inArray(pushOutbox.eventId, ids))
       .orderBy(desc(pushOutbox.createdAt))
       .limit(100)
       .all();
-    return c.json(
-      mailOutboxLookupResponseSchema.parse({
-        ok: true,
-        items: rows.map((row) => ({
-          id: row.id,
-          eventId: row.eventId,
-          status: row.status,
-          attemptCount: row.attemptCount,
-          dispatchAttempt: row.dispatchAttempt,
-          lastError: row.lastError,
-          lastStatusCode: row.lastStatusCode,
-          deliveredAt: row.deliveredAt,
-          hubStatus: row.hubStatus,
-          hubStatusReason: row.hubStatusReason,
-          hubUpdatedAt: row.hubUpdatedAt,
-        })),
-      }),
-      200,
-    );
-  });
-
-  /**
-   * Hub → Mail final status callback.
-   *
-   * Every accepted callback answers `200` with an explicit outcome: `stale` and `unknown` are
-   * normal (a late callback for a superseded generation, or a row purged by an operator), so the
-   * Hub stops retrying instead of hammering Mail. Only a malformed body is a `400`.
-   */
-  app.post('/internal/v1/event-status', async (c) => {
-    let raw: unknown;
-    try {
-      raw = await c.req.json();
-    } catch {
-      return c.json({ ok: false, error: 'Invalid JSON request body' }, 400);
-    }
-
-    const parsed = mailEventStatusCallbackSchema.safeParse(raw);
-    if (!parsed.success) {
-      return c.json(
-        {
-          ok: false,
-          error: 'Invalid mail status callback',
-          issues: parsed.error.issues.map((issue) => ({
-            path: issue.path.join('.'),
-            message: issue.message,
-          })),
-        },
-        400,
-      );
-    }
-
-    const outcome = applyHubStatus(runtime.db, parsed.data, runtime.now());
-    if (outcome === 'applied') {
-      runtime.logger.debug('outbox', 'Applied Hub status callback', {
-        eventId: parsed.data.eventId,
-        attempt: parsed.data.attempt,
-        status: parsed.data.status,
-      });
-    }
-    return c.json(mailEventStatusResponseSchema.parse({ ok: true, outcome }), 200);
-  });
+    const payload = mailOutboxLookupResponseSchema.parse({
+      ok: true,
+      items: rows.map((row) => ({
+        id: row.id,
+        eventId: row.eventId,
+        status: row.status,
+        attemptCount: row.attemptCount,
+        dispatchAttempt: row.dispatchAttempt,
+        lastError: row.lastError,
+        lastStatusCode: row.lastStatusCode,
+        deliveredAt: row.deliveredAt,
+        hubStatus: row.hubStatus,
+        hubStatusReason: row.hubStatusReason,
+        hubUpdatedAt: row.hubUpdatedAt,
+      })),
+    });
+    return { ok: true, items: payload.items };
+  } catch (err) {
+    return {
+      ok: false,
+      items: [],
+      error: err instanceof Error ? err.message : String(err),
+    };
+  }
 }
+
+export function applyMailEventStatus(
+  runtime: MailCollectorRuntime,
+  callback: MailEventStatusCallback,
+): { ok: true; outcome: 'applied' | 'duplicate' | 'stale' | 'unknown' } {
+  const outcome = applyHubStatus(runtime.db, callback, runtime.now());
+  if (outcome === 'applied') {
+    runtime.logger.debug('outbox', 'Applied Hub status callback', {
+      eventId: callback.eventId,
+      attempt: callback.attempt,
+      status: callback.status,
+    });
+  }
+  return { ok: true, outcome };
+}
+
+export const INTERNAL_MAIL_SOURCE_KEY_VALUE = INTERNAL_MAIL_SOURCE_KEY;

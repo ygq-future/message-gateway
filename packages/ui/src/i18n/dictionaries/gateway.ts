@@ -44,8 +44,7 @@ export const gatewayDictionary = defineDictionary({
     'providers.deleteAccountConfirm':
       '删除账号「{name}」将同时移除其关联的所有频道绑定，此操作不可撤销。',
     'providers.emptyTitle': '暂无推送平台账号',
-    'providers.emptyDesc':
-      '通过 4 步向导验证机器人凭证、自动抓取 OpenID / Chat ID 并完成首条测试推送。',
+    'providers.emptyDesc': '新增接收位置时可以直接连接机器人，也可以在这里单独添加账号。',
     'providers.type.qq_official': 'QQ 官方 Bot',
     'providers.type.telegram': 'Telegram Bot',
     'providers.qqCardBadge': '原生 Markdown + 纯文本降级',
@@ -205,7 +204,7 @@ export const gatewayDictionary = defineDictionary({
     'deliveries.status.delivered': '已送达',
     'deliveries.status.dead_letter': '死信',
     'deliveries.filterAlias': '按频道筛选',
-    'deliveries.filterAllAliases': '全部频道',
+    'deliveries.filterAllAliases': '全部接收位置',
     'deliveries.redriveSelected': '重发已选 ({count})',
     'deliveries.redriveAllDlq': '重发全部死信',
     'deliveries.redriveAllDlqConfirm': '确认将所有死信队列任务重新入队投递吗？',
@@ -219,7 +218,7 @@ export const gatewayDictionary = defineDictionary({
     'deliveries.col.updated': '时间 / 错误',
     'deliveries.col.actions': '操作',
     'deliveries.emptyTitle': '当前筛选条件下无投递记录',
-    'deliveries.emptyDesc': '来自 Webhook Hub 的内部派发任务及重试状态会实时展示在此处。',
+    'deliveries.emptyDesc': '发送通知后，可在这里查看送达结果和重试状态。',
     'deliveries.drawerTitle': '投递任务详情',
     'deliveries.field.dispatchId': '派发 ID',
     'deliveries.field.eventId': '事件 ID',
@@ -259,6 +258,7 @@ export const gatewayDictionary = defineDictionary({
     'settings.field.httpTimeoutMs': '上游 HTTP 超时 (ms)',
     'settings.savedToast': '系统配置已保存',
     'settings.thresholdError': '预警阈值不能大于每日配额上限',
+    'settings.invalidNumber': '请输入有效的整数',
     'settings.passwordSection': '管理员密码',
     'settings.passwordProdHint': '生产模式管理员密码由环境变量 ADMIN_PASSWORD 管理。',
     'settings.field.currentPassword': '当前密码',
@@ -318,8 +318,7 @@ export const gatewayDictionary = defineDictionary({
     'providers.deleteAccountConfirm':
       'Deleting "{name}" will also remove all channel bindings linked to it. This cannot be undone.',
     'providers.emptyTitle': 'No provider accounts yet',
-    'providers.emptyDesc':
-      'Use the 4-step wizard to verify bot credentials, auto-capture OpenID / Chat ID, and send a test push.',
+    'providers.emptyDesc': 'Connect a bot when adding a destination or add an account here.',
     'providers.type.qq_official': 'QQ Official Bot',
     'providers.type.telegram': 'Telegram Bot',
     'providers.qqCardBadge': 'Native Markdown + Plain Fallback',
@@ -499,7 +498,7 @@ export const gatewayDictionary = defineDictionary({
     'deliveries.col.actions': 'Actions',
     'deliveries.emptyTitle': 'No delivery jobs match this filter',
     'deliveries.emptyDesc':
-      'Outbound dispatches from Webhook Hub and retry attempts appear here in real time.',
+      'Delivery results and retries appear here after a notification is sent.',
     'deliveries.drawerTitle': 'Delivery Details',
     'deliveries.field.dispatchId': 'Dispatch ID',
     'deliveries.field.eventId': 'Event ID',
@@ -540,6 +539,7 @@ export const gatewayDictionary = defineDictionary({
     'settings.field.httpTimeoutMs': 'Upstream HTTP Timeout (ms)',
     'settings.savedToast': 'Settings saved',
     'settings.thresholdError': 'Warning threshold must not exceed daily limit',
+    'settings.invalidNumber': 'Enter valid whole numbers',
     'settings.passwordSection': 'Admin Password',
     'settings.passwordProdHint':
       'Admin password is managed via ADMIN_PASSWORD environment variable in production mode.',

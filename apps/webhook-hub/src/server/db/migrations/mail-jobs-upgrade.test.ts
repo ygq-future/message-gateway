@@ -4,7 +4,12 @@ import path from 'node:path';
 import { afterAll, describe, expect, it } from 'bun:test';
 import { canonicalEventSchema, openSqliteDatabase, type CanonicalEvent } from '@mg/shared';
 import { eq } from 'drizzle-orm';
-import { openWebhookHubDatabase, WEBHOOK_HUB_MIGRATIONS, type WebhookHubDbHandle } from '../index';
+import {
+  openWebhookHubDatabase,
+  WEBHOOK_HUB_MIGRATIONS,
+  WEBHOOK_HUB_MIGRATIONS_TABLE,
+  type WebhookHubDbHandle,
+} from '../index';
 import { mailJobs } from '../mail-jobs-schema';
 import { enqueueMailJob, readMailJobHeaders, readMailJobPayload } from '../../mail-queue/store';
 
@@ -82,7 +87,10 @@ function createDriftedDb(rows: LegacyRow[]): string {
   const dbPath = createTempDbPath();
   const legacy = openSqliteDatabase({
     path: dbPath,
-    migrations: { migrations: WEBHOOK_HUB_MIGRATIONS.slice(0, 9) },
+    migrations: {
+      migrations: WEBHOOK_HUB_MIGRATIONS.slice(0, 9),
+      migrationsTable: WEBHOOK_HUB_MIGRATIONS_TABLE,
+    },
   });
   try {
     legacy.client.run('DROP TABLE mail_jobs');

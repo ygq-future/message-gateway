@@ -127,7 +127,7 @@ export interface OverviewResponse {
     aiProviders: number;
     routingRules: number;
   };
-  settings: { auditRetentionDays: number; gatewayBaseUrl: string };
+  settings: { auditRetentionDays: number };
 }
 
 export interface SourceAuthNone {
@@ -541,10 +541,15 @@ export interface GatewayProviderAccount {
 export interface BindingSessionSnapshot {
   id: string;
   providerAccountId: string;
+  providerAccountName?: string;
   providerType: PushProviderType;
+  code?: string;
   command: string;
-  status: 'listening' | 'matched' | 'expired' | 'cancelled' | 'failed';
+  commandText?: string;
+  status: 'starting' | 'listening' | 'matched' | 'expired' | 'cancelled' | 'failed';
+  ttlSeconds?: number;
   expiresAt: number;
+  remainingMs?: number;
   remainingSeconds: number;
   capturedTargetType?: PushTargetType | null;
   capturedTargetId?: string | null;
@@ -595,7 +600,6 @@ export interface InternalMailbox {
 
 export interface MailboxDiscovery {
   ok: true;
-  paired: boolean;
   sourceKey: string;
   mailboxes: InternalMailbox[];
   fetchedAt: number | null;
@@ -833,9 +837,6 @@ export interface DryRunInput {
 export interface HubSettings {
   ok: true;
   defaultProxyUrl: string | null;
-  gatewayBaseUrl: string;
-  gatewayBaseUrlConfigured: boolean;
-  gatewayPaired: boolean;
   auditRetentionDays: number;
   internalMailRetention: {
     retainRawPayload: boolean;
@@ -884,16 +885,6 @@ export interface NetworkUpdateInput {
   externalBaseUrl?: string | null;
 }
 
-export interface GatewayTestResult {
-  ok: true;
-  reachable: boolean;
-  latencyMs: number;
-  channels: ChannelAliasSummary[];
-  fetchedAt: number | null;
-  stale: boolean;
-  error: string | null;
-}
-
 export class HubApiError extends Error {
   readonly status: number;
   readonly code?: string;
@@ -922,7 +913,7 @@ export function setUnauthorizedListener(fn: (() => void) | null): void {
   unauthorizedListener = fn;
 }
 
-async function requestJson<T>(
+export async function requestJson<T>(
   path: string,
   init?: RequestInit & { skipUnauthorizedEvent?: boolean },
 ): Promise<T> {
@@ -976,7 +967,7 @@ async function requestJson<T>(
   return parsed as T;
 }
 
-function queryString(params: Record<string, string | number | undefined>): string {
+export function queryString(params: Record<string, string | number | undefined>): string {
   const query = new URLSearchParams();
   for (const [key, value] of Object.entries(params)) {
     if (value !== undefined && value !== '') query.set(key, String(value));
@@ -1439,7 +1430,6 @@ export const hubApi = {
   getSettings: () => requestJson<HubSettings>('/api/settings'),
   updateSettings: (payload: {
     defaultProxyUrl?: string | null;
-    gatewayBaseUrl?: string;
     auditRetentionDays?: number;
     internalMailRetention?: { retainRawPayload: boolean; rawRetentionDays: number };
   }) =>
@@ -1447,8 +1437,6 @@ export const hubApi = {
       method: 'PUT',
       body: JSON.stringify(payload),
     }),
-  testGateway: () =>
-    requestJson<GatewayTestResult>('/api/settings/gateway-test', { method: 'POST' }),
   getMailDedupSettings: () => requestJson<MailDedupSettingsResponse>('/api/settings/mail-dedup'),
   updateMailDedupSettings: (settings: MailDedupSettings) =>
     requestJson<MailDedupSettingsResponse>('/api/settings/mail-dedup', {

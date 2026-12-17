@@ -29,19 +29,10 @@ async function dispatch(message) {
 async function start(message) {
   try {
     const module = await import(pathToFileURL(message.entry).href);
-    if (message.service === 'mail-collector') {
-      backend = module.createMailCollectorBackend();
-    } else if (message.service === 'chat-gateway') {
-      backend = module.createChatGatewayBackend();
-    } else if (message.service === 'webhook-hub') {
-      backend = module.startWebhookHubDevBackend();
-    } else {
-      throw new Error(`Unknown dev service "${message.service}"`);
-    }
+    backend = await module.startDevBackend();
     fetchHandler = backend.fetch;
     self.postMessage({
       type: 'ready',
-      service: message.service,
       publicPort: backend.publicServer?.port,
     });
   } catch (error) {

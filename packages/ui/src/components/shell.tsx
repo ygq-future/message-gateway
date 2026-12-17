@@ -1,12 +1,10 @@
-import { useEffect, useState, type MouseEvent, type ReactNode } from 'react';
-import { ArrowUpRight, ChevronDown, ChevronLeft, ChevronRight, LogOut, Menu } from 'lucide-react';
+import { useState, type ReactNode } from 'react';
+import { ChevronLeft, ChevronRight, LogOut, Menu } from 'lucide-react';
 import { m } from 'motion/react';
 import { cn } from '../cn';
-import { openModule, requestModuleDirectoryRefresh } from '../federation/registry';
-import type { ModulePeerSource, ModulePeerStatus } from '../federation/types';
 import { LocaleToggle, useI18n } from '../i18n';
 import { ThemeToggle } from '../theme';
-import { Drawer, Popover } from './overlays';
+import { Drawer } from './overlays';
 
 const SIDEBAR_STORAGE_KEY = 'mg-sidebar-collapsed';
 
@@ -26,226 +24,6 @@ function writeSidebarCollapsed(collapsed: boolean): void {
   } catch {
     // Ignore storage quota/privacy-mode errors.
   }
-}
-
-export interface ModuleLink {
-  id: string;
-  label: string;
-  href: string;
-  portLabel?: string;
-  /** Broker label when this module is reachable through a directly paired hub. */
-  viaLabel?: string;
-  status?: ModulePeerStatus;
-  source?: ModulePeerSource;
-}
-
-export interface ModuleSwitcherProps {
-  modules?: ReadonlyArray<ModuleLink>;
-  currentModuleId: string;
-  variant?: 'popover' | 'list';
-  onManageModules?: () => void;
-  /** Whether the containing mobile drawer is visible; list variant requests a snapshot when it becomes active. */
-  active?: boolean;
-  className?: string;
-}
-
-function moduleStatusDotClass(status: ModulePeerStatus | undefined): string {
-  if (status === 'online') return 'bg-success';
-  if (status === 'offline') return 'bg-danger';
-  return 'bg-border-strong';
-}
-
-export function ModuleSwitcher({
-  modules,
-  currentModuleId,
-  variant = 'popover',
-  onManageModules,
-  active = true,
-  className,
-}: ModuleSwitcherProps) {
-  const { t } = useI18n();
-  const [open, setOpen] = useState(false);
-
-  useEffect(() => {
-    if (variant === 'list' ? active : open) requestModuleDirectoryRefresh();
-  }, [active, variant, open]);
-
-  const manageButton = onManageModules ? (
-    <button
-      type="button"
-      onClick={() => {
-        setOpen(false);
-        onManageModules();
-      }}
-      className="flex min-h-8 w-full items-center justify-between gap-2 rounded-md px-2.5 text-left text-[13px] text-fg-muted transition-colors hover:bg-subtle hover:text-fg"
-    >
-      <span>{t('common.shell.manage')}</span>
-      <ChevronRight className="size-3.5 shrink-0" aria-hidden="true" />
-    </button>
-  ) : null;
-
-  if (!modules || modules.length === 0) {
-    if (!onManageModules) return null;
-    if (variant === 'list') {
-      return (
-        <div className={cn('flex flex-col gap-1', className)}>
-          <span className="px-2 text-[11px] font-medium text-fg-subtle">
-            {t('common.shell.title')}
-          </span>
-          {manageButton}
-        </div>
-      );
-    }
-    return (
-      <Popover
-        open={open}
-        onOpenChange={setOpen}
-        align="end"
-        trigger={
-          <button
-            type="button"
-            aria-label={t('common.shell.manage')}
-            className={cn(
-              'inline-flex min-h-8 cursor-pointer items-center gap-1.5 rounded-md border border-border bg-surface px-2.5 text-xs font-medium text-fg transition-colors hover:border-border-strong hover:bg-subtle',
-              className,
-            )}
-          >
-            <span className="max-w-28 truncate">{t('common.shell.title')}</span>
-            <ChevronDown className="size-3.5 shrink-0 text-fg-muted" aria-hidden="true" />
-          </button>
-        }
-      >
-        <div className="flex w-56 flex-col gap-0.5">{manageButton}</div>
-      </Popover>
-    );
-  }
-
-  const current = modules.find((item) => item.id === currentModuleId) ?? modules[0];
-
-  const statusLabel = (status: ModulePeerStatus | undefined): string =>
-    status === 'online'
-      ? t('common.shell.status.online')
-      : status === 'offline'
-        ? t('common.shell.status.offline')
-        : t('common.shell.status.unknown');
-
-  const locationLabel = (mod: ModuleLink): string | undefined =>
-    mod.source
-      ? mod.source === 'pair'
-        ? t('common.shell.remote')
-        : t('common.shell.local')
-      : mod.viaLabel
-        ? t('common.shell.via', { name: mod.viaLabel })
-        : mod.portLabel;
-
-  const handleSelect = (event: MouseEvent<HTMLAnchorElement>, mod: ModuleLink) => {
-    if (event.defaultPrevented) return;
-    const newWindow = event.metaKey || event.ctrlKey || event.shiftKey;
-    if (mod.id === currentModuleId && newWindow) return;
-    event.preventDefault();
-    setOpen(false);
-    if (mod.id !== currentModuleId && mod.status !== 'offline') {
-      openModule(mod.id, '/', newWindow ? '_blank' : '_self');
-    }
-  };
-
-  const items = modules.map((mod) => {
-    const currentItem = mod.id === currentModuleId;
-    const offline = !currentItem && mod.status === 'offline';
-    const title = t('common.app.openWindow', { name: mod.label });
-    return (
-      <div
-        key={mod.id}
-        className={cn('flex items-center rounded-md', currentItem && 'bg-accent-soft text-accent')}
-      >
-        <a
-          href={mod.href}
-          onClick={(event) => handleSelect(event, mod)}
-          aria-current={currentItem ? 'page' : undefined}
-          aria-disabled={offline || undefined}
-          title={offline ? t('common.shell.openOfflineHint') : undefined}
-          className={cn(
-            'flex min-h-8 min-w-0 flex-1 items-center gap-2 rounded-md px-2 text-xs transition-colors focus-visible:ring-2 focus-visible:ring-accent',
-            offline ? 'cursor-not-allowed opacity-60' : 'hover:bg-subtle active:bg-accent-soft',
-            currentItem && 'font-medium',
-          )}
-        >
-          <span
-            aria-hidden="true"
-            className={cn('size-1.5 shrink-0 rounded-full', moduleStatusDotClass(mod.status))}
-          />
-          <span className="truncate">{mod.label}</span>
-          <span className="sr-only">{statusLabel(mod.status)}</span>
-          <span className="ml-auto shrink-0 font-mono text-[11px] text-fg-muted">
-            {locationLabel(mod)}
-          </span>
-        </a>
-        <button
-          type="button"
-          disabled={offline}
-          title={title}
-          aria-label={title}
-          className="inline-flex size-8 shrink-0 items-center justify-center rounded-md text-fg-muted hover:bg-subtle hover:text-accent focus-visible:ring-2 focus-visible:ring-accent active:bg-accent-soft disabled:cursor-not-allowed disabled:opacity-40"
-          onClick={() => {
-            setOpen(false);
-            if (currentItem) window.open(mod.href, '_blank', 'noopener');
-            else openModule(mod.id, '/', '_blank');
-          }}
-        >
-          <ArrowUpRight className="size-3.5" aria-hidden="true" />
-        </button>
-      </div>
-    );
-  });
-
-  if (variant === 'list') {
-    return (
-      <div className={cn('flex flex-col gap-1', className)}>
-        <span className="px-2 text-[11px] font-medium text-fg-subtle">
-          {t('common.app.switchModule')}
-        </span>
-        {items}
-        {manageButton ? (
-          <div className="mt-0.5 border-t border-border pt-1">{manageButton}</div>
-        ) : null}
-      </div>
-    );
-  }
-
-  return (
-    <Popover
-      open={open}
-      onOpenChange={setOpen}
-      align="end"
-      trigger={
-        <button
-          type="button"
-          aria-label={t('common.app.switchModule')}
-          className={cn(
-            'inline-flex min-h-8 cursor-pointer items-center gap-1.5 rounded-md border border-border bg-surface px-2.5 text-xs font-medium text-fg transition-colors hover:border-border-strong hover:bg-subtle',
-            className,
-          )}
-        >
-          <span
-            aria-hidden="true"
-            className={cn('size-1.5 shrink-0 rounded-full', moduleStatusDotClass(current?.status))}
-          />
-          <span className="max-w-28 truncate">{current?.label}</span>
-          <ChevronDown className="size-3.5 shrink-0 text-fg-muted" aria-hidden="true" />
-        </button>
-      }
-    >
-      <div className="flex w-64 flex-col gap-0.5">
-        <div className="px-2 py-1 text-[11px] font-medium text-fg-subtle">
-          {t('common.app.switchModule')}
-        </div>
-        {items}
-        {manageButton ? (
-          <div className="mt-0.5 border-t border-border pt-1">{manageButton}</div>
-        ) : null}
-      </div>
-    </Popover>
-  );
 }
 
 export interface PageHeaderProps {
@@ -287,14 +65,11 @@ export interface NavItem {
 
 export interface AppShellProps {
   serviceName: string;
-  serviceId: string;
   serviceIcon?: ReactNode;
   version: string;
   navItems: ReadonlyArray<NavItem>;
   activeNavId: string;
   onSelectNav: (id: string) => void;
-  modules?: ReadonlyArray<ModuleLink>;
-  onManageModules?: () => void;
   headerExtra?: ReactNode;
   onLogout?: () => void;
   children: ReactNode;
@@ -302,14 +77,11 @@ export interface AppShellProps {
 
 export function AppShell({
   serviceName,
-  serviceId,
   serviceIcon,
   version,
   navItems,
   activeNavId,
   onSelectNav,
-  modules,
-  onManageModules,
   headerExtra,
   onLogout,
   children,
@@ -516,13 +288,6 @@ export function AppShell({
         <div className="-mx-4 -my-4 flex min-h-full flex-col justify-between">
           {renderNavList('mobile', () => setMobileMenuOpen(false))}
           <div className="flex flex-col gap-3 border-t border-border p-3">
-            <ModuleSwitcher
-              modules={modules}
-              currentModuleId={serviceId}
-              variant="list"
-              active={mobileMenuOpen}
-              onManageModules={onManageModules}
-            />
             {onLogout ? (
               <button
                 type="button"
@@ -566,13 +331,6 @@ export function AppShell({
 
           <div className="flex shrink-0 items-center gap-1.5">
             {headerExtra ? <div className="flex items-center">{headerExtra}</div> : null}
-            <div className="hidden sm:flex">
-              <ModuleSwitcher
-                modules={modules}
-                currentModuleId={serviceId}
-                onManageModules={onManageModules}
-              />
-            </div>
             <LocaleToggle variant="compact" />
             <ThemeToggle variant="compact" />
             {onLogout ? (

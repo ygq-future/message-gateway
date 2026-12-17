@@ -1,7 +1,6 @@
 import path from 'node:path';
 import {
   createServiceLogger,
-  getPeer as getSharedPeer,
   loadRuntimeSecrets,
   type LoadRuntimeSecretsOptions,
   type RuntimeSecrets,
@@ -12,15 +11,7 @@ import { createImapConnectionFactory } from './imap/client';
 import { MailPoller } from './imap/poller';
 import { MailPollScheduler } from './imap/scheduler';
 import type { MailConnectionFactory } from './imap/types';
-import { PushOutboxWorker, type FetchLike, type HubDeliveryConfig } from './outbox/worker';
-import { MAIL_SETTINGS_DEFAULTS } from '../defaults';
-import { resolveHubBaseUrl, resolveHubInternalToken } from './settings';
-
-export interface PeerConnection {
-  url: string;
-  token: string;
-}
-export type ResolvePeer = (serviceId: string) => PeerConnection | undefined;
+import { PushOutboxWorker, type DeliverToHub } from './outbox/worker';
 
 export interface CreateMailCollectorRuntimeOptions {
   /** Path to `mail-collector.db` or `':memory:'`. Defaults to `<secrets.dataDir>/mail-collector.db`. */
@@ -31,10 +22,8 @@ export interface CreateMailCollectorRuntimeOptions {
   secretsOptions?: LoadRuntimeSecretsOptions;
   /** Custom IMAP connection factory (tests inject a deterministic fake). */
   imapFactory?: MailConnectionFactory;
-  /** Default Hub admin/internal base URL when `hub.baseUrl` is unset. */
-  hubBaseUrl?: string;
-  /** Custom `fetch` implementation for Hub delivery and connectivity tests. */
-  fetchImpl?: FetchLike;
+  /** In-process hub ingestion seam; production wires this directly to the hub runtime. */
+  deliverToHub?: DeliverToHub;
   /** Custom clock returning Unix epoch milliseconds. */
   now?: () => number;
   /** Custom structured logger. */
@@ -47,8 +36,6 @@ export interface CreateMailCollectorRuntimeOptions {
   outboxBatchSize?: number;
   /** Outbox retry backoff schedule in ms. */
   outboxBackoffScheduleMs?: readonly number[];
-  /** Outbox HTTP request timeout in ms. */
-  outboxRequestTimeoutMs?: number;
   /** Automatic outbox delivery attempts before a row is parked as `failed`. */
   outboxMaxAttemptCount?: number;
   /** Account scheduler tick interval in ms. */
@@ -57,8 +44,6 @@ export interface CreateMailCollectorRuntimeOptions {
   imapConnectionTimeoutMs?: number;
   /** IMAP socket inactivity timeout in ms. */
   imapSocketTimeoutMs?: number;
-  /** Federation peer resolver; defaults to `@mg/shared` `getPeer` (tests inject a stub). */
-  resolvePeer?: ResolvePeer;
 }
 
 export interface MailCollectorRuntime {
@@ -66,14 +51,11 @@ export interface MailCollectorRuntime {
   readonly secrets: RuntimeSecrets;
   readonly logger: ServiceLogger;
   readonly now: () => number;
-  readonly fetchImpl: FetchLike;
   readonly imapFactory: MailConnectionFactory;
   readonly poller: MailPoller;
   readonly outbox: PushOutboxWorker;
   readonly scheduler: MailPollScheduler;
-  readonly defaultHubBaseUrl: string;
-  readonly resolvePeer: ResolvePeer;
-  resolveHubConfig(): HubDeliveryConfig;
+  startWorkers(): void;
   close(): Promise<void>;
 }
 
@@ -85,11 +67,9 @@ export function createMailCollectorRuntime(
   const secrets = options?.secrets ?? loadRuntimeSecrets(options?.secretsOptions);
   const dbPath = options?.dbPath ?? path.join(secrets.dataDir, 'mail-collector.db');
   const db = openMailCollectorDatabase(dbPath);
-  const fetchImpl = options?.fetchImpl ?? fetch;
-  const defaultHubBaseUrl =
-    options?.hubBaseUrl ?? Bun.env.WEBHOOK_HUB_INTERNAL_URL ?? MAIL_SETTINGS_DEFAULTS.hubBaseUrl;
-  const resolvePeer: ResolvePeer =
-    options?.resolvePeer ?? ((serviceId) => getSharedPeer(serviceId));
+  const deliverToHub: DeliverToHub =
+    options?.deliverToHub ??
+    (() => Promise.reject(new Error('Hub is not wired in this mail collector runtime')));
   const imapFactory =
     options?.imapFactory ??
     createImapConnectionFactory({
@@ -101,15 +81,6 @@ export function createMailCollectorRuntime(
         : {}),
     });
 
-  const resolveHubConfig = (): HubDeliveryConfig => {
-    const peer = resolvePeer('webhook-hub');
-    if (peer) return { baseUrl: peer.url.replace(/\/+$/, ''), token: peer.token };
-    return {
-      baseUrl: resolveHubBaseUrl(db, defaultHubBaseUrl),
-      token: resolveHubInternalToken(db, secrets.encryptKey, secrets.internalApiToken),
-    };
-  };
-
   const poller = new MailPoller({
     db,
     encryptKey: secrets.encryptKey,
@@ -119,8 +90,7 @@ export function createMailCollectorRuntime(
   });
   const outbox = new PushOutboxWorker({
     db,
-    resolveHubConfig,
-    fetchImpl,
+    deliverToHub,
     now,
     logger,
     ...(options?.outboxPollIntervalMs !== undefined
@@ -129,9 +99,6 @@ export function createMailCollectorRuntime(
     ...(options?.outboxBatchSize !== undefined ? { batchSize: options.outboxBatchSize } : {}),
     ...(options?.outboxBackoffScheduleMs !== undefined
       ? { backoffScheduleMs: options.outboxBackoffScheduleMs }
-      : {}),
-    ...(options?.outboxRequestTimeoutMs !== undefined
-      ? { requestTimeoutMs: options.outboxRequestTimeoutMs }
       : {}),
     ...(options?.outboxMaxAttemptCount !== undefined
       ? { maxAttemptCount: options.outboxMaxAttemptCount }
@@ -147,9 +114,12 @@ export function createMailCollectorRuntime(
       : {}),
   });
 
-  if (options?.startWorkers) {
+  const startWorkers = (): void => {
     outbox.start();
     scheduler.start();
+  };
+  if (options?.startWorkers) {
+    startWorkers();
   }
 
   let closed = false;
@@ -158,14 +128,11 @@ export function createMailCollectorRuntime(
     secrets,
     logger,
     now,
-    fetchImpl,
     imapFactory,
     poller,
     outbox,
     scheduler,
-    defaultHubBaseUrl,
-    resolvePeer,
-    resolveHubConfig,
+    startWorkers,
     async close(): Promise<void> {
       if (closed) return;
       closed = true;

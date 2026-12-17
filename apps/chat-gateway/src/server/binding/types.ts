@@ -27,12 +27,16 @@ export interface PublicBindingSession {
   providerAccountName: string;
   providerType: PushProviderType;
   code: string;
+  /** Operator-facing bind command (`BIND 123456`). */
+  command: string;
   commandText: string;
   status: BindingSessionStatus;
   ttlSeconds: number;
   createdAt: string;
   expiresAt: string;
   remainingMs: number;
+  /** Whole seconds left, rounded up for the live countdown. */
+  remainingSeconds: number;
   matchedTarget: CapturedBindingTarget | null;
   error: string | null;
   diagnostic: PushErrorDiagnostic | null;

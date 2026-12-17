@@ -101,7 +101,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_quota_counters_key
 --> statement-breakpoint
 CREATE INDEX IF NOT EXISTS idx_quota_counters_date ON quota_counters (quota_date);
 --> statement-breakpoint
-CREATE TABLE IF NOT EXISTS system_settings (
+CREATE TABLE IF NOT EXISTS chat_gateway_system_settings (
   key TEXT PRIMARY KEY NOT NULL,
   value_json TEXT NOT NULL,
   updated_at TEXT NOT NULL

@@ -18,54 +18,46 @@ import {
   Skeleton,
   Tabs,
   ThemeToggle,
-  openModule,
   useI18n,
   useToast,
 } from '@mg/ui';
-import {
-  ExternalLink,
-  FlaskConical,
-  Globe,
-  KeyRound,
-  Network,
-  Palette,
-  RefreshCw,
-  ShieldCheck,
-} from 'lucide-react';
-import {
-  hubApi,
-  type GatewayOverviewSummary,
-  type GatewayTestResult,
-  type HubSettings,
-} from '../api';
+import { FlaskConical, KeyRound, Network, Palette, ShieldCheck } from 'lucide-react';
+import { hubApi, type HubSettings } from '../api';
+import { collectorApi, type CollectorSettings } from '../mail/api';
+import { isValidProxyUrl } from '../mail/presentation';
+import { gatewayApi, type GatewaySettings } from '../chat/api';
+import { DeliveriesPage } from '../chat/DeliveriesPage';
 import { MailDedupSettings } from '../components/MailDedupSettings';
 import { NetworkSettings } from '../components/network/NetworkSettings';
+import { LogsPage } from '../mail/LogsPage';
 import { RedactionPage } from './RedactionPage';
 
 export function SettingsPage({
   initialTab = 'privacy',
   onOpenDryRun,
-  onOpenStatus,
 }: {
-  initialTab?: 'privacy' | 'network' | 'diagnostics';
+  initialTab?: 'privacy' | 'network' | 'logs';
   onOpenDryRun?: () => void;
-  onOpenStatus?: () => void;
 } = {}) {
   const { t } = useI18n();
   const toast = useToast();
   const [activeTab, setActiveTab] = useState<string>(initialTab);
-  const [gatewayOverview, setGatewayOverview] = useState<GatewayOverviewSummary | null>(null);
   const [loading, setLoading] = useState(true);
   const [settings, setSettings] = useState<HubSettings | null>(null);
   const [proxyUrl, setProxyUrl] = useState('');
   const [savingProxy, setSavingProxy] = useState(false);
   const [proxyError, setProxyError] = useState<string | null>(null);
-  const [gatewayUrl, setGatewayUrl] = useState('');
-  const [savingGateway, setSavingGateway] = useState(false);
-  const [gatewayError, setGatewayError] = useState<string | null>(null);
-  const [testing, setTesting] = useState(false);
-  const [testResult, setTestResult] = useState<GatewayTestResult | null>(null);
-  const [testError, setTestError] = useState<string | null>(null);
+  const [mailSettings, setMailSettings] = useState<CollectorSettings | null>(null);
+  const [mailProxyUrl, setMailProxyUrl] = useState('');
+  const [mailProxySaving, setMailProxySaving] = useState(false);
+  const [mailProxyError, setMailProxyError] = useState<string | null>(null);
+  const [chatSettings, setChatSettings] = useState<GatewaySettings | null>(null);
+  const [chatProxyUrl, setChatProxyUrl] = useState('');
+  const [chatQqLimit, setChatQqLimit] = useState('1000');
+  const [chatQqWarning, setChatQqWarning] = useState('800');
+  const [chatHttpTimeout, setChatHttpTimeout] = useState('15000');
+  const [chatSaving, setChatSaving] = useState(false);
+  const [chatError, setChatError] = useState<string | null>(null);
   const [retentionSaving, setRetentionSaving] = useState(false);
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
@@ -81,7 +73,6 @@ export function SettingsPage({
         if (!active) return;
         setSettings(response);
         setProxyUrl(response.defaultProxyUrl ?? '');
-        setGatewayUrl(response.gatewayBaseUrl);
       })
       .catch((err: unknown) => {
         if (!active) {
@@ -96,32 +87,29 @@ export function SettingsPage({
       .finally(() => {
         if (active) setLoading(false);
       });
-    hubApi
-      .getGatewayOverview()
+    collectorApi
+      .getSettings()
       .then((res) => {
-        if (active) setGatewayOverview(res);
+        if (!active) return;
+        setMailSettings(res.settings);
+        setMailProxyUrl(res.settings.proxyUrl ?? '');
+      })
+      .catch(() => undefined);
+    gatewayApi
+      .getSettings()
+      .then((res) => {
+        if (!active) return;
+        setChatSettings(res.settings);
+        setChatProxyUrl(res.settings.defaultProxyUrl ?? '');
+        setChatQqLimit(String(res.settings.qqDailyQuotaLimit));
+        setChatQqWarning(String(res.settings.qqDailyQuotaWarningThreshold));
+        setChatHttpTimeout(String(res.settings.httpTimeoutMs));
       })
       .catch(() => undefined);
     return () => {
       active = false;
     };
   }, [t, toast]);
-
-  const saveGateway = async (event: SubmitEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    setGatewayError(null);
-    setSavingGateway(true);
-    try {
-      const response = await hubApi.updateSettings({ gatewayBaseUrl: gatewayUrl.trim() });
-      setSettings(response);
-      setGatewayUrl(response.gatewayBaseUrl);
-      toast.notify({ tone: 'success', title: t('hub.settings.gatewaySaved') });
-    } catch (err) {
-      setGatewayError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setSavingGateway(false);
-    }
-  };
 
   const saveProxy = async (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -141,20 +129,59 @@ export function SettingsPage({
     }
   };
 
-  const testGateway = async () => {
-    setTesting(true);
-    setTestError(null);
+  const saveMailProxy = async (event: SubmitEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setMailProxyError(null);
+    const trimmed = mailProxyUrl.trim();
+    if (trimmed.length > 0 && !isValidProxyUrl(trimmed)) {
+      setMailProxyError(t('collector.settings.proxyInvalid'));
+      return;
+    }
+    setMailProxySaving(true);
     try {
-      setTestResult(await hubApi.testGateway());
+      const res = await collectorApi.updateSettings({ proxyUrl: trimmed || null });
+      setMailSettings(res.settings);
+      setMailProxyUrl(res.settings.proxyUrl ?? '');
+      toast.notify({ tone: 'success', title: t('collector.settings.proxySaved') });
     } catch (err) {
-      setTestError(
-        t('hub.settings.gatewayError', {
-          message: err instanceof Error ? err.message : String(err),
-        }),
-      );
-      setTestResult(null);
+      setMailProxyError(err instanceof Error ? err.message : String(err));
     } finally {
-      setTesting(false);
+      setMailProxySaving(false);
+    }
+  };
+
+  const saveChatSettings = async (event: SubmitEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setChatError(null);
+    const limit = Number(chatQqLimit.trim());
+    const warning = Number(chatQqWarning.trim());
+    const timeout = Number(chatHttpTimeout.trim());
+    if (!Number.isInteger(limit) || !Number.isInteger(warning) || !Number.isInteger(timeout)) {
+      setChatError(t('gateway.settings.invalidNumber'));
+      return;
+    }
+    if (warning > limit) {
+      setChatError(t('gateway.settings.thresholdError'));
+      return;
+    }
+    setChatSaving(true);
+    try {
+      const res = await gatewayApi.updateSettings({
+        defaultProxyUrl: chatProxyUrl.trim() || null,
+        qqDailyQuotaLimit: limit,
+        qqDailyQuotaWarningThreshold: warning,
+        httpTimeoutMs: timeout,
+      });
+      setChatSettings(res.settings);
+      setChatProxyUrl(res.settings.defaultProxyUrl ?? '');
+      setChatQqLimit(String(res.settings.qqDailyQuotaLimit));
+      setChatQqWarning(String(res.settings.qqDailyQuotaWarningThreshold));
+      setChatHttpTimeout(String(res.settings.httpTimeoutMs));
+      toast.notify({ tone: 'success', title: t('gateway.settings.savedToast') });
+    } catch (err) {
+      setChatError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setChatSaving(false);
     }
   };
 
@@ -355,6 +382,127 @@ export function SettingsPage({
 
                 <section className="flex flex-col gap-3 rounded-lg border border-border bg-surface p-4">
                   <div className="flex items-center gap-2">
+                    <Network className="size-4 text-fg-muted" aria-hidden="true" />
+                    <h2 className="text-sm font-semibold text-fg">
+                      {t('collector.settings.proxyTitle')}
+                    </h2>
+                  </div>
+                  <p className="text-xs text-fg-muted">{t('collector.settings.proxyDesc')}</p>
+                  <form
+                    className="flex flex-col gap-3"
+                    onSubmit={(event) => {
+                      void saveMailProxy(event);
+                    }}
+                  >
+                    <FormField
+                      label={t('collector.settings.proxyUrl')}
+                      hint={t('collector.settings.proxyHint')}
+                    >
+                      {({ id, describedBy }) => (
+                        <Input
+                          id={id}
+                          type="url"
+                          aria-describedby={describedBy}
+                          value={mailProxyUrl}
+                          onChange={(event) => setMailProxyUrl(event.target.value)}
+                          placeholder={t('collector.settings.proxyUrlPlaceholder')}
+                          className="font-mono"
+                          disabled={!mailSettings}
+                        />
+                      )}
+                    </FormField>
+                    {mailProxyError ? (
+                      <p role="alert" className="text-xs text-danger">
+                        {mailProxyError}
+                      </p>
+                    ) : null}
+                    <div>
+                      <Button type="submit" size="sm" loading={mailProxySaving}>
+                        {t('hub.settings.proxySave')}
+                      </Button>
+                    </div>
+                  </form>
+                </section>
+
+                <section className="flex flex-col gap-3 rounded-lg border border-border bg-surface p-4">
+                  <div className="flex items-center gap-2">
+                    <Network className="size-4 text-fg-muted" aria-hidden="true" />
+                    <h2 className="text-sm font-semibold text-fg">
+                      {t('gateway.settings.networkSection')}
+                    </h2>
+                  </div>
+                  <form
+                    className="flex flex-col gap-3"
+                    onSubmit={(event) => {
+                      void saveChatSettings(event);
+                    }}
+                  >
+                    <FormField label={t('gateway.settings.field.defaultProxyUrl')}>
+                      {({ id }) => (
+                        <Input
+                          id={id}
+                          type="url"
+                          mono
+                          value={chatProxyUrl}
+                          onChange={(event) => setChatProxyUrl(event.target.value)}
+                          placeholder={t('gateway.settings.field.defaultProxyPlaceholder')}
+                          disabled={!chatSettings}
+                        />
+                      )}
+                    </FormField>
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                      <FormField label={t('gateway.settings.field.qqDailyLimit')} required>
+                        {({ id }) => (
+                          <Input
+                            id={id}
+                            type="numeric"
+                            mono
+                            value={chatQqLimit}
+                            onChange={(event) => setChatQqLimit(event.target.value)}
+                            disabled={!chatSettings}
+                          />
+                        )}
+                      </FormField>
+                      <FormField label={t('gateway.settings.field.qqWarningThreshold')} required>
+                        {({ id }) => (
+                          <Input
+                            id={id}
+                            type="numeric"
+                            mono
+                            value={chatQqWarning}
+                            onChange={(event) => setChatQqWarning(event.target.value)}
+                            disabled={!chatSettings}
+                          />
+                        )}
+                      </FormField>
+                      <FormField label={t('gateway.settings.field.httpTimeoutMs')} required>
+                        {({ id }) => (
+                          <Input
+                            id={id}
+                            type="numeric"
+                            mono
+                            value={chatHttpTimeout}
+                            onChange={(event) => setChatHttpTimeout(event.target.value)}
+                            disabled={!chatSettings}
+                          />
+                        )}
+                      </FormField>
+                    </div>
+                    {chatError ? (
+                      <p role="alert" className="text-xs text-danger">
+                        {chatError}
+                      </p>
+                    ) : null}
+                    <div>
+                      <Button type="submit" size="sm" loading={chatSaving} disabled={!chatSettings}>
+                        {t('common.action.save')}
+                      </Button>
+                    </div>
+                  </form>
+                </section>
+
+                <section className="flex flex-col gap-3 rounded-lg border border-border bg-surface p-4">
+                  <div className="flex items-center gap-2">
                     <KeyRound className="size-4 text-fg-muted" aria-hidden="true" />
                     <h2 className="text-sm font-semibold text-fg">
                       {t('hub.settings.securityTitle')}
@@ -428,159 +576,42 @@ export function SettingsPage({
             ),
           },
           {
-            value: 'diagnostics',
-            label: t('hub.settings.tab.diagnostics'),
+            value: 'logs',
+            label: t('hub.settings.tab.logs'),
             content: (
               <div className="flex flex-col gap-4">
-                <section className="flex flex-col gap-3 rounded-lg border border-border bg-surface p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex flex-wrap items-center gap-2">
-                    {onOpenStatus ? (
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        className="order-last ml-auto"
-                        onClick={onOpenStatus}
-                      >
-                        {t('hub.overview.title')}
-                      </Button>
-                    ) : null}
-                    <Globe className="size-4 text-fg-muted" aria-hidden="true" />
-                    <h2 className="text-sm font-semibold text-fg">
-                      {t('hub.settings.gatewayTitle')}
-                    </h2>
-                    {settings?.gatewayPaired ? (
-                      <Badge tone="success" dot>
-                        {t('hub.settings.gatewayPaired')}
-                      </Badge>
-                    ) : null}
+                    <Badge tone="success" dot>
+                      {t('common.status.ready')}
+                    </Badge>
+                    <Badge tone="neutral">{t('hub.settings.singleProcess')}</Badge>
                   </div>
-                  <p className="text-xs text-fg-muted">
-                    {settings?.gatewayPaired
-                      ? t('hub.settings.gatewayPairedHint')
-                      : t('hub.settings.gatewayDesc')}
-                  </p>
-                  <form
-                    className="flex flex-col gap-3"
-                    onSubmit={(event) => {
-                      void saveGateway(event);
-                    }}
-                  >
-                    <FormField label={t('hub.settings.gatewayUrl')}>
-                      {({ id }) => (
-                        <Input
-                          id={id}
-                          value={gatewayUrl}
-                          disabled={settings?.gatewayPaired ?? false}
-                          onChange={(event) => setGatewayUrl(event.target.value)}
-                          placeholder={t('hub.settings.gatewayUrlPlaceholder')}
-                          className="font-mono"
-                        />
-                      )}
-                    </FormField>
-                    {gatewayError ? (
-                      <p role="alert" className="text-xs text-danger">
-                        {gatewayError}
-                      </p>
-                    ) : null}
-                    <div className="flex flex-wrap items-center gap-2">
-                      <Button
-                        type="submit"
-                        size="sm"
-                        loading={savingGateway}
-                        disabled={settings?.gatewayPaired ?? false}
-                      >
-                        {t('hub.settings.gatewaySave')}
-                      </Button>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        leadingIcon={<RefreshCw className="size-3.5" />}
-                        loading={testing}
-                        onClick={() => {
-                          void testGateway();
-                        }}
-                      >
-                        {testing ? t('hub.settings.gatewayTesting') : t('hub.settings.gatewayTest')}
-                      </Button>
-                    </div>
-                  </form>
-                  {testResult ? (
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <Badge tone={testResult.reachable ? 'success' : 'warning'} dot>
-                        {testResult.reachable
-                          ? t('hub.settings.gatewayReachable')
-                          : t('hub.settings.gatewayStale')}
-                      </Badge>
-                      <Badge tone="neutral" mono>
-                        {t('hub.settings.gatewayLatency', { ms: testResult.latencyMs })}
-                      </Badge>
-                      <Badge tone="neutral">
-                        {t('hub.settings.gatewayChannels', { count: testResult.channels.length })}
-                      </Badge>
-                    </div>
-                  ) : null}
-                  {testError ? (
-                    <p role="alert" className="text-xs text-danger">
-                      {testError}
-                    </p>
-                  ) : null}
-                </section>
-
-                <section className="flex flex-col gap-3 rounded-lg border border-border bg-surface p-4 text-xs">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <h2 className="text-sm font-semibold text-fg">
-                      {t('hub.settings.gatewaySummaryTitle')}
-                    </h2>
-                    {onOpenDryRun ? (
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        leadingIcon={<FlaskConical className="size-3.5" />}
-                        onClick={onOpenDryRun}
-                      >
-                        {t('hub.nav.dryRun')}
-                      </Button>
-                    ) : null}
-                  </div>
-                  {gatewayOverview ? (
-                    <div className="flex flex-wrap items-center gap-2">
-                      <Badge tone="neutral" mono>
-                        {t('hub.settings.gatewayRetrying', {
-                          count: gatewayOverview.deliveries.retrying,
-                        })}
-                      </Badge>
-                      <Badge
-                        tone={gatewayOverview.deliveries.deadLetter > 0 ? 'danger' : 'neutral'}
-                        mono
-                      >
-                        {t('hub.settings.gatewayDeadLetter', {
-                          count: gatewayOverview.deliveries.deadLetter,
-                        })}
-                      </Badge>
-                    </div>
-                  ) : (
-                    <p className="text-fg-muted">{t('hub.dest.gatewayOffline')}</p>
-                  )}
-                  <div className="flex flex-wrap gap-2 pt-1">
+                  {onOpenDryRun ? (
                     <Button
                       size="sm"
                       variant="outline"
-                      trailingIcon={<ExternalLink className="size-3.5" />}
-                      onClick={() => openModule('mail-collector')}
+                      leadingIcon={<FlaskConical className="size-3.5" />}
+                      onClick={onOpenDryRun}
                     >
-                      {t('hub.overview.module.mail')}
+                      {t('hub.nav.dryRun')}
                     </Button>
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      trailingIcon={<ExternalLink className="size-3.5" />}
-                      onClick={() => openModule('gateway')}
-                    >
-                      {t('hub.overview.module.gateway')}
-                    </Button>
-                  </div>
-                </section>
+                  ) : null}
+                </div>
+                <Tabs
+                  items={[
+                    {
+                      value: 'mail',
+                      label: t('collector.logs.title'),
+                      content: <LogsPage embedded />,
+                    },
+                    {
+                      value: 'deliveries',
+                      label: t('gateway.deliveries.title'),
+                      content: <DeliveriesPage embedded />,
+                    },
+                  ]}
+                />
               </div>
             ),
           },

@@ -106,7 +106,6 @@ export interface RoutingRuleFormProps {
   channels: ReadonlyArray<ChannelAliasSummary>;
   mailboxes?: ReadonlyArray<{ id: string; name: string; emailAddress: string }>;
   sources?: ReadonlyArray<RoutingSourceOption>;
-  gatewayPaired?: boolean;
   isNewRule?: boolean;
   filtersOpen?: boolean;
   onFiltersOpenChange?: (open: boolean) => void;
@@ -141,7 +140,6 @@ export function RoutingRuleForm({
   channels,
   mailboxes = [],
   sources = [],
-  gatewayPaired = true,
   isNewRule = false,
   filtersOpen: filtersOpenProp,
   onFiltersOpenChange,
@@ -478,7 +476,6 @@ export function RoutingRuleForm({
           onChange={(aliases) => patch({ channels: aliases, channel: aliases[0] ?? '' })}
           destinations={channels}
           onDestinationCreated={onDestinationCreated}
-          gatewayOffline={!gatewayPaired && channels.length === 0}
           allowAutoPreselect={isNewRule}
         />
       </section>

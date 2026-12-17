@@ -21,22 +21,28 @@ import {
 export const OUTBOX_STATUSES = ['pending', 'processing', 'delivered', 'failed'] as const;
 export type OutboxStatus = (typeof OUTBOX_STATUSES)[number];
 
-export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
-
-export interface HubDeliveryConfig {
-  baseUrl: string;
-  token: string;
+export interface HubDeliveryInput {
+  payloadJson: string;
+  generation: number;
+  contentType: string | null;
+  headers: Record<string, string>;
 }
+
+export interface HubDeliveryResult {
+  status: number;
+  body: unknown;
+}
+
+/** In-process hub ingestion seam; production wires this directly to the hub runtime. */
+export type DeliverToHub = (input: HubDeliveryInput) => Promise<HubDeliveryResult>;
 
 export interface PushOutboxWorkerOptions {
   db: MailCollectorDbHandle;
-  resolveHubConfig: () => HubDeliveryConfig;
-  fetchImpl?: FetchLike;
+  deliverToHub: DeliverToHub;
   now?: () => number;
   pollIntervalMs?: number;
   batchSize?: number;
   backoffScheduleMs?: readonly number[];
-  requestTimeoutMs?: number;
   maxAttemptCount?: number;
   logger?: ServiceLogger;
 }
@@ -97,37 +103,46 @@ function describeError(err: unknown): string {
   return String(err).slice(0, max);
 }
 
+function describeHubBody(body: unknown): string {
+  if (body === undefined || body === null) return '';
+  if (typeof body === 'string') return body.trim();
+  if (body !== null && typeof body === 'object' && 'error' in body) {
+    const error = body.error;
+    if (typeof error === 'string') return error.trim();
+  }
+  try {
+    return JSON.stringify(body);
+  } catch {
+    return '';
+  }
+}
+
 /**
- * Drains the local `push_outbox` into Webhook Hub `POST /internal/v1/events` with Bearer auth.
- * Network/5xx failures back off exponentially up to `maxAttemptCount`; permanent 4xx failures park
- * the row as `failed` immediately. Either way an operator can retry the row from the console.
+ * Drains the local `push_outbox` into the in-process Webhook Hub. Transport/5xx failures back off
+ * exponentially up to `maxAttemptCount`; permanent 4xx failures park the row as `failed`
+ * immediately. Either way an operator can retry the row from the console.
  */
 export class PushOutboxWorker {
   private readonly db: MailCollectorDbHandle;
-  private readonly resolveHubConfig: () => HubDeliveryConfig;
-  private readonly fetchImpl: FetchLike;
+  private readonly deliverToHub: DeliverToHub;
   private readonly now: () => number;
   private readonly pollIntervalMs: number;
   private readonly batchSize: number;
   private readonly backoffScheduleMs: readonly number[];
-  private readonly requestTimeoutMs: number;
   readonly maxAttemptCount: number;
   private readonly logger: ServiceLogger;
   private timer: ReturnType<typeof setInterval> | null = null;
   private drainPromise: Promise<number> | null = null;
   private pendingKick = false;
   private stopped = false;
-  private readonly activeControllers = new Set<AbortController>();
 
   constructor(options: PushOutboxWorkerOptions) {
     this.db = options.db;
-    this.resolveHubConfig = options.resolveHubConfig;
-    this.fetchImpl = options.fetchImpl ?? fetch;
+    this.deliverToHub = options.deliverToHub;
     this.now = options.now ?? (() => Date.now());
     this.pollIntervalMs = options.pollIntervalMs ?? MAIL_OUTBOX_DEFAULTS.pollIntervalMs;
     this.batchSize = options.batchSize ?? MAIL_OUTBOX_DEFAULTS.batchSize;
     this.backoffScheduleMs = options.backoffScheduleMs ?? MAIL_OUTBOX_DEFAULTS.backoffScheduleMs;
-    this.requestTimeoutMs = options.requestTimeoutMs ?? MAIL_OUTBOX_DEFAULTS.requestTimeoutMs;
     this.maxAttemptCount = options.maxAttemptCount ?? MAIL_OUTBOX_DEFAULTS.maxAttemptCount;
     this.logger = options.logger ?? createSilentLogger('mail-collector');
   }
@@ -184,9 +199,6 @@ export class PushOutboxWorker {
     if (this.timer) {
       clearInterval(this.timer);
       this.timer = null;
-    }
-    for (const controller of this.activeControllers) {
-      controller.abort();
     }
     if (this.drainPromise) {
       await this.drainPromise;
@@ -416,34 +428,22 @@ export class PushOutboxWorker {
   }
 
   private async executeJob(job: PushOutboxRow): Promise<void> {
-    const config = this.resolveHubConfig();
-    // Reserve the generation before the request leaves: a Hub callback can arrive before Mail has
-    // read the ACK, and it must match this row instead of looking like a future generation.
+    // Reserve the generation before the call leaves: a Hub callback can arrive before Mail has
+    // read the acknowledgement, and it must match this row instead of looking like a future one.
     reserveDispatchAttempt(this.db, job.id, this.now());
-    const controller = new AbortController();
-    this.activeControllers.add(controller);
-    const timer = setTimeout(() => controller.abort(), this.requestTimeoutMs);
     try {
-      const response = await this.fetchImpl(
-        `${config.baseUrl.replace(/\/+$/, '')}/internal/v1/events`,
-        {
-          method: 'POST',
-          headers: {
-            authorization: `Bearer ${config.token}`,
-            'content-type': 'application/json',
-            accept: 'application/json',
-            [MAIL_DISPATCH_GENERATION_HEADER]: String(job.dispatchAttempt),
-          },
-          body: job.payloadJson,
-          signal: controller.signal,
-        },
-      );
+      const result = await this.deliverToHub({
+        payloadJson: job.payloadJson,
+        generation: job.dispatchAttempt,
+        contentType: 'application/json',
+        headers: { [MAIL_DISPATCH_GENERATION_HEADER]: String(job.dispatchAttempt) },
+      });
 
-      if (response.ok) {
-        const accepted = await this.parseIngestResponse(response);
-        this.markDelivered(job.id, response.status);
-        // A current Hub promises a callback; a legacy Hub answers with the original shape only.
-        // Recording the distinction keeps the UI from showing "awaiting status" forever.
+      if (result.status >= 200 && result.status < 300) {
+        const accepted = this.parseIngestResponse(result.body, result.status);
+        this.markDelivered(job.id, result.status);
+        // A current Hub promises a callback; a legacy-shaped response does not. Recording the
+        // distinction keeps the UI from showing "awaiting status" forever.
         if (accepted.callbackPending) {
           markHubProcessing(this.db, job.id, job.dispatchAttempt, this.now());
         } else {
@@ -452,20 +452,19 @@ export class PushOutboxWorker {
         return;
       }
 
-      const bodyText = await response.text().catch(() => '');
-      const detail = bodyText.trim().slice(0, MAIL_DIAGNOSTICS_LIMITS.detailMaxChars);
-      if (isRetryableStatus(response.status)) {
+      const detail = describeHubBody(result.body).slice(0, MAIL_DIAGNOSTICS_LIMITS.detailMaxChars);
+      if (isRetryableStatus(result.status)) {
         this.markRetry(
           job,
-          `Hub responded ${response.status}${detail ? `: ${detail}` : ''}`,
-          response.status,
+          `Hub responded ${result.status}${detail ? `: ${detail}` : ''}`,
+          result.status,
         );
         return;
       }
       this.markFailed(
         job,
-        `Hub rejected event with ${response.status}${detail ? `: ${detail}` : ''}`,
-        response.status,
+        `Hub rejected event with ${result.status}${detail ? `: ${detail}` : ''}`,
+        result.status,
       );
     } catch (err) {
       if (this.stopped) {
@@ -473,27 +472,18 @@ export class PushOutboxWorker {
         return;
       }
       this.markRetry(job, describeError(err), null);
-    } finally {
-      clearTimeout(timer);
-      this.activeControllers.delete(controller);
     }
   }
 
   /**
-   * Reads the ingest acknowledgement. A body that is not JSON, or a legacy-shaped body without the
-   * async extras, is treated as "no callback coming" so the row never waits on a status forever.
+   * Reads the ingest acknowledgement. A body without the async extras is treated as "no callback
+   * coming" so the row never waits on a status forever.
    */
-  private async parseIngestResponse(response: Response): Promise<{ callbackPending: boolean }> {
-    let raw: unknown;
-    try {
-      raw = await response.json();
-    } catch {
-      return { callbackPending: false };
-    }
+  private parseIngestResponse(raw: unknown, status: number): { callbackPending: boolean } {
     const parsed = eventIngestAcceptedResponseSchema.safeParse(raw);
     if (!parsed.success) {
       this.logger.warn('outbox', 'Hub accepted event with an unexpected response shape', {
-        status: response.status,
+        status,
       });
       return { callbackPending: false };
     }

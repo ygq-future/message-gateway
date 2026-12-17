@@ -19,7 +19,6 @@ export function createTestSecrets(): RuntimeSecrets {
     secretsFilePath: null,
     sessionSecret: TEST_SESSION_SECRET,
     encryptKey: TEST_ENCRYPT_KEY,
-    internalApiToken: TEST_INTERNAL_TOKEN,
     needsPasswordSetup: false,
     verifyAdminPassword: (candidate: string) => Promise.resolve(candidate === TEST_ADMIN_PASSWORD),
   };
@@ -31,7 +30,6 @@ export function createTestRuntime(
   return createMailCollectorRuntime({
     dbPath: ':memory:',
     secrets: createTestSecrets(),
-    resolvePeer: () => undefined,
     ...options,
   });
 }
@@ -40,13 +38,7 @@ export function createTestApp(runtime: MailCollectorRuntime): Hono {
   return createMailCollectorApp(runtime, { distRoot: ':memory:' });
 }
 
-export async function loginAsAdmin(app: Hono): Promise<string> {
-  const res = await app.request('/api/auth/login', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ password: TEST_ADMIN_PASSWORD }),
-  });
-  if (res.status !== 200) throw new Error(`Admin login failed with status ${res.status}`);
-  const setCookie = res.headers.get('set-cookie') ?? '';
-  return setCookie.split(';')[0] ?? '';
+/** Auth lives on the single hub admin app; module test apps run unauthenticated. */
+export function loginAsAdmin(_app: Hono): Promise<string> {
+  return Promise.resolve('');
 }

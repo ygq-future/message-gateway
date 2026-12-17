@@ -15,6 +15,8 @@ import destinationMetadataSql from './migrations/0002_destination_metadata.sql' 
 import journal from './migrations/meta/_journal.json';
 import { chatGatewaySchema, quotaCounters, systemSettings, type ChatGatewaySchema } from './schema';
 
+export const CHAT_GATEWAY_MIGRATIONS_TABLE = '__drizzle_migrations_chat_gateway';
+
 export const CHAT_GATEWAY_MIGRATIONS = buildEmbeddedMigrations(journal, {
   '0000_init': initSql,
   '0001_provider_proxy': providerProxySql,
@@ -95,6 +97,7 @@ export function openChatGatewayDatabase(dbPath: string): ChatGatewayDbHandle {
     schema: chatGatewaySchema,
     migrations: {
       migrations: CHAT_GATEWAY_MIGRATIONS,
+      migrationsTable: CHAT_GATEWAY_MIGRATIONS_TABLE,
     },
   });
 }

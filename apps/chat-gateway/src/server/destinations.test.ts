@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { loadRuntimeSecrets } from '@mg/shared';
+import { lookupGatewayDeliveries } from './destinations';
+import { dispatchPush } from './dispatch';
 import { createChatGatewayApp } from './index';
 import type { FetchLike } from './providers';
 import { createChatGatewayRuntime, type ChatGatewayRuntime } from './runtime';
@@ -8,7 +10,6 @@ const TEST_ENV = {
   ADMIN_PASSWORD: 'GatewayAdminPass123!',
   SESSION_SECRET: 's'.repeat(64),
   ENCRYPT_KEY: 'e'.repeat(64),
-  INTERNAL_API_TOKEN: 'i'.repeat(64),
 };
 
 const runtimes: ChatGatewayRuntime[] = [];
@@ -20,10 +21,9 @@ afterEach(async () => {
   }
 });
 
-function internalHeaders() {
+function jsonHeaders() {
   return {
     'content-type': 'application/json',
-    authorization: `Bearer ${TEST_ENV.INTERNAL_API_TOKEN}`,
   };
 }
 
@@ -100,10 +100,10 @@ describe('Chat Gateway Destinations, Groups & Physical-Binding Deduplication', (
     runtimes.push(runtime);
     const app = createChatGatewayApp(runtime);
 
-    // 1. Create TG & QQ providers via internal API
-    const tgBotRes = await app.request('/internal/v1/providers', {
+    // 1. Create TG & QQ providers via the module admin API
+    const tgBotRes = await app.request('/api/providers', {
       method: 'POST',
-      headers: internalHeaders(),
+      headers: jsonHeaders(),
       body: JSON.stringify({
         providerType: 'telegram',
         name: 'TG Primary',
@@ -115,9 +115,9 @@ describe('Chat Gateway Destinations, Groups & Physical-Binding Deduplication', (
     expect(tgBotRes.status).toBe(201);
     const tgBot = ((await tgBotRes.json()) as { account: { id: string } }).account;
 
-    const tgBackupRes = await app.request('/internal/v1/providers', {
+    const tgBackupRes = await app.request('/api/providers', {
       method: 'POST',
-      headers: internalHeaders(),
+      headers: jsonHeaders(),
       body: JSON.stringify({
         providerType: 'telegram',
         name: 'TG Bad Backup',
@@ -129,9 +129,9 @@ describe('Chat Gateway Destinations, Groups & Physical-Binding Deduplication', (
     const tgBackup = ((await tgBackupRes.json()) as { account: { id: string } }).account;
 
     // 2. Create personal destination + duplicate save with reuseExisting
-    const personal1Res = await app.request('/internal/v1/destinations', {
+    const personal1Res = await app.request('/api/destinations', {
       method: 'POST',
-      headers: internalHeaders(),
+      headers: jsonHeaders(),
       body: JSON.stringify({
         providerAccountId: tgBot.id,
         targetType: 'chat',
@@ -147,9 +147,9 @@ describe('Chat Gateway Destinations, Groups & Physical-Binding Deduplication', (
       (await personal1Res.json()) as { destination: { id: string; alias: string } }
     ).destination;
 
-    const duplicateRes = await app.request('/internal/v1/destinations', {
+    const duplicateRes = await app.request('/api/destinations', {
       method: 'POST',
-      headers: internalHeaders(),
+      headers: jsonHeaders(),
       body: JSON.stringify({
         providerAccountId: tgBot.id,
         targetType: 'chat',
@@ -163,9 +163,9 @@ describe('Chat Gateway Destinations, Groups & Physical-Binding Deduplication', (
     );
 
     // 3. Create group destination
-    const groupDestRes = await app.request('/internal/v1/destinations', {
+    const groupDestRes = await app.request('/api/destinations', {
       method: 'POST',
-      headers: internalHeaders(),
+      headers: jsonHeaders(),
       body: JSON.stringify({
         providerAccountId: tgBot.id,
         targetType: 'chat',
@@ -184,9 +184,9 @@ describe('Chat Gateway Destinations, Groups & Physical-Binding Deduplication', (
     expect(groupDest.hasGroupTarget).toBe(true);
 
     // 4. Create destination group containing both personal & group destinations
-    const destGroupRes = await app.request('/internal/v1/destination-groups', {
+    const destGroupRes = await app.request('/api/destination-groups', {
       method: 'POST',
-      headers: internalHeaders(),
+      headers: jsonHeaders(),
       body: JSON.stringify({
         displayName: 'All Alerts',
         memberAliases: [personal1.alias, groupDest.alias],
@@ -201,20 +201,16 @@ describe('Chat Gateway Destinations, Groups & Physical-Binding Deduplication', (
     expect(destGroup.hasGroupTarget).toBe(true);
 
     // 5. Dispatch referencing overlapping destination + group -> each physical binding receives ONLY ONE job!
-    const dispatchRes = await app.request('/internal/v1/dispatch', {
-      method: 'POST',
-      headers: internalHeaders(),
-      body: JSON.stringify({
-        dispatchId: 'disp-overlap-1',
-        eventId: 'evt-overlap-1',
-        channelAlias: personal1.alias,
-        channelAliases: [personal1.alias, destGroup.alias],
-        title: 'Overlap Test',
-        content: 'Should arrive once per physical binding',
-      }),
+    const dispatchRes = dispatchPush(runtime, {
+      dispatchId: 'disp-overlap-1',
+      eventId: 'evt-overlap-1',
+      channelAlias: personal1.alias,
+      channelAliases: [personal1.alias, destGroup.alias],
+      title: 'Overlap Test',
+      content: 'Should arrive once per physical binding',
     });
     expect(dispatchRes.status).toBe(202);
-    const dispatchBody = (await dispatchRes.json()) as {
+    const dispatchBody = dispatchRes.data as {
       acceptedCount: number;
       deliveries: unknown[];
     };
@@ -223,9 +219,9 @@ describe('Chat Gateway Destinations, Groups & Physical-Binding Deduplication', (
 
     // 6. Test push targets ONLY the selected destination
     sent.length = 0;
-    const testRes = await app.request(`/internal/v1/destinations/${personal1.id}/test`, {
+    const testRes = await app.request(`/api/destinations/${personal1.id}/test`, {
       method: 'POST',
-      headers: internalHeaders(),
+      headers: jsonHeaders(),
       body: JSON.stringify({ content: 'Ping only personal' }),
     });
     expect(testRes.status).toBe(200);
@@ -233,33 +229,29 @@ describe('Chat Gateway Destinations, Groups & Physical-Binding Deduplication', (
     expect((sent[0]!.body as { chat_id: string }).chat_id).toBe('10001');
 
     // 7. Lookup deliveries for evt-overlap-1
-    const lookupRes = await app.request('/internal/v1/deliveries?dispatchIds=disp-overlap-1', {
-      headers: { authorization: `Bearer ${TEST_ENV.INTERNAL_API_TOKEN}` },
+    const lookupDeliveries = lookupGatewayDeliveries(runtime, {
+      dispatchIds: ['disp-overlap-1'],
     });
-    expect(lookupRes.status).toBe(200);
-    const lookupBody = (await lookupRes.json()) as { deliveries: Array<{ targetId: string }> };
-    expect(lookupBody.deliveries.map((d) => d.targetId).sort()).toEqual(['-100999', '10001']);
+    expect(lookupDeliveries.map((d) => d.targetId).sort()).toEqual(['-100999', '10001']);
 
     // 8. Binding session start + cancel
-    const sessRes = await app.request('/internal/v1/binding-sessions', {
+    const sessRes = await app.request('/api/binding-sessions', {
       method: 'POST',
-      headers: internalHeaders(),
+      headers: jsonHeaders(),
       body: JSON.stringify({ providerAccountId: tgBot.id }),
     });
     expect([201, 502]).toContain(sessRes.status); // 201 if getMe mocked OK
     if (sessRes.status === 201) {
       const sid = ((await sessRes.json()) as { session: { id: string } }).session.id;
-      const cancelRes = await app.request(`/internal/v1/binding-sessions/${sid}`, {
+      const cancelRes = await app.request(`/api/binding-sessions/${sid}`, {
         method: 'DELETE',
-        headers: internalHeaders(),
+        headers: jsonHeaders(),
       });
       expect(cancelRes.status).toBe(200);
     }
 
     // 9. Switch bot verification failure preserves original binding!
-    const destListRes = await app.request('/internal/v1/destinations', {
-      headers: internalHeaders(),
-    });
+    const destListRes = await app.request('/api/destinations');
     const destList = (await destListRes.json()) as {
       destinations: Array<{
         id: string;
@@ -283,9 +275,9 @@ describe('Chat Gateway Destinations, Groups & Physical-Binding Deduplication', (
     const badApp = createChatGatewayApp(badRuntime);
     const b1 = (
       (await (
-        await badApp.request('/internal/v1/providers', {
+        await badApp.request('/api/providers', {
           method: 'POST',
-          headers: internalHeaders(),
+          headers: jsonHeaders(),
           body: JSON.stringify({
             providerType: 'telegram',
             name: 'Good',
@@ -298,9 +290,9 @@ describe('Chat Gateway Destinations, Groups & Physical-Binding Deduplication', (
     ).account;
     const b2 = (
       (await (
-        await badApp.request('/internal/v1/providers', {
+        await badApp.request('/api/providers', {
           method: 'POST',
-          headers: internalHeaders(),
+          headers: jsonHeaders(),
           body: JSON.stringify({
             providerType: 'telegram',
             name: 'Bad',
@@ -313,9 +305,9 @@ describe('Chat Gateway Destinations, Groups & Physical-Binding Deduplication', (
     ).account;
     const d1 = (
       (await (
-        await badApp.request('/internal/v1/destinations', {
+        await badApp.request('/api/destinations', {
           method: 'POST',
-          headers: internalHeaders(),
+          headers: jsonHeaders(),
           body: JSON.stringify({
             providerAccountId: b1.id,
             targetType: 'chat',
@@ -326,19 +318,17 @@ describe('Chat Gateway Destinations, Groups & Physical-Binding Deduplication', (
       ).json()) as { destination: { targets: Array<{ bindingId: string }> } }
     ).destination;
     const switchFail = await badApp.request(
-      `/internal/v1/bindings/${d1.targets[0]!.bindingId}/switch-provider`,
+      `/api/bindings/${d1.targets[0]!.bindingId}/switch-provider`,
       {
         method: 'POST',
-        headers: internalHeaders(),
+        headers: jsonHeaders(),
         body: JSON.stringify({ newProviderAccountId: b2.id, sendTestMessage: true }),
       },
     );
     expect(switchFail.status).toBeGreaterThanOrEqual(400);
-    const afterFail = (await (
-      await badApp.request('/internal/v1/destinations', {
-        headers: internalHeaders(),
-      })
-    ).json()) as { destinations: Array<{ targets: Array<{ providerAccountId?: string }> }> };
+    const afterFail = (await (await badApp.request('/api/destinations')).json()) as {
+      destinations: Array<{ targets: Array<{ providerAccountId?: string }> }>;
+    };
     expect(afterFail.destinations[0]?.targets[0]?.providerAccountId).toBe(b1.id);
     void tgBackup;
   });

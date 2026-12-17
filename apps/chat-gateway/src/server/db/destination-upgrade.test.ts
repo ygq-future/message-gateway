@@ -3,7 +3,11 @@ import { rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { openSqliteDatabase } from '@mg/shared';
-import { CHAT_GATEWAY_MIGRATIONS, openChatGatewayDatabase } from './index';
+import {
+  CHAT_GATEWAY_MIGRATIONS,
+  CHAT_GATEWAY_MIGRATIONS_TABLE,
+  openChatGatewayDatabase,
+} from './index';
 
 describe('Chat Gateway destination-metadata SQLite upgrade & rollback drill', () => {
   it('upgrades a pre-0002 database preserving channels, bindings, and in-flight delivery jobs', () => {
@@ -17,6 +21,7 @@ describe('Chat Gateway destination-metadata SQLite upgrade & rollback drill', ()
         schema: {},
         migrations: {
           migrations: CHAT_GATEWAY_MIGRATIONS.slice(0, -1),
+          migrationsTable: CHAT_GATEWAY_MIGRATIONS_TABLE,
         },
       });
 

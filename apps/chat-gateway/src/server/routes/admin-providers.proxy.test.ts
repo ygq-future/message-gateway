@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { loadRuntimeSecrets } from '@mg/shared';
 import { z } from 'zod';
+import { dispatchPush } from '../dispatch';
 import { createChatGatewayApp } from '../index';
 import type { FetchLike, FetchWithProxyInit } from '../providers';
 import { createChatGatewayRuntime, type ChatGatewayRuntime } from '../runtime';
@@ -9,7 +10,6 @@ const TEST_ENV = {
   ADMIN_PASSWORD: 'admin-password-proxy',
   SESSION_SECRET: 's'.repeat(64),
   ENCRYPT_KEY: 'e'.repeat(64),
-  INTERNAL_API_TOKEN: 'i'.repeat(64),
 };
 
 const accountSchema = z.object({
@@ -35,7 +35,7 @@ interface ProxyCall {
   proxy: string | undefined;
 }
 
-async function createHarness() {
+function createHarness() {
   const calls: ProxyCall[] = [];
   const fetchMock: FetchLike = (input, init?: FetchWithProxyInit) => {
     const url = typeof input === 'string' ? input : input.toString();
@@ -68,15 +68,7 @@ async function createHarness() {
   });
   runtimes.push(runtime);
   const app = createChatGatewayApp(runtime);
-
-  const login = await app.request('/api/auth/login', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ password: TEST_ENV.ADMIN_PASSWORD }),
-  });
-  expect(login.status).toBe(200);
-  const cookie = (login.headers.get('set-cookie') ?? '').split(';')[0] ?? '';
-  const headers = { Cookie: cookie, 'Content-Type': 'application/json' };
+  const headers = { 'Content-Type': 'application/json' };
 
   const createAccount = async (payload: Record<string, unknown>) => {
     const res = await app.request('/api/providers', {
@@ -118,7 +110,7 @@ async function createHarness() {
 
 describe('per-account provider proxy modes', () => {
   it('requires a URL for custom accounts, defaults to inherit, and rejects unusable URLs', async () => {
-    const harness = await createHarness();
+    const harness = createHarness();
 
     const missingUrl = await harness.createAccount({
       providerType: 'telegram',
@@ -177,7 +169,7 @@ describe('per-account provider proxy modes', () => {
   });
 
   it('applies inherit, direct and custom modes to probes, test pushes, binding sessions and deliveries', async () => {
-    const harness = await createHarness();
+    const harness = createHarness();
     await harness.patchSettings({ defaultProxyUrl: 'http://global:8080' });
 
     const inherit = await harness.createAccount({
@@ -299,18 +291,11 @@ describe('per-account provider proxy modes', () => {
       });
     }
 
-    const dispatchRes = await harness.app.request('/internal/v1/dispatch', {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${TEST_ENV.INTERNAL_API_TOKEN}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        dispatchId: 'disp-proxy-modes',
-        channelAlias: 'proxy_alerts',
-        content: 'proxy routing check',
-        format: 'text',
-      }),
+    const dispatchRes = dispatchPush(harness.runtime, {
+      dispatchId: 'disp-proxy-modes',
+      channelAlias: 'proxy_alerts',
+      content: 'proxy routing check',
+      format: 'text',
     });
     expect(dispatchRes.status).toBe(202);
     harness.calls.length = 0;
@@ -323,7 +308,7 @@ describe('per-account provider proxy modes', () => {
   });
 
   it('clears a stored URL when switching away from custom and refuses custom without one', async () => {
-    const harness = await createHarness();
+    const harness = createHarness();
     const created = await harness.createAccount({
       providerType: 'telegram',
       name: 'Toggle TG',

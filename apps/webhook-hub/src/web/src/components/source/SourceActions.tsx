@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Button, Popover, openModule, useI18n, useToast } from '@mg/ui';
+import { Button, Popover, useI18n, useToast } from '@mg/ui';
 import { Ellipsis } from 'lucide-react';
 import { hubApi, type InternalMailbox, type AdminSource } from '../../api';
 import { copyText, publicHookUrl } from '../../presentation';
@@ -14,6 +14,7 @@ export function SourceActions({
   onQr,
   onUpdate,
   onPoll,
+  onReset,
 }: {
   row: SourceItem;
   readOnly: boolean;
@@ -23,6 +24,7 @@ export function SourceActions({
   onQr: (source: AdminSource) => void;
   onUpdate: (source: AdminSource) => void;
   onPoll: () => Promise<void>;
+  onReset: (mail: InternalMailbox) => void;
 }) {
   const { mail, hook } = row;
   const item = mail ?? hook;
@@ -100,12 +102,13 @@ export function SourceActions({
             <Button
               size="sm"
               variant="ghost"
+              disabled={busy}
               onClick={() => {
                 setMenu(false);
-                openModule('mail-collector');
+                onReset(mail);
               }}
             >
-              {t('hub.sources.internal.manage')}
+              {t('collector.accounts.resetCursors')}
             </Button>
           </>
         ) : (

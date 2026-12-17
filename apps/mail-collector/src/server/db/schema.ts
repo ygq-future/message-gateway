@@ -1,8 +1,11 @@
 import { index, integer, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core';
-import { MAIL_ACCOUNT_DEFAULTS } from '../../defaults';
+import { MAIL_ACCOUNT_DEFAULTS } from '@mg/shared/defaults';
+
+export const MAIL_ACCOUNTS_TABLE = 'mail_accounts';
+export const MAIL_COLLECTOR_SYSTEM_SETTINGS_TABLE = 'mail_collector_system_settings';
 
 export const mailAccounts = sqliteTable(
-  'mail_accounts',
+  MAIL_ACCOUNTS_TABLE,
   {
     id: text('id').primaryKey(),
     name: text('name').notNull(),
@@ -129,7 +132,7 @@ export const pollLogs = sqliteTable(
   ],
 );
 
-export const systemSettings = sqliteTable('system_settings', {
+export const systemSettings = sqliteTable(MAIL_COLLECTOR_SYSTEM_SETTINGS_TABLE, {
   key: text('key').primaryKey(),
   valueJson: text('value_json').notNull(),
   updatedAt: text('updated_at').notNull(),

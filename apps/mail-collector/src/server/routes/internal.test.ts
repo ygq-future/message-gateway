@@ -2,7 +2,8 @@ import { afterEach, describe, expect, it } from 'bun:test';
 import { INTERNAL_MAIL_SOURCE_KEY, mailboxListResponseSchema } from '@mg/shared';
 import { mailAccounts } from '../db';
 import type { MailCollectorRuntime } from '../runtime';
-import { createTestApp, createTestRuntime, TEST_INTERNAL_TOKEN } from '../testing';
+import { createTestApp, createTestRuntime } from '../testing';
+import { getMailboxListPayload, listMailboxSummaries } from './internal';
 
 const runtimes: MailCollectorRuntime[] = [];
 const NOW_ISO = '2026-12-12T02:00:00.000Z';
@@ -45,21 +46,14 @@ function seedMailbox(runtime: MailCollectorRuntime, id: string, email: string) {
     .run();
 }
 
-describe('mail-collector internal mailbox discovery', () => {
-  it('requires the internal Bearer token and returns read-only mailbox summaries', async () => {
+describe('mail-collector in-process mailbox discovery', () => {
+  it('returns read-only mailbox summaries without secrets and keeps internal HTTP closed', async () => {
     const runtime = createTestRuntime();
     runtimes.push(runtime);
     seedMailbox(runtime, 'mailbox-work', 'work@example.test');
     const app = createTestApp(runtime);
 
-    const unauthorized = await app.request('/internal/v1/mailboxes');
-    expect(unauthorized.status).toBe(401);
-
-    const res = await app.request('/internal/v1/mailboxes', {
-      headers: { authorization: `Bearer ${TEST_INTERNAL_TOKEN}` },
-    });
-    expect(res.status).toBe(200);
-    const payload = mailboxListResponseSchema.parse(await res.json());
+    const payload = mailboxListResponseSchema.parse(getMailboxListPayload(runtime));
     expect(payload.mailboxes).toHaveLength(1);
     expect(payload.mailboxes[0]).toMatchObject({
       id: 'mailbox-work',
@@ -68,6 +62,12 @@ describe('mail-collector internal mailbox discovery', () => {
       enabled: true,
       lastPollStatus: 'success',
     });
+    expect(listMailboxSummaries(runtime.db)).toHaveLength(1);
     expect(JSON.stringify(payload)).not.toContain('secretEnc');
+
+    for (const path of ['/internal/v1/mailboxes', '/api/mailboxes']) {
+      const res = await app.request(path);
+      expect(res.status).toBe(404);
+    }
   });
 });

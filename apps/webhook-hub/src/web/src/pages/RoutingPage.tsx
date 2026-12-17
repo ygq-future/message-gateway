@@ -39,7 +39,6 @@ export function RoutingPage({ initialRuleId }: { initialRuleId?: string } = {}) 
   const [channels, setChannels] = useState<ChannelAliasSummary[]>([]);
   const [mailboxes, setMailboxes] = useState<InternalMailbox[]>([]);
   const [sources, setSources] = useState<AdminSource[]>([]);
-  const [gatewayPaired, setGatewayPaired] = useState(false);
   const [stale, setStale] = useState(false);
   const [syncError, setSyncError] = useState<string | undefined>(undefined);
   const [loading, setLoading] = useState(true);
@@ -78,10 +77,9 @@ export function RoutingPage({ initialRuleId }: { initialRuleId?: string } = {}) 
         ),
       hubApi.listMailboxes(),
       hubApi.listSources().catch(() => ({ ok: true as const, sources: [] as AdminSource[] })),
-      hubApi.getSettings().catch(() => null),
       hubApi.getRoutingPushLocale().catch(() => null),
     ])
-      .then(([list, sync, mailboxDiscovery, sourceList, settings, pushCopy]) => {
+      .then(([list, sync, mailboxDiscovery, sourceList, pushCopy]) => {
         if (!active) return;
         setRules(list.rules);
         setChannels(sync.channels);
@@ -89,7 +87,6 @@ export function RoutingPage({ initialRuleId }: { initialRuleId?: string } = {}) 
         setSyncError(sync.stale ? sync.error : undefined);
         setMailboxes(mailboxDiscovery.mailboxes);
         setSources(sourceList.sources);
-        setGatewayPaired(settings?.gatewayPaired ?? false);
         if (pushCopy) setPushLocale(pushCopy.pushLocale);
         if (initialRuleId) {
           const target = list.rules.find((r) => r.id === initialRuleId);
@@ -417,7 +414,6 @@ export function RoutingPage({ initialRuleId }: { initialRuleId?: string } = {}) 
           channels={channels}
           mailboxes={mailboxes}
           sources={sources}
-          gatewayPaired={gatewayPaired}
           onDestinationCreated={(created) => {
             setChannels((prev) => [...prev.filter((c) => c.id !== created.id), created]);
           }}

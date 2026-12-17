@@ -1,11 +1,11 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { randomUUID } from 'node:crypto';
-import { canonicalEventSchema } from '@mg/shared';
+import { MAIL_DISPATCH_GENERATION_HEADER, canonicalEventSchema } from '@mg/shared';
 import { eq } from 'drizzle-orm';
 import { pushOutbox, type MailCollectorDbHandle } from '../db';
-import { createTestRuntime, TEST_INTERNAL_TOKEN } from '../testing';
+import { createTestRuntime } from '../testing';
 import type { MailCollectorRuntime } from '../runtime';
-import type { FetchLike } from './worker';
+import type { DeliverToHub, HubDeliveryInput } from './worker';
 
 const NOW_MS = Date.parse('2026-12-12T02:00:00.000Z');
 
@@ -69,27 +69,21 @@ describe('PushOutboxWorker retry seam', () => {
   it('backs off while the Hub is unreachable and drains once it recovers', async () => {
     let nowMs = NOW_MS;
     let reachable = false;
-    const requests: { url: string; init: RequestInit | undefined }[] = [];
-    const fetchImpl: FetchLike = (url, init) => {
-      requests.push({ url, init });
+    const deliveries: HubDeliveryInput[] = [];
+    const deliverToHub: DeliverToHub = (input) => {
+      deliveries.push(input);
       if (!reachable) return Promise.reject(new Error('ECONNREFUSED'));
-      return Promise.resolve(
-        new Response(
-          JSON.stringify({
-            ok: true,
-            eventId: 'evt-1',
-            idempotencyKey: 'mail:account:INBOX:100:3',
-            status: 'accepted',
-          }),
-          { status: 202, headers: { 'content-type': 'application/json' } },
-        ),
-      );
+      return Promise.resolve({
+        status: 202,
+        body: {
+          ok: true,
+          eventId: 'evt-1',
+          idempotencyKey: 'mail:account:INBOX:100:3',
+          status: 'accepted',
+        },
+      });
     };
-    const runtime = createTestRuntime({
-      now: () => nowMs,
-      fetchImpl,
-      hubBaseUrl: 'http://hub.test:3001',
-    });
+    const runtime = createTestRuntime({ now: () => nowMs, deliverToHub });
     runtimes.push(runtime);
     const id = insertOutbox(runtime.db, 'mail:account:INBOX:100:3', NOW_MS);
 
@@ -107,13 +101,11 @@ describe('PushOutboxWorker retry seam', () => {
     expect(row?.status).toBe('delivered');
     expect(row?.deliveredAt).not.toBeNull();
 
-    const last = requests[requests.length - 1];
-    expect(last?.url).toBe('http://hub.test:3001/internal/v1/events');
-    const headers = last?.init?.headers as Record<string, string>;
-    expect(headers.authorization).toBe(`Bearer ${TEST_INTERNAL_TOKEN}`);
-    const requestBody = last?.init?.body;
-    if (typeof requestBody !== 'string') throw new Error('Expected a JSON string body');
-    const body = canonicalEventSchema.parse(JSON.parse(requestBody));
+    const last = deliveries[deliveries.length - 1];
+    expect(last?.generation).toBe(0);
+    expect(last?.contentType).toBe('application/json');
+    expect(last?.headers[MAIL_DISPATCH_GENERATION_HEADER]).toBe('0');
+    const body = canonicalEventSchema.parse(JSON.parse(last?.payloadJson ?? ''));
     expect(body.idempotencyKey).toBe('mail:account:INBOX:100:3');
 
     expect(await runtime.outbox.processOnce()).toBe(0);
@@ -122,11 +114,9 @@ describe('PushOutboxWorker retry seam', () => {
   it('parks permanent 4xx failures until an operator retries them', async () => {
     const nowMs = NOW_MS;
     let status = 400;
-    const fetchImpl: FetchLike = () =>
-      Promise.resolve(
-        new Response(JSON.stringify({ ok: false, error: 'Invalid event' }), { status }),
-      );
-    const runtime = createTestRuntime({ now: () => nowMs, fetchImpl });
+    const deliverToHub: DeliverToHub = () =>
+      Promise.resolve({ status, body: { ok: false, error: 'Invalid event' } });
+    const runtime = createTestRuntime({ now: () => nowMs, deliverToHub });
     runtimes.push(runtime);
     const id = insertOutbox(runtime.db, 'mail:account:INBOX:100:4', NOW_MS);
 
@@ -147,11 +137,10 @@ describe('PushOutboxWorker retry seam', () => {
 
   it('parks a row as failed once the automatic attempt cap is reached', async () => {
     let nowMs = NOW_MS;
-    const fetchImpl: FetchLike = () => Promise.reject(new Error('ECONNREFUSED'));
+    const deliverToHub: DeliverToHub = () => Promise.reject(new Error('ECONNREFUSED'));
     const runtime = createTestRuntime({
       now: () => nowMs,
-      fetchImpl,
-      hubBaseUrl: 'http://hub.test:3001',
+      deliverToHub,
       outboxMaxAttemptCount: 3,
     });
     runtimes.push(runtime);
@@ -179,25 +168,22 @@ describe('PushOutboxWorker retry seam', () => {
     // They must get one real attempt and only park if that attempt fails.
     let nowMs = NOW_MS;
     let reachable = false;
-    const fetchImpl: FetchLike = () => {
+    const deliverToHub: DeliverToHub = () => {
       if (!reachable) return Promise.reject(new Error('ECONNREFUSED'));
-      return Promise.resolve(
-        new Response(
-          JSON.stringify({
-            ok: true,
-            eventId: 'evt-over-cap',
-            idempotencyKey: 'mail:account:INBOX:100:7',
-            status: 'accepted',
-            callbackPending: true,
-          }),
-          { status: 202, headers: { 'content-type': 'application/json' } },
-        ),
-      );
+      return Promise.resolve({
+        status: 202,
+        body: {
+          ok: true,
+          eventId: 'evt-over-cap',
+          idempotencyKey: 'mail:account:INBOX:100:7',
+          status: 'accepted',
+          callbackPending: true,
+        },
+      });
     };
     const runtime = createTestRuntime({
       now: () => nowMs,
-      fetchImpl,
-      hubBaseUrl: 'http://hub.test:3001',
+      deliverToHub,
       outboxMaxAttemptCount: 10,
     });
     runtimes.push(runtime);

@@ -5,24 +5,17 @@ import { createRoutingRule } from '../routing/store';
 import { routingRuleInputSchema } from '../routing/types';
 import { mailJobs } from '../db/mail-jobs-schema';
 import { runAuditRetentionPass } from '../audit/retention';
-import type { FetchLike } from '../ai/types';
 import type { WebhookHubRuntime } from '../runtime';
+import type { MailCallbackPort } from './callback';
 import { resolveHubStatus } from './worker';
 import {
-  createTestAdminApp,
+  createFakeChatGatewayPort,
   createTestRuntime,
   flushMailQueue,
   TEST_INTERNAL_TOKEN,
 } from '../testing';
 
 const NOW_MS = Date.parse('2026-12-15T02:00:00.000Z');
-
-function jsonResponse(payload: unknown, status = 200): Response {
-  return new Response(JSON.stringify(payload), {
-    status,
-    headers: { 'content-type': 'application/json' },
-  });
-}
 
 function makeEvent(overrides: Partial<CanonicalEvent> = {}): CanonicalEvent {
   return canonicalEventSchema.parse({
@@ -44,7 +37,6 @@ function makeEvent(overrides: Partial<CanonicalEvent> = {}): CanonicalEvent {
 
 interface Harness {
   runtime: WebhookHubRuntime;
-  app: ReturnType<typeof createTestAdminApp>;
   callbacks: Array<Record<string, unknown>>;
   dispatchCalls: Array<Record<string, unknown>>;
   ingest: (event?: CanonicalEvent, init?: { generation?: number }) => Promise<Response>;
@@ -64,66 +56,62 @@ function createHarness(options?: {
 }): Harness {
   const callbacks: Array<Record<string, unknown>> = [];
   const dispatchCalls: Array<Record<string, unknown>> = [];
-  const fetchImpl: FetchLike = (input, init) => {
-    const url = input instanceof Request ? input.url : input.toString();
-    if (url.endsWith('/internal/v1/event-status')) {
-      const body = JSON.parse(typeof init?.body === 'string' ? init.body : '{}') as Record<
-        string,
-        unknown
-      >;
-      callbacks.push(body);
+  const gateway = createFakeChatGatewayPort({
+    dispatch: (request) => {
+      dispatchCalls.push(request);
+      if (options?.dispatchFailure) return Promise.reject(new Error('boom'));
+      return Promise.resolve({
+        ok: true,
+        dispatchId: request.dispatchId,
+        channelAlias: request.channelAlias,
+        acceptedCount: 1,
+        deduplicatedCount: 0,
+        deliveries: [],
+      });
+    },
+  });
+  const mailCallbacks: MailCallbackPort = {
+    applyStatus: (callback) => {
+      callbacks.push(callback);
       if (options?.invalidFirstReceipt && callbacks.length === 1) {
-        return Promise.resolve(jsonResponse({ ok: true }));
+        return Promise.resolve({ ok: false, retryable: true, error: 'malformed receipt' });
       }
       if (options?.callbackStatus && options.callbackStatus >= 400) {
-        return Promise.resolve(new Response('nope', { status: options.callbackStatus }));
+        return Promise.resolve({
+          ok: false,
+          retryable: options.callbackStatus >= 500,
+          error: `HTTP ${options.callbackStatus}`,
+        });
       }
-      return Promise.resolve(jsonResponse({ ok: true, outcome: 'applied' }));
-    }
-    if (url.endsWith('/internal/v1/dispatch')) {
-      const body = JSON.parse(typeof init?.body === 'string' ? init.body : '{}') as Record<
-        string,
-        unknown
-      >;
-      dispatchCalls.push(body);
-      if (options?.dispatchFailure) return Promise.resolve(new Response('boom', { status: 500 }));
-      return Promise.resolve(
-        jsonResponse(
-          {
-            ok: true,
-            dispatchId: body.dispatchId,
-            channelAlias: body.channelAlias,
-            acceptedCount: 1,
-            deduplicatedCount: 0,
-            deliveries: [],
-          },
-          202,
-        ),
-      );
-    }
-    return Promise.resolve(new Response('not found', { status: 404 }));
+      return Promise.resolve({ ok: true, outcome: 'applied' });
+    },
   };
 
-  const runtime = createTestRuntime({ now: options?.now ?? (() => NOW_MS), fetchImpl });
+  const runtime = createTestRuntime({
+    now: options?.now ?? (() => NOW_MS),
+    gateway,
+    mailCallbacks,
+  });
   runtimes.push(runtime);
-  const app = createTestAdminApp(runtime);
   return {
     runtime,
-    app,
     callbacks,
     dispatchCalls,
-    ingest: async (event = makeEvent(), init) =>
-      app.request('/internal/v1/events', {
-        method: 'POST',
+    ingest: async (event = makeEvent(), init) => {
+      const result = await runtime.ingestMailEvent({
+        rawBody: JSON.stringify(event),
+        contentType: 'application/json',
         headers: {
           authorization: `Bearer ${TEST_INTERNAL_TOKEN}`,
           'content-type': 'application/json',
-          ...(init?.generation !== undefined
-            ? { 'x-mg-dispatch-generation': String(init.generation) }
-            : {}),
         },
-        body: JSON.stringify(event),
-      }),
+        generation: init?.generation ?? 0,
+      });
+      return new Response(JSON.stringify(result.body), {
+        status: result.status,
+        headers: { 'content-type': 'application/json' },
+      });
+    },
   };
 }
 
@@ -461,56 +449,45 @@ describe('mail queue fairness', () => {
   it('delivers a finished job status while an earlier job is still hanging', async () => {
     const gate = Promise.withResolvers<void>();
     const callbacks: string[] = [];
+    const gateway = createFakeChatGatewayPort({
+      dispatch: (request) => {
+        if (request.eventId === 'evt-mail-slow') {
+          return gate.promise.then(() => Promise.reject(new Error('{}')));
+        }
+        return Promise.resolve({
+          ok: true,
+          dispatchId: request.dispatchId,
+          channelAlias: request.channelAlias,
+          acceptedCount: 1,
+          deduplicatedCount: 0,
+          deliveries: [],
+        });
+      },
+    });
+    const mailCallbacks: MailCallbackPort = {
+      applyStatus: (callback) => {
+        callbacks.push(callback.eventId);
+        return Promise.resolve({ ok: true, outcome: 'applied' });
+      },
+    };
     const runtime = createTestRuntime({
       now: () => NOW_MS,
       // The real worker loop is what makes callbacks independent of a hanging pipeline.
       disableMailQueueWorker: false,
-      fetchImpl: (input, init) => {
-        const url = input instanceof Request ? input.url : input.toString();
-        if (url.endsWith('/internal/v1/dispatch')) {
-          const body = JSON.parse(typeof init?.body === 'string' ? init.body : '{}') as {
-            eventId?: string;
-            dispatchId?: string;
-            channelAlias?: string;
-          };
-          if (body.eventId === 'evt-mail-slow') {
-            return gate.promise.then(() => new Response('{}', { status: 500 }));
-          }
-          return Promise.resolve(
-            jsonResponse(
-              {
-                ok: true,
-                dispatchId: body.dispatchId,
-                channelAlias: body.channelAlias,
-                acceptedCount: 1,
-                deduplicatedCount: 0,
-                deliveries: [],
-              },
-              202,
-            ),
-          );
-        }
-        if (url.endsWith('/internal/v1/event-status')) {
-          const body = JSON.parse(typeof init?.body === 'string' ? init.body : '{}') as {
-            eventId?: string;
-          };
-          callbacks.push(body.eventId ?? '');
-          return Promise.resolve(jsonResponse({ ok: true, outcome: 'applied' }));
-        }
-        return Promise.resolve(new Response('not found', { status: 404 }));
-      },
+      gateway,
+      mailCallbacks,
     });
     runtimes.push(runtime);
     seedRoute(runtime);
-    const app = createTestAdminApp(runtime);
     const send = (event: CanonicalEvent) =>
-      app.request('/internal/v1/events', {
-        method: 'POST',
+      runtime.ingestMailEvent({
+        rawBody: JSON.stringify(event),
+        contentType: 'application/json',
         headers: {
           authorization: `Bearer ${TEST_INTERNAL_TOKEN}`,
           'content-type': 'application/json',
         },
-        body: JSON.stringify(event),
+        generation: 0,
       });
     const waitFor = async (predicate: () => boolean) => {
       for (let attempt = 0; attempt < 200 && !predicate(); attempt += 1) {

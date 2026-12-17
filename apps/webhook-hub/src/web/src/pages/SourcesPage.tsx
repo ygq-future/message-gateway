@@ -18,7 +18,6 @@ import {
   type AdminSource,
   type AuditListItem,
   type InternalMailbox,
-  type MailboxDiscovery,
   type OverviewResponse,
   type SourceNotificationSummary,
 } from '../api';
@@ -29,6 +28,13 @@ import { useIngressBaseUrl } from '../components/network/model';
 import { SourceNotificationControls } from '../components/source/SourceNotificationControls';
 import { SourceDrawer } from '../components/SourceDrawer';
 
+import {
+  collectorApi,
+  type MailAccount,
+  type MailAccountSnapshot,
+  type MailProviderPreset,
+} from '../mail/api';
+import { AccountDrawer, MonitoringBadge } from '../mail/AccountDrawer';
 const rowLayout =
   'grid grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)_2.5rem_2rem] items-center gap-1 px-2 sm:px-4 md:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_minmax(0,1.3fr)_4rem_2rem] md:gap-3';
 
@@ -42,9 +48,8 @@ export function SourcesPage({
   const { t, locale } = useI18n();
   const toast = useToast();
   const [sources, setSources] = useState<AdminSource[]>([]);
-  const [mailboxes, setMailboxes] = useState<MailboxDiscovery | null>(null);
+  const [mailboxes, setMailboxes] = useState<MailAccountSnapshot | null>(null);
   const [destinations, setDestinations] = useState<ChannelAliasSummary[]>([]);
-  const [gatewayOffline, setGatewayOffline] = useState(false);
   const [notifications, setNotifications] = useState<Record<string, SourceNotificationSummary>>({});
   const [mailboxLoading, setMailboxLoading] = useState(true);
   const [mailboxError, setMailboxError] = useState<string | null>(null);
@@ -58,7 +63,13 @@ export function SourcesPage({
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [editing, setEditing] = useState<AdminSource | null>(null);
   const [mailboxDrawerOpen, setMailboxDrawerOpen] = useState(false);
-  const [editingMailbox, setEditingMailbox] = useState<InternalMailbox | null>(null);
+  const [editingMailbox, setEditingMailbox] = useState<{
+    account: MailAccount;
+    presets: MailProviderPreset[];
+    proxy: string | null;
+  } | null>(null);
+  const [resetting, setResetting] = useState(false);
+  const [resettingAccount, setResettingAccount] = useState<InternalMailbox | null>(null);
   const [deletingMailbox, setDeletingMailbox] = useState<InternalMailbox | null>(null);
   const [mailboxDeleteBusy, setMailboxDeleteBusy] = useState(false);
   const [deleting, setDeleting] = useState<AdminSource | null>(null);
@@ -76,21 +87,15 @@ export function SourcesPage({
         if (id !== notifyRequest.current) return;
         setNotificationsReady(rules.status === 'fulfilled');
         setNotifications(rules.status === 'fulfilled' ? rules.value.notifications : {});
-        setGatewayOffline(
-          targets.status === 'rejected' ||
-            targets.value.offline === true ||
-            targets.value.stale ||
-            !targets.value.ok,
-        );
         setDestinations(targets.status === 'fulfilled' ? (targets.value.destinations ?? []) : []);
       },
     );
   }, []);
-  const refreshMailboxes = useCallback((force = true) => {
+  const refreshMailboxes = useCallback(() => {
     const id = ++mailRequest.current;
 
-    return hubApi
-      .listMailboxes(force)
+    return collectorApi
+      .listAccounts()
       .then((result) => {
         if (id === mailRequest.current) {
           setMailboxError(null);
@@ -108,7 +113,7 @@ export function SourcesPage({
   useEffect(() => {
     let active = true;
 
-    void refreshMailboxes(refresh > 0);
+    void refreshMailboxes();
     void Promise.all([
       hubApi
         .listSources()
@@ -168,9 +173,9 @@ export function SourcesPage({
     }
   };
 
-  const mailAvailable = Boolean(mailboxes?.paired && !mailboxes.stale && !mailboxError);
+  const mailAvailable = !mailboxError;
   const rows = [
-    ...(mailboxes?.mailboxes ?? []).map((mail) => ({
+    ...(mailboxes?.accounts ?? []).map((mail) => ({
       ref: 'mailbox:' + mail.id,
       mail,
       hook: null,
@@ -207,14 +212,30 @@ export function SourcesPage({
       </Button>
     </>
   );
+  const handleResetCursors = async () => {
+    if (!resettingAccount) return;
+    setResetting(true);
+    try {
+      const result = await collectorApi.resetCursors(resettingAccount.id);
+      toast.notify({
+        tone: 'success',
+        title: t('collector.accounts.resetCursorsDone', { count: result.deletedCount }),
+      });
+      setResettingAccount(null);
+      await refreshMailboxes();
+    } catch (err) {
+      toast.notify({
+        tone: 'error',
+        title: t('collector.accounts.resetCursorsFailed', {
+          message: err instanceof Error ? err.message : String(err),
+        }),
+      });
+    } finally {
+      setResetting(false);
+    }
+  };
   const addDestination = (created: ChannelAliasSummary) =>
     setDestinations((prev) => [...prev.filter((d) => d.id !== created.id), created]);
-  const offline = [
-    !mailboxLoading && !mailAvailable ? 'Mail Collector' : null,
-    !loading && gatewayOffline ? 'Chat Gateway' : null,
-  ]
-    .filter(Boolean)
-    .join(' · ');
   return (
     <div className="flex flex-col gap-4">
       <PageHeader
@@ -256,17 +277,9 @@ export function SourcesPage({
           </>
         }
       />
-      {offline ? (
-        <div className="flex flex-wrap items-center gap-2 text-xs text-warning" role="status">
-          <span>{t('hub.home.offline', { module: offline })}</span>
-          <Button size="sm" variant="ghost" onClick={() => onNavigate?.('settings')}>
-            {t('hub.home.connect')}
-          </Button>
-        </div>
-      ) : null}
-      {error || mailboxError || mailboxes?.error ? (
+      {error || mailboxError ? (
         <p role="alert" className="text-xs text-danger">
-          {error ?? mailboxError ?? mailboxes?.error}
+          {error ?? mailboxError}
         </p>
       ) : null}
       {!loading && !notificationsReady ? (
@@ -317,8 +330,20 @@ export function SourcesPage({
               const edit = () => {
                 setAdding(false);
                 if (mail) {
-                  setEditingMailbox(mail);
-                  setMailboxDrawerOpen(true);
+                  void Promise.all([collectorApi.listPresets(), collectorApi.getSettings()])
+                    .then(([p, s]) =>
+                      setEditingMailbox({
+                        account: mail,
+                        presets: p.presets,
+                        proxy: s.settings.proxyUrl,
+                      }),
+                    )
+                    .catch((err: unknown) =>
+                      toast.notify({
+                        tone: 'error',
+                        title: err instanceof Error ? err.message : String(err),
+                      }),
+                    );
                 } else {
                   setEditing(hook);
                   setDrawerOpen(true);
@@ -354,7 +379,16 @@ export function SourcesPage({
                             : detail
                         }
                       >
-                        {detail}
+                        {detail}{' '}
+                        {mail && (
+                          <MonitoringBadge
+                            status={
+                              !mail.enabled
+                                ? 'disabled'
+                                : (mailboxes?.monitoring[mail.id] ?? 'waiting')
+                            }
+                          />
+                        )}
                       </span>
                       {!item.enabled || problem ? (
                         <span className="block truncate text-xs text-warning">
@@ -368,7 +402,6 @@ export function SourcesPage({
                     sourceLabel={name}
                     summary={summary}
                     destinations={destinations}
-                    gatewayOffline={gatewayOffline}
                     onOpenRule={onOpenRule}
                     onDestinationCreated={addDestination}
                     onRefresh={loadNotificationsAndDestinations}
@@ -378,6 +411,7 @@ export function SourcesPage({
                     readOnly={readOnly}
                     mailAvailable={mailAvailable}
                     onEdit={edit}
+                    onReset={setResettingAccount}
                     onDelete={() => {
                       if (mail) setDeletingMailbox(mail);
                       else setDeleting(hook);
@@ -447,7 +481,6 @@ export function SourcesPage({
           notificationSummary={editing ? notifications[`webhook:${editing.key}`] : undefined}
           destinations={destinations}
           onDestinationCreated={addDestination}
-          gatewayOffline={gatewayOffline}
           onOpenChange={setDrawerOpen}
           onSaved={(saved) => {
             setSources((prev) => {
@@ -461,17 +494,37 @@ export function SourcesPage({
         />
       ) : null}
 
+      {editingMailbox && (
+        <AccountDrawer
+          open
+          editingAccount={editingMailbox.account}
+          presets={editingMailbox.presets}
+          globalProxyUrl={editingMailbox.proxy}
+          onOpenChange={(open) => {
+            if (!open) setEditingMailbox(null);
+          }}
+          onSaved={refreshMailboxes}
+        />
+      )}
+      <ConfirmDialog
+        open={resettingAccount !== null}
+        onOpenChange={(open) => {
+          if (!open) setResettingAccount(null);
+        }}
+        title={t('collector.accounts.resetCursorsTitle')}
+        description={t('collector.accounts.resetCursorsDesc', {
+          name: resettingAccount?.name ?? '',
+        })}
+        confirmLabel={t('collector.accounts.resetCursors')}
+        loading={resetting}
+        onConfirm={handleResetCursors}
+      />
       {mailboxDrawerOpen ? (
         <MailboxDrawer
-          key={editingMailbox?.id ?? 'new-mailbox'}
           open={mailboxDrawerOpen}
-          mailbox={editingMailbox}
-          notificationSummary={
-            editingMailbox ? notifications[`mailbox:${editingMailbox.id}`] : undefined
-          }
+          mailbox={null}
           destinations={destinations}
           onDestinationCreated={addDestination}
-          gatewayOffline={gatewayOffline}
           onOpenChange={setMailboxDrawerOpen}
           onSaved={() => {
             void refreshMailboxes().then(loadNotificationsAndDestinations);

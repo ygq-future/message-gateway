@@ -2,8 +2,8 @@ import { describe, expect, it } from 'bun:test';
 import { createMailAccountSchema } from './server/accounts';
 import { mailAccounts } from './server/db/schema';
 import { MAIL_PROVIDER_PRESETS } from './server/presets';
-import { emptyAccountForm, validateAccountForm } from './web/src/presentation';
-import { MAIL_ACCOUNT_DEFAULTS, MAIL_ACCOUNT_LIMITS } from './defaults';
+
+import { MAIL_ACCOUNT_DEFAULTS, MAIL_ACCOUNT_LIMITS } from '@mg/shared/defaults';
 
 describe('mail-collector defaults', () => {
   it('applies the account defaults when the API payload omits them', () => {
@@ -60,32 +60,6 @@ describe('mail-collector defaults', () => {
       enabled: MAIL_ACCOUNT_DEFAULTS.enabled,
       proxyMode: MAIL_ACCOUNT_DEFAULTS.proxyMode,
     });
-  });
-
-  it('prefills the new-account form with values the form validation accepts', () => {
-    const form = emptyAccountForm();
-    expect(form.providerPreset).toBe(MAIL_ACCOUNT_DEFAULTS.providerPreset);
-    expect(form.imapPort).toBe(String(MAIL_ACCOUNT_DEFAULTS.imapPort));
-    expect(form.imapSecure).toBe(MAIL_ACCOUNT_DEFAULTS.imapSecure);
-    expect(form.proxyMode).toBe(MAIL_ACCOUNT_DEFAULTS.proxyMode);
-    expect(form.folders).toEqual([...MAIL_ACCOUNT_DEFAULTS.folders]);
-    expect(form.pollIntervalSeconds).toBe(String(MAIL_ACCOUNT_DEFAULTS.pollIntervalSeconds));
-    expect(form.firstSyncPolicy).toBe(MAIL_ACCOUNT_DEFAULTS.firstSyncPolicy);
-    expect(form.latestN).toBe(String(MAIL_ACCOUNT_DEFAULTS.latestN));
-    expect(form.bodyMaxChars).toBe(String(MAIL_ACCOUNT_DEFAULTS.bodyMaxChars));
-    expect(form.enabled).toBe(MAIL_ACCOUNT_DEFAULTS.enabled);
-
-    expect(
-      validateAccountForm(
-        {
-          ...form,
-          emailAddress: 'operator@example.com',
-          imapHost: 'imap.example.com',
-          password: 'secret',
-        },
-        { requirePassword: true },
-      ),
-    ).toBeNull();
   });
 
   it('rejects account values just outside the shared limits', () => {

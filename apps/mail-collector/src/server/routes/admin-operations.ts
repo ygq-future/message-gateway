@@ -2,7 +2,8 @@ import { canonicalEventSchema } from '@mg/shared';
 import { and, desc, eq, gte, sql } from 'drizzle-orm';
 import type { Context, Hono } from 'hono';
 import { z } from 'zod';
-import { MAIL_CONSOLE_DEFAULTS, MAIL_OUTBOX_LIMITS } from '../../defaults';
+import { MAIL_CONSOLE_DEFAULTS } from '@mg/shared/defaults';
+import { MAIL_OUTBOX_LIMITS } from '../../defaults';
 import { mailAccounts, pollLogs, pushOutbox, type PushOutboxRow } from '../db';
 import {
   isPurgeable,

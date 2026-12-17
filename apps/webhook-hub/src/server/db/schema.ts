@@ -47,7 +47,11 @@ export const sources = sqliteTable(
   ],
 );
 
-export const systemSettings = sqliteTable('system_settings', {
+export const WEBHOOK_HUB_SYSTEM_SETTINGS_TABLE = 'webhook_hub_system_settings';
+export const WEBHOOK_HUB_AI_PROVIDERS_TABLE = 'ai_providers';
+export const WEBHOOK_HUB_REDACTION_RULES_TABLE = 'redaction_rules';
+
+export const systemSettings = sqliteTable(WEBHOOK_HUB_SYSTEM_SETTINGS_TABLE, {
   key: text('key').primaryKey(),
   valueJson: text('value_json').notNull(),
   updatedAt: text('updated_at').notNull(),
@@ -79,7 +83,7 @@ export const dedupKeys = sqliteTable(
 );
 
 export const redactionRules = sqliteTable(
-  'redaction_rules',
+  WEBHOOK_HUB_REDACTION_RULES_TABLE,
   {
     id: text('id').primaryKey(),
     key: text('key').notNull(),
@@ -106,7 +110,7 @@ export const redactionRules = sqliteTable(
 );
 
 export const aiProviders = sqliteTable(
-  'ai_providers',
+  WEBHOOK_HUB_AI_PROVIDERS_TABLE,
   {
     id: text('id').primaryKey(),
     name: text('name').notNull(),

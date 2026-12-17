@@ -66,7 +66,6 @@ export function AuditsPage({ onImportAudit }: AuditsPageProps) {
   const { t, locale } = useI18n();
   const [items, setItems] = useState<AuditListItem[]>([]);
   const [total, setTotal] = useState(0);
-  const [gatewayOnline, setGatewayOnline] = useState<boolean>(true);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [sourceFilter, setSourceFilter] = useState('');
@@ -90,7 +89,6 @@ export function AuditsPage({ onImportAudit }: AuditsPageProps) {
         if (!active) return;
         setItems(response.items);
         setTotal(response.total);
-        setGatewayOnline(response.gatewayState?.online ?? true);
         setError(null);
       })
       .catch((err: unknown) => {
@@ -314,15 +312,6 @@ export function AuditsPage({ onImportAudit }: AuditsPageProps) {
           {t('hub.audits.filters.reset')}
         </Button>
       </section>
-
-      {!gatewayOnline ? (
-        <div
-          role="status"
-          className="mb-2 shrink-0 rounded-md border border-warning/40 bg-warning-soft/45 px-3 py-2 text-xs text-fg"
-        >
-          {t('hub.audits.gatewayOfflineBanner')}
-        </div>
-      ) : null}
 
       {error ? (
         <p role="alert" className="mb-2 shrink-0 text-xs text-danger">

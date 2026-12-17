@@ -41,7 +41,7 @@ describe('webhook-hub dual-port isolation', () => {
       expect(sourcesRes.status).toBe(401);
 
       const internalRes = await adminApp.request('/internal/v1/events', { method: 'POST' });
-      expect(internalRes.status).toBe(401);
+      expect(internalRes.status).toBe(404);
     } finally {
       runtime.close();
     }

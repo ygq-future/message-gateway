@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { MAIL_ACCOUNT_DEFAULTS } from '../defaults';
+import { MAIL_ACCOUNT_DEFAULTS } from '@mg/shared/defaults';
 
 export const mailProviderPresetSchema = z.enum([
   'qq',

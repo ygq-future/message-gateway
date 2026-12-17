@@ -25,7 +25,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_sources_key ON sources (key);
 --> statement-breakpoint
 CREATE INDEX IF NOT EXISTS idx_sources_enabled ON sources (enabled);
 --> statement-breakpoint
-CREATE TABLE IF NOT EXISTS system_settings (
+CREATE TABLE IF NOT EXISTS webhook_hub_system_settings (
   key TEXT PRIMARY KEY NOT NULL,
   value_json TEXT NOT NULL,
   updated_at TEXT NOT NULL

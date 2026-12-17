@@ -6,11 +6,8 @@ import {
   getAuditRetentionDays,
   getDefaultProxyUrl,
   getInternalMailRetention,
-  getStoredGatewayBaseUrl,
-  resolveGatewayBaseUrl,
   setAuditRetentionDays,
   setDefaultProxyUrl,
-  setGatewayBaseUrl,
   setInternalMailRetention,
   SettingValidationError,
 } from '../settings';
@@ -26,31 +23,22 @@ const internalMailRetentionSchema = z.object({
 const updateSettingsSchema = z
   .object({
     defaultProxyUrl: z.union([z.string().trim().max(2048), z.null()]).optional(),
-    gatewayBaseUrl: z.string().trim().min(1).max(2048).optional(),
     auditRetentionDays: z.number().int().optional(),
     internalMailRetention: internalMailRetentionSchema.optional(),
   })
   .refine(
     (value) =>
       value.defaultProxyUrl !== undefined ||
-      value.gatewayBaseUrl !== undefined ||
       value.auditRetentionDays !== undefined ||
       value.internalMailRetention !== undefined,
     {
-      error:
-        'Provide defaultProxyUrl, gatewayBaseUrl, auditRetentionDays and/or internalMailRetention',
+      error: 'Provide defaultProxyUrl, auditRetentionDays and/or internalMailRetention',
     },
   );
 
 function readSettings(runtime: WebhookHubRuntime) {
-  const gatewayPeer = runtime.resolvePeer('chat-gateway');
   return {
     defaultProxyUrl: getDefaultProxyUrl(runtime.db),
-    gatewayBaseUrl:
-      gatewayPeer?.url.replace(/\/+$/, '') ??
-      resolveGatewayBaseUrl(runtime.db, runtime.defaultGatewayBaseUrl),
-    gatewayBaseUrlConfigured: getStoredGatewayBaseUrl(runtime.db) !== undefined,
-    gatewayPaired: Boolean(gatewayPeer),
     auditRetentionDays: getAuditRetentionDays(runtime.db),
     internalMailRetention: getInternalMailRetention(runtime.db),
   };
@@ -105,9 +93,6 @@ export function registerAdminSettingsRoutes(app: Hono, runtime: WebhookHubRuntim
     try {
       if (parsed.data.defaultProxyUrl !== undefined) {
         setDefaultProxyUrl(runtime.db, parsed.data.defaultProxyUrl, runtime.now());
-      }
-      if (parsed.data.gatewayBaseUrl !== undefined) {
-        setGatewayBaseUrl(runtime.db, parsed.data.gatewayBaseUrl, runtime.now());
       }
       if (parsed.data.auditRetentionDays !== undefined) {
         setAuditRetentionDays(runtime.db, parsed.data.auditRetentionDays, runtime.now());

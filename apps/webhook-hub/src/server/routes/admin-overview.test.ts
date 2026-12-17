@@ -98,7 +98,7 @@ describe('admin overview aggregation', () => {
           callbacksPending: number;
         };
         counts: { sources: number; sourcesEnabled: number; redactionRules: number };
-        settings: { auditRetentionDays: number; gatewayBaseUrl: string };
+        settings: { auditRetentionDays: number };
       };
 
       expect(payload.ok).toBe(true);
@@ -120,8 +120,7 @@ describe('admin overview aggregation', () => {
       expect(payload.counts.sources).toBe(1);
       expect(payload.counts.sourcesEnabled).toBe(1);
       expect(payload.counts.redactionRules).toBeGreaterThan(0);
-      expect(payload.settings.auditRetentionDays).toBe(30);
-      expect(payload.settings.gatewayBaseUrl).toStartWith('http://');
+      expect(payload.settings).toEqual({ auditRetentionDays: 30 });
     } finally {
       runtime.close();
     }

@@ -1,10 +1,15 @@
 import { afterEach, describe, expect, it } from 'bun:test';
-import { canonicalEventSchema, type CanonicalEvent } from '@mg/shared';
+import {
+  canonicalEventSchema,
+  type CanonicalEvent,
+  type MailEventStatusCallback,
+} from '@mg/shared';
 import { eq } from 'drizzle-orm';
 import { pushOutbox } from '../db';
-import { createTestApp, createTestRuntime, TEST_INTERNAL_TOKEN } from '../testing';
+import { applyMailEventStatus } from '../routes/internal';
+import { createTestApp, createTestRuntime } from '../testing';
 import type { MailCollectorRuntime } from '../runtime';
-import type { FetchLike } from './worker';
+import type { DeliverToHub } from './worker';
 
 const NOW_MS = Date.parse('2026-12-15T02:00:00.000Z');
 const runtimes: MailCollectorRuntime[] = [];
@@ -34,42 +39,29 @@ function makeEvent(): CanonicalEvent {
 }
 
 /**
- * End-to-end Mail side: the worker posts to a stand-in Hub, that Hub replies `callbackPending`,
- * then posts a real status callback into the Mail Collector HTTP app. Everything after the
- * transport (ACK parsing, generation bookkeeping, callback apply) runs through production code.
+ * End-to-end Mail side: the worker hands the event to the in-process Hub seam, that Hub replies
+ * `callbackPending`, then delivers a real status callback through the in-process callback seam.
+ * Everything after the seam (ACK parsing, generation bookkeeping, callback apply) runs through
+ * production code.
  */
 describe('mail ↔ hub async status round trip', () => {
-  it('moves the row from accepted to the Hub outcome via the callback route', async () => {
+  it('moves the row from accepted to the Hub outcome via the callback seam', async () => {
     const event = makeEvent();
     const runtimeRef: { current: MailCollectorRuntime | undefined } = { current: undefined };
-    const callbacks: Array<Record<string, unknown>> = [];
+    const callbacks: MailEventStatusCallback[] = [];
+    const outcomes: Array<{ ok: true; outcome: string }> = [];
 
-    const fetchImpl: FetchLike = async (input, init) => {
-      const url = String(input);
-      if (!url.endsWith('/internal/v1/events')) {
-        return new Response('not found', { status: 404 });
-      }
-      const headers = (init?.headers ?? {}) as Record<string, string>;
-      const generation = Number(headers['x-mg-dispatch-generation'] ?? '0');
+    const deliverToHub: DeliverToHub = (input) => {
+      const parsed = canonicalEventSchema.parse(JSON.parse(input.payloadJson));
+      expect(parsed.eventId).toBe(event.eventId);
+      expect(input.generation).toBe(0);
+      expect(input.headers['x-mg-dispatch-generation']).toBe('0');
 
-      // The Hub answers only after committing the job, and the callback is delivered afterwards.
-      const accepted = new Response(
-        JSON.stringify({
-          ok: true,
-          eventId: event.eventId,
-          idempotencyKey: event.idempotencyKey,
-          status: 'accepted',
-          callbackPending: true,
-          jobId: 'job-1',
-        }),
-        { status: 202, headers: { 'content-type': 'application/json' } },
-      );
-
-      const callback = {
+      const callback: MailEventStatusCallback = {
         schemaVersion: 1,
         eventId: event.eventId,
         idempotencyKey: event.idempotencyKey,
-        attempt: generation,
+        attempt: input.generation,
         status: 'dispatched',
         routes: [{ channelAlias: 'alerts', status: 'dispatched', acceptedCount: 1 }],
         processedAt: new Date(NOW_MS).toISOString(),
@@ -78,24 +70,21 @@ describe('mail ↔ hub async status round trip', () => {
 
       const runtime = runtimeRef.current;
       if (!runtime) throw new Error('runtime not ready');
-      const app = createTestApp(runtime);
-      const callbackResponse = await app.request('/internal/v1/event-status', {
-        method: 'POST',
-        headers: {
-          authorization: `Bearer ${TEST_INTERNAL_TOKEN}`,
-          'content-type': 'application/json',
+      outcomes.push(applyMailEventStatus(runtime, callback));
+      return Promise.resolve({
+        status: 202,
+        body: {
+          ok: true,
+          eventId: event.eventId,
+          idempotencyKey: event.idempotencyKey,
+          status: 'accepted',
+          callbackPending: true,
+          jobId: 'job-1',
         },
-        body: JSON.stringify(callback),
       });
-      expect(callbackResponse.status).toBe(200);
-      return accepted;
     };
 
-    const runtime = createTestRuntime({
-      now: () => NOW_MS,
-      fetchImpl,
-      hubBaseUrl: 'http://hub.test:3001',
-    });
+    const runtime = createTestRuntime({ now: () => NOW_MS, deliverToHub });
     runtimeRef.current = runtime;
     runtimes.push(runtime);
 
@@ -128,6 +117,7 @@ describe('mail ↔ hub async status round trip', () => {
     await runtime.outbox.processOnce();
 
     expect(callbacks).toHaveLength(1);
+    expect(outcomes).toEqual([{ ok: true, outcome: 'applied' }]);
     const row = runtime.db.db.select().from(pushOutbox).where(eq(pushOutbox.id, 'outbox-1')).get();
     expect(row).toMatchObject({
       status: 'delivered',
@@ -137,10 +127,9 @@ describe('mail ↔ hub async status round trip', () => {
     expect(row?.hubRoutesJson).toContain('alerts');
   });
 
-  it('keeps a terminal status when a duplicate callback is replayed by the Hub', async () => {
+  it('keeps a terminal status when a duplicate callback is replayed by the Hub', () => {
     const runtime = createTestRuntime({ now: () => NOW_MS });
     runtimes.push(runtime);
-    const app = createTestApp(runtime);
     const event = makeEvent();
     const nowIso = new Date(NOW_MS).toISOString();
     runtime.db.db
@@ -168,7 +157,7 @@ describe('mail ↔ hub async status round trip', () => {
       })
       .run();
 
-    const callback = {
+    const callback: MailEventStatusCallback = {
       schemaVersion: 1,
       eventId: event.eventId,
       idempotencyKey: event.idempotencyKey,
@@ -178,18 +167,9 @@ describe('mail ↔ hub async status round trip', () => {
       routes: [{ channelAlias: 'alerts', status: 'failed', acceptedCount: 0, reason: 'boom' }],
       processedAt: nowIso,
     };
-    const send = () =>
-      app.request('/internal/v1/event-status', {
-        method: 'POST',
-        headers: {
-          authorization: `Bearer ${TEST_INTERNAL_TOKEN}`,
-          'content-type': 'application/json',
-        },
-        body: JSON.stringify(callback),
-      });
 
-    expect(await (await send()).json()).toEqual({ ok: true, outcome: 'applied' });
-    expect(await (await send()).json()).toEqual({ ok: true, outcome: 'duplicate' });
+    expect(applyMailEventStatus(runtime, callback)).toEqual({ ok: true, outcome: 'applied' });
+    expect(applyMailEventStatus(runtime, callback)).toEqual({ ok: true, outcome: 'duplicate' });
 
     const row = runtime.db.db
       .select()
@@ -199,7 +179,7 @@ describe('mail ↔ hub async status round trip', () => {
     expect(row).toMatchObject({ hubStatus: 'partial', hubAttempt: 0 });
   });
 
-  it('rejects an unauthenticated callback so the Hub records a permanent failure', async () => {
+  it('keeps the status callback off HTTP now that the Hub calls the in-process seam', async () => {
     const runtime = createTestRuntime({ now: () => NOW_MS });
     runtimes.push(runtime);
     const app = createTestApp(runtime);
@@ -209,6 +189,6 @@ describe('mail ↔ hub async status round trip', () => {
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ schemaVersion: 1 }),
     });
-    expect(res.status).toBe(401);
+    expect(res.status).toBe(404);
   });
 });

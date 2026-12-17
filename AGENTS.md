@@ -6,8 +6,8 @@ Message Gateway — lightweight, modular personal notification aggregation & sma
 
 - Install / Sync: `bun install --frozen-lockfile`
 - Activate Hooks (fresh clone): `bun run hooks:install`
-- Dev (HMR): `bun run dev` (`--only <mail-collector|webhook-hub|chat-gateway>`); each console keeps its `start` port (`:3100` / `:3001` / `:3200`) served by Vite, with `/api` and `/internal` proxied to a hidden `bun --watch` backend (chat-gateway runs `--local` with auto-provisioned secrets).
-- Foreground Start (built UI): `bun run start` (`--only <mail-collector|webhook-hub|chat-gateway>`)
+- Dev (HMR): `bun run dev` serves the application console on `:3001` with a restartable Bun backend worker and a separate Webhook listener on `:3000`.
+- Foreground Start (built UI): `bun run start`
 - Daemon Lifecycle: `bun run start -- --daemon`, `bun run status`, `bun run stop`, `bun run restart -- --daemon`
 - Targeted Tests: `bun test <path/to/file.test.ts>`
 - Auto-Format: `bun run format`
@@ -18,7 +18,7 @@ Message Gateway — lightweight, modular personal notification aggregation & sma
 - **Root Markdown Policy**: Keep ONLY `README.md` and `AGENTS.md` at the repository root. Place all architecture, plan, quality, ADR, and task docs under `docs/` (`docs/plan.md`, `docs/architecture.md`, `docs/quality.md`, `docs/adr/`, `docs/tasks/`). Never create hidden planning directories.
 - **Unified `out/` Artifact Root**: Route ALL build outputs (`out/dist/`), binaries (`out/bin/`), coverage (`out/coverage/`), daemon PIDs (`out/run/`), and daemon logs (`out/logs/`) strictly under `out/`. Never emit `dist/`, `build/`, `target/`, `bin/`, or `coverage/` at root or inside `apps/*` / `packages/*`.
 - **Root-Only Lifecycle**: Manage all subproject startup/shutdown, builds, and quality checks exclusively via root `package.json` and `scripts/ctl.mjs` (zero foreign scripting runtimes; no per-subdirectory `.sh`/`.ps1`/`.bat` scripts).
-- **Service Isolation**: `apps/mail-collector`, `apps/webhook-hub`, and `apps/chat-gateway` MUST NOT import each other directly (enforced by ESLint `no-restricted-imports`); share contracts strictly via `@mg/shared`. Keep `webhook-hub` public ingress (`:3000`) physically isolated from its admin/internal port (`:3001`).
+- **Application boundary**: `apps/launcher` composes mail collection, event processing and delivery in one process with one SQLite database. Keep domain modules independent through `@mg/shared` contracts. Expose only Webhook ingress and health on `:3000`, with one authenticated console on `:3001`.
 - **Version SSOT**: Root `package.json` `"version"` is the single source of truth; all workspace `package.json` manifests and `RELEASE_TAG` parity are enforced by `bun run quality`.
 
 ## Code Retrieval (XERJ)

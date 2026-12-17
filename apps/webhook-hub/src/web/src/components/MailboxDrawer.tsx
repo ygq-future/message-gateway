@@ -35,7 +35,6 @@ export interface MailboxDrawerProps {
   notificationSummary?: SourceNotificationSummary;
   destinations: ReadonlyArray<ChannelAliasSummary>;
   onDestinationCreated: (created: ChannelAliasSummary) => void;
-  gatewayOffline?: boolean;
   onOpenChange: (open: boolean) => void;
   onSaved: (mailbox: InternalMailbox) => void;
 }
@@ -54,7 +53,6 @@ export function MailboxDrawer({
   notificationSummary,
   destinations,
   onDestinationCreated,
-  gatewayOffline = false,
   onOpenChange,
   onSaved,
 }: MailboxDrawerProps) {
@@ -418,7 +416,6 @@ export function MailboxDrawer({
             onChange={setNotifyDraft}
             destinations={destinations}
             onDestinationCreated={onDestinationCreated}
-            gatewayOffline={gatewayOffline}
             isNew={!mailbox && !savedAccount}
             partialSaveError={partialError}
             retrying={saving}

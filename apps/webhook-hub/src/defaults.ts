@@ -29,16 +29,6 @@ export const NETWORK_DEFAULTS = {
   externalBaseUrl: null,
 } as const;
 
-/* ------------------------------------------------------- service endpoints */
-
-export const DEFAULT_GATEWAY_BASE_URL = `http://${DEFAULT_LISTEN_HOST}:${DEFAULT_PORTS.chatGateway}`;
-export const DEFAULT_MAIL_COLLECTOR_URL = `http://${DEFAULT_LISTEN_HOST}:${DEFAULT_PORTS.mailCollector}`;
-export const DEFAULT_GATEWAY_TIMEOUT_MS = 5_000;
-/** Channel aliases are cached briefly so a page load does not re-sync the whole gateway. */
-export const GATEWAY_CHANNELS_CACHE_TTL_MS = 30_000;
-export const DEFAULT_MAIL_SOURCE_TIMEOUT_MS = 5_000;
-export const MAIL_SOURCE_CACHE_TTL_MS = 30_000;
-
 /* --------------------------------------------------------------- pagination */
 
 export const DEFAULT_PAGE_SIZE = 20;

@@ -1,20 +1,14 @@
 import { describe, expect, it } from 'bun:test';
-import type { FetchLike } from '../ai/types';
+import type { ChannelAliasSummary } from '@mg/shared/contracts';
 import {
   adminCookieHeader,
+  createFakeChatGatewayPort,
   createTestAdminApp,
   createTestRuntime,
   seedQualifiedAiProvider,
 } from '../testing';
 
 const NOW_MS = 1_700_000_000_000;
-
-function jsonResponse(payload: unknown, status = 200): Response {
-  return new Response(JSON.stringify(payload), {
-    status,
-    headers: { 'content-type': 'application/json' },
-  });
-}
 
 function headers(): Record<string, string> {
   return {
@@ -23,7 +17,7 @@ function headers(): Record<string, string> {
   };
 }
 
-const channel = {
+const channel: ChannelAliasSummary = {
   alias: 'alerts',
   displayName: 'Alerts',
   enabled: true,
@@ -64,13 +58,19 @@ interface ChannelsEnvelope {
 
 describe('routing admin API', () => {
   it('creates, updates, reorders and deletes routing rules', async () => {
-    let fetchCalls = 0;
+    let gatewayCalls = 0;
     const runtime = createTestRuntime({
       now: () => NOW_MS,
-      fetchImpl: () => {
-        fetchCalls += 1;
-        return Promise.resolve(new Response('not found', { status: 404 }));
-      },
+      gateway: createFakeChatGatewayPort({
+        listChannels: () => {
+          gatewayCalls += 1;
+          return Promise.resolve({ channels: [], fetchedAt: null, stale: false });
+        },
+        dispatch: () => {
+          gatewayCalls += 1;
+          return Promise.reject(new Error('unexpected gateway call'));
+        },
+      }),
     });
     try {
       const app = createTestAdminApp(runtime);
@@ -143,26 +143,32 @@ describe('routing admin API', () => {
         }),
       });
       expect(invalidRes.status).toBe(400);
-      expect(fetchCalls).toBe(0);
+      expect(gatewayCalls).toBe(0);
     } finally {
       runtime.close();
     }
   });
 
-  it('caches channel sync and degrades to the cached snapshot when the gateway is down', async () => {
+  it('delegates channel sync to the injected gateway and honours refresh', async () => {
     let channelCalls = 0;
     let healthy = true;
-    const fetchImpl: FetchLike = (input) => {
-      if (
-        input instanceof Request ? input.url : input.toString().endsWith('/internal/v1/channels')
-      ) {
+    const forceCalls: Array<boolean | undefined> = [];
+    const gateway = createFakeChatGatewayPort({
+      listChannels: (options) => {
         channelCalls += 1;
-        if (!healthy) return Promise.resolve(new Response('down', { status: 503 }));
-        return Promise.resolve(jsonResponse({ ok: true, channels: [channel] }));
-      }
-      return Promise.resolve(new Response('not found', { status: 404 }));
-    };
-    const runtime = createTestRuntime({ now: () => NOW_MS, fetchImpl });
+        forceCalls.push(options?.force);
+        if (!healthy) {
+          return Promise.resolve({
+            channels: [channel],
+            fetchedAt: NOW_MS,
+            stale: true,
+            error: 'Gateway returned HTTP 503',
+          });
+        }
+        return Promise.resolve({ channels: [channel], fetchedAt: NOW_MS, stale: false });
+      },
+    });
+    const runtime = createTestRuntime({ now: () => NOW_MS, gateway });
     try {
       const app = createTestAdminApp(runtime);
       const first = (await (
@@ -181,19 +187,21 @@ describe('routing admin API', () => {
       ]);
 
       healthy = false;
-      const cached = (await (
+      const degraded = (await (
         await app.request('/api/gateway/channels', { headers: headers() })
-      ).json()) as ChannelsEnvelope;
-      expect(channelCalls).toBe(1);
-      expect(cached.stale).toBe(false);
-      expect(cached.channels).toHaveLength(1);
+      ).json()) as ChannelsEnvelope & { error?: string };
+      expect(channelCalls).toBe(2);
+      expect(degraded.stale).toBe(true);
+      expect(degraded.channels).toHaveLength(1);
+      expect(degraded.error).toContain('503');
 
       const forced = (await (
         await app.request('/api/gateway/channels?refresh=1', { headers: headers() })
       ).json()) as ChannelsEnvelope;
-      expect(channelCalls).toBe(2);
+      expect(channelCalls).toBe(3);
       expect(forced.stale).toBe(true);
       expect(forced.channels).toHaveLength(1);
+      expect(forceCalls).toEqual([false, false, true]);
     } finally {
       runtime.close();
     }
@@ -205,24 +213,20 @@ describe('routing admin API', () => {
       const app = createTestAdminApp(runtime);
       const initial = (await (
         await app.request('/api/settings', { headers: headers() })
-      ).json()) as { auditRetentionDays: number; gatewayBaseUrl: string };
+      ).json()) as { auditRetentionDays: number };
       expect(initial.auditRetentionDays).toBe(30);
 
       const updated = await app.request('/api/settings', {
         method: 'PUT',
         headers: headers(),
-        body: JSON.stringify({
-          gatewayBaseUrl: 'http://127.0.0.1:3200/',
-          auditRetentionDays: 7,
-        }),
+        body: JSON.stringify({ auditRetentionDays: 7 }),
       });
       expect(updated.status).toBe(200);
       const body = (await updated.json()) as {
-        gatewayBaseUrl: string;
         auditRetentionDays: number;
       };
-      expect(body.gatewayBaseUrl).toBe('http://127.0.0.1:3200');
       expect(body.auditRetentionDays).toBe(7);
+      expect(body).not.toHaveProperty('gatewayBaseUrl');
 
       const invalid = await app.request('/api/settings', {
         method: 'PUT',

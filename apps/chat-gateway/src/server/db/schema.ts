@@ -141,7 +141,9 @@ export const quotaCounters = sqliteTable(
   ],
 );
 
-export const systemSettings = sqliteTable('system_settings', {
+export const CHAT_GATEWAY_SYSTEM_SETTINGS_TABLE = 'chat_gateway_system_settings';
+
+export const systemSettings = sqliteTable(CHAT_GATEWAY_SYSTEM_SETTINGS_TABLE, {
   key: text('key').primaryKey(),
   valueJson: text('value_json').notNull(),
   updatedAt: text('updated_at').notNull(),

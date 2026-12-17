@@ -171,7 +171,6 @@ describe('Dry-Run simulator', () => {
         fetchCalls += 1;
         return Promise.resolve(new Response('not found', { status: 404 }));
       },
-      gatewayBaseUrl: 'http://gateway.test',
     });
     try {
       seedSourceWith(runtime);

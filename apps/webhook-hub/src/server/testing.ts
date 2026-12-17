@@ -1,4 +1,4 @@
-import { consoleSessionSecret } from '@mg/shared';
+import { createHmac } from 'node:crypto';
 import { issueSessionToken, type RuntimeSecrets, type ServiceLogger } from '@mg/shared';
 import type { Hono } from 'hono';
 import { defaultGuardSettings } from '../defaults';
@@ -23,6 +23,9 @@ import {
 } from './runtime';
 import { createSourceSchema, type SourceConfig } from './sources/config';
 import { createSource } from './sources/repository';
+import { createUnavailableChatGatewayPort, type ChatGatewayPort } from './gateway/client';
+import { createUnavailableMailSourcePort, type MailSourcePort } from './sources/internal';
+import type { MailCallbackPort } from './mail-queue/callback';
 
 const TEST_SESSION_SECRET = 's'.repeat(64);
 export const TEST_ENCRYPT_KEY = 'e'.repeat(64);
@@ -34,6 +37,18 @@ export function readProxyFromInit(init: RequestInit | undefined): string | undef
   return typeof init.proxy === 'string' ? init.proxy : undefined;
 }
 
+/** In-process Chat Gateway fake for focused hub tests; unused methods keep unavailable defaults. */
+export function createFakeChatGatewayPort(
+  overrides: Partial<ChatGatewayPort> = {},
+): ChatGatewayPort {
+  return { ...createUnavailableChatGatewayPort(), ...overrides };
+}
+
+/** In-process Mail Collector source fake; unused methods keep unavailable defaults. */
+export function createFakeMailSourcePort(overrides: Partial<MailSourcePort> = {}): MailSourcePort {
+  return { ...createUnavailableMailSourcePort(), ...overrides };
+}
+
 export function createTestSecrets(): RuntimeSecrets {
   return {
     mode: 'local',
@@ -41,7 +56,6 @@ export function createTestSecrets(): RuntimeSecrets {
     secretsFilePath: null,
     sessionSecret: TEST_SESSION_SECRET,
     encryptKey: TEST_ENCRYPT_KEY,
-    internalApiToken: TEST_INTERNAL_TOKEN,
     needsPasswordSetup: false,
     verifyAdminPassword: (candidate: string) => Promise.resolve(candidate === 'password'),
   };
@@ -53,14 +67,15 @@ export interface TestRuntimeOptions {
   disableMailQueueWorker?: boolean;
   onEvent?: WebhookHubEventSink;
   fetchImpl?: FetchLike;
-  gatewayBaseUrl?: string;
   disableAuditRetention?: boolean;
   guard?: GuardController;
   logger?: ServiceLogger;
   networkInterfaces?: () => NetworkInterfaceAddress[];
   applyIngressBind?: (target: IngressBindTarget) => Promise<void>;
   adminPort?: number;
-  resolvePeer?: (serviceId: string) => { url: string; token: string } | undefined;
+  gateway?: ChatGatewayPort;
+  mailSources?: MailSourcePort;
+  mailCallbacks?: MailCallbackPort;
 }
 
 export function createTestRuntime(options?: TestRuntimeOptions): WebhookHubRuntime {
@@ -70,13 +85,14 @@ export function createTestRuntime(options?: TestRuntimeOptions): WebhookHubRunti
     now: options?.now,
     onEvent: options?.onEvent,
     fetchImpl: options?.fetchImpl,
-    gatewayBaseUrl: options?.gatewayBaseUrl ?? 'http://gateway.test',
     disableAuditRetention: options?.disableAuditRetention ?? true,
     guard: options?.guard ?? new FakeGuardController(),
     logger: options?.logger,
     adminPort: options?.adminPort ?? 3001,
     disableMailQueueWorker: options?.disableMailQueueWorker ?? true,
-    resolvePeer: options?.resolvePeer ?? (() => undefined),
+    ...(options?.gateway ? { gateway: options.gateway } : {}),
+    ...(options?.mailSources ? { mailSources: options.mailSources } : {}),
+    ...(options?.mailCallbacks ? { mailCallbacks: options.mailCallbacks } : {}),
     ...(options?.networkInterfaces ? { networkInterfaces: options.networkInterfaces } : {}),
     ...(options?.applyIngressBind ? { applyIngressBind: options.applyIngressBind } : {}),
   });
@@ -335,8 +351,9 @@ export function createTestAdminApp(runtime: WebhookHubRuntime): Hono {
 }
 
 export function adminCookieHeader(nowMs = Date.now()): string {
-  const { token } = issueSessionToken(consoleSessionSecret(TEST_SESSION_SECRET, 'webhook-hub'), {
-    nowMs,
-  });
+  const secret = createHmac('sha256', TEST_SESSION_SECRET)
+    .update('mg/session/webhook-hub/')
+    .digest('base64url');
+  const { token } = issueSessionToken(secret, { nowMs });
   return `mg_session_webhook-hub=${token}`;
 }

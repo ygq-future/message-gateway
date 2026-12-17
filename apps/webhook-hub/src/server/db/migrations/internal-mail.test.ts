@@ -4,7 +4,11 @@ import path from 'node:path';
 import { afterAll, describe, expect, it } from 'bun:test';
 import { asc, eq } from 'drizzle-orm';
 import { openSqliteDatabase, type SqliteDatabaseHandle } from '@mg/shared';
-import { openWebhookHubDatabase, WEBHOOK_HUB_MIGRATIONS } from '../index';
+import {
+  openWebhookHubDatabase,
+  WEBHOOK_HUB_MIGRATIONS,
+  WEBHOOK_HUB_MIGRATIONS_TABLE,
+} from '../index';
 import { sources, systemSettings } from '../schema';
 import { getInternalMailRetention, setInternalMailRetention } from '../../settings';
 import { listAiProviders } from '../../ai/providers';
@@ -48,7 +52,10 @@ describe('internal mail source migration', () => {
     const dbPath = createTempDbPath();
     const legacy = openSqliteDatabase({
       path: dbPath,
-      migrations: { migrations: WEBHOOK_HUB_MIGRATIONS.slice(0, 3) },
+      migrations: {
+        migrations: WEBHOOK_HUB_MIGRATIONS.slice(0, 3),
+        migrationsTable: WEBHOOK_HUB_MIGRATIONS_TABLE,
+      },
     });
     try {
       insertSource(legacy, {
@@ -104,7 +111,10 @@ it('upgrades the 8s default while preserving custom analysis deadlines across re
   const dbPath = createTempDbPath();
   const legacy = openSqliteDatabase({
     path: dbPath,
-    migrations: { migrations: WEBHOOK_HUB_MIGRATIONS.slice(0, 5) },
+    migrations: {
+      migrations: WEBHOOK_HUB_MIGRATIONS.slice(0, 5),
+      migrationsTable: WEBHOOK_HUB_MIGRATIONS_TABLE,
+    },
   });
   try {
     legacy.client.run(`INSERT INTO ai_providers
@@ -131,7 +141,10 @@ it('keeps the notification policy and template of pre-existing routes', () => {
   const dbPath = createTempDbPath();
   const legacy = openSqliteDatabase({
     path: dbPath,
-    migrations: { migrations: WEBHOOK_HUB_MIGRATIONS.slice(0, 5) },
+    migrations: {
+      migrations: WEBHOOK_HUB_MIGRATIONS.slice(0, 5),
+      migrationsTable: WEBHOOK_HUB_MIGRATIONS_TABLE,
+    },
   });
   try {
     legacy.client.run(`INSERT INTO routing_rules
@@ -156,7 +169,10 @@ it('drops the retired push-masking column while keeping existing routes', () => 
   const dbPath = createTempDbPath();
   const legacy = openSqliteDatabase({
     path: dbPath,
-    migrations: { migrations: WEBHOOK_HUB_MIGRATIONS.slice(0, 3) },
+    migrations: {
+      migrations: WEBHOOK_HUB_MIGRATIONS.slice(0, 3),
+      migrationsTable: WEBHOOK_HUB_MIGRATIONS_TABLE,
+    },
   });
   try {
     legacy.client.run(`INSERT INTO routing_rules
@@ -219,7 +235,10 @@ it('attributes retained AI requests once and keeps counters after audit cleanup'
   const dbPath = createTempDbPath();
   const legacy = openSqliteDatabase({
     path: dbPath,
-    migrations: { migrations: WEBHOOK_HUB_MIGRATIONS.slice(0, 10) },
+    migrations: {
+      migrations: WEBHOOK_HUB_MIGRATIONS.slice(0, 10),
+      migrationsTable: WEBHOOK_HUB_MIGRATIONS_TABLE,
+    },
   });
   try {
     legacy.client.run(`INSERT INTO ai_providers

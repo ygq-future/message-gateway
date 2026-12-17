@@ -35,7 +35,6 @@ import {
 import { AiPage } from './pages/AiPage';
 import { AuditsPage } from './pages/AuditsPage';
 import { DryRunPage } from './pages/DryRunPage';
-import { OverviewPage } from './pages/OverviewPage';
 import { RedactionPage } from './pages/RedactionPage';
 import { RoutingPage } from './pages/RoutingPage';
 import { SettingsPage } from './pages/SettingsPage';
@@ -192,7 +191,6 @@ const SAMPLE_RESULT: DryRunResult = {
 
 const SURFACES = [
   <App key="app" />,
-  <OverviewPage key="overview" onNavigate={() => {}} />,
   <SourcesPage key="sources" />,
   <RedactionPage key="redaction" />,
   <AiPage key="ai" />,
@@ -442,7 +440,6 @@ describe('Webhook Hub Slice 08 Web UI contracts', () => {
 
   it('renders every console page with bilingual headers', () => {
     const zhTitles = [
-      'Webhook 中枢总览',
       '我的消息源',
       '隐私脱敏',
       'AI 节点',
@@ -462,11 +459,10 @@ describe('Webhook Hub Slice 08 Web UI contracts', () => {
 
     const enHtml = renderToStaticMarkup(
       <MgUiProvider defaultLocale="en-US" defaultTheme="dark">
-        <OverviewPage onNavigate={() => {}} />
+        <SourcesPage />
       </MgUiProvider>,
     );
-    expect(enHtml).toContain('Webhook Hub Overview');
-    expect(enHtml).toContain('Ready');
+    expect(enHtml).toContain('My sources');
   });
 
   it('renders the 5-stage Dry-Run timeline with redaction, restoration and dispatch preview', () => {

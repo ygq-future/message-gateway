@@ -2,7 +2,7 @@ import type { CanonicalEvent, MailHubFinalStatus } from '@mg/shared';
 import type { WebhookHubDbHandle } from '../db';
 import type { MailJobRow } from '../db/mail-jobs-schema';
 import type { EventProcessingResult } from '../processing/pipeline';
-import type { MailCallbackClient } from './callback';
+import type { MailCallbackPort } from './callback';
 import { createMailJobProcessor, type MailJobEventContext } from './processor';
 import {
   countMailJobs,
@@ -68,7 +68,7 @@ export interface CreateMailQueueOptions {
     error(category: string, message: string, fields?: Record<string, unknown>): void;
   };
   processEvent(event: CanonicalEvent, context: MailJobEventContext): Promise<EventProcessingResult>;
-  callbacks: MailCallbackClient;
+  callbacks: MailCallbackPort;
   /** `false` keeps the queue idle; tests and route-only runtimes drive it manually. */
   autoStart?: boolean;
   pollIntervalMs?: number;

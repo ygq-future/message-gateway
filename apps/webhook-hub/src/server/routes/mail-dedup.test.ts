@@ -55,14 +55,8 @@ function setup(onEvent?: (event: CanonicalEvent) => Promise<void>) {
     generation = 0,
   ) => {
     const stamp = new Date(now).toISOString();
-    const response = await app.request('/internal/v1/events', {
-      method: 'POST',
-      headers: {
-        authorization: `Bearer ${TEST_INTERNAL_TOKEN}`,
-        'content-type': 'application/json',
-        'x-mg-dispatch-generation': String(generation),
-      },
-      body: JSON.stringify({
+    const result = await runtime.ingestMailEvent({
+      rawBody: JSON.stringify({
         schemaVersion: 1,
         eventId: id,
         idempotencyKey: `mail-${id}`,
@@ -75,8 +69,14 @@ function setup(onEvent?: (event: CanonicalEvent) => Promise<void>) {
         content: 'private truncated preview',
         metadata: { accountId, bodyHashes },
       }),
+      contentType: 'application/json',
+      headers: {
+        authorization: `Bearer ${TEST_INTERNAL_TOKEN}`,
+        'content-type': 'application/json',
+      },
+      generation,
     });
-    return response.status;
+    return result.status;
   };
   return { runtime, delivered, admin, send, advance: (ms: number) => (now += ms) };
 }

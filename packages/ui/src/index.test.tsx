@@ -52,15 +52,6 @@ describe('@mg/ui exports and SSR/accessibility contracts', () => {
       'Skeleton',
       'AppShell',
       'PageHeader',
-      'ModuleSwitcher',
-      'ModuleConnectionsDialog',
-      'ModuleConnectionsPanel',
-      'useModuleConnections',
-      'openModule',
-      'resolveModuleUrl',
-      'buildModuleUrl',
-      'setModuleDirectory',
-      'setModuleNavigationGuard',
       'LoginView',
       'FirstRunSetupView',
     ];
@@ -120,16 +111,11 @@ describe('@mg/ui exports and SSR/accessibility contracts', () => {
     const html = renderToStaticMarkup(
       <UI.MgUiProvider defaultLocale="zh-CN" defaultTheme="light">
         <UI.AppShell
-          serviceId="hub"
-          serviceName="Webhook Hub"
+          serviceName="Message Gateway"
           version="0.1.0"
           navItems={[{ id: 'overview', label: '总览', icon: null }]}
           activeNavId="overview"
           onSelectNav={() => {}}
-          modules={[
-            { id: 'collector', label: 'Mail Collector', href: 'http://127.0.0.1:3100' },
-            { id: 'hub', label: 'Webhook Hub', href: 'http://127.0.0.1:3001' },
-          ]}
         >
           <UI.PageHeader title="Webhook 中枢总览" />
           <UI.Select

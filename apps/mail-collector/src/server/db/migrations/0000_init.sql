@@ -83,7 +83,7 @@ CREATE INDEX IF NOT EXISTS idx_poll_logs_account_started ON poll_logs (account_i
 --> statement-breakpoint
 CREATE INDEX IF NOT EXISTS idx_poll_logs_started ON poll_logs (started_at);
 --> statement-breakpoint
-CREATE TABLE IF NOT EXISTS system_settings (
+CREATE TABLE IF NOT EXISTS mail_collector_system_settings (
   key TEXT PRIMARY KEY NOT NULL,
   value_json TEXT NOT NULL,
   updated_at TEXT NOT NULL

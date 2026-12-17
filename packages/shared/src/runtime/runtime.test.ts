@@ -22,7 +22,6 @@ import {
   hashPassword,
   isLocalMode,
   loadRuntimeSecrets,
-  localConsolePeers,
   openSqliteDatabase,
   readSqlitePragmas,
   resolveDataDir,
@@ -103,19 +102,18 @@ describe('@mg/shared runtime bootstrap & data directory resolver', () => {
     expect(isLocalMode({ argv: [], env: {} })).toBe(false);
   });
 
-  it('builds local peer seeds on the console host/ports so an isolated loopback stack works', () => {
-    const secrets = loadRuntimeSecrets({ localMode: true, dataDir: createTempDir(), env: {} });
-    const peers = localConsolePeers(secrets, {
-      MAIL_COLLECTOR_HOST: '127.0.0.2',
-      WEBHOOK_HUB_ADMIN_HOST: '0.0.0.0',
-      CHAT_GATEWAY_PORT: '4200',
+  it('loads the application with only admin, session and encryption credentials', async () => {
+    const secrets = loadRuntimeSecrets({
+      localMode: false,
+      dataDir: createTempDir(),
+      env: {
+        ADMIN_PASSWORD: 'local-test-password',
+        SESSION_SECRET: 's'.repeat(32),
+        ENCRYPT_KEY: 'k'.repeat(32),
+      },
     });
-
-    expect(peers['mail-collector']?.url).toBe('http://127.0.0.2:3100');
-    expect(peers['webhook-hub']?.url).toBe('http://127.0.0.1:3001');
-    expect(peers['chat-gateway']?.url).toBe('http://127.0.0.1:4200');
-    expect(peers['chat-gateway']?.adminUrl).toBe(peers['chat-gateway']?.url);
-    expect(peers['mail-collector']?.ssoKey).toHaveLength(64);
+    expect(await secrets.verifyAdminPassword('local-test-password')).toBe(true);
+    expect(secrets.encryptKey).toBe('k'.repeat(32));
   });
 
   it('fails fast in production mode listing every missing required environment variable', () => {
@@ -135,10 +133,10 @@ describe('@mg/shared runtime bootstrap & data directory resolver', () => {
 
     expect(caught).toBeInstanceOf(MissingSecretsError);
     if (!(caught instanceof MissingSecretsError)) return;
-    expect(caught.missingVars).toEqual(['SESSION_SECRET', 'ENCRYPT_KEY', 'INTERNAL_API_TOKEN']);
+    expect(caught.missingVars).toEqual(['SESSION_SECRET', 'ENCRYPT_KEY']);
     expect(caught.message).toContain('SESSION_SECRET');
     expect(caught.message).toContain('ENCRYPT_KEY');
-    expect(caught.message).toContain('INTERNAL_API_TOKEN');
+    expect(caught.message).not.toContain('INTERNAL_API_TOKEN');
     expect(caught.message).not.toContain('ADMIN_PASSWORD,');
   });
 
@@ -150,7 +148,6 @@ describe('@mg/shared runtime bootstrap & data directory resolver', () => {
         ADMIN_PASSWORD: hashedAdmin,
         SESSION_SECRET: 'prod-session-secret-0123456789abcdef',
         ENCRYPT_KEY: 'prod-encrypt-key-0123456789abcdef',
-        INTERNAL_API_TOKEN: 'prod-internal-token-0123456789abcdef',
       },
       dataDir: createTempDir(),
     });
@@ -176,10 +173,8 @@ describe('@mg/shared runtime bootstrap & data directory resolver', () => {
 
     expect(secretsA.sessionSecret).toMatch(/^[0-9a-f]{64}$/);
     expect(secretsA.encryptKey).toMatch(/^[0-9a-f]{64}$/);
-    expect(secretsA.internalApiToken).toMatch(/^[0-9a-f]{64}$/);
     expect(secretsA.sessionSecret).not.toBe(secretsB.sessionSecret);
     expect(secretsA.encryptKey).not.toBe(secretsB.encryptKey);
-    expect(secretsA.internalApiToken).not.toBe(secretsB.internalApiToken);
 
     await secretsA.setupAdminPassword?.('LocalFirstRun1!');
     expect(secretsA.needsPasswordSetup).toBe(false);
@@ -193,7 +188,6 @@ describe('@mg/shared runtime bootstrap & data directory resolver', () => {
     expect(reloaded.needsPasswordSetup).toBe(false);
     expect(reloaded.sessionSecret).toBe(secretsA.sessionSecret);
     expect(reloaded.encryptKey).toBe(secretsA.encryptKey);
-    expect(reloaded.internalApiToken).toBe(secretsA.internalApiToken);
     expect(await reloaded.verifyAdminPassword('LocalFirstRun1!')).toBe(true);
   });
 
@@ -204,9 +198,7 @@ describe('@mg/shared runtime bootstrap & data directory resolver', () => {
     const lock = `${secrets.secretsFilePath}.lock`;
     mkdirSync(lock);
     utimesSync(lock, 1, 1);
-    if (!secrets.rotateInternalApiToken) throw new Error('Expected local token rotation');
-    const rotated = secrets.rotateInternalApiToken();
-    expect(sibling.internalApiToken).toBe(rotated);
+
     if (!secrets.setupAdminPassword || !secrets.changeAdminPassword) {
       throw new Error('Expected local mode password mutators');
     }

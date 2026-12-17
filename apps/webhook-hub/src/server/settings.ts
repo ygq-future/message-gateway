@@ -2,7 +2,6 @@ import { eq } from 'drizzle-orm';
 import {
   AUDIT_RETENTION_OPTIONS,
   DEFAULT_AUDIT_RETENTION_DAYS,
-  DEFAULT_GATEWAY_BASE_URL,
   DEFAULT_INTERNAL_MAIL_RETENTION_DAYS,
   INTERNAL_MAIL_RETENTION_DAYS_MAX,
   defaultGuardSettings,
@@ -11,7 +10,6 @@ import { guardSettingsSchema, type GuardSettings } from '../guard';
 import type { WebhookHubDbHandle } from './db';
 import { systemSettings } from './db/schema';
 
-export const GATEWAY_BASE_URL_SETTING_KEY = 'gateway.baseUrl';
 export const OUTBOUND_PROXY_SETTING_KEY = 'outbound.proxyUrl';
 export const AUDIT_RETENTION_SETTING_KEY = 'audit.retentionDays';
 export const GUARD_SETTINGS_SETTING_KEY = 'guard.settings';
@@ -53,50 +51,6 @@ export function writeSetting(
     .values({ key, valueJson, updatedAt })
     .onConflictDoUpdate({ target: systemSettings.key, set: { valueJson, updatedAt } })
     .run();
-}
-
-export function normalizeGatewayBaseUrl(raw: string): string {
-  const trimmed = raw.trim().replace(/\/+$/, '');
-  if (!/^https?:\/\//i.test(trimmed)) {
-    throw new SettingValidationError('Gateway URL must be an http(s) URL');
-  }
-  let parsed: URL;
-  try {
-    parsed = new URL(trimmed);
-  } catch (err) {
-    throw new SettingValidationError('Gateway URL is not a valid URL', { cause: err });
-  }
-  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-    throw new SettingValidationError('Gateway URL must use http or https');
-  }
-  return trimmed;
-}
-
-export function getStoredGatewayBaseUrl(handle: WebhookHubDbHandle): string | undefined {
-  const value = readSetting(handle, GATEWAY_BASE_URL_SETTING_KEY);
-  if (typeof value !== 'string') return undefined;
-  try {
-    return normalizeGatewayBaseUrl(value);
-  } catch {
-    return undefined;
-  }
-}
-
-export function setGatewayBaseUrl(
-  handle: WebhookHubDbHandle,
-  baseUrl: string,
-  nowMs = Date.now(),
-): string {
-  const normalized = normalizeGatewayBaseUrl(baseUrl);
-  writeSetting(handle, GATEWAY_BASE_URL_SETTING_KEY, normalized, nowMs);
-  return normalized;
-}
-
-export function resolveGatewayBaseUrl(
-  handle: WebhookHubDbHandle,
-  fallback = DEFAULT_GATEWAY_BASE_URL,
-): string {
-  return getStoredGatewayBaseUrl(handle) ?? fallback;
 }
 
 /** Accepts only absolute http(s) proxy URLs; empty means "no proxy". */

@@ -7,7 +7,9 @@ import {
   type ChannelTargetSummary,
 } from '@mg/shared';
 import { z } from 'zod';
-import { createChatGatewayApp, createChatGatewayBackend } from './index';
+import { listChannelSummaries } from './destinations';
+import { dispatchPush } from './dispatch';
+import { createChatGatewayApp } from './index';
 import type { FetchLike } from './providers';
 import { createChatGatewayRuntime, type ChatGatewayRuntime } from './runtime';
 
@@ -44,7 +46,6 @@ const TEST_ENV = {
   ADMIN_PASSWORD: 'GatewayAdminPass123!',
   SESSION_SECRET: 's'.repeat(64),
   ENCRYPT_KEY: 'e'.repeat(64),
-  INTERNAL_API_TOKEN: 'i'.repeat(64),
 };
 
 const runtimes: ChatGatewayRuntime[] = [];
@@ -59,15 +60,11 @@ afterEach(async () => {
 interface TestHarness {
   runtime: ChatGatewayRuntime;
   app: ReturnType<typeof createChatGatewayApp>;
-  sessionCookie: string;
   setNow: (ms: number) => void;
   getNow: () => number;
 }
 
-async function createTestHarness(options?: {
-  fetch?: FetchLike;
-  autoKickWorker?: boolean;
-}): Promise<TestHarness> {
+function createTestHarness(options?: { fetch?: FetchLike; autoKickWorker?: boolean }): TestHarness {
   let nowMs = Date.parse('2026-12-10T04:00:00.000Z');
   const secrets = loadRuntimeSecrets({
     localMode: false,
@@ -85,20 +82,9 @@ async function createTestHarness(options?: {
   runtimes.push(runtime);
   const app = createChatGatewayApp(runtime);
 
-  const loginRes = await app.request('/api/auth/login', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ password: TEST_ENV.ADMIN_PASSWORD }),
-  });
-  expect(loginRes.status).toBe(200);
-  const setCookie = loginRes.headers.get('set-cookie') ?? '';
-  const sessionCookie = setCookie.split(';')[0] ?? '';
-  expect(sessionCookie).toContain('mg_session_chat-gateway=');
-
   return {
     runtime,
     app,
-    sessionCookie,
     setNow: (ms: number) => {
       nowMs = ms;
     },
@@ -107,14 +93,14 @@ async function createTestHarness(options?: {
 }
 
 describe('Chat Gateway HTTP API seams (multi-account, auth, idempotent dispatch & DLQ)', () => {
-  it('exposes public health probe and enforces session auth on /api/* and Bearer auth on /internal/v1/*', async () => {
-    const { app } = await createTestHarness();
+  it('exposes public health probe and module routes without owning hub auth or internal endpoints', async () => {
+    const { app, runtime } = createTestHarness();
 
     const healthRes = await app.request('/api/health');
     expect(healthRes.status).toBe(200);
     expect(healthPayloadSchema.parse(await healthRes.json()).service).toBe('chat-gateway');
 
-    for (const protectedPath of [
+    for (const modulePath of [
       '/api/provider-types',
       '/api/providers',
       '/api/channels',
@@ -122,20 +108,21 @@ describe('Chat Gateway HTTP API seams (multi-account, auth, idempotent dispatch 
       '/api/deliveries',
       '/api/quotas',
       '/api/settings',
-      '/api/unknown-route',
     ]) {
-      const res = await app.request(protectedPath);
-      expect(res.status).toBe(401);
+      const res = await app.request(modulePath);
+      expect(res.status).toBe(200);
     }
-
-    expect((await app.request('/internal/v1/channels')).status).toBe(401);
+    expect((await app.request('/api/unknown-route')).status).toBe(404);
     expect(
       (
-        await app.request('/internal/v1/channels', {
-          headers: { Authorization: 'Bearer wrong-token' },
+        await app.request('/api/auth/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ password: TEST_ENV.ADMIN_PASSWORD }),
         })
       ).status,
-    ).toBe(401);
+    ).toBe(404);
+    expect((await app.request('/internal/v1/channels')).status).toBe(404);
     expect(
       (
         await app.request('/internal/v1/dispatch', {
@@ -144,13 +131,14 @@ describe('Chat Gateway HTTP API seams (multi-account, auth, idempotent dispatch 
           body: '{}',
         })
       ).status,
-    ).toBe(401);
+    ).toBe(404);
+    expect(listChannelSummaries(runtime, { includeDisabled: true, detailed: true })).toEqual([]);
   });
 
   it('supports multiple QQ Bot and Telegram Bot accounts under type-level abstraction, encrypts secrets, preserves blank secrets on edit, and never leaks secrets', async () => {
     const sentUrls: string[] = [];
     const sentAuthHeaders: string[] = [];
-    const { app, runtime, sessionCookie } = await createTestHarness({
+    const { app, runtime } = createTestHarness({
       fetch: (input, init) => {
         const url = typeof input === 'string' ? input : input.toString();
         sentUrls.push(url);
@@ -177,14 +165,11 @@ describe('Chat Gateway HTTP API seams (multi-account, auth, idempotent dispatch 
     });
 
     const authHeaders = {
-      Cookie: sessionCookie,
       'Content-Type': 'application/json',
     };
 
     // 1. Verify provider type abstraction metadata
-    const typesRes = await app.request('/api/provider-types', {
-      headers: { Cookie: sessionCookie },
-    });
+    const typesRes = await app.request('/api/provider-types');
     expect(typesRes.status).toBe(200);
     const typesBody = (await typesRes.json()) as {
       ok: boolean;
@@ -242,16 +227,14 @@ describe('Chat Gateway HTTP API seams (multi-account, auth, idempotent dispatch 
     });
 
     // 3. List all accounts & filter by providerType (never leaking secrets)
-    const listAllRes = await app.request('/api/providers', { headers: { Cookie: sessionCookie } });
+    const listAllRes = await app.request('/api/providers');
     const listAllText = await listAllRes.text();
     for (const secret of secretsToGuard) {
       expect(listAllText).not.toContain(secret);
     }
     expect(accountsListSchema.parse(JSON.parse(listAllText)).accounts).toHaveLength(4);
 
-    const listQqRes = await app.request('/api/providers?providerType=qq_official', {
-      headers: { Cookie: sessionCookie },
-    });
+    const listQqRes = await app.request('/api/providers?providerType=qq_official');
     expect(accountsListSchema.parse(await listQqRes.json()).accounts).toHaveLength(2);
 
     // 4. Patch qqA leaving secret blank -> preserves original encrypted secret
@@ -316,16 +299,11 @@ describe('Chat Gateway HTTP API seams (multi-account, auth, idempotent dispatch 
       expect(bindRes.status).toBe(201);
     }
 
-    // 6. Verify GET /internal/v1/channels reflects all 4 bindings
-    const internalHeaders = {
-      Authorization: `Bearer ${TEST_ENV.INTERNAL_API_TOKEN}`,
-      'Content-Type': 'application/json',
-    };
-    const internalChannelsRes = await app.request('/internal/v1/channels', {
-      headers: internalHeaders,
+    // 6. Verify channel discovery reflects all 4 bindings
+    const parsedChannels = channelAliasListResponseSchema.parse({
+      ok: true,
+      channels: listChannelSummaries(runtime),
     });
-    expect(internalChannelsRes.status).toBe(200);
-    const parsedChannels = channelAliasListResponseSchema.parse(await internalChannelsRes.json());
     const [channel] = parsedChannels.channels;
     expect(parsedChannels.channels).toHaveLength(1);
     expect(channel).toMatchObject({
@@ -374,7 +352,7 @@ describe('Chat Gateway HTTP API seams (multi-account, auth, idempotent dispatch 
     );
 
     // 7. Dispatch once + duplicate dispatch with same dispatchId -> idempotent (no duplicate deliveries)
-    const dispatchBody = JSON.stringify({
+    const dispatchBody = {
       dispatchId: 'disp-multi-001',
       eventId: 'evt-001',
       channelAlias: 'important_alert',
@@ -382,26 +360,18 @@ describe('Chat Gateway HTTP API seams (multi-account, auth, idempotent dispatch 
       content: 'Database failover completed.',
       format: 'markdown',
       urgency: 'critical',
-    });
+    };
 
-    const firstDispatchRes = await app.request('/internal/v1/dispatch', {
-      method: 'POST',
-      headers: { ...internalHeaders, 'X-Request-Id': 'req-001' },
-      body: dispatchBody,
-    });
+    const firstDispatchRes = dispatchPush(runtime, dispatchBody, 'req-001');
     expect(firstDispatchRes.status).toBe(202);
-    const firstDispatch = pushDispatchResponseSchema.parse(await firstDispatchRes.json());
+    const firstDispatch = pushDispatchResponseSchema.parse(firstDispatchRes.data);
     expect(firstDispatch.acceptedCount).toBe(4);
     expect(firstDispatch.deduplicatedCount).toBe(0);
     expect(firstDispatch.deliveries.every((d) => d.status === 'queued')).toBe(true);
 
-    const dupDispatchRes = await app.request('/internal/v1/dispatch', {
-      method: 'POST',
-      headers: { ...internalHeaders, 'X-Request-Id': 'req-002' },
-      body: dispatchBody,
-    });
+    const dupDispatchRes = dispatchPush(runtime, dispatchBody, 'req-002');
     expect(dupDispatchRes.status).toBe(202);
-    const dupDispatch = pushDispatchResponseSchema.parse(await dupDispatchRes.json());
+    const dupDispatch = pushDispatchResponseSchema.parse(dupDispatchRes.data);
     expect(dupDispatch.acceptedCount).toBe(0);
     expect(dupDispatch.deduplicatedCount).toBe(4);
     expect(dupDispatch.deliveries.every((d) => d.status === 'deduplicated')).toBe(true);
@@ -414,7 +384,7 @@ describe('Chat Gateway HTTP API seams (multi-account, auth, idempotent dispatch 
     expect(sentUrls.some((u) => u.includes('202020%3ATG_TOKEN_BETA_002'))).toBe(true);
 
     // 9. Verify independent daily quota counters for both QQ Bots
-    const quotasRes = await app.request('/api/quotas', { headers: { Cookie: sessionCookie } });
+    const quotasRes = await app.request('/api/quotas');
     expect(quotasRes.status).toBe(200);
     const quotasBody = (await quotasRes.json()) as {
       quotas: Array<{
@@ -442,15 +412,11 @@ describe('Chat Gateway HTTP API seams (multi-account, auth, idempotent dispatch 
     expect(rotateRes.status).toBe(200);
     expect(await rotateRes.text()).not.toContain('QQ_SECRET_ALPHA_ROTATED');
 
-    const rotatedDispatchRes = await app.request('/internal/v1/dispatch', {
-      method: 'POST',
-      headers: internalHeaders,
-      body: JSON.stringify({
-        dispatchId: 'disp-multi-002',
-        channelAlias: 'important_alert',
-        content: 'After secret rotation',
-        format: 'text',
-      }),
+    const rotatedDispatchRes = dispatchPush(runtime, {
+      dispatchId: 'disp-multi-002',
+      channelAlias: 'important_alert',
+      content: 'After secret rotation',
+      format: 'text',
     });
     expect(rotatedDispatchRes.status).toBe(202);
     expect(await runtime.worker.processOnce()).toBe(4);
@@ -458,7 +424,7 @@ describe('Chat Gateway HTTP API seams (multi-account, auth, idempotent dispatch 
   });
   it('exposes dead-letter deliveries and succeeds when redriven via HTTP Admin API + validates settings', async () => {
     let failUpstream = true;
-    const { app, runtime, sessionCookie, setNow, getNow } = await createTestHarness({
+    const { app, runtime, setNow, getNow } = createTestHarness({
       fetch: () => {
         if (failUpstream) {
           return Promise.resolve(
@@ -473,11 +439,6 @@ describe('Chat Gateway HTTP API seams (multi-account, auth, idempotent dispatch 
     });
 
     const authHeaders = {
-      Cookie: sessionCookie,
-      'Content-Type': 'application/json',
-    };
-    const internalHeaders = {
-      Authorization: `Bearer ${TEST_ENV.INTERNAL_API_TOKEN}`,
       'Content-Type': 'application/json',
     };
 
@@ -531,18 +492,14 @@ describe('Chat Gateway HTTP API seams (multi-account, auth, idempotent dispatch 
       }),
     });
 
-    const dispRes = await app.request('/internal/v1/dispatch', {
-      method: 'POST',
-      headers: internalHeaders,
-      body: JSON.stringify({
-        dispatchId: 'disp-dlq-http-1',
-        channelAlias: 'dlq_test',
-        content: 'Will fail 5 times then succeed',
-        format: 'text',
-      }),
+    const dispRes = dispatchPush(runtime, {
+      dispatchId: 'disp-dlq-http-1',
+      channelAlias: 'dlq_test',
+      content: 'Will fail 5 times then succeed',
+      format: 'text',
     });
-    const jobId =
-      pushDispatchResponseSchema.parse(await dispRes.json()).deliveries[0]?.deliveryJobId ?? '';
+    expect(dispRes.status).toBe(202);
+    const jobId = pushDispatchResponseSchema.parse(dispRes.data).deliveries[0]?.deliveryJobId ?? '';
     expect(jobId.length).toBeGreaterThan(0);
 
     // Exhaust all 5 attempts across backoff intervals
@@ -552,9 +509,7 @@ describe('Chat Gateway HTTP API seams (multi-account, auth, idempotent dispatch 
       if (delay > 0) setNow(getNow() + delay);
     }
 
-    const dlqListRes = await app.request('/api/deliveries?status=dead_letter', {
-      headers: { Cookie: sessionCookie },
-    });
+    const dlqListRes = await app.request('/api/deliveries?status=dead_letter');
     expect(dlqListRes.status).toBe(200);
     const dlqBody = (await dlqListRes.json()) as {
       items: Array<{ id: string; status: string; attemptCount: number }>;
@@ -569,14 +524,11 @@ describe('Chat Gateway HTTP API seams (multi-account, auth, idempotent dispatch 
     failUpstream = false;
     const redriveRes = await app.request(`/api/deliveries/${jobId}/redrive`, {
       method: 'POST',
-      headers: { Cookie: sessionCookie },
     });
     expect(redriveRes.status).toBe(200);
     await runtime.worker.flush();
 
-    const detailRes = await app.request(`/api/deliveries/${jobId}`, {
-      headers: { Cookie: sessionCookie },
-    });
+    const detailRes = await app.request(`/api/deliveries/${jobId}`);
     expect(detailRes.status).toBe(200);
     const detail = (await detailRes.json()) as {
       delivery: { status: string; providerMessageId: string };
@@ -587,22 +539,17 @@ describe('Chat Gateway HTTP API seams (multi-account, auth, idempotent dispatch 
     // Redriving an already delivered job must return 409 Conflict
     const repeatRedriveRes = await app.request(`/api/deliveries/${jobId}/redrive`, {
       method: 'POST',
-      headers: { Cookie: sessionCookie },
     });
     expect(repeatRedriveRes.status).toBe(409);
 
     // Batch redrive via POST /api/deliveries/redrive recovers multiple dead letters
     failUpstream = true;
     for (const dispId of ['disp-batch-1', 'disp-batch-2']) {
-      const res = await app.request('/internal/v1/dispatch', {
-        method: 'POST',
-        headers: internalHeaders,
-        body: JSON.stringify({
-          dispatchId: dispId,
-          channelAlias: 'dlq_test',
-          content: `Batch item ${dispId}`,
-          format: 'text',
-        }),
+      const res = dispatchPush(runtime, {
+        dispatchId: dispId,
+        channelAlias: 'dlq_test',
+        content: `Batch item ${dispId}`,
+        format: 'text',
       });
       expect(res.status).toBe(202);
     }
@@ -627,9 +574,7 @@ describe('Chat Gateway HTTP API seams (multi-account, auth, idempotent dispatch 
     expect(batchBody.ids).toHaveLength(2);
     await runtime.worker.flush();
 
-    const finalSummaryRes = await app.request('/api/deliveries', {
-      headers: { Cookie: sessionCookie },
-    });
+    const finalSummaryRes = await app.request('/api/deliveries');
     const finalSummary = (await finalSummaryRes.json()) as {
       summary: { delivered: number; deadLetter: number };
     };
@@ -639,40 +584,32 @@ describe('Chat Gateway HTTP API seams (multi-account, auth, idempotent dispatch 
     // Deleting a provider account cascades its bindings while preserving historical deliveries
     const deleteAccRes = await app.request(`/api/providers/${accId}`, {
       method: 'DELETE',
-      headers: { Cookie: sessionCookie },
     });
     expect(deleteAccRes.status).toBe(200);
 
-    const remainingBindingsRes = await app.request(`/api/bindings?channelAliasId=${chId}`, {
-      headers: { Cookie: sessionCookie },
-    });
+    const remainingBindingsRes = await app.request(`/api/bindings?channelAliasId=${chId}`);
     const remainingBindings = (await remainingBindingsRes.json()) as { bindings: unknown[] };
     expect(remainingBindings.bindings).toHaveLength(0);
 
-    const preservedDeliveriesRes = await app.request(`/api/deliveries/${jobId}`, {
-      headers: { Cookie: sessionCookie },
-    });
+    const preservedDeliveriesRes = await app.request(`/api/deliveries/${jobId}`);
     expect(preservedDeliveriesRes.status).toBe(200);
   });
 
-  it('serves health without binding a console listener (dev mount seam)', async () => {
+  it('serves health directly from the module app without binding a listener', async () => {
     const secrets = loadRuntimeSecrets({
       localMode: false,
       env: TEST_ENV,
       dataDir: '/tmp/mg-chat-gateway-test',
     });
-    const backend = createChatGatewayBackend({
+    const runtime = createChatGatewayRuntime({
       dbPath: ':memory:',
       secrets,
       startWorker: false,
-      distRoot: ':memory:',
     });
-    try {
-      const res = await backend.fetch(new Request('http://127.0.0.1:3200/api/health'));
-      expect(res.status).toBe(200);
-      expect(healthPayloadSchema.parse(await res.json()).service).toBe('chat-gateway');
-    } finally {
-      await backend.stop();
-    }
+    runtimes.push(runtime);
+    const app = createChatGatewayApp(runtime, { distRoot: ':memory:' });
+    const res = await app.request('/api/health');
+    expect(res.status).toBe(200);
+    expect(healthPayloadSchema.parse(await res.json()).service).toBe('chat-gateway');
   });
 });

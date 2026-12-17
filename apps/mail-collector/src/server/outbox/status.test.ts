@@ -3,8 +3,9 @@ import { randomUUID } from 'node:crypto';
 import { canonicalEventSchema, type MailHubRouteSummary } from '@mg/shared';
 import { eq } from 'drizzle-orm';
 import { pushOutbox, type MailCollectorDbHandle } from '../db';
-import { createTestApp, createTestRuntime, loginAsAdmin, TEST_INTERNAL_TOKEN } from '../testing';
+import { createTestApp, createTestRuntime, loginAsAdmin } from '../testing';
 import type { MailCollectorRuntime } from '../runtime';
+import { applyMailEventStatus } from '../routes/internal';
 import {
   applyHubStatus,
   isPurgeable,
@@ -14,7 +15,7 @@ import {
   pendingPhase,
   retryModeFor,
 } from './status';
-import type { FetchLike } from './worker';
+import type { DeliverToHub } from './worker';
 
 const NOW_MS = Date.parse('2026-12-15T02:00:00.000Z');
 const runtimes: MailCollectorRuntime[] = [];
@@ -138,37 +139,29 @@ describe('hub status callbacks', () => {
     });
   });
 
-  it('answers unknown for a purged row so the Hub stops retrying', async () => {
+  it('answers unknown for a purged row so the Hub stops retrying', () => {
     const runtime = createTestRuntime({ now: () => NOW_MS });
     runtimes.push(runtime);
-    const app = createTestApp(runtime);
 
-    const res = await app.request('/internal/v1/event-status', {
-      method: 'POST',
-      headers: {
-        authorization: `Bearer ${TEST_INTERNAL_TOKEN}`,
-        'content-type': 'application/json',
-      },
-      body: JSON.stringify(callbackFor({ eventId: 'gone', idempotencyKey: 'gone' })),
-    });
-    expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ ok: true, outcome: 'unknown' });
+    const outcome = applyMailEventStatus(
+      runtime,
+      callbackFor({ eventId: 'gone', idempotencyKey: 'gone' }),
+    );
+    expect(outcome).toEqual({ ok: true, outcome: 'unknown' });
   });
 
-  it('rejects a malformed callback so the Hub records a protocol error', async () => {
+  it('answers unknown when the callback idempotency key does not match the stored row', () => {
     const runtime = createTestRuntime({ now: () => NOW_MS });
     runtimes.push(runtime);
-    const app = createTestApp(runtime);
+    const { id, event } = insertOutbox(runtime.db, { status: 'delivered', dispatchAttempt: 0 });
 
-    const res = await app.request('/internal/v1/event-status', {
-      method: 'POST',
-      headers: {
-        authorization: `Bearer ${TEST_INTERNAL_TOKEN}`,
-        'content-type': 'application/json',
-      },
-      body: JSON.stringify({ eventId: 'only-id' }),
-    });
-    expect(res.status).toBe(400);
+    const outcome = applyMailEventStatus(
+      runtime,
+      callbackFor({ eventId: event.eventId, idempotencyKey: 'other-key' }),
+    );
+    expect(outcome).toEqual({ ok: true, outcome: 'unknown' });
+    const row = runtime.db.db.select().from(pushOutbox).where(eq(pushOutbox.id, id)).get();
+    expect(row).toMatchObject({ hubStatus: null, hubAttempt: null });
   });
 
   it('keeps a terminal status when the ACK is processed after an early callback', () => {
@@ -258,12 +251,8 @@ describe('outbox retry eligibility', () => {
 
   it('bumps the generation on replay so a late callback from the old attempt is ignored', async () => {
     // The Hub stays unreachable so the replay row stays pending instead of racing into a send.
-    const fetchImpl: FetchLike = () => Promise.reject(new Error('ECONNREFUSED'));
-    const runtime = createTestRuntime({
-      now: () => NOW_MS,
-      fetchImpl,
-      hubBaseUrl: 'http://hub.test:3001',
-    });
+    const deliverToHub: DeliverToHub = () => Promise.reject(new Error('ECONNREFUSED'));
+    const runtime = createTestRuntime({ now: () => NOW_MS, deliverToHub });
     runtimes.push(runtime);
     const { id, event } = insertOutbox(runtime.db, { status: 'delivered', hubStatus: 'failed' });
     applyHubStatus(
@@ -291,12 +280,8 @@ describe('outbox retry eligibility', () => {
   });
 
   it('pulls a queued row forward without touching its generation or idempotency key', async () => {
-    const fetchImpl: FetchLike = () => Promise.reject(new Error('ECONNREFUSED'));
-    const runtime = createTestRuntime({
-      now: () => NOW_MS,
-      fetchImpl,
-      hubBaseUrl: 'http://hub.test:3001',
-    });
+    const deliverToHub: DeliverToHub = () => Promise.reject(new Error('ECONNREFUSED'));
+    const runtime = createTestRuntime({ now: () => NOW_MS, deliverToHub });
     runtimes.push(runtime);
     const { id } = insertOutbox(runtime.db, { status: 'pending', attemptCount: 2 });
     runtime.db.db
@@ -377,36 +362,29 @@ describe('outbox retry eligibility', () => {
 
 describe('outbox hub acknowledgement', () => {
   it('sends the reserved generation and records that a callback is pending', async () => {
-    const requests: Array<{ headers: Record<string, string>; body: string }> = [];
-    const fetchImpl: FetchLike = (_url, init) => {
-      const headers = (init?.headers ?? {}) as Record<string, string>;
-      const body = typeof init?.body === 'string' ? init.body : '';
-      requests.push({ headers, body });
-      return Promise.resolve(
-        new Response(
-          JSON.stringify({
-            ok: true,
-            eventId: 'evt-1',
-            idempotencyKey: 'mail:1',
-            status: 'accepted',
-            callbackPending: true,
-          }),
-          { status: 202, headers: { 'content-type': 'application/json' } },
-        ),
-      );
+    const deliveries: Array<{ headers: Record<string, string>; generation: number }> = [];
+    const deliverToHub: DeliverToHub = (input) => {
+      deliveries.push({ headers: input.headers, generation: input.generation });
+      return Promise.resolve({
+        status: 202,
+        body: {
+          ok: true,
+          eventId: 'evt-1',
+          idempotencyKey: 'mail:1',
+          status: 'accepted',
+          callbackPending: true,
+        },
+      });
     };
-    const runtime = createTestRuntime({
-      now: () => NOW_MS,
-      fetchImpl,
-      hubBaseUrl: 'http://hub.test:3001',
-    });
+    const runtime = createTestRuntime({ now: () => NOW_MS, deliverToHub });
     runtimes.push(runtime);
     const { id } = insertOutbox(runtime.db, { status: 'pending', dispatchAttempt: 3 });
 
     await runtime.outbox.processOnce();
 
-    expect(requests).toHaveLength(1);
-    expect(requests[0]?.headers['x-mg-dispatch-generation']).toBe('3');
+    expect(deliveries).toHaveLength(1);
+    expect(deliveries[0]?.generation).toBe(3);
+    expect(deliveries[0]?.headers['x-mg-dispatch-generation']).toBe('3');
     const row = runtime.db.db.select().from(pushOutbox).where(eq(pushOutbox.id, id)).get();
     expect(row).toMatchObject({
       status: 'delivered',
@@ -416,23 +394,17 @@ describe('outbox hub acknowledgement', () => {
   });
 
   it('records a legacy acknowledgement when the Hub does not promise a callback', async () => {
-    const fetchImpl: FetchLike = () =>
-      Promise.resolve(
-        new Response(
-          JSON.stringify({
-            ok: true,
-            eventId: 'evt-1',
-            idempotencyKey: 'mail:1',
-            status: 'accepted',
-          }),
-          { status: 202, headers: { 'content-type': 'application/json' } },
-        ),
-      );
-    const runtime = createTestRuntime({
-      now: () => NOW_MS,
-      fetchImpl,
-      hubBaseUrl: 'http://hub.test:3001',
-    });
+    const deliverToHub: DeliverToHub = () =>
+      Promise.resolve({
+        status: 202,
+        body: {
+          ok: true,
+          eventId: 'evt-1',
+          idempotencyKey: 'mail:1',
+          status: 'accepted',
+        },
+      });
+    const runtime = createTestRuntime({ now: () => NOW_MS, deliverToHub });
     runtimes.push(runtime);
     const { id } = insertOutbox(runtime.db, { status: 'pending' });
 
@@ -458,12 +430,7 @@ describe('outbox hub acknowledgement', () => {
       NOW_MS,
     );
 
-    const login = await app.request('/api/auth/login', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ password: 'password' }),
-    });
-    const cookie = (login.headers.get('set-cookie') ?? '').split(';')[0] ?? '';
+    const cookie = await loginAsAdmin(app);
 
     const list = await app.request('/api/outbox', { headers: { cookie } });
     expect(list.status).toBe(200);
@@ -505,12 +472,8 @@ describe('outbox hub acknowledgement', () => {
 describe('outbox operator actions over HTTP', () => {
   it('retries a queued row immediately, refuses the in-flight row and deletes only settled rows', async () => {
     // The Hub stays unreachable so a pulled-forward row cannot race into a delivery.
-    const fetchImpl: FetchLike = () => Promise.reject(new Error('ECONNREFUSED'));
-    const runtime = createTestRuntime({
-      now: () => NOW_MS,
-      fetchImpl,
-      hubBaseUrl: 'http://hub.test:3001',
-    });
+    const deliverToHub: DeliverToHub = () => Promise.reject(new Error('ECONNREFUSED'));
+    const runtime = createTestRuntime({ now: () => NOW_MS, deliverToHub });
     runtimes.push(runtime);
     const app = createTestApp(runtime);
     const cookie = await loginAsAdmin(app);

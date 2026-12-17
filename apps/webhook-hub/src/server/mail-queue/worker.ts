@@ -9,7 +9,7 @@ import type { AuditStatus } from '../audit/types';
 import type { WebhookHubDbHandle } from '../db';
 import type { MailJobRow } from '../db/mail-jobs-schema';
 import { describeError } from '../errors';
-import type { MailCallbackClient } from './callback';
+import type { MailCallbackPort } from './callback';
 import {
   abandonCallback,
   claimDueMailJobs,
@@ -41,7 +41,7 @@ export interface MailQueueWorkerDeps {
     error(category: string, message: string, fields?: Record<string, unknown>): void;
   };
   processJob(job: MailJobRow): Promise<MailJobOutcome>;
-  callbacks: MailCallbackClient;
+  callbacks: MailCallbackPort;
 }
 
 export interface MailQueueWorkerOptions extends MailQueueWorkerDeps {
@@ -259,7 +259,7 @@ export class MailQueueWorker {
     let delivered = 0;
     for (const job of jobs) {
       if (this.stopped) break;
-      const outcome = await this.deps.callbacks.post(
+      const outcome = await this.deps.callbacks.applyStatus(
         buildCallback(job, new Date(this.deps.now()).toISOString()),
       );
       const nowMs = this.deps.now();

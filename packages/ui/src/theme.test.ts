@@ -187,71 +187,57 @@ describe('theme-core', () => {
     expect(metaContent).toBe('light dark');
   });
 
-  test('all three app index.html files embed an anti-FOUC script matching canonical behavior', () => {
-    const apps = ['mail-collector', 'webhook-hub', 'chat-gateway'];
-    const normalizedScripts: string[] = [];
+  test('the console embeds an anti-FOUC script matching canonical behavior', () => {
+    const htmlPath = path.resolve(import.meta.dir, '../../../apps/webhook-hub/src/web/index.html');
+    const html = readFileSync(htmlPath, 'utf8');
+    expect(html).toContain('<meta name="color-scheme" content="light dark" />');
 
-    for (const app of apps) {
-      const htmlPath = path.resolve(import.meta.dir, `../../../apps/${app}/src/web/index.html`);
-      const html = readFileSync(htmlPath, 'utf8');
-      expect(html).toContain('<meta name="color-scheme" content="light dark" />');
+    const match = html.match(/<script>([\s\S]*?)<\/script>/);
+    expect(match).not.toBeNull();
+    const scriptBody = match?.[1] ?? '';
 
-      const match = html.match(/<script>([\s\S]*?)<\/script>/);
-      expect(match).not.toBeNull();
-      const scriptBody = match?.[1] ?? '';
-      normalizedScripts.push(scriptBody.replace(/\s+/g, ' ').trim());
-
-      const classes = new Set<string>();
-      const dataset: Record<string, string> = {};
-      let metaContent = 'light dark';
-      let htmlLang = 'zh-CN';
-      const fakeDoc = {
-        documentElement: {
-          classList: {
-            toggle(token: string, force?: boolean) {
-              if (force) classes.add(token);
-              else classes.delete(token);
-              return classes.has(token);
-            },
-          },
-          dataset,
-          get lang() {
-            return htmlLang;
-          },
-          set lang(v: string) {
-            htmlLang = v;
+    const classes = new Set<string>();
+    const dataset: Record<string, string> = {};
+    let metaContent = 'light dark';
+    let htmlLang = 'zh-CN';
+    const fakeDoc = {
+      documentElement: {
+        classList: {
+          toggle(token: string, force?: boolean) {
+            if (force) classes.add(token);
+            else classes.delete(token);
+            return classes.has(token);
           },
         },
-        querySelector: () => ({
-          setAttribute: (_k: string, v: string) => {
-            metaContent = v;
-          },
-        }),
-      };
+        dataset,
+        get lang() {
+          return htmlLang;
+        },
+        set lang(v: string) {
+          htmlLang = v;
+        },
+      },
+      querySelector: () => ({
+        setAttribute: (_k: string, v: string) => {
+          metaContent = v;
+        },
+      }),
+    };
 
-      vm.runInNewContext(scriptBody, {
-        window: { matchMedia: () => ({ matches: false }) },
-        document: fakeDoc,
-        localStorage: createMemoryStorage({ 'mg-theme': 'dark', 'mg-locale': 'en-US' }),
-      });
-      expect(classes.has('dark')).toBe(true);
-      expect(dataset.theme).toBe('dark');
-      expect(metaContent).toBe('dark');
-      expect(htmlLang).toBe('en-US');
-    }
-
-    expect(normalizedScripts[0]).toBe(normalizedScripts[1]);
-    expect(normalizedScripts[1]).toBe(normalizedScripts[2]);
+    vm.runInNewContext(scriptBody, {
+      window: { matchMedia: () => ({ matches: false }) },
+      document: fakeDoc,
+      localStorage: createMemoryStorage({ 'mg-theme': 'dark', 'mg-locale': 'en-US' }),
+    });
+    expect(classes.has('dark')).toBe(true);
+    expect(dataset.theme).toBe('dark');
+    expect(metaContent).toBe('dark');
+    expect(htmlLang).toBe('en-US');
   });
 
   test('forbids hardcoded colors and non-token Tailwind color utilities across UI and web sources', () => {
     const repoRoot = path.resolve(import.meta.dir, '../../..');
-    const scanRoots = [
-      'packages/ui/src',
-      'apps/mail-collector/src/web',
-      'apps/webhook-hub/src/web',
-      'apps/chat-gateway/src/web',
-    ];
+    const scanRoots = ['packages/ui/src', 'apps/webhook-hub/src/web'];
     const forbiddenColorPattern =
       /(#[0-9a-fA-F]{3,8}\b|\b(?:rgb|rgba|hsl|hsla|oklch)\(|\b(?:bg|text|border|ring|fill|stroke|outline|shadow|from|to|via)-(?:black|white|slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose)\b)/;
 

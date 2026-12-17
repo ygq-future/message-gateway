@@ -12,7 +12,7 @@ import {
 } from './outbound-proxy';
 import { createWebhookHubRuntime } from './runtime';
 import { setDefaultProxyUrl } from './settings';
-import { createTestSecrets, readProxyFromInit } from './testing';
+import { createFakeChatGatewayPort, createTestSecrets, readProxyFromInit } from './testing';
 
 const PROXY = 'http://127.0.0.1:7890';
 
@@ -103,8 +103,9 @@ describe('outbound proxy routing', () => {
 });
 
 describe('runtime proxy wiring', () => {
-  it('proxies external probes while paired gateway calls stay direct', async () => {
+  it('proxies external probes while the injected gateway port stays in-process', async () => {
     const calls: { url: string; proxy?: string }[] = [];
+    let gatewayCalls = 0;
     const fetchImpl: FetchLike = (input, init) => {
       calls.push({
         url: requestUrl(input),
@@ -117,11 +118,17 @@ describe('runtime proxy wiring', () => {
         }),
       );
     };
+    const gateway = createFakeChatGatewayPort({
+      listChannels: () => {
+        gatewayCalls += 1;
+        return Promise.resolve({ channels: [], fetchedAt: 1, stale: false });
+      },
+    });
     const runtime = createWebhookHubRuntime({
       dbPath: ':memory:',
       secrets: createTestSecrets(),
       fetchImpl,
-      gatewayBaseUrl: 'http://gateway.test',
+      gateway,
       disableAuditRetention: true,
     });
     try {
@@ -131,10 +138,10 @@ describe('runtime proxy wiring', () => {
       await runtime.outboundFetch('http://127.0.0.1:11434/v1/models');
       await runtime.gateway.listChannels({ force: true });
 
+      expect(calls).toHaveLength(2);
       expect(calls[0]?.proxy).toBe(PROXY);
       expect(calls[1]?.proxy).toBeUndefined();
-      expect(calls[2]?.url.startsWith('http://gateway.test')).toBe(true);
-      expect(calls[2]?.proxy).toBeUndefined();
+      expect(gatewayCalls).toBe(1);
     } finally {
       runtime.close();
     }

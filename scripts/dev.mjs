@@ -12,7 +12,7 @@ import { createServer } from 'vite';
  */
 const ROOT_DIR = path.resolve(import.meta.dirname, '..');
 const WORKER_URL = new URL('./dev-worker.mjs', import.meta.url);
-const BACKEND_PATH = /^\/(?:api|internal)(?:\/|$)/;
+const BACKEND_PATH = /^\/api(?:\/|$)/;
 const RESTART_EXTENSION = /\.(?:ts|tsx|js|mjs|json|sql)$/;
 const TEST_FILE = /\.test\.(?:ts|tsx|js|mjs)$/;
 const HOP_BY_HOP_HEADERS = new Set([
@@ -26,47 +26,23 @@ const HOP_BY_HOP_HEADERS = new Set([
   'upgrade',
 ]);
 
-const SERVICES = {
-  'mail-collector': {
-    entry: 'apps/mail-collector/src/server/index.ts',
-    viteConfig: 'apps/mail-collector/vite.config.ts',
-    hostEnv: 'MAIL_COLLECTOR_HOST',
-    defaultHost: DEFAULT_LISTEN_HOST,
-    portEnv: 'MAIL_COLLECTOR_PORT',
-    defaultPort: DEFAULT_PORTS.mailCollector,
-    webDir: 'apps/mail-collector/src/web',
-    watch: ['apps/mail-collector/src', 'packages/shared/src'],
-  },
-  'webhook-hub': {
-    entry: 'apps/webhook-hub/src/server/index.ts',
-    viteConfig: 'apps/webhook-hub/vite.config.ts',
-    hostEnv: 'WEBHOOK_HUB_ADMIN_HOST',
-    defaultHost: DEFAULT_LISTEN_HOST,
-    portEnv: 'WEBHOOK_HUB_ADMIN_PORT',
-    defaultPort: DEFAULT_PORTS.webhookHubAdmin,
-    webDir: 'apps/webhook-hub/src/web',
-    watch: ['apps/webhook-hub/src', 'packages/shared/src'],
-  },
-  'chat-gateway': {
-    entry: 'apps/chat-gateway/src/server/index.ts',
-    viteConfig: 'apps/chat-gateway/vite.config.ts',
-    hostEnv: 'CHAT_GATEWAY_HOST',
-    defaultHost: DEFAULT_LISTEN_HOST,
-    portEnv: 'CHAT_GATEWAY_PORT',
-    defaultPort: DEFAULT_PORTS.chatGateway,
-    webDir: 'apps/chat-gateway/src/web',
-    watch: ['apps/chat-gateway/src', 'packages/shared/src'],
-  },
+const serviceName = 'message-gateway';
+const service = {
+  entry: 'apps/launcher/src/index.ts',
+  viteConfig: 'apps/webhook-hub/vite.config.ts',
+  hostEnv: 'WEBHOOK_HUB_ADMIN_HOST',
+  defaultHost: DEFAULT_LISTEN_HOST,
+  portEnv: 'WEBHOOK_HUB_ADMIN_PORT',
+  defaultPort: DEFAULT_PORTS.webhookHubAdmin,
+  webDir: 'apps/webhook-hub/src/web',
+  watch: [
+    'apps/launcher/src',
+    'apps/webhook-hub/src',
+    'apps/mail-collector/src/server',
+    'apps/chat-gateway/src/server',
+    'packages/shared/src',
+  ],
 };
-
-const serviceName = process.argv[2];
-const service = SERVICES[serviceName];
-if (!service) {
-  console.error(
-    `[dev] Unknown service "${serviceName ?? ''}". Available: ${Object.keys(SERVICES).join(', ')}`,
-  );
-  process.exit(2);
-}
 
 const host = process.env[service.hostEnv] ?? service.defaultHost;
 const port = Number(process.env[service.portEnv] ?? service.defaultPort);
@@ -193,7 +169,6 @@ class DevBackend {
     };
     worker.postMessage({
       type: 'start',
-      service: serviceName,
       entry: path.join(ROOT_DIR, service.entry),
     });
     return ready;

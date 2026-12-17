@@ -39,7 +39,7 @@ export interface CreateChatGatewayRuntimeOptions {
   workerBackoffScheduleMs?: readonly number[];
   /** Whether to immediately start the background polling timer. Defaults to `false`. */
   startWorker?: boolean;
-  /** Whether `POST /internal/v1/dispatch` automatically kicks the worker. Defaults to `true`. */
+  /** Whether `dispatchPush` automatically kicks the worker after accepting new jobs. Defaults to `true`. */
   autoKickWorker?: boolean;
   /** Custom WebSocket factory for temporary QQ Gateway binding sessions (useful for tests). */
   createWebSocket?: BindingWebSocketFactory;

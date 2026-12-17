@@ -2,6 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import { canonicalEventSchema, type CanonicalEvent } from '@mg/shared';
 import { listAiProviders, setAiPolicy } from '../ai/providers';
 import type { FetchLike } from '../ai/types';
+import type { ChatGatewayPort } from '../gateway/client';
 import { runAuditRetentionPass } from '../audit/retention';
 import { findEventAudit, listEventAudits, readAuditRawPayload } from '../audit/store';
 import { createRoutingRule } from '../routing/store';
@@ -9,6 +10,7 @@ import { routingRuleInputSchema, type RoutingRuleInput } from '../routing/types'
 import { setAuditRetentionDays, setInternalMailRetention } from '../settings';
 import type { DetectedSpan, RedactionDetector } from '../redaction/types';
 import {
+  createFakeChatGatewayPort,
   createTestRuntime,
   FakeGuardController,
   seedQualifiedAiProvider,
@@ -110,6 +112,7 @@ function seedAi(runtime: ReturnType<typeof createTestRuntime>) {
 
 interface Harness {
   fetchImpl: FetchLike;
+  gateway: ChatGatewayPort;
   dispatchCalls: Array<Record<string, unknown>>;
   aiCalls: Array<Record<string, unknown>>;
 }
@@ -120,6 +123,19 @@ function createHarness(options?: {
 }): Harness {
   const dispatchCalls: Array<Record<string, unknown>> = [];
   const aiCalls: Array<Record<string, unknown>> = [];
+  const gateway = createFakeChatGatewayPort({
+    dispatch: (request) => {
+      dispatchCalls.push(request);
+      return Promise.resolve({
+        ok: true,
+        dispatchId: request.dispatchId,
+        channelAlias: request.channelAlias,
+        acceptedCount: 1,
+        deduplicatedCount: 0,
+        deliveries: [],
+      });
+    },
+  });
   const fetchImpl: FetchLike = (input, init) => {
     const url = input instanceof Request ? input.url : input.toString();
     if (url.endsWith('/chat/completions')) {
@@ -139,29 +155,9 @@ function createHarness(options?: {
         }),
       );
     }
-    if (url.endsWith('/internal/v1/dispatch')) {
-      const body = JSON.parse(typeof init?.body === 'string' ? init.body : '{}') as Record<
-        string,
-        unknown
-      >;
-      dispatchCalls.push(body);
-      return Promise.resolve(
-        jsonResponse(
-          {
-            ok: true,
-            dispatchId: body.dispatchId,
-            channelAlias: body.channelAlias,
-            acceptedCount: 1,
-            deduplicatedCount: 0,
-            deliveries: [],
-          },
-          202,
-        ),
-      );
-    }
     return Promise.resolve(new Response('not found', { status: 404 }));
   };
-  return { fetchImpl, dispatchCalls, aiCalls };
+  return { fetchImpl, gateway, dispatchCalls, aiCalls };
 }
 
 async function process(runtime: ReturnType<typeof createTestRuntime>, event: CanonicalEvent) {
@@ -195,7 +191,11 @@ describe('hub event processor', () => {
         });
       },
     });
-    const runtime = createTestRuntime({ now: () => NOW_MS, fetchImpl: harness.fetchImpl });
+    const runtime = createTestRuntime({
+      now: () => NOW_MS,
+      fetchImpl: harness.fetchImpl,
+      gateway: harness.gateway,
+    });
     try {
       seedAi(runtime);
       createRoutingRule(
@@ -246,7 +246,11 @@ describe('hub event processor', () => {
 
   it('suppresses a low urgency notification even when the model recommends delivery', async () => {
     const harness = createHarness({ aiContent: () => '{"shouldNotify":true,"urgency":"low"}' });
-    const runtime = createTestRuntime({ now: () => NOW_MS, fetchImpl: harness.fetchImpl });
+    const runtime = createTestRuntime({
+      now: () => NOW_MS,
+      fetchImpl: harness.fetchImpl,
+      gateway: harness.gateway,
+    });
     try {
       seedSourceWith(runtime);
       seedRule(runtime, { mode: 'ai_filter' });
@@ -274,7 +278,11 @@ describe('hub event processor', () => {
           tags: [],
         }),
     });
-    const runtime = createTestRuntime({ now: () => NOW_MS, fetchImpl: harness.fetchImpl });
+    const runtime = createTestRuntime({
+      now: () => NOW_MS,
+      fetchImpl: harness.fetchImpl,
+      gateway: harness.gateway,
+    });
     try {
       seedSourceWith(runtime);
       // Only an explicit AI-filter rule may let the model silence a message.
@@ -313,7 +321,11 @@ describe('hub event processor', () => {
 
   it('bypasses AI for fast-path OTP rules and dispatches the original payload', async () => {
     const harness = createHarness();
-    const runtime = createTestRuntime({ now: () => NOW_MS, fetchImpl: harness.fetchImpl });
+    const runtime = createTestRuntime({
+      now: () => NOW_MS,
+      fetchImpl: harness.fetchImpl,
+      gateway: harness.gateway,
+    });
     try {
       seedSourceWith(runtime);
       seedRule(runtime, {
@@ -337,7 +349,11 @@ describe('hub event processor', () => {
 
   it('ignores literal sender, title and body matches before AI or direct delivery', async () => {
     const harness = createHarness();
-    const runtime = createTestRuntime({ now: () => NOW_MS, fetchImpl: harness.fetchImpl });
+    const runtime = createTestRuntime({
+      now: () => NOW_MS,
+      fetchImpl: harness.fetchImpl,
+      gateway: harness.gateway,
+    });
     try {
       seedSourceWith(runtime);
       seedRule(runtime, { mode: 'direct' });
@@ -370,7 +386,11 @@ describe('hub event processor', () => {
           summary: 'Discounts',
         }),
     });
-    const runtime = createTestRuntime({ now: () => NOW_MS, fetchImpl: harness.fetchImpl });
+    const runtime = createTestRuntime({
+      now: () => NOW_MS,
+      fetchImpl: harness.fetchImpl,
+      gateway: harness.gateway,
+    });
     try {
       seedSourceWith(runtime);
       seedRule(runtime, { mode: 'ai_organize' });
@@ -398,7 +418,11 @@ describe('hub event processor', () => {
           summary: 'Sale {{OTP_ffffffffffff}}',
         }),
     });
-    const runtime = createTestRuntime({ now: () => NOW_MS, fetchImpl: harness.fetchImpl });
+    const runtime = createTestRuntime({
+      now: () => NOW_MS,
+      fetchImpl: harness.fetchImpl,
+      gateway: harness.gateway,
+    });
     try {
       seedSourceWith(runtime);
       seedRule(runtime, { mode: 'ai_organize' });
@@ -419,7 +443,11 @@ describe('hub event processor', () => {
     const harness = createHarness({
       aiContent: () => JSON.stringify({ category: '验证码', summary: '登录验证，5 分钟内有效' }),
     });
-    const runtime = createTestRuntime({ now: () => NOW_MS, fetchImpl: harness.fetchImpl });
+    const runtime = createTestRuntime({
+      now: () => NOW_MS,
+      fetchImpl: harness.fetchImpl,
+      gateway: harness.gateway,
+    });
     try {
       seedSourceWith(runtime);
       seedRule(runtime, { messageTemplate: '{{ai.summary}}' });
@@ -458,7 +486,11 @@ describe('hub event processor', () => {
         });
       },
     });
-    const runtime = createTestRuntime({ now: () => NOW_MS, fetchImpl: harness.fetchImpl });
+    const runtime = createTestRuntime({
+      now: () => NOW_MS,
+      fetchImpl: harness.fetchImpl,
+      gateway: harness.gateway,
+    });
     try {
       seedSourceWith(runtime);
       seedRule(runtime, { messageTemplate: '{{ai.summary}}' });
@@ -490,7 +522,11 @@ describe('hub event processor', () => {
 
   it('drops AI-failed routes that request drop and forwards the original otherwise', async () => {
     const dropHarness = createHarness({ aiStatus: 500 });
-    const dropRuntime = createTestRuntime({ now: () => NOW_MS, fetchImpl: dropHarness.fetchImpl });
+    const dropRuntime = createTestRuntime({
+      now: () => NOW_MS,
+      fetchImpl: dropHarness.fetchImpl,
+      gateway: dropHarness.gateway,
+    });
     try {
       seedSourceWith(dropRuntime);
       seedRule(dropRuntime, { aiFailureFallback: 'drop' });
@@ -508,6 +544,7 @@ describe('hub event processor', () => {
     const forwardRuntime = createTestRuntime({
       now: () => NOW_MS,
       fetchImpl: forwardHarness.fetchImpl,
+      gateway: forwardHarness.gateway,
     });
     try {
       seedSourceWith(forwardRuntime);
@@ -527,7 +564,11 @@ describe('hub event processor', () => {
 
   it('routes mailbox conditions only for trusted internal events, not forged external metadata', async () => {
     const harness = createHarness();
-    const runtime = createTestRuntime({ now: () => NOW_MS, fetchImpl: harness.fetchImpl });
+    const runtime = createTestRuntime({
+      now: () => NOW_MS,
+      fetchImpl: harness.fetchImpl,
+      gateway: harness.gateway,
+    });
     try {
       seedSourceWith(runtime);
       seedRule(runtime, {
@@ -553,7 +594,11 @@ describe('hub event processor', () => {
 
   it('isolates internal mail raw retention from external source keys', async () => {
     const harness = createHarness();
-    const runtime = createTestRuntime({ now: () => NOW_MS, fetchImpl: harness.fetchImpl });
+    const runtime = createTestRuntime({
+      now: () => NOW_MS,
+      fetchImpl: harness.fetchImpl,
+      gateway: harness.gateway,
+    });
     try {
       seedSourceWith(runtime, {
         key: 'mail-collector',
@@ -599,7 +644,11 @@ describe('hub event processor', () => {
 
   it('prunes expired raw payloads before deleting expired audits', async () => {
     const harness = createHarness();
-    const runtime = createTestRuntime({ now: () => NOW_MS, fetchImpl: harness.fetchImpl });
+    const runtime = createTestRuntime({
+      now: () => NOW_MS,
+      fetchImpl: harness.fetchImpl,
+      gateway: harness.gateway,
+    });
     try {
       seedSourceWith(runtime, { retainRawPayload: true, rawRetentionDays: 7 });
       seedRule(runtime, { aiPolicy: 'skip_fast_path' });
@@ -638,6 +687,7 @@ describe('hub event processor', () => {
     const runtime = createTestRuntime({
       now: () => NOW_MS,
       fetchImpl: harness.fetchImpl,
+      gateway: harness.gateway,
       guard: new FakeGuardController({
         detector: new ContextualGuardDetector(),
         state: 'ready',

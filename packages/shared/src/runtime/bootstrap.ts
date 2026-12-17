@@ -1,5 +1,5 @@
-import { MIN_ADMIN_PASSWORD_LENGTH, DEFAULT_PORTS } from '../defaults';
-import { createHmac } from 'node:crypto';
+import { MIN_ADMIN_PASSWORD_LENGTH } from '../defaults';
+
 import {
   existsSync,
   mkdirSync,
@@ -25,7 +25,6 @@ export const REQUIRED_PRODUCTION_SECRET_ENV_VARS = [
   'ADMIN_PASSWORD',
   'SESSION_SECRET',
   'ENCRYPT_KEY',
-  'INTERNAL_API_TOKEN',
 ] as const;
 
 export type RequiredProductionSecretEnvVar = (typeof REQUIRED_PRODUCTION_SECRET_ENV_VARS)[number];
@@ -38,7 +37,6 @@ const localSecretsFileSchema = z.object({
   updatedAt: z.iso.datetime({ offset: true }).optional(),
   sessionSecret: z.string().min(32),
   encryptKey: z.string().min(32),
-  internalApiToken: z.string().min(32),
   adminPasswordHash: z.string().min(1).nullable(),
 });
 type LocalSecretsFile = z.infer<typeof localSecretsFileSchema>;
@@ -139,54 +137,7 @@ export interface RuntimeSecrets extends AdminAuthProvider {
   readonly secretsFilePath: string | null;
   readonly sessionSecret: string;
   readonly encryptKey: string;
-  readonly internalApiToken: string;
   readonly needsPasswordSetup: boolean;
-  rotateInternalApiToken?(): string;
-}
-
-function consolePeerHost(raw: string | undefined): string {
-  const host = raw?.trim();
-  if (!host || host === '0.0.0.0' || host === '::') return '127.0.0.1';
-  return host.includes(':') && !host.startsWith('[') ? `[${host}]` : host;
-}
-
-/**
- * Builds same-machine peer seeds from the console host/port env vars. Development isolates a
- * second stack by pointing those vars at another loopback address; peers are always reached on the
- * console's own port because the dev entry shares the Vite listener with the API.
- */
-export function localConsolePeers(
-  secrets: RuntimeSecrets,
-  env: Record<string, string | undefined>,
-) {
-  const ssoKey = createHmac('sha256', secrets.sessionSecret)
-    .update('mg/local-console/sso')
-    .digest('hex');
-  const consoles = {
-    'mail-collector': {
-      host: consolePeerHost(env.MAIL_COLLECTOR_HOST),
-      port: Number(env.MAIL_COLLECTOR_PORT ?? DEFAULT_PORTS.mailCollector),
-    },
-    'webhook-hub': {
-      host: consolePeerHost(env.WEBHOOK_HUB_ADMIN_HOST),
-      port: Number(env.WEBHOOK_HUB_ADMIN_PORT ?? DEFAULT_PORTS.webhookHubAdmin),
-    },
-    'chat-gateway': {
-      host: consolePeerHost(env.CHAT_GATEWAY_HOST),
-      port: Number(env.CHAT_GATEWAY_PORT ?? DEFAULT_PORTS.chatGateway),
-    },
-  };
-  return Object.fromEntries(
-    Object.entries(consoles).map(([name, { host, port }]) => [
-      name,
-      {
-        url: `http://${host}:${port}`,
-        adminUrl: `http://${host}:${port}`,
-        sharedLocalToken: true,
-        ssoKey,
-      },
-    ]),
-  );
 }
 
 export interface LoadRuntimeSecretsOptions extends RuntimePathOptions {
@@ -238,7 +189,6 @@ function loadOrCreateLocalSecretsFile(
     createdAt: new Date().toISOString(),
     sessionSecret: readNonEmptyEnv(env, 'SESSION_SECRET') ?? generateRandomHex(32),
     encryptKey: readNonEmptyEnv(env, 'ENCRYPT_KEY') ?? generateRandomHex(32),
-    internalApiToken: readNonEmptyEnv(env, 'INTERNAL_API_TOKEN') ?? generateRandomHex(32),
     adminPasswordHash: null,
   };
   const validated = localSecretsFileSchema.safeParse(candidate);
@@ -254,7 +204,7 @@ function loadOrCreateLocalSecretsFile(
 /**
  * Dual-mode runtime secrets loader:
  * - Production/Docker mode: strictly fails fast with `MissingSecretsError` listing every missing
- *   required environment variable (`ADMIN_PASSWORD`, `SESSION_SECRET`, `ENCRYPT_KEY`, `INTERNAL_API_TOKEN`).
+ *   required environment variable (`ADMIN_PASSWORD`, `SESSION_SECRET`, `ENCRYPT_KEY`).
  * - Local mode (`--local`): auto-generates and persists high-entropy random secrets in
  *   `<dataDir>/.secrets.json` and tracks first-run admin password setup state.
  */
@@ -277,7 +227,6 @@ export function loadRuntimeSecrets(options?: LoadRuntimeSecretsOptions): Runtime
     const adminPassword = readNonEmptyEnv(env, 'ADMIN_PASSWORD') as string;
     const sessionSecret = readNonEmptyEnv(env, 'SESSION_SECRET') as string;
     const encryptKey = readNonEmptyEnv(env, 'ENCRYPT_KEY') as string;
-    const internalApiToken = readNonEmptyEnv(env, 'INTERNAL_API_TOKEN') as string;
 
     return {
       mode: 'production',
@@ -285,7 +234,6 @@ export function loadRuntimeSecrets(options?: LoadRuntimeSecretsOptions): Runtime
       secretsFilePath: null,
       sessionSecret,
       encryptKey,
-      internalApiToken,
       needsPasswordSetup: false,
       async verifyAdminPassword(candidate: string): Promise<boolean> {
         if (adminPassword.startsWith('scrypt$')) {
@@ -299,7 +247,6 @@ export function loadRuntimeSecrets(options?: LoadRuntimeSecretsOptions): Runtime
   const secretsFilePath = path.join(dataDir, LOCAL_SECRETS_FILENAME);
   let state = loadOrCreateLocalSecretsFile(secretsFilePath, env);
   let passwordMutationInProgress = false;
-  // Local consoles can run in separate processes sharing the same credential file.
   const refresh = () => {
     state = localSecretsFileSchema.parse(JSON.parse(readFileSync(secretsFilePath, 'utf8')));
     return state;
@@ -336,9 +283,6 @@ export function loadRuntimeSecrets(options?: LoadRuntimeSecretsOptions): Runtime
     secretsFilePath,
     sessionSecret: state.sessionSecret,
     encryptKey: state.encryptKey,
-    get internalApiToken(): string {
-      return refresh().internalApiToken;
-    },
     get needsPasswordSetup(): boolean {
       return refresh().adminPasswordHash === null;
     },
@@ -383,11 +327,6 @@ export function loadRuntimeSecrets(options?: LoadRuntimeSecretsOptions): Runtime
       } finally {
         passwordMutationInProgress = false;
       }
-    },
-    rotateInternalApiToken(): string {
-      const nextToken = generateRandomHex(32);
-      mutate((current) => ({ ...current, internalApiToken: nextToken }));
-      return nextToken;
     },
   };
 }

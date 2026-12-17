@@ -138,7 +138,6 @@ describe('Personal notification UI safeguards', () => {
             sourceRef={summary.sourceRef}
             sourceLabel="GitHub"
             destinations={[PERSONAL_DEST]}
-            gatewayOffline={false}
             onRefresh={async () => {}}
             onDestinationCreated={() => {}}
           />

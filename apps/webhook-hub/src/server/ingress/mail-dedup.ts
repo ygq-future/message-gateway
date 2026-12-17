@@ -117,8 +117,17 @@ export interface MailDedupOptions {
   generation?: number;
 }
 
+export type MailDeduplicator = (
+  event: CanonicalEvent,
+  emit: () => Promise<void>,
+  options?: MailDedupOptions,
+) => Promise<'accepted' | 'deduplicated'>;
+
 /** Wait for an identical in-flight message so a failed first attempt cannot discard its successor. */
-export function createMailDeduplicator(db: WebhookHubDbHandle, now: () => number) {
+export function createMailDeduplicator(
+  db: WebhookHubDbHandle,
+  now: () => number,
+): MailDeduplicator {
   const active = new Map<string, Promise<void>>();
   return async (
     event: CanonicalEvent,

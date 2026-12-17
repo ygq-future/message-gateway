@@ -25,6 +25,7 @@ export interface DestinationQuickWizardProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onCompleted?: (destination: ChannelAliasSummary) => void;
+  initialProviderId?: string;
 }
 
 import {
@@ -42,12 +43,14 @@ export function DestinationQuickWizard({
   open,
   onOpenChange,
   onCompleted,
+  initialProviderId,
 }: DestinationQuickWizardProps) {
   const { t } = useI18n();
   if (!open) return null;
   return (
     <Drawer open onOpenChange={onOpenChange} title={t('hub.dest.wizard.title')}>
       <DestinationQuickForm
+        initialProviderId={initialProviderId}
         onCancel={() => onOpenChange(false)}
         onCompleted={(destination) => {
           onCompleted?.(destination);
@@ -63,6 +66,7 @@ export interface DestinationQuickFormProps {
   onCancel?: () => void;
   /** Preloaded providers (tests or callers that already fetched them). */
   initialProviders?: GatewayProviderAccount[];
+  initialProviderId?: string;
   className?: string;
 }
 
@@ -75,20 +79,28 @@ export function DestinationQuickForm({
   onCompleted,
   onCancel,
   initialProviders,
+  initialProviderId,
   className,
 }: DestinationQuickFormProps) {
   const { t } = useI18n();
   const toast = useToast();
 
-  const [platform, setPlatform] = useState<WizardPlatform>('telegram');
-  const platformRef = useRef<WizardPlatform>('telegram');
+  const initialPreferred = initialProviders?.find((item) => item.id === initialProviderId);
+  const initialPlatform: WizardPlatform =
+    initialPreferred?.providerType === 'qq_official' ? 'qq_official' : 'telegram';
+  const [platform, setPlatform] = useState<WizardPlatform>(initialPlatform);
+  const platformRef = useRef<WizardPlatform>(initialPlatform);
   const [providers, setProviders] = useState<GatewayProviderAccount[]>(initialProviders ?? []);
   const [providersLoaded, setProvidersLoaded] = useState(Boolean(initialProviders));
-  const [mode, setMode] = useState<'reuse' | 'new'>(
-    () => resolvePlatformDefaults('telegram', initialProviders ?? []).mode,
+  const [mode, setMode] = useState<'reuse' | 'new'>(() =>
+    initialPreferred
+      ? 'reuse'
+      : resolvePlatformDefaults(initialPlatform, initialProviders ?? []).mode,
   );
   const [selectedProviderId, setSelectedProviderId] = useState<string>(
-    () => resolvePlatformDefaults('telegram', initialProviders ?? []).defaultProviderId,
+    () =>
+      initialPreferred?.id ??
+      resolvePlatformDefaults(initialPlatform, initialProviders ?? []).defaultProviderId,
   );
 
   const [botToken, setBotToken] = useState('');
@@ -110,6 +122,7 @@ export function DestinationQuickForm({
 
   const [busy, setBusy] = useState<'verify' | 'bind' | 'save' | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [clockMs, setClockMs] = useState(() => Date.now());
 
   const stopSession = useCallback(
     async (sessionId: string | null) => {
@@ -133,6 +146,18 @@ export function DestinationQuickForm({
         if (!active) return;
         const list = res.accounts ?? [];
         setProviders(list);
+        const preferred = initialProviderId
+          ? list.find((item) => item.id === initialProviderId)
+          : undefined;
+        if (preferred) {
+          const preferredPlatform: WizardPlatform =
+            preferred.providerType === 'qq_official' ? 'qq_official' : 'telegram';
+          platformRef.current = preferredPlatform;
+          setPlatform(preferredPlatform);
+          setMode('reuse');
+          setSelectedProviderId(preferred.id);
+          return;
+        }
         const defaults = resolvePlatformDefaults(platformRef.current, list);
         setMode(defaults.mode);
         setSelectedProviderId((prev) =>
@@ -148,7 +173,7 @@ export function DestinationQuickForm({
     return () => {
       active = false;
     };
-  }, [initialProviders]);
+  }, [initialProviderId, initialProviders]);
 
   useEffect(() => {
     mounted.current = true;
@@ -159,8 +184,16 @@ export function DestinationQuickForm({
     };
   }, [stopSession]);
 
+  const sessionRunning = session?.status === 'starting' || session?.status === 'listening';
+
   useEffect(() => {
-    if (!session || session.status !== 'listening') return;
+    if (!sessionRunning) return;
+    const timer = window.setInterval(() => setClockMs(Date.now()), 500);
+    return () => window.clearInterval(timer);
+  }, [sessionRunning, session?.id, session?.expiresAt]);
+
+  useEffect(() => {
+    if (!session || !sessionRunning) return;
     let active = true;
     const timer = window.setTimeout(() => {
       void hubApi
@@ -200,10 +233,10 @@ export function DestinationQuickForm({
       active = false;
       window.clearTimeout(timer);
     };
-  }, [session, stopSession]);
+  }, [sessionRunning, session, stopSession]);
 
   const resetTarget = () => {
-    resetTarget();
+    setTarget(null);
     setManualId('');
     setManualLabel('');
     setError(null);
@@ -245,6 +278,7 @@ export function DestinationQuickForm({
         return;
       }
       activeSessionIdRef.current = res.session.id;
+      setClockMs(Date.now());
       setSession(res.session);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -400,7 +434,15 @@ export function DestinationQuickForm({
   };
 
   const matchingProviders = providers.filter((p) => p.providerType === platform && p.enabled);
-  const listening = session?.status === 'listening';
+  const listening = sessionRunning;
+  const countdownSeconds = session
+    ? Math.max(0, Math.ceil((session.expiresAt - clockMs) / 1000))
+    : 0;
+  const countdownTtl = session
+    ? (session.ttlSeconds ??
+      Math.max(1, Math.ceil((session.remainingMs ?? session.remainingSeconds * 1000) / 1000)))
+    : 1;
+  const countdownPercent = Math.min(100, Math.max(0, (countdownSeconds / countdownTtl) * 100));
   const nameValue =
     destName ||
     (target
@@ -554,12 +596,25 @@ export function DestinationQuickForm({
           <div className="flex flex-col gap-2">
             <p className="text-[11px] text-fg-muted">{t('hub.dest.wizard.bindCodeHint')}</p>
             <div className="flex items-center justify-between gap-2 rounded border border-border bg-surface px-2.5 py-1.5">
-              <code className="truncate font-mono text-sm font-semibold text-fg">
-                {session.command}
+              <code className="truncate font-mono text-sm font-semibold text-fg select-all">
+                {session.command || session.commandText || '—'}
               </code>
               <Badge tone="accent" mono>
-                {t('hub.dest.wizard.bindCountdown', { seconds: session.remainingSeconds })}
+                {t('hub.dest.wizard.bindCountdown', { seconds: countdownSeconds })}
               </Badge>
+            </div>
+            <div
+              role="progressbar"
+              aria-label={t('hub.dest.wizard.bindCountdown', { seconds: countdownSeconds })}
+              aria-valuemin={0}
+              aria-valuemax={countdownTtl}
+              aria-valuenow={countdownSeconds}
+              className="h-1.5 w-full overflow-hidden rounded-full bg-subtle"
+            >
+              <div
+                className="h-full rounded-full bg-accent transition-[width] duration-500 ease-linear"
+                style={{ width: `${countdownPercent}%` }}
+              />
             </div>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-[11px] text-fg-muted">{t('hub.dest.wizard.waiting')}</span>

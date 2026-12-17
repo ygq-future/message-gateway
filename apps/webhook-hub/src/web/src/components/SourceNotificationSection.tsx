@@ -93,7 +93,6 @@ export interface SourceNotificationSectionProps {
   onChange: (next: SourceNotificationDraft) => void;
   destinations: ReadonlyArray<ChannelAliasSummary>;
   onDestinationCreated: (created: ChannelAliasSummary) => void;
-  gatewayOffline?: boolean;
   isNew?: boolean;
   partialSaveError?: string | null;
   retrying?: boolean;
@@ -105,7 +104,6 @@ export function SourceNotificationSection({
   onChange,
   destinations,
   onDestinationCreated,
-  gatewayOffline = false,
   isNew = false,
   partialSaveError,
   retrying = false,
@@ -150,7 +148,6 @@ export function SourceNotificationSection({
               onChange={(aliases) => onChange({ ...draft, targetChannelAliases: aliases })}
               destinations={destinations}
               onDestinationCreated={onDestinationCreated}
-              gatewayOffline={gatewayOffline}
               allowAutoPreselect={isNew}
             />
           </div>

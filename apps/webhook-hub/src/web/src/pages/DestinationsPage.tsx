@@ -14,16 +14,15 @@ import {
   Select,
   StickyFormActions,
   Tabs,
-  openModule,
   useI18n,
   useToast,
 } from '@mg/ui';
-import { ExternalLink, Plus, RefreshCw, Users } from 'lucide-react';
+import { Plus, RefreshCw, Users } from 'lucide-react';
 import { hubApi, type GatewayProviderAccount } from '../api';
 import { DestinationQuickWizard } from '../components/DestinationQuickWizard';
-import { PROVIDER_TYPE_KEYS } from '../components/routing/model';
+import { ProvidersPanel } from '../chat/ProvidersPage';
 
-export function DestinationsPage({ onOpenSettings }: { onOpenSettings?: () => void }) {
+export function DestinationsPage() {
   const { t } = useI18n();
   const toast = useToast();
 
@@ -31,11 +30,11 @@ export function DestinationsPage({ onOpenSettings }: { onOpenSettings?: () => vo
   const [items, setItems] = useState<ChannelAliasSummary[]>([]);
   const [providers, setProviders] = useState<GatewayProviderAccount[]>([]);
   const [loading, setLoading] = useState(true);
-  const [offline, setOffline] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [ruleUsageCount, setRuleUsageCount] = useState<Record<string, number>>({});
 
   const [wizardOpen, setWizardOpen] = useState(false);
+  const [wizardProviderId, setWizardProviderId] = useState<string | undefined>(undefined);
   const [testingId, setTestingId] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<ChannelAliasSummary | null>(null);
@@ -62,10 +61,8 @@ export function DestinationsPage({ onOpenSettings }: { onOpenSettings?: () => vo
       hubApi.listRoutingRules(),
     ])
       .then(([destRes, providerRes, rulesRes]) => {
-        setError(null);
         setItems(destRes.destinations ?? []);
-        setOffline(Boolean(destRes.offline || !destRes.ok));
-        if (!destRes.ok && destRes.error) setError(destRes.error);
+        setError(!destRes.ok && destRes.error ? destRes.error : null);
         setProviders(providerRes.accounts ?? []);
 
         const counts: Record<string, number> = {};
@@ -81,7 +78,6 @@ export function DestinationsPage({ onOpenSettings }: { onOpenSettings?: () => vo
         setRuleUsageCount(counts);
       })
       .catch((err: unknown) => {
-        setOffline(true);
         setError(err instanceof Error ? err.message : String(err));
       })
       .finally(() => {
@@ -288,7 +284,7 @@ export function DestinationsPage({ onOpenSettings }: { onOpenSettings?: () => vo
               type="button"
               size="sm"
               variant="outline"
-              disabled={offline || destinations.length === 0}
+              disabled={destinations.length === 0}
               leadingIcon={<Users className="size-3.5" />}
               onClick={() => openGroupEditor(null)}
             >
@@ -298,9 +294,11 @@ export function DestinationsPage({ onOpenSettings }: { onOpenSettings?: () => vo
               type="button"
               size="sm"
               variant="primary"
-              disabled={offline}
               leadingIcon={<Plus className="size-3.5" />}
-              onClick={() => setWizardOpen(true)}
+              onClick={() => {
+                setWizardProviderId(undefined);
+                setWizardOpen(true);
+              }}
             >
               {t('hub.dest.add')}
             </Button>
@@ -309,20 +307,10 @@ export function DestinationsPage({ onOpenSettings }: { onOpenSettings?: () => vo
         sticky
       />
 
-      {offline ? (
-        <section
-          role="alert"
-          className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-warning/40 bg-warning-soft/45 px-3.5 py-2.5 text-xs"
-        >
-          <span className="text-fg">
-            {error ? `${t('hub.dest.gatewayOffline')} (${error})` : t('hub.dest.gatewayOffline')}
-          </span>
-          {onOpenSettings ? (
-            <Button type="button" size="sm" variant="outline" onClick={onOpenSettings}>
-              {t('hub.dest.gatewayOfflineLink')}
-            </Button>
-          ) : null}
-        </section>
+      {error ? (
+        <p role="alert" className="text-xs text-danger">
+          {error}
+        </p>
       ) : null}
 
       <Tabs
@@ -360,7 +348,7 @@ export function DestinationsPage({ onOpenSettings }: { onOpenSettings?: () => vo
                   <Button
                     type="button"
                     variant="outline"
-                    disabled={offline || destinations.length === 0}
+                    disabled={destinations.length === 0}
                     onClick={() => openGroupEditor(null)}
                   >
                     {t('hub.dest.createGroup')}
@@ -369,54 +357,31 @@ export function DestinationsPage({ onOpenSettings }: { onOpenSettings?: () => vo
               />
             ),
           },
+          {
+            value: 'providers',
+            label: t('hub.dest.tab.providers', { count: providers.length }),
+            content: (
+              <ProvidersPanel
+                onChanged={loadAll}
+                onBindProvider={(account) => {
+                  setWizardProviderId(account?.id);
+                  setWizardOpen(true);
+                }}
+              />
+            ),
+          },
         ]}
       />
 
-      <details className="group rounded-lg border border-border bg-surface">
-        <summary className="flex cursor-pointer items-center justify-between gap-2 px-3.5 py-2 text-xs font-semibold text-fg select-none">
-          <span>{t('hub.dest.tab.advanced')}</span>
-          <Badge tone="neutral" mono>
-            {providers.length}
-          </Badge>
-        </summary>
-        <div className="flex flex-col gap-2 border-t border-border px-3.5 py-2.5 text-xs">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="text-fg-muted">{t('hub.dest.col.bot')}</span>
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              leadingIcon={<ExternalLink className="size-3.5" />}
-              onClick={() => openModule('gateway', 'channels')}
-            >
-              {t('hub.dest.openGatewayAdmin')}
-            </Button>
-          </div>
-          {providers.length > 0 ? (
-            <ul className="flex flex-col gap-1">
-              {providers.map((bot) => (
-                <li
-                  key={bot.id}
-                  className="flex items-center justify-between gap-2 rounded border border-border bg-subtle/40 px-2.5 py-1.5"
-                >
-                  <span className="flex min-w-0 items-center gap-2">
-                    <span className="truncate font-medium text-fg">{bot.name}</span>
-                    <Badge tone="neutral">{t(PROVIDER_TYPE_KEYS[bot.providerType])}</Badge>
-                  </span>
-                  <Badge tone={bot.enabled ? 'success' : 'neutral'}>
-                    {bot.enabled ? t('common.status.enabled') : t('common.status.disabled')}
-                  </Badge>
-                </li>
-              ))}
-            </ul>
-          ) : null}
-        </div>
-      </details>
-
       <DestinationQuickWizard
         open={wizardOpen}
-        onOpenChange={setWizardOpen}
+        onOpenChange={(open) => {
+          setWizardOpen(open);
+          if (!open) setWizardProviderId(undefined);
+        }}
+        initialProviderId={wizardProviderId}
         onCompleted={() => {
+          setWizardProviderId(undefined);
           void loadAll();
         }}
       />

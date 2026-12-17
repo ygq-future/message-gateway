@@ -2,7 +2,6 @@ import { DEFAULT_PORTS } from '@mg/shared/defaults';
 import path from 'node:path';
 import {
   createServiceLogger,
-  getPeer as getSharedPeer,
   loadRuntimeSecrets,
   type CanonicalEvent,
   type LoadRuntimeSecretsOptions,
@@ -15,11 +14,16 @@ import { openWebhookHubDatabase, type WebhookHubDbHandle } from './db';
 import { runAiPipeline, type AiPipelinePolicy, type AiPipelineResult } from './ai/pipeline';
 import type { AiModule, AiTokenUsage, FetchLike } from './ai/types';
 import { startAuditRetentionWorker } from './audit/retention';
-import { DEFAULT_GATEWAY_BASE_URL, DEFAULT_MAIL_COLLECTOR_URL } from '../defaults';
-import { GatewayClient } from './gateway/client';
-import { MailCallbackClient } from './mail-queue/callback';
+import { createMailDeduplicator } from './ingress/mail-dedup';
+import { createUnavailableChatGatewayPort, type ChatGatewayPort } from './gateway/client';
+import { createUnavailableMailCallbackPort, type MailCallbackPort } from './mail-queue/callback';
 import { createMailQueue, type MailQueueController } from './mail-queue';
-import { MailSourceClient, type ResolvePeer } from './sources/internal';
+import { createUnavailableMailSourcePort, type MailSourcePort } from './sources/internal';
+import {
+  ingestInternalMail,
+  type InternalMailIngestInput,
+  type InternalMailIngestResult,
+} from './ingress/internal-mail';
 import {
   processEvent as runEventProcessor,
   type EventProcessingContext,
@@ -105,10 +109,8 @@ export interface CreateWebhookHubRuntimeOptions {
    * gateway and mail-collector calls stay direct.
    */
   fetchImpl?: FetchLike;
-  /** Default Chat Gateway base URL when `system_settings.gateway.baseUrl` is unset. */
-  gatewayBaseUrl?: string;
-  /** Chat Gateway HTTP timeout in milliseconds. */
-  gatewayTimeoutMs?: number;
+  /** In-process chat-gateway port; production wires the concrete adapter in the launcher. */
+  gateway?: ChatGatewayPort;
   /** Audit retention sweep interval; defaults to one hour. */
   auditRetentionIntervalMs?: number;
   /** Disables the background audit retention worker (tests may run passes manually). */
@@ -123,12 +125,10 @@ export interface CreateWebhookHubRuntimeOptions {
   defaultPublicBind?: IngressBindTarget;
   /** Admin/internal listener port shown to operators; never changed by network settings. */
   adminPort?: number;
-  /** Federation peer resolver; defaults to `@mg/shared` `getPeer` (tests inject a stub). */
-  resolvePeer?: ResolvePeer;
-  /** Mail Collector callback base URL when no paired peer exists; defaults to `:3100`. */
-  mailCollectorBaseUrl?: string;
-  /** Mail status callback HTTP timeout in milliseconds. */
-  mailCallbackTimeoutMs?: number;
+  /** In-process mail-collector port; production wires the concrete adapter in the launcher. */
+  mailSources?: MailSourcePort;
+  /** In-process mail status callback port. */
+  mailCallbacks?: MailCallbackPort;
   /** Internal mail queue poll interval; tests may shorten it. */
   mailQueuePollIntervalMs?: number;
   /** Disables the background mail queue worker (tests drive `flush` manually). */
@@ -150,12 +150,13 @@ export interface WebhookHubRuntime {
   readonly secrets: RuntimeSecrets;
   readonly logger: ServiceLogger;
   readonly now: () => number;
-  /** Base fetch without proxy handling, used by internal/paired-service clients. */
+  /** Base fetch used by tests and probes. */
   readonly fetchImpl: FetchLike;
   /** External AI, model-download and probe fetch honouring the saved global proxy. */
   readonly outboundFetch: FetchLike;
-  readonly gateway: GatewayClient;
-  readonly mailSources: MailSourceClient;
+  readonly gateway: ChatGatewayPort;
+  readonly mailSources: MailSourcePort;
+  readonly mailCallbacks: MailCallbackPort;
   /** Durable internal-mail queue: enqueue, stats, callback re-arm and manual kicks. */
   readonly mailQueue: MailQueueController;
   /**
@@ -168,8 +169,8 @@ export interface WebhookHubRuntime {
   readonly guard: GuardController;
   readonly network: IngressNetworkController;
   readonly adminPort: number;
-  readonly defaultGatewayBaseUrl: string;
-  readonly resolvePeer: ResolvePeer;
+  /** In-process internal-mail ingestion used by the mail collector outbox. */
+  ingestMailEvent(input: InternalMailIngestInput): Promise<InternalMailIngestResult>;
   emitEvent(event: CanonicalEvent, context: WebhookHubEventContext): Promise<void>;
   processEvent(
     event: CanonicalEvent,
@@ -204,37 +205,9 @@ export function createWebhookHubRuntime(
     fetchImpl: runtimeFetch,
     resolveProxyUrl: () => getDefaultProxyUrl(db),
   });
-  const resolvePeer: ResolvePeer =
-    options?.resolvePeer ?? ((serviceId) => getSharedPeer(serviceId));
-  const defaultGatewayBaseUrl =
-    options?.gatewayBaseUrl ?? Bun.env.CHAT_GATEWAY_URL ?? DEFAULT_GATEWAY_BASE_URL;
-  const gateway = new GatewayClient({
-    handle: db,
-    internalApiToken: secrets.internalApiToken,
-    fetchImpl: runtimeFetch,
-    now,
-    defaultBaseUrl: defaultGatewayBaseUrl,
-    resolvePeer,
-    ...(options?.gatewayTimeoutMs !== undefined ? { timeoutMs: options.gatewayTimeoutMs } : {}),
-  });
-  const mailSources = new MailSourceClient({
-    resolvePeer,
-    fetchImpl: runtimeFetch,
-    now,
-  });
-  const defaultMailCollectorUrl =
-    options?.mailCollectorBaseUrl ?? Bun.env.MAIL_COLLECTOR_URL ?? DEFAULT_MAIL_COLLECTOR_URL;
-  const mailCallbacks = new MailCallbackClient({
-    fetchImpl: runtimeFetch,
-    resolveTarget: () => {
-      const peer = resolvePeer('mail-collector');
-      if (peer) return { url: peer.url, token: peer.token };
-      return { url: defaultMailCollectorUrl, token: secrets.internalApiToken };
-    },
-    ...(options?.mailCallbackTimeoutMs !== undefined
-      ? { timeoutMs: options.mailCallbackTimeoutMs }
-      : {}),
-  });
+  const gateway = options?.gateway ?? createUnavailableChatGatewayPort();
+  const mailSources = options?.mailSources ?? createUnavailableMailSourcePort();
+  const mailCallbacks = options?.mailCallbacks ?? createUnavailableMailCallbackPort();
 
   let guardSettings = getGuardSettings(db);
   const guard: GuardController =
@@ -287,6 +260,7 @@ export function createWebhookHubRuntime(
       onUsage: analyzeOptions?.onUsage,
     });
 
+  const processMail = createMailDeduplicator(db, now);
   const deps: EventProcessorDeps = {
     db,
     secrets,
@@ -331,13 +305,13 @@ export function createWebhookHubRuntime(
     outboundFetch,
     gateway,
     mailSources,
+    mailCallbacks,
     mailQueue,
     inlineInternalMail: options?.onEvent !== undefined,
     guard,
     network,
     adminPort,
-    defaultGatewayBaseUrl,
-    resolvePeer,
+    ingestMailEvent: (input) => ingestInternalMail(runtime, input, processMail),
     async emitEvent(event, context): Promise<void> {
       if (options?.onEvent) {
         await options.onEvent(event, context);

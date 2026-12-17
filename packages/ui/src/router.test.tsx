@@ -21,7 +21,6 @@ describe('section router', () => {
     const html = renderToStaticMarkup(
       <MgUiProvider defaultLocale="en-US" defaultTheme="light">
         <AppShell
-          serviceId="hub"
           serviceName="Webhook Hub"
           version="0.1.0"
           navItems={[

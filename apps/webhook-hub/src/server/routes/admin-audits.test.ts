@@ -2,10 +2,12 @@ import { describe, expect, it } from 'bun:test';
 import { canonicalEventSchema, type CanonicalEvent, type MailDedupMatch } from '@mg/shared';
 import type { FetchLike } from '../ai/types';
 import { recordMailDuplicate, sanitizeAuditPreviewText } from '../audit/store';
+import type { ChatGatewayPort } from '../gateway/client';
 import { createRoutingRule } from '../routing/store';
 import { routingRuleInputSchema } from '../routing/types';
 import {
   adminCookieHeader,
+  createFakeChatGatewayPort,
   createTestAdminApp,
   createTestRuntime,
   seedQualifiedAiProvider,
@@ -45,7 +47,7 @@ function makeEvent(sourceKey: string, content: string): CanonicalEvent {
   });
 }
 
-const fetchImpl: FetchLike = (input, init) => {
+const aiFetchImpl: FetchLike = (input) => {
   const url = input instanceof Request ? input.url : input.toString();
   if (url.endsWith('/chat/completions')) {
     return Promise.resolve(
@@ -68,27 +70,23 @@ const fetchImpl: FetchLike = (input, init) => {
       }),
     );
   }
-  if (url.endsWith('/internal/v1/dispatch')) {
-    const body = JSON.parse(typeof init?.body === 'string' ? init.body : '{}') as {
-      dispatchId?: string;
-      channelAlias?: string;
-    };
-    return Promise.resolve(
-      jsonResponse(
-        {
-          ok: true,
-          dispatchId: body.dispatchId,
-          channelAlias: body.channelAlias,
-          acceptedCount: 1,
-          deduplicatedCount: 0,
-          deliveries: [],
-        },
-        202,
-      ),
-    );
-  }
   return Promise.resolve(new Response('not found', { status: 404 }));
 };
+
+function dispatchGateway(): ChatGatewayPort {
+  return createFakeChatGatewayPort({
+    dispatch: (request) =>
+      Promise.resolve({
+        ok: true,
+        dispatchId: request.dispatchId,
+        channelAlias: request.channelAlias,
+        acceptedCount: 1,
+        deduplicatedCount: 0,
+        deliveries: [],
+      }),
+    lookupDeliveries: () => Promise.resolve({ ok: true, deliveries: [] }),
+  });
+}
 
 interface AuditListEnvelope {
   items: Array<{
@@ -132,7 +130,11 @@ interface AuditDetailEnvelope {
 
 describe('audit admin API', () => {
   it('filters, paginates and returns full 5-stage detail', async () => {
-    const runtime = createTestRuntime({ now: () => NOW_MS, fetchImpl });
+    const runtime = createTestRuntime({
+      now: () => NOW_MS,
+      fetchImpl: aiFetchImpl,
+      gateway: dispatchGateway(),
+    });
     try {
       seedSource(runtime, {
         key: 'sms-fast',
@@ -312,7 +314,11 @@ describe('audit admin API', () => {
   });
 
   it('returns safe subject, sender and source metadata in the audit list', async () => {
-    const runtime = createTestRuntime({ now: () => NOW_MS, fetchImpl });
+    const runtime = createTestRuntime({
+      now: () => NOW_MS,
+      fetchImpl: aiFetchImpl,
+      gateway: dispatchGateway(),
+    });
     try {
       const event = canonicalEventSchema.parse({
         schemaVersion: 1,
@@ -365,73 +371,57 @@ describe('audit admin API', () => {
   it('correlates live Gateway deliveries into unified outcomes, filters by ?outcome=, and retries owned dead-letter deliveries', async () => {
     let gatewayJobStatus: 'pending' | 'dead_letter' | 'delivered' = 'pending';
     const retriedIds: string[] = [];
-    const outcomeFetch: FetchLike = (input) => {
-      const url = input instanceof Request ? input.url : input.toString();
-      if (url.endsWith('/internal/v1/dispatch')) {
-        return Promise.resolve(
-          jsonResponse(
-            {
-              ok: true,
-              dispatchId: 'ignored-override',
-              channelAlias: 'tg-me',
-              acceptedCount: 1,
-              deduplicatedCount: 0,
-              deliveries: [
-                {
-                  bindingId: 'b1',
-                  deliveryJobId: 'deliv-1',
-                  providerType: 'telegram',
-                  status: 'queued',
-                },
-              ],
-            },
-            202,
-          ),
-        );
-      }
-      if (url.includes('/internal/v1/deliveries?')) {
-        const parsed = new URL(url);
-        const dispatchIds = (parsed.searchParams.get('dispatchIds') ?? '')
-          .split(',')
-          .filter(Boolean);
-        return Promise.resolve(
-          jsonResponse({
-            ok: true,
-            deliveries: dispatchIds.map((dispatchId, idx) => ({
-              id: `deliv-${idx + 1}`,
-              dispatchId,
-              eventId: 'evt-live-1',
-              channelAlias: 'tg-me',
-              bindingId: 'b1',
-              providerAccountId: 'bot-1',
-              providerAccountName: 'TG Bot',
-              providerType: 'telegram',
-              targetType: 'chat',
-              targetId: '10001',
-              targetLabel: 'Me',
-              status: gatewayJobStatus,
-              attemptCount: 1,
-              maxAttempts: 5,
-              nextAttemptAt: 0,
-              lastError: gatewayJobStatus === 'dead_letter' ? 'Timeout' : null,
-              lastErrorCode: gatewayJobStatus === 'dead_letter' ? 'ETIMEDOUT' : null,
-              createdAt: '2026-12-16T00:00:00.000Z',
-              updatedAt: '2026-12-16T00:00:01.000Z',
-              deliveredAt: gatewayJobStatus === 'delivered' ? '2026-12-16T00:00:01.000Z' : null,
-            })),
-          }),
-        );
-      }
-      if (url.endsWith('/internal/v1/deliveries/deliv-1/retry')) {
-        retriedIds.push('deliv-1');
-        return Promise.resolve(
-          jsonResponse({ ok: true, delivery: { id: 'deliv-1', status: 'pending' } }),
-        );
-      }
-      return Promise.resolve(new Response('not found', { status: 404 }));
-    };
+    const gateway = createFakeChatGatewayPort({
+      dispatch: (request) =>
+        Promise.resolve({
+          ok: true,
+          dispatchId: request.dispatchId,
+          channelAlias: request.channelAlias,
+          acceptedCount: 1,
+          deduplicatedCount: 0,
+          deliveries: [],
+        }),
+      lookupDeliveries: ({ dispatchIds = [], eventIds = [] }) => {
+        const ids = dispatchIds.length > 0 ? dispatchIds : eventIds;
+        return Promise.resolve({
+          ok: true,
+          deliveries: ids.map((dispatchId, idx) => ({
+            id: `deliv-${idx + 1}`,
+            dispatchId,
+            eventId: 'evt-live-1',
+            channelAlias: 'tg-me',
+            bindingId: 'b1',
+            providerAccountId: 'bot-1',
+            providerAccountName: 'TG Bot',
+            providerType: 'telegram',
+            targetType: 'chat',
+            targetId: '10001',
+            targetLabel: 'Me',
+            status: gatewayJobStatus,
+            attemptCount: 1,
+            maxAttempts: 5,
+            nextAttemptAt: 0,
+            lastError: gatewayJobStatus === 'dead_letter' ? 'Timeout' : null,
+            lastErrorCode: gatewayJobStatus === 'dead_letter' ? 'ETIMEDOUT' : null,
+            createdAt: '2026-12-16T00:00:00.000Z',
+            updatedAt: '2026-12-16T00:00:01.000Z',
+            deliveredAt: gatewayJobStatus === 'delivered' ? '2026-12-16T00:00:01.000Z' : null,
+          })),
+        });
+      },
+      forwardJson: (method, path) => {
+        if (method === 'POST' && path === '/internal/v1/deliveries/deliv-1/retry') {
+          retriedIds.push('deliv-1');
+          return Promise.resolve({
+            status: 200,
+            data: { ok: true, delivery: { id: 'deliv-1', status: 'pending' } },
+          });
+        }
+        return Promise.resolve({ status: 404, data: { ok: false, error: 'not found' } });
+      },
+    });
 
-    const runtime = createTestRuntime({ now: () => NOW_MS, fetchImpl: outcomeFetch });
+    const runtime = createTestRuntime({ now: () => NOW_MS, gateway });
     try {
       seedSource(runtime, {
         key: 'outcome-src',

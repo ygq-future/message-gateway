@@ -35,11 +35,9 @@ export function registerAdminSourceNotificationRoutes(app: Hono, runtime: Webhoo
   app.get('/api/sources/notifications', async (c) => {
     const [mailboxDiscovery] = await Promise.all([
       runtime.mailSources.listMailboxes().catch(() => ({
-        paired: false,
         sourceKey: 'mail-collector' as const,
         mailboxes: [],
         fetchedAt: null,
-        stale: true,
       })),
     ]);
     const webhookSources = listSources(runtime.db);

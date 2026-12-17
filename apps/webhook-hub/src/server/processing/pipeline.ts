@@ -22,7 +22,7 @@ import { linkRedactionMappings } from '../audit/redaction-mappings';
 import { RAW_PAYLOAD_BODY_CAP_BYTES } from '../../defaults';
 import { describeError } from '../errors';
 import type { WebhookHubDbHandle } from '../db';
-import type { GatewayClient } from '../gateway/client';
+import type { ChatGatewayPort } from '../gateway/client';
 import { RegexDetector } from '../redaction/regex-detector';
 import { listEnabledRedactionRules } from '../redaction/rules';
 import {
@@ -61,7 +61,7 @@ export interface EventProcessorDeps {
   secrets: RuntimeSecrets;
   logger: ServiceLogger;
   now: () => number;
-  gateway: GatewayClient;
+  gateway: ChatGatewayPort;
   analyzeEvent(event: CanonicalEvent, options?: AnalyzeEventOptions): Promise<AiPipelineResult>;
 }
 

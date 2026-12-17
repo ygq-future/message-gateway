@@ -50,7 +50,6 @@ export interface SourceDrawerProps {
   notificationSummary?: SourceNotificationSummary;
   destinations?: ReadonlyArray<ChannelAliasSummary>;
   onDestinationCreated?: (created: ChannelAliasSummary) => void;
-  gatewayOffline?: boolean;
   onOpenChange: (open: boolean) => void;
   onSaved: (source: AdminSource) => void;
 }
@@ -75,7 +74,6 @@ export function SourceDrawer({
   notificationSummary,
   destinations = [],
   onDestinationCreated = () => undefined,
-  gatewayOffline = false,
   onOpenChange,
   onSaved,
 }: SourceDrawerProps) {
@@ -412,7 +410,6 @@ export function SourceDrawer({
               onChange={setNotifyDraft}
               destinations={destinations}
               onDestinationCreated={onDestinationCreated}
-              gatewayOffline={gatewayOffline}
               isNew={!source && !savedSource}
               partialSaveError={partialError}
               retrying={saving}

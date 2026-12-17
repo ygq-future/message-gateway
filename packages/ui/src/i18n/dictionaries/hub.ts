@@ -4,7 +4,7 @@ import { defineDictionary } from './types';
 
 export const hubDictionary = defineDictionary({
   'zh-CN': {
-    'service.name': 'Webhook Hub',
+    'service.name': 'Message Gateway',
     'service.port': `:${DEFAULT_PORTS.webhookHubPublic} / :${DEFAULT_PORTS.webhookHubAdmin}`,
     'nav.overview': '概览',
     'nav.sources': '我的消息源',
@@ -362,7 +362,7 @@ export const hubDictionary = defineDictionary({
     'redaction.guard.install.manualHint':
       '无法直接访问 Hugging Face 时，下载下列文件并保持文件名不变，放入服务器目录后点击「检测并安装」。',
     'redaction.guard.install.directory': '服务器目录',
-    'redaction.guard.install.directoryHint': '远程管理时，目录位于运行 Webhook Hub 的主机上。',
+    'redaction.guard.install.directoryHint': '远程管理时，目录位于运行 Message Gateway 的主机上。',
     'redaction.guard.install.copyDirectory': '复制目录',
     'redaction.guard.install.copiedToast': '服务器目录已复制',
     'redaction.guard.install.copyFailed': '复制失败，请手动选择目录文本复制。',
@@ -877,8 +877,7 @@ export const hubDictionary = defineDictionary({
     // Settings
     'settings.title': '系统设置',
     'settings.proxyTitle': '外部 AI 出网代理',
-    'settings.proxyDesc':
-      '仅用于外部 AI 节点、Guard 模型下载与连通性探测；本机、局域网与已配对模块始终直连。',
+    'settings.proxyDesc': '仅用于外部 AI 节点、Guard 模型下载与连通性探测；本机和局域网始终直连。',
     'settings.proxyUrl': '全局 HTTP/HTTPS 代理',
     'settings.proxyUrlPlaceholder': '可选，如 http://127.0.0.1:7890',
     'settings.proxyHint': '留空表示直连。',
@@ -975,8 +974,7 @@ export const hubDictionary = defineDictionary({
     // Ingress network
     'network.title': '网络与访问',
     'network.ports': '接入 :{publicPort} · 管理 :{adminPort}',
-    'network.desc':
-      '控制局域网设备访问 Webhook 接入端口的方式；管理后台与内部 API 使用独立监听端口。',
+    'network.desc': '控制局域网设备访问 Webhook 接入端口的方式；管理后台 使用独立监听端口。',
     'network.mode': '访问范围',
     'network.mode.loopback': '仅本机',
     'network.mode.loopbackDesc': '127.0.0.1',
@@ -997,7 +995,7 @@ export const hubDictionary = defineDictionary({
     'network.stale':
       '先前选择的网卡地址已失效，当前监听地址可能已不可达。请刷新后重新选择网卡，或切换访问范围。',
     'network.restart': '需要重启',
-    'network.restartHint': '当前进程未能切换监听地址，请重启 Webhook Hub。',
+    'network.restartHint': '当前进程未能切换监听地址，请重启 Message Gateway。',
     'network.port': '接入端口',
     'network.portHint': '仅影响 Webhook 接入端口，管理后台使用独立监听端口。',
     'network.bindHost': '监听地址',
@@ -1025,7 +1023,7 @@ export const hubDictionary = defineDictionary({
     'network.qrAlt': '{url} 的二维码',
     'network.qrUnavailable': '地址过长，无法生成二维码',
     'network.manageSources': '管理接入源',
-    'network.isolation': '仅开放 Webhook 接入端口；管理后台与内部 API 使用独立的监听端口与路由。',
+    'network.isolation': '仅开放 Webhook 接入端口；管理后台 使用独立的监听端口与路由。',
     'network.firewall':
       '如果局域网设备无法连接，请确认系统防火墙已放行 TCP {port}，并确认设备能访问所选网卡地址。',
     'network.allExposure':
@@ -1040,7 +1038,7 @@ export const hubDictionary = defineDictionary({
     ...hubNotificationsZhCn,
   },
   'en-US': {
-    'service.name': 'Webhook Hub',
+    'service.name': 'Message Gateway',
     'service.port': `:${DEFAULT_PORTS.webhookHubPublic} / :${DEFAULT_PORTS.webhookHubAdmin}`,
     'nav.overview': 'Overview',
     'nav.sources': 'My sources',
@@ -1421,7 +1419,7 @@ export const hubDictionary = defineDictionary({
       'If Hugging Face is unreachable, download the files below, keep their names, place them in the server directory, then choose Verify & install.',
     'redaction.guard.install.directory': 'Server directory',
     'redaction.guard.install.directoryHint':
-      'When managing remotely, this directory is on the host running Webhook Hub.',
+      'When managing remotely, this directory is on the host running Message Gateway.',
     'redaction.guard.install.copyDirectory': 'Copy directory',
     'redaction.guard.install.copiedToast': 'Server directory copied',
     'redaction.guard.install.copyFailed': 'Copy failed; select the directory text manually.',
@@ -1972,7 +1970,7 @@ export const hubDictionary = defineDictionary({
     'settings.title': 'Settings',
     'settings.proxyTitle': 'Outbound AI proxy',
     'settings.proxyDesc':
-      'Applies only to external AI providers, Guard model downloads and connectivity probes; loopback, LAN and paired services stay direct.',
+      'Applies only to external AI providers, Guard model downloads and connectivity probes; loopback and LAN addresses stay direct.',
     'settings.proxyUrl': 'Global HTTP/HTTPS proxy',
     'settings.proxyUrlPlaceholder': 'Optional, e.g. http://127.0.0.1:7890',
     'settings.proxyHint': 'Leave blank for a direct connection.',
@@ -2080,7 +2078,7 @@ export const hubDictionary = defineDictionary({
     'network.title': 'Network & access',
     'network.ports': 'Ingress :{publicPort} · Admin :{adminPort}',
     'network.desc':
-      'Controls how LAN devices reach the webhook ingress port; the admin console and internal API use separate listener ports.',
+      'Controls how LAN devices reach the webhook ingress port; the admin console uses separate listener ports.',
     'network.mode': 'Access scope',
     'network.mode.loopback': 'Loopback only',
     'network.mode.loopbackDesc': '127.0.0.1',
@@ -2101,7 +2099,8 @@ export const hubDictionary = defineDictionary({
     'network.stale':
       'The selected NIC address disappeared and the listener may be unreachable. Refresh and pick a NIC, or change the access scope.',
     'network.restart': 'Restart needed',
-    'network.restartHint': 'The running process could not switch listeners. Restart Webhook Hub.',
+    'network.restartHint':
+      'The running process could not switch listeners. Restart Message Gateway.',
     'network.port': 'Ingress port',
     'network.portHint':
       'Only the webhook ingress port changes; the admin console uses its own listener port.',
@@ -2133,7 +2132,7 @@ export const hubDictionary = defineDictionary({
     'network.qrUnavailable': 'URL is too long for a QR code',
     'network.manageSources': 'Manage sources',
     'network.isolation':
-      'Only the webhook ingress port is exposed; the admin console and internal API use separate listener ports and routes.',
+      'Only the webhook ingress port is exposed; the admin console uses separate listener ports and routes.',
     'network.firewall':
       'If a LAN device cannot connect, allow TCP {port} through the system firewall and verify the device can reach the selected NIC address.',
     'network.allExposure':

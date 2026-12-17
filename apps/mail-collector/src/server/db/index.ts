@@ -5,6 +5,8 @@ import mailDispatchStatusSql from './migrations/0002_mail_dispatch_status.sql' w
 import journal from './migrations/meta/_journal.json';
 import { mailCollectorSchema, type MailCollectorSchema } from './schema';
 
+export const MAIL_COLLECTOR_MIGRATIONS_TABLE = '__drizzle_migrations_mail_collector';
+
 export const MAIL_COLLECTOR_MIGRATIONS = buildEmbeddedMigrations(journal, {
   '0000_init': initSql,
   '0001_mail_proxy': mailProxySql,
@@ -19,6 +21,7 @@ export function openMailCollectorDatabase(dbPath: string): MailCollectorDbHandle
     schema: mailCollectorSchema,
     migrations: {
       migrations: MAIL_COLLECTOR_MIGRATIONS,
+      migrationsTable: MAIL_COLLECTOR_MIGRATIONS_TABLE,
     },
   });
 }

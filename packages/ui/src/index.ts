@@ -159,19 +159,9 @@ export {
 } from './components/data-display';
 
 export {
-  ModuleConnectionsDialog,
-  ModuleConnectionsPanel,
-  type ModuleConnectionsDialogProps,
-  type ModuleConnectionsPanelProps,
-} from './components/module-connections';
-
-export {
   AppShell,
-  ModuleSwitcher,
   PageHeader,
   type AppShellProps,
-  type ModuleLink,
-  type ModuleSwitcherProps,
   type NavItem,
   type PageHeaderProps,
 } from './components/shell';
@@ -187,40 +177,3 @@ export {
 export { MgUiProvider, type MgUiProviderProps } from './provider';
 
 export { resolveSection, sectionPath, useSectionRoute, type SectionRoute } from './router';
-
-export {
-  ModuleDirectoryError,
-  UntrustedModuleHandoffError,
-  buildModuleUrl,
-  createPairingInvite,
-  fetchModuleDirectory,
-  findModulePeer,
-  getModuleDirectory,
-  isTrustedHandoffUrl,
-  openModule,
-  pairWithInvite,
-  requestSsoHandoff,
-  resolveModuleUrl,
-  restoreLocalDefaults,
-  revokeModulePeer,
-  setModuleDirectory,
-  setModuleNavigationErrorHandler,
-  setModuleNavigationGuard,
-  signOutEverywhere,
-  toModuleLinks,
-  useModuleConnections,
-  type FetchModuleDirectoryOptions,
-  type ModuleConnectionsController,
-  type ModuleDirectory,
-  type ModuleInvite,
-  type ModuleNavigationErrorHandler,
-  type ModuleNavigationFailure,
-  type ModuleNavigationGuard,
-  type ModulePeer,
-  type ModulePeerPairResult,
-  type ModulePeerSource,
-  type ModulePeerStatus,
-  type SsoHandoff,
-  type SsoLogoutResult,
-  type UseModuleConnectionsOptions,
-} from './federation';

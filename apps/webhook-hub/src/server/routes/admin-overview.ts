@@ -6,7 +6,7 @@ import { getAiMasterSwitch } from '../ai/providers';
 import { getAiReadiness } from '../ai/readiness';
 import { aiProviders, eventAudits, redactionRules, routingRules, sources } from '../db/schema';
 import type { WebhookHubRuntime } from '../runtime';
-import { getAuditRetentionDays, resolveGatewayBaseUrl } from '../settings';
+import { getAuditRetentionDays } from '../settings';
 import { formatZodIssues } from './validation';
 
 const overviewQuerySchema = z.object({
@@ -76,7 +76,6 @@ export function registerAdminOverviewRoutes(app: Hono, runtime: WebhookHubRuntim
       },
       settings: {
         auditRetentionDays: getAuditRetentionDays(runtime.db),
-        gatewayBaseUrl: resolveGatewayBaseUrl(runtime.db, runtime.defaultGatewayBaseUrl),
       },
     });
   });

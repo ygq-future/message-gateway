@@ -13,7 +13,6 @@ interface Props {
   sourceLabel: string;
   summary?: SourceNotificationSummary;
   destinations: readonly ChannelAliasSummary[];
-  gatewayOffline: boolean;
   onOpenRule?: (id: string) => void;
   onDestinationCreated: (created: ChannelAliasSummary) => void;
   onRefresh: () => Promise<void>;
@@ -24,7 +23,6 @@ export function SourceNotificationControls({
   sourceLabel,
   summary,
   destinations,
-  gatewayOffline,
   onOpenRule,
   onDestinationCreated,
   onRefresh,
@@ -141,7 +139,7 @@ export function SourceNotificationControls({
             <NotificationModePicker
               inline
               allowCollect={kind === 'none'}
-              disabled={busy || gatewayOffline}
+              disabled={busy}
               label={`${sourceLabel} · ${t('hub.home.mode')}`}
               value={mode ?? 'collect_only'}
               onChange={selectMode}
@@ -157,7 +155,7 @@ export function SourceNotificationControls({
                   <Button
                     size="sm"
                     variant="ghost"
-                    disabled={busy || gatewayOffline || (needsAi && !ready)}
+                    disabled={busy || (needsAi && !ready)}
                     className="max-w-full px-1.5"
                     aria-label={`${sourceLabel} · ${t('hub.home.target')} · ${targetLabel}`}
                     trailingIcon={<ChevronDown className="size-3.5 shrink-0 text-fg-muted" />}
@@ -203,7 +201,7 @@ export function SourceNotificationControls({
                 size="sm"
                 variant="ghost"
                 className="px-1.5 text-accent"
-                disabled={busy || gatewayOffline}
+                disabled={busy}
                 leadingIcon={<Plus className="size-3.5" />}
                 onClick={() => editor('direct')}
               >
@@ -256,7 +254,6 @@ export function SourceNotificationControls({
               onChange={(targets) => setDraft({ ...draft, targets })}
               destinations={destinations}
               onDestinationCreated={onDestinationCreated}
-              gatewayOffline={gatewayOffline}
               allowAutoPreselect={kind === 'none'}
             />
             {needsAi && draft.mode === 'direct' ? (
@@ -280,7 +277,6 @@ export function SourceNotificationControls({
                 variant="primary"
                 loading={busy}
                 disabled={
-                  gatewayOffline ||
                   !draft.targets.length ||
                   (draft.mode !== 'direct' && !ready) ||
                   draft.targets.some(

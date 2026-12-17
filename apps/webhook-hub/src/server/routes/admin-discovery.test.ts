@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'bun:test';
-import type { FetchLike } from '../ai/types';
+import { INTERNAL_MAIL_SOURCE_KEY } from '@mg/shared';
 import { getInternalMailRetention, setInternalMailRetention } from '../settings';
 import {
   adminCookieHeader,
+  createFakeMailSourcePort,
   createTestAdminApp,
   createTestRuntime,
-  TEST_INTERNAL_TOKEN,
 } from '../testing';
 
 const NOW_MS = 1_700_000_000_000;
@@ -36,54 +36,41 @@ function mailbox(id: string) {
 
 describe('internal source discovery API', () => {
   it('discovers paired mailboxes as read-only sources', async () => {
-    const requests: Array<{ url: string; authorization: string | null }> = [];
-    const fetchImpl: FetchLike = (url, init) => {
-      requests.push({
-        url: typeof url === 'string' ? url : url instanceof URL ? url.href : url.url,
-        authorization: new Headers(init?.headers).get('authorization'),
-      });
-      return Promise.resolve(
-        new Response(JSON.stringify({ ok: true, mailboxes: [mailbox('work')] }), {
-          status: 200,
-          headers: { 'content-type': 'application/json' },
-        }),
-      );
-    };
+    const forceCalls: Array<boolean | undefined> = [];
     const runtime = createTestRuntime({
       now: () => NOW_MS,
-      fetchImpl,
-      resolvePeer: (id) =>
-        id === 'mail-collector'
-          ? { url: 'http://collector.test', token: 'collector-token' }
-          : undefined,
+      mailSources: createFakeMailSourcePort({
+        listMailboxes: (options) => {
+          forceCalls.push(options?.force);
+          return Promise.resolve({
+            sourceKey: INTERNAL_MAIL_SOURCE_KEY,
+            mailboxes: [mailbox('work')],
+            fetchedAt: NOW_MS,
+          });
+        },
+      }),
     });
     try {
       const app = createTestAdminApp(runtime);
-      const res = await app.request('/api/discovery/mailboxes', { headers: adminHeaders() });
+      const res = await app.request('/api/discovery/mailboxes?refresh=1', {
+        headers: adminHeaders(),
+      });
       expect(res.status).toBe(200);
       const payload = (await res.json()) as {
         ok: true;
-        paired: boolean;
         sourceKey: string;
         mailboxes: Array<{ id: string }>;
       };
-      expect(payload.paired).toBe(true);
       expect(payload.sourceKey).toBe('mail-collector');
       expect(payload.mailboxes.map((entry) => entry.id)).toEqual(['work']);
-      expect(requests[0]?.authorization).toBe('Bearer collector-token');
+      expect(forceCalls).toEqual([true]);
     } finally {
       runtime.close();
     }
   });
 
-  it('exposes isolated internal mail retention and gateway pairing in settings', async () => {
-    const runtime = createTestRuntime({
-      now: () => NOW_MS,
-      resolvePeer: (id) =>
-        id === 'chat-gateway'
-          ? { url: 'http://gateway.test:3200', token: TEST_INTERNAL_TOKEN }
-          : undefined,
-    });
+  it('exposes isolated internal mail retention in settings', async () => {
+    const runtime = createTestRuntime({ now: () => NOW_MS });
     try {
       setInternalMailRetention(
         runtime.db,
@@ -94,16 +81,14 @@ describe('internal source discovery API', () => {
       const res = await app.request('/api/settings', { headers: adminHeaders() });
       expect(res.status).toBe(200);
       const payload = (await res.json()) as {
-        gatewayPaired: boolean;
-        gatewayBaseUrl: string;
         internalMailRetention: { retainRawPayload: boolean; rawRetentionDays: number };
       };
-      expect(payload.gatewayPaired).toBe(true);
-      expect(payload.gatewayBaseUrl).toBe('http://gateway.test:3200');
       expect(payload.internalMailRetention).toEqual({
         retainRawPayload: true,
         rawRetentionDays: 14,
       });
+      expect(payload).not.toHaveProperty('gatewayBaseUrl');
+      expect(payload).not.toHaveProperty('gatewayPaired');
       expect(getInternalMailRetention(runtime.db).rawRetentionDays).toBe(14);
     } finally {
       runtime.close();

@@ -139,7 +139,6 @@ afterEach(async () => {
 async function createHarness(options?: {
   folders?: Map<string, FakeFolder>;
   onConnect?: (config: ImapConnectConfig) => void;
-  fetchImpl?: (input: string, init?: RequestInit) => Promise<Response>;
 }): Promise<{
   runtime: MailCollectorRuntime;
   app: Hono;
@@ -153,9 +152,7 @@ async function createHarness(options?: {
     ]);
   const runtime = createTestRuntime({
     now: () => NOW_MS,
-    hubBaseUrl: 'http://hub.test:3001',
     imapFactory: createFakeFactory(folders, options?.onConnect),
-    ...(options?.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
   });
   runtimes.push(runtime);
   const app = createTestApp(runtime);
@@ -168,11 +165,13 @@ function jsonHeaders(cookie: string): Record<string, string> {
 }
 
 describe('mail-collector admin HTTP seams', () => {
-  it('enforces auth, preserves a blank password on edit and never returns stored secrets', async () => {
+  it('runs behind the hub admin app, preserves a blank password on edit and never returns stored secrets', async () => {
     const { runtime, app, cookie } = await createHarness();
 
     expect((await app.request('/api/health')).status).toBe(200);
-    expect((await app.request('/api/accounts')).status).toBe(401);
+    // Auth is owned by the single hub admin app; the mounted module app answers directly.
+    expect((await app.request('/api/accounts')).status).toBe(200);
+    expect((await app.request('/api/auth/login', { method: 'POST' })).status).toBe(404);
 
     const presetsRes = await app.request('/api/presets', { headers: { cookie } });
     expect(presetsRes.status).toBe(200);
@@ -563,66 +562,37 @@ describe('mail-collector admin HTTP seams', () => {
     expect(((await afterReset.json()) as { cursors: unknown[] }).cursors).toHaveLength(0);
   });
 
-  it('persists Hub URL and token settings and reports connectivity', async () => {
-    const fetchImpl = (input: string, init?: RequestInit) => {
-      void init;
-      if (input === 'http://hub.test:3001/api/health') {
-        return Promise.resolve(
-          new Response(JSON.stringify({ service: 'webhook-hub' }), {
-            status: 200,
-            headers: { 'content-type': 'application/json' },
-          }),
-        );
-      }
-      return Promise.resolve(new Response('not found', { status: 404 }));
-    };
-    const { app, cookie } = await createHarness({ fetchImpl });
+  it('exposes only the proxy setting and drops Hub pairing settings and connectivity probes', async () => {
+    const { app, cookie } = await createHarness();
 
     const initial = await app.request('/api/settings', { headers: { cookie } });
     expect(initial.status).toBe(200);
-    expect(
-      ((await initial.json()) as { settings: { hubBaseUrl: string } }).settings.hubBaseUrl,
-    ).toBe('http://hub.test:3001');
+    const initialBody = (await initial.json()) as { settings: Record<string, unknown> };
+    expect(initialBody.settings).toEqual({
+      proxyUrl: null,
+    });
 
-    const patched = await app.request('/api/settings', {
+    const legacyPatch = await app.request('/api/settings', {
       method: 'PATCH',
       headers: jsonHeaders(cookie),
       body: JSON.stringify({
         hubBaseUrl: 'http://hub.test:3001/',
         internalApiToken: 'custom-token',
+        clearInternalToken: true,
       }),
     });
-    expect(patched.status).toBe(200);
-    const patchedSettings = (
-      (await patched.json()) as {
-        settings: { hubBaseUrl: string; hasCustomInternalToken: boolean };
-      }
-    ).settings;
-    expect(patchedSettings.hubBaseUrl).toBe('http://hub.test:3001');
-    expect(patchedSettings.hasCustomInternalToken).toBe(true);
+    expect(legacyPatch.status).toBe(200);
+    const legacyBody = (await legacyPatch.json()) as { settings: Record<string, unknown> };
+    expect(legacyBody.settings).toEqual({
+      proxyUrl: null,
+    });
 
     const testRes = await app.request('/api/settings/test', {
       method: 'POST',
       headers: jsonHeaders(cookie),
       body: JSON.stringify({}),
     });
-    expect(testRes.status).toBe(200);
-    expect(await testRes.json()).toMatchObject({
-      ok: true,
-      connected: true,
-      service: 'webhook-hub',
-      internalApiTokenConfigured: true,
-    });
-
-    const cleared = await app.request('/api/settings', {
-      method: 'PATCH',
-      headers: jsonHeaders(cookie),
-      body: JSON.stringify({ clearInternalToken: true }),
-    });
-    expect(
-      ((await cleared.json()) as { settings: { hasCustomInternalToken: boolean } }).settings
-        .hasCustomInternalToken,
-    ).toBe(false);
+    expect(testRes.status).toBe(404);
   });
 
   it('persists global and per-account proxies and applies them to probes and polling', async () => {

@@ -31,70 +31,15 @@ const FORBIDDEN_OUT_DIRS = ['dist', 'build', 'target', 'bin', 'coverage'];
 const CONVENTIONAL_RE =
   /^(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(\([a-z0-9._/-]+\))?!?: .{1,120}$/;
 
-const SERVICES = [
-  {
-    name: 'mail-collector',
-    entry: 'apps/mail-collector/src/server/index.ts',
-    portEnv: 'MAIL_COLLECTOR_PORT',
-    defaultPort: DEFAULT_PORTS.mailCollector,
-    hostEnv: 'MAIL_COLLECTOR_HOST',
-    defaultHost: DEFAULT_LISTEN_HOST,
-    healthPath: '/api/health',
-  },
-  {
-    name: 'webhook-hub',
-    entry: 'apps/webhook-hub/src/server/index.ts',
-    portEnv: 'WEBHOOK_HUB_ADMIN_PORT',
-    defaultPort: DEFAULT_PORTS.webhookHubAdmin,
-    hostEnv: 'WEBHOOK_HUB_ADMIN_HOST',
-    defaultHost: DEFAULT_LISTEN_HOST,
-    healthPath: '/api/health',
-    publicPortEnv: 'WEBHOOK_HUB_PUBLIC_PORT',
-    publicDefaultPort: DEFAULT_PORTS.webhookHubPublic,
-    publicHostEnv: 'WEBHOOK_HUB_PUBLIC_HOST',
-    publicDefaultHost: DEFAULT_LISTEN_HOST,
-  },
-  {
-    name: 'chat-gateway',
-    entry: 'apps/chat-gateway/src/server/index.ts',
-    portEnv: 'CHAT_GATEWAY_PORT',
-    defaultPort: DEFAULT_PORTS.chatGateway,
-    hostEnv: 'CHAT_GATEWAY_HOST',
-    defaultHost: DEFAULT_LISTEN_HOST,
-    healthPath: '/api/health',
-  },
-].map((service) => ({
-  ...service,
-  port: Number(process.env[service.portEnv] ?? service.defaultPort),
-  host: process.env[service.hostEnv] ?? service.defaultHost,
-  ...(service.publicPortEnv
-    ? {
-        publicPort: Number(process.env[service.publicPortEnv] ?? service.publicDefaultPort),
-        publicHost: process.env[service.publicHostEnv] ?? service.publicDefaultHost,
-      }
-    : {}),
-}));
-
-const WEB_APPS = ['mail-collector', 'webhook-hub', 'chat-gateway'];
-/**
- * `bun run dev` keeps every console on the same port as `bun run start`. Vite owns that port
- * (HMR WebSocket included) and the Bun backend runs in a restartable in-process worker, so there
- * are no hidden backend or HMR ports. `WEBHOOK_HUB_PUBLIC_PORT` remains a real listener.
- */
-// Provision shared local secrets once before children race to create the file.
-async function serviceEnvironment(targets, dev) {
-  const { loadRuntimeSecrets, localConsolePeers } =
-    await import('../packages/shared/src/runtime/bootstrap.ts');
-  const env = {
-    ...process.env,
-    ...(dev ? { MG_LOCAL_MODE: '1' } : {}),
-    MG_LOG_DIR: LOG_DIR,
-  };
-  const secrets = loadRuntimeSecrets({ env, argv: [] });
-  if (targets.length < 2) return env;
-  const peers = localConsolePeers(secrets, env);
-  return { ...env, MG_LOCAL_PEERS: JSON.stringify(peers) };
-}
+const svc = {
+  name: 'message-gateway',
+  entry: 'apps/launcher/src/index.ts',
+  healthPath: '/api/health',
+  port: Number(process.env.WEBHOOK_HUB_ADMIN_PORT ?? DEFAULT_PORTS.webhookHubAdmin),
+  host: process.env.WEBHOOK_HUB_ADMIN_HOST ?? DEFAULT_LISTEN_HOST,
+  publicPort: Number(process.env.WEBHOOK_HUB_PUBLIC_PORT ?? DEFAULT_PORTS.webhookHubPublic),
+  publicHost: process.env.WEBHOOK_HUB_PUBLIC_HOST ?? DEFAULT_LISTEN_HOST,
+};
 const WORKSPACE_MANIFESTS = [
   'packages/shared/package.json',
   'packages/ui/package.json',
@@ -215,17 +160,6 @@ function readState(name) {
   }
 }
 
-function selectServices(onlyArg) {
-  if (!onlyArg) return SERVICES;
-  const matched = SERVICES.filter((s) => s.name === onlyArg);
-  if (matched.length === 0) {
-    throw new Error(
-      `Unknown service "${onlyArg}". Available: ${SERVICES.map((s) => s.name).join(', ')}`,
-    );
-  }
-  return matched;
-}
-
 function parseFlagValue(args, flag) {
   for (let i = 0; i < args.length; i += 1) {
     if (args[i] === flag) return args[i + 1];
@@ -234,102 +168,65 @@ function parseFlagValue(args, flag) {
   return undefined;
 }
 
-async function startServices(args) {
-  const daemon = args.includes('--daemon');
-  const only = parseFlagValue(args, '--only');
-  const targets = selectServices(only);
-  const env = await serviceEnvironment(targets, false);
-
+async function startApplication(args) {
+  const env = { ...process.env, MG_LOG_DIR: LOG_DIR };
   mkdirSync(RUN_DIR, { recursive: true });
   mkdirSync(LOG_DIR, { recursive: true });
-
-  if (!daemon) {
-    const children = [];
-    for (const svc of targets) {
-      const child = spawn('bun', ['run', svc.entry], {
-        env,
-        cwd: ROOT_DIR,
-        stdio: ['inherit', 'pipe', 'pipe'],
-      });
-      child.stdout?.on('data', (chunk) => {
-        process.stdout.write(chunk);
-      });
-      child.stderr?.on('data', (chunk) => {
-        process.stderr.write(chunk);
-      });
-      children.push(child);
-    }
-    const shutdown = () => {
-      for (const child of children) {
-        if (!child.killed) child.kill('SIGTERM');
-      }
-      process.exit(0);
-    };
-    process.on('SIGINT', shutdown);
-    process.on('SIGTERM', shutdown);
-    await new Promise((resolve) => {
-      let exited = 0;
-      for (const child of children) {
-        child.once('exit', () => {
-          exited += 1;
-          if (exited === children.length) resolve();
-        });
-      }
-    });
+  if (!args.includes('--daemon')) {
+    process.env.MG_LOG_DIR = LOG_DIR;
+    const launcher = await import('../apps/launcher/src/index.ts');
+    await launcher.runLauncher(args);
     return;
   }
-
-  for (const svc of targets) {
-    const existing = readState(svc.name);
-    if (existing && isPidAlive(existing.pid)) {
-      console.log(`[start] ${svc.name} already running (pid=${existing.pid}, port=${svc.port})`);
-      continue;
-    }
-    if (await isPortOpen(svc.port, connectHost(svc.host))) {
-      throw new Error(
-        `Port ${svc.port} for ${svc.name} is already occupied by an unmanaged process.`,
-      );
-    }
-
-    const logPath = logFile(svc.name);
-    const rawLogPath = consoleLogFile(svc.name);
-    rotateLogFileIfNeeded(logPath, LOG_ROTATION);
-    rotateLogFileIfNeeded(errorLogFile(svc.name), LOG_ROTATION);
-    rotateLogFileIfNeeded(rawLogPath, LOG_ROTATION);
-    const outFd = openSync(rawLogPath, 'a');
-    const child = spawn('bun', ['run', svc.entry], {
-      env: { ...env, MG_LOG_CONSOLE: '0' },
-      cwd: ROOT_DIR,
-      detached: true,
-      stdio: ['ignore', outFd, outFd],
-      windowsHide: true,
-    });
-    child.unref();
-    closeSync(outFd);
-
-    const record = {
-      name: svc.name,
-      pid: child.pid,
-      port: svc.port,
-      cmd: `bun run ${svc.entry}`,
-      startedAt: new Date().toISOString(),
-    };
-    writeFileSync(stateFile(svc.name), `${JSON.stringify(record, null, 2)}\n`, 'utf8');
-
-    const healthUrl = `http://${httpHost(svc.host)}:${svc.port}${svc.healthPath}`;
-    const ready = await waitForHealth(healthUrl, 15_000);
-    if (!ready) {
-      await stopOne(svc);
-      const tails = [logPath, rawLogPath]
-        .filter((file) => existsSync(file))
-        .map((file) => readFileSync(file, 'utf8').slice(-2000))
-        .filter((tail) => tail.length > 0);
-      throw new Error(`${svc.name} failed readiness probe (${healthUrl}).\n${tails.join('\n')}`);
-    }
-    console.log(
-      `[start] ${svc.name} ready | pid=${record.pid} | port=${svc.port} | log=${path.relative(ROOT_DIR, logPath)}`,
+  const existing = readState(svc.name);
+  if (existing && isPidAlive(existing.pid)) {
+    console.log(`[start] ${svc.name} already running (pid=${existing.pid}, port=${svc.port})`);
+    return;
+  }
+  if (await isPortOpen(svc.port, connectHost(svc.host))) {
+    throw new Error(
+      `Port ${svc.port} for ${svc.name} is already occupied by an unmanaged process.`,
     );
   }
+
+  const logPath = logFile(svc.name);
+  const rawLogPath = consoleLogFile(svc.name);
+  rotateLogFileIfNeeded(logPath, LOG_ROTATION);
+  rotateLogFileIfNeeded(errorLogFile(svc.name), LOG_ROTATION);
+  rotateLogFileIfNeeded(rawLogPath, LOG_ROTATION);
+  const outFd = openSync(rawLogPath, 'a');
+  const child = spawn('bun', ['run', svc.entry, ...args.filter((arg) => arg !== '--daemon')], {
+    env: { ...env, MG_LOG_CONSOLE: '0' },
+    cwd: ROOT_DIR,
+    detached: true,
+    stdio: ['ignore', outFd, outFd],
+    windowsHide: true,
+  });
+  child.unref();
+  closeSync(outFd);
+
+  const record = {
+    name: svc.name,
+    pid: child.pid,
+    port: svc.port,
+    cmd: `bun run ${svc.entry}`,
+    startedAt: new Date().toISOString(),
+  };
+  writeFileSync(stateFile(svc.name), `${JSON.stringify(record, null, 2)}\n`, 'utf8');
+
+  const healthUrl = `http://${httpHost(svc.host)}:${svc.port}${svc.healthPath}`;
+  const ready = await waitForHealth(healthUrl, 15_000);
+  if (!ready) {
+    await stopOne(svc);
+    const tails = [logPath, rawLogPath]
+      .filter((file) => existsSync(file))
+      .map((file) => readFileSync(file, 'utf8').slice(-2000))
+      .filter((tail) => tail.length > 0);
+    throw new Error(`${svc.name} failed readiness probe (${healthUrl}).\n${tails.join('\n')}`);
+  }
+  console.log(
+    `[start] ${svc.name} ready | pid=${record.pid} | port=${svc.port} | log=${path.relative(ROOT_DIR, logPath)}`,
+  );
 }
 
 function forwardPrefixed(child, label) {
@@ -358,69 +255,56 @@ function terminateChild(child) {
   child.kill('SIGTERM');
 }
 
-async function startDev(args) {
-  const only = parseFlagValue(args, '--only');
-  const targets = selectServices(only);
-
-  for (const svc of targets) {
-    if (await isPortOpen(svc.port, connectHost(svc.host))) {
-      throw new Error(
-        `[dev] ${svc.name} console port ${svc.port} on ${svc.host} is already in use. Run \`bun run stop -- --only ${svc.name}\` first.`,
-      );
-    }
-    if (
-      svc.publicPort !== undefined &&
-      (await isPortOpen(svc.publicPort, connectHost(svc.publicHost)))
-    ) {
-      throw new Error(
-        `[dev] ${svc.name} public ingress port ${svc.publicPort} on ${svc.publicHost} is already in use.`,
-      );
-    }
+async function startDev() {
+  if (await isPortOpen(svc.port, connectHost(svc.host))) {
+    throw new Error(
+      `[dev] Port ${svc.port} on ${svc.host} is already in use. Run bun run stop first.`,
+    );
   }
-
-  const children = [];
-  const env = await serviceEnvironment(targets, true);
+  if (
+    svc.publicPort !== undefined &&
+    (await isPortOpen(svc.publicPort, connectHost(svc.publicHost)))
+  ) {
+    throw new Error(
+      `[dev] ${svc.name} public ingress port ${svc.publicPort} on ${svc.publicHost} is already in use.`,
+    );
+  }
+  const env = { ...process.env, MG_LOCAL_MODE: '1', MG_LOG_DIR: LOG_DIR };
   let shuttingDown = false;
   const shutdown = (code = 0) => {
     if (shuttingDown) return;
     shuttingDown = true;
-    for (const child of children) terminateChild(child);
+    terminateChild(child);
     process.exit(code);
   };
   process.on('SIGINT', () => shutdown(0));
   process.on('SIGTERM', () => shutdown(0));
 
-  for (const svc of targets) {
-    const child = spawn('bun', ['scripts/dev.mjs', svc.name], {
-      cwd: ROOT_DIR,
-      stdio: ['inherit', 'pipe', 'pipe'],
-      env,
-    });
-    forwardPrefixed(child, svc.name);
-    children.push(child);
-    child.once('exit', (code, signal) => {
-      if (shuttingDown) return;
-      console.error(
-        `[dev] ${svc.name} exited unexpectedly (code=${String(code)}, signal=${String(signal)}); shutting down.`,
-      );
-      shutdown(1);
-    });
-  }
-
-  for (const svc of targets) {
-    const healthy = await waitForHealth(
-      `http://${httpHost(svc.host)}:${svc.port}${svc.healthPath}`,
-      30_000,
+  const child = spawn('bun', ['scripts/dev.mjs'], {
+    cwd: ROOT_DIR,
+    stdio: ['inherit', 'pipe', 'pipe'],
+    env,
+  });
+  forwardPrefixed(child, svc.name);
+  child.once('exit', (code, signal) => {
+    if (shuttingDown) return;
+    console.error(
+      `[dev] ${svc.name} exited unexpectedly (code=${String(code)}, signal=${String(signal)}); shutting down.`,
     );
-    if (!healthy) {
-      console.error(`[dev] ${svc.name} did not become ready on port ${svc.port}.`);
-      shutdown(1);
-      return;
-    }
-    console.log(
-      `[dev] ${svc.name.padEnd(14)} http://${httpHost(svc.host)}:${svc.port}/  (HMR; API on the same port)`,
-    );
+    shutdown(1);
+  });
+  const healthy = await waitForHealth(
+    `http://${httpHost(svc.host)}:${svc.port}${svc.healthPath}`,
+    30_000,
+  );
+  if (!healthy) {
+    console.error(`[dev] ${svc.name} did not become ready on port ${svc.port}.`);
+    shutdown(1);
+    return;
   }
+  console.log(
+    `[dev] ${svc.name.padEnd(14)} http://${httpHost(svc.host)}:${svc.port}/  (HMR; API on the same port)`,
+  );
 
   console.log('[dev] same ports as `bun run start`, with hot updates. Ctrl+C to stop.');
   await new Promise(() => {});
@@ -472,30 +356,20 @@ async function stopOne(svc) {
   console.log(`[stop] ${svc.name} stopped (pid=${state.pid}, port=${svc.port} released)`);
 }
 
-async function stopServices(args) {
-  const only = parseFlagValue(args, '--only');
-  const targets = selectServices(only);
-  for (const svc of targets) {
-    await stopOne(svc);
-  }
-}
-
 async function statusServices() {
   console.log('service         | status  | pid    | port | log');
   console.log('----------------|---------|--------|------|---------------------------');
-  for (const svc of SERVICES) {
-    const state = readState(svc.name);
-    const alive = state ? isPidAlive(state.pid) : false;
-    const healthy = alive
-      ? await waitForHealth(`http://${httpHost(svc.host)}:${svc.port}${svc.healthPath}`, 800)
-      : false;
-    const status = healthy ? 'running' : alive ? 'unready' : 'stopped';
-    const pid = state ? String(state.pid) : '-';
-    const relLog = path.relative(ROOT_DIR, logFile(svc.name));
-    console.log(
-      `${svc.name.padEnd(15)} | ${status.padEnd(7)} | ${pid.padEnd(6)} | ${String(svc.port).padEnd(4)} | ${relLog}`,
-    );
-  }
+  const state = readState(svc.name);
+  const alive = state ? isPidAlive(state.pid) : false;
+  const healthy = alive
+    ? await waitForHealth(`http://${httpHost(svc.host)}:${svc.port}${svc.healthPath}`, 800)
+    : false;
+  const status = healthy ? 'running' : alive ? 'unready' : 'stopped';
+  const pid = state ? String(state.pid) : '-';
+  const relLog = path.relative(ROOT_DIR, logFile(svc.name));
+  console.log(
+    `${svc.name.padEnd(15)} | ${status.padEnd(7)} | ${pid.padEnd(6)} | ${String(svc.port).padEnd(4)} | ${relLog}`,
+  );
 }
 
 function checkTopologyAndVersion() {
@@ -563,30 +437,29 @@ function checkTopologyAndVersion() {
   };
 }
 
-function buildWebBundles() {
+function buildWebBundle() {
   const logs = [];
-  for (const app of WEB_APPS) {
-    const configPath = path.join(ROOT_DIR, 'apps', app, 'vite.config.ts');
-    const res = runCommand('bunx', ['vite', 'build', '--config', configPath]);
-    logs.push(`=== vite build (${app}) ===\n${res.stdout}${res.stderr}`);
-    if (res.status !== 0) {
-      return { status: res.status, stdout: logs.join('\n'), stderr: '' };
-    }
-    const expectedIndex = path.join(DIST_DIR, app, 'index.html');
-    if (!existsSync(expectedIndex)) {
-      return {
-        status: 1,
-        stdout: logs.join('\n'),
-        stderr: `Missing build artifact: ${path.relative(ROOT_DIR, expectedIndex)}\n`,
-      };
-    }
-    if (existsSync(path.join(ROOT_DIR, 'apps', app, 'dist'))) {
-      return {
-        status: 1,
-        stdout: logs.join('\n'),
-        stderr: `Stray dist/ directory detected inside apps/${app}/\n`,
-      };
-    }
+  const app = 'webhook-hub';
+  const configPath = path.join(ROOT_DIR, 'apps', app, 'vite.config.ts');
+  const res = runCommand('bunx', ['vite', 'build', '--config', configPath]);
+  logs.push(`=== vite build (${app}) ===\n${res.stdout}${res.stderr}`);
+  if (res.status !== 0) {
+    return { status: res.status, stdout: logs.join('\n'), stderr: '' };
+  }
+  const expectedIndex = path.join(DIST_DIR, app, 'index.html');
+  if (!existsSync(expectedIndex)) {
+    return {
+      status: 1,
+      stdout: logs.join('\n'),
+      stderr: `Missing build artifact: ${path.relative(ROOT_DIR, expectedIndex)}\n`,
+    };
+  }
+  if (existsSync(path.join(ROOT_DIR, 'apps', app, 'dist'))) {
+    return {
+      status: 1,
+      stdout: logs.join('\n'),
+      stderr: `Stray dist/ directory detected inside apps/${app}/\n`,
+    };
   }
   return { status: 0, stdout: logs.join('\n'), stderr: '' };
 }
@@ -688,7 +561,7 @@ function runQualityGate(args) {
     { name: 'typecheck', fn: runTypechecks },
     { name: 'lint-lsp', fn: () => runCommand('bunx', ['eslint', '.', '--max-warnings', '0']) },
     { name: 'test', fn: runTests },
-    { name: 'build', fn: buildWebBundles },
+    { name: 'build', fn: buildWebBundle },
   ];
 
   const selected = onlyStage ? stages.filter((s) => s.name === onlyStage) : stages;
@@ -727,31 +600,33 @@ function runQualityGate(args) {
 
 async function main() {
   const [command, ...args] = process.argv.slice(2);
+  if (args.includes('--only') || args.some((arg) => arg.startsWith('--only=')))
+    throw new Error('Message Gateway runs as one application. Remove --only.');
   switch (command) {
     case 'dev':
-      await startDev(args);
+      await startDev();
       break;
     case 'start':
-      await startServices(args);
+      await startApplication(args);
       break;
     case 'stop':
-      await stopServices(args);
+      await stopOne(svc);
       break;
     case 'restart':
-      await stopServices(args);
-      await startServices(args);
+      await stopOne(svc);
+      await startApplication(args);
       break;
     case 'status':
       await statusServices();
       break;
     case 'build': {
-      const res = buildWebBundles();
+      const res = buildWebBundle();
       if (res.status !== 0) {
         if (res.stdout) process.stderr.write(res.stdout);
         if (res.stderr) process.stderr.write(res.stderr);
         process.exit(res.status);
       }
-      console.log(`[OK] Built ${WEB_APPS.length} web bundles into out/dist/`);
+      console.log('[OK] Built Message Gateway into out/dist/webhook-hub/');
       break;
     }
     case 'quality':

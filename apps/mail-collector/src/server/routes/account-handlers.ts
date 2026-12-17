@@ -3,7 +3,7 @@ import { INTERNAL_MAIL_SOURCE_KEY } from '@mg/shared';
 import { and, eq } from 'drizzle-orm';
 import type { Context } from 'hono';
 import { z } from 'zod';
-import { MAIL_ACCOUNT_DEFAULTS, MAIL_ACCOUNT_LIMITS } from '../../defaults';
+import { MAIL_ACCOUNT_DEFAULTS, MAIL_ACCOUNT_LIMITS } from '@mg/shared/defaults';
 import {
   createMailAccountSchema,
   encryptMailAccountSecret,

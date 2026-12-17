@@ -1,6 +1,6 @@
 import { encryptSecret } from '@mg/shared';
 import { z } from 'zod';
-import { MAIL_ACCOUNT_DEFAULTS, MAIL_ACCOUNT_LIMITS } from '../defaults';
+import { MAIL_ACCOUNT_DEFAULTS, MAIL_ACCOUNT_LIMITS } from '@mg/shared/defaults';
 import type { MailAccountRow } from './db';
 import { MAIL_PROVIDER_PRESETS, mailProviderPresetSchema } from './presets';
 import {
