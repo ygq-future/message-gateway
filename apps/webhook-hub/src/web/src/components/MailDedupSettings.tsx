@@ -285,10 +285,10 @@ export function MailDedupSettings() {
   return (
     <section
       aria-labelledby={titleId}
-      className="flex flex-col gap-3 rounded-lg border border-border bg-surface p-4"
+      className="flex flex-col rounded-lg border border-border bg-surface p-4"
     >
-      <div className="flex flex-wrap items-start justify-between gap-2">
-        <div className="flex min-w-0 items-center gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border/70 pb-3">
+        <div className="flex min-w-0 items-center gap-2.5">
           <Mails className="size-4 shrink-0 text-fg-muted" aria-hidden="true" />
           <div className="min-w-0">
             <h2 id={titleId} className="text-sm font-semibold text-fg">
@@ -297,18 +297,10 @@ export function MailDedupSettings() {
             <p className="text-xs text-fg-muted">{t('hub.settings.dedup.desc')}</p>
           </div>
         </div>
-        <div className="flex flex-col items-end gap-1">
-          <Badge tone="neutral" mono>
+        <div className="flex flex-wrap items-center gap-3">
+          <Badge tone="neutral" mono title={t('hub.settings.dedup.todayHint')}>
             {t('hub.settings.dedup.today', { count: data.todayCount })}
           </Badge>
-          <span className="text-[11px] text-fg-muted">{t('hub.settings.dedup.todayHint')}</span>
-        </div>
-      </div>
-
-      <p className="text-[11px] text-fg-muted">{t('hub.settings.dedup.firstWins')}</p>
-
-      <div className="flex flex-col gap-3">
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-border bg-subtle/30 p-2.5">
           <Switch
             checked={draft.enabled}
             onCheckedChange={(enabled) => patch({ enabled })}
@@ -316,8 +308,10 @@ export function MailDedupSettings() {
             disabled={saving || clearing}
           />
         </div>
+      </div>
 
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+      <div className="divide-y divide-border/60">
+        <div className="grid grid-cols-1 gap-4 py-3 md:grid-cols-[minmax(0,1fr)_14rem] md:items-start">
           <FormField label={t('hub.settings.dedup.mode')}>
             {() => (
               <RadioGroup<MailDedupSettings['mode']>
@@ -350,7 +344,6 @@ export function MailDedupSettings() {
                 type="numeric"
                 inputMode="numeric"
                 mono
-                className="max-w-36"
                 value={draft.windowMinutes}
                 disabled={saving || clearing}
                 onChange={(event) => patch({ windowMinutes: event.target.value })}
@@ -359,193 +352,205 @@ export function MailDedupSettings() {
           </FormField>
         </div>
 
-        <FormField label={t('hub.settings.dedup.scope')}>
-          {() => (
-            <RadioGroup<MailDedupSettings['scope']>
-              value={draft.scope}
-              options={[
-                {
-                  value: 'all',
-                  label: t('hub.settings.dedup.scope.all'),
-                  description: t('hub.settings.dedup.scope.allDesc'),
-                },
-                {
-                  value: 'account',
-                  label: t('hub.settings.dedup.scope.account'),
-                  description: t('hub.settings.dedup.scope.accountDesc'),
-                },
-                {
-                  value: 'groups',
-                  label: t('hub.settings.dedup.scope.groups'),
-                  description: t('hub.settings.dedup.scope.groupsDesc'),
-                },
-              ]}
-              onValueChange={(scope) => patch({ scope })}
-              aria-label={t('hub.settings.dedup.scope')}
-            />
-          )}
-        </FormField>
+        <div className="flex flex-col gap-3 py-3">
+          <FormField label={t('hub.settings.dedup.scope')}>
+            {() => (
+              <RadioGroup<MailDedupSettings['scope']>
+                value={draft.scope}
+                options={[
+                  {
+                    value: 'all',
+                    label: t('hub.settings.dedup.scope.all'),
+                    description: t('hub.settings.dedup.scope.allDesc'),
+                  },
+                  {
+                    value: 'account',
+                    label: t('hub.settings.dedup.scope.account'),
+                    description: t('hub.settings.dedup.scope.accountDesc'),
+                  },
+                  {
+                    value: 'groups',
+                    label: t('hub.settings.dedup.scope.groups'),
+                    description: t('hub.settings.dedup.scope.groupsDesc'),
+                  },
+                ]}
+                onValueChange={(scope) => patch({ scope })}
+                aria-label={t('hub.settings.dedup.scope')}
+              />
+            )}
+          </FormField>
 
-        {draft.scope === 'groups' || draft.groups.length > 0 ? (
-          <div className="flex flex-col gap-2 rounded-md border border-border bg-subtle/30 p-3">
-            <div className="flex flex-wrap items-start justify-between gap-2">
-              <div className="min-w-0">
-                <h3 className="text-xs font-semibold text-fg">
-                  {t('hub.settings.dedup.groups.title')}
-                </h3>
-                <p className="text-[11px] text-fg-muted">{t('hub.settings.dedup.groups.desc')}</p>
-              </div>
-              <Button
-                size="sm"
-                variant="outline"
-                leadingIcon={<Plus className="size-3.5" />}
-                disabled={saving || clearing}
-                onClick={addGroup}
-              >
-                {t('hub.settings.dedup.groups.add')}
-              </Button>
-            </div>
-
-            {draft.scope !== 'groups' ? (
-              <p className="text-[11px] text-fg-muted">{t('hub.settings.dedup.groups.inactive')}</p>
-            ) : null}
-
-            {mailboxDiscoveryFailed ? (
-              <p className="text-[11px] text-warning">
-                {t('hub.settings.dedup.groups.discoveryFailed')}
-              </p>
-            ) : mailboxes.length === 0 ? (
-              <p className="text-[11px] text-fg-muted">
-                {t('hub.settings.dedup.groups.noMailboxes')}
-              </p>
-            ) : null}
-
-            {draft.groups.length === 0 ? (
-              <p className="text-xs text-fg-muted">{t('hub.settings.dedup.groups.empty')}</p>
-            ) : null}
-
-            {draft.groups.map((group, groupIndex) => {
-              const offlineIds = group.accountIds.filter((accountId) => !mailboxIds.has(accountId));
-              return (
-                <div
-                  key={group.key}
-                  className="flex flex-col gap-2 rounded-md border border-border bg-surface p-2.5"
+          {draft.scope === 'groups' || draft.groups.length > 0 ? (
+            <div className="flex flex-col gap-2 rounded-md border border-border bg-subtle/30 p-3">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <h3 className="text-xs font-semibold text-fg">
+                    {t('hub.settings.dedup.groups.title')}
+                  </h3>
+                  <p className="text-[11px] text-fg-muted">{t('hub.settings.dedup.groups.desc')}</p>
+                </div>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  leadingIcon={<Plus className="size-3.5" />}
+                  disabled={saving || clearing}
+                  onClick={addGroup}
                 >
-                  <div className="flex items-end gap-2">
-                    <FormField
-                      className="min-w-0 flex-1"
-                      label={t('hub.settings.dedup.groups.name')}
-                    >
-                      {({ id }) => (
-                        <Input
-                          id={id}
-                          value={group.name}
-                          maxLength={100}
-                          placeholder={t('hub.settings.dedup.groups.namePlaceholder')}
-                          disabled={saving || clearing}
-                          onChange={(event) => patchGroup(groupIndex, { name: event.target.value })}
-                        />
-                      )}
-                    </FormField>
-                    <Button
-                      size="icon"
-                      variant="ghost"
-                      aria-label={t('hub.settings.dedup.groups.remove')}
-                      disabled={saving || clearing}
-                      onClick={() => removeGroup(groupIndex)}
-                    >
-                      <Trash2 className="size-3.5" />
-                    </Button>
-                  </div>
+                  {t('hub.settings.dedup.groups.add')}
+                </Button>
+              </div>
 
-                  <span className="text-[11px] font-medium text-fg-muted">
-                    {t('hub.settings.dedup.groups.accounts')}
-                  </span>
+              {draft.scope !== 'groups' ? (
+                <p className="text-[11px] text-fg-muted">
+                  {t('hub.settings.dedup.groups.inactive')}
+                </p>
+              ) : null}
 
-                  {mailboxes.length > 0 ? (
-                    <div className="grid max-h-36 grid-cols-1 gap-1.5 overflow-y-auto pr-1 sm:grid-cols-2">
-                      {mailboxes.map((mailbox) => {
-                        const owner = accountGroupIndex.get(mailbox.id) ?? -1;
-                        const usedElsewhere = owner >= 0 && owner !== groupIndex;
-                        return (
-                          <Checkbox
-                            key={mailbox.id}
-                            checked={group.accountIds.includes(mailbox.id)}
-                            disabled={saving || clearing || usedElsewhere}
-                            label={mailbox.name}
-                            description={
-                              usedElsewhere
-                                ? t('hub.settings.dedup.groups.usedIn', {
-                                    group:
-                                      draft.groups[owner]?.name.trim() ||
-                                      t('hub.settings.dedup.groups.unnamed'),
-                                  })
-                                : mailbox.emailAddress
-                            }
-                            onCheckedChange={(checked) =>
-                              toggleAccount(groupIndex, mailbox.id, checked)
+              {mailboxDiscoveryFailed ? (
+                <p className="text-[11px] text-warning">
+                  {t('hub.settings.dedup.groups.discoveryFailed')}
+                </p>
+              ) : mailboxes.length === 0 ? (
+                <p className="text-[11px] text-fg-muted">
+                  {t('hub.settings.dedup.groups.noMailboxes')}
+                </p>
+              ) : null}
+
+              {draft.groups.length === 0 ? (
+                <p className="text-xs text-fg-muted">{t('hub.settings.dedup.groups.empty')}</p>
+              ) : null}
+
+              {draft.groups.map((group, groupIndex) => {
+                const offlineIds = group.accountIds.filter(
+                  (accountId) => !mailboxIds.has(accountId),
+                );
+                return (
+                  <div
+                    key={group.key}
+                    className="flex flex-col gap-2 rounded-md border border-border bg-surface p-2.5"
+                  >
+                    <div className="flex items-end gap-2">
+                      <FormField
+                        className="min-w-0 flex-1"
+                        label={t('hub.settings.dedup.groups.name')}
+                      >
+                        {({ id }) => (
+                          <Input
+                            id={id}
+                            value={group.name}
+                            maxLength={100}
+                            placeholder={t('hub.settings.dedup.groups.namePlaceholder')}
+                            disabled={saving || clearing}
+                            onChange={(event) =>
+                              patchGroup(groupIndex, { name: event.target.value })
                             }
                           />
-                        );
-                      })}
+                        )}
+                      </FormField>
+                      <Button
+                        size="icon"
+                        variant="ghost"
+                        aria-label={t('hub.settings.dedup.groups.remove')}
+                        disabled={saving || clearing}
+                        onClick={() => removeGroup(groupIndex)}
+                      >
+                        <Trash2 className="size-3.5" />
+                      </Button>
                     </div>
-                  ) : null}
 
-                  {offlineIds.length > 0 ? (
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      {offlineIds.map((accountId) => (
-                        <button
-                          key={accountId}
-                          type="button"
-                          disabled={saving || clearing}
-                          aria-label={t('hub.settings.dedup.groups.removeAccount', {
-                            account: accountId,
-                          })}
-                          onClick={() => toggleAccount(groupIndex, accountId, false)}
-                          className="inline-flex max-w-full items-center gap-1 rounded-full border border-warning/30 bg-warning-soft px-2 py-1 text-[11px] text-fg hover:text-danger disabled:opacity-50"
-                        >
-                          <span className="truncate font-mono">{accountId}</span>
-                          <span className="shrink-0 text-warning">
-                            {t('hub.settings.dedup.groups.offline')}
-                          </span>
-                          <X aria-hidden="true" className="size-3 shrink-0" />
-                        </button>
-                      ))}
-                    </div>
-                  ) : null}
-                </div>
-              );
-            })}
+                    <span className="text-[11px] font-medium text-fg-muted">
+                      {t('hub.settings.dedup.groups.accounts')}
+                    </span>
 
-            <p className="text-[11px] text-fg-muted">{t('hub.settings.dedup.groups.bypass')}</p>
+                    {mailboxes.length > 0 ? (
+                      <div className="grid max-h-36 grid-cols-1 gap-1.5 overflow-y-auto pr-1 sm:grid-cols-2">
+                        {mailboxes.map((mailbox) => {
+                          const owner = accountGroupIndex.get(mailbox.id) ?? -1;
+                          const usedElsewhere = owner >= 0 && owner !== groupIndex;
+                          return (
+                            <Checkbox
+                              key={mailbox.id}
+                              checked={group.accountIds.includes(mailbox.id)}
+                              disabled={saving || clearing || usedElsewhere}
+                              label={mailbox.name}
+                              description={
+                                usedElsewhere
+                                  ? t('hub.settings.dedup.groups.usedIn', {
+                                      group:
+                                        draft.groups[owner]?.name.trim() ||
+                                        t('hub.settings.dedup.groups.unnamed'),
+                                    })
+                                  : mailbox.emailAddress
+                              }
+                              onCheckedChange={(checked) =>
+                                toggleAccount(groupIndex, mailbox.id, checked)
+                              }
+                            />
+                          );
+                        })}
+                      </div>
+                    ) : null}
+
+                    {offlineIds.length > 0 ? (
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {offlineIds.map((accountId) => (
+                          <button
+                            key={accountId}
+                            type="button"
+                            disabled={saving || clearing}
+                            aria-label={t('hub.settings.dedup.groups.removeAccount', {
+                              account: accountId,
+                            })}
+                            onClick={() => toggleAccount(groupIndex, accountId, false)}
+                            className="inline-flex max-w-full items-center gap-1 rounded-full border border-warning/30 bg-warning-soft px-2 py-1 text-[11px] text-fg hover:text-danger disabled:opacity-50"
+                          >
+                            <span className="truncate font-mono">{accountId}</span>
+                            <span className="shrink-0 text-warning">
+                              {t('hub.settings.dedup.groups.offline')}
+                            </span>
+                            <X aria-hidden="true" className="size-3 shrink-0" />
+                          </button>
+                        ))}
+                      </div>
+                    ) : null}
+                  </div>
+                );
+              })}
+
+              <p className="text-[11px] text-fg-muted">{t('hub.settings.dedup.groups.bypass')}</p>
+            </div>
+          ) : null}
+        </div>
+
+        <div className="grid grid-cols-1 gap-2.5 py-3 sm:grid-cols-2">
+          <div className="rounded-md border border-border/80 bg-subtle/20 px-3 py-2">
+            <Switch
+              checked={draft.stripForwardHeaders}
+              onCheckedChange={(stripForwardHeaders) => patch({ stripForwardHeaders })}
+              label={t('hub.settings.dedup.stripForward')}
+              description={t('hub.settings.dedup.stripForwardHint')}
+              disabled={saving || clearing}
+            />
           </div>
-        ) : null}
-
-        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-          <Switch
-            checked={draft.stripForwardHeaders}
-            onCheckedChange={(stripForwardHeaders) => patch({ stripForwardHeaders })}
-            label={t('hub.settings.dedup.stripForward')}
-            description={t('hub.settings.dedup.stripForwardHint')}
-            disabled={saving || clearing}
-          />
-          <Switch
-            checked={draft.logDuplicates}
-            onCheckedChange={(logDuplicates) => patch({ logDuplicates })}
-            label={t('hub.settings.dedup.logDuplicates')}
-            description={t('hub.settings.dedup.logDuplicatesHint')}
-            disabled={saving || clearing}
-          />
+          <div className="rounded-md border border-border/80 bg-subtle/20 px-3 py-2">
+            <Switch
+              checked={draft.logDuplicates}
+              onCheckedChange={(logDuplicates) => patch({ logDuplicates })}
+              label={t('hub.settings.dedup.logDuplicates')}
+              description={t('hub.settings.dedup.logDuplicatesHint')}
+              disabled={saving || clearing}
+            />
+          </div>
         </div>
       </div>
 
       {error ? (
-        <p role="alert" className="text-xs text-danger">
+        <p role="alert" className="pb-2 text-xs text-danger">
           {error}
         </p>
       ) : null}
 
-      <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/70 pt-3">
         <div className="flex flex-wrap items-center gap-2">
           <Button
             size="sm"

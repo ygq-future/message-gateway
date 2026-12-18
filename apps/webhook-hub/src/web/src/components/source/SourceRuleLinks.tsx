@@ -98,7 +98,7 @@ export function SourceRuleLinks({ sourceRef, linkedRules, className }: SourceRul
           {allSources ? (
             <Badge tone="neutral">{t('hub.sources.rules.allSources')}</Badge>
           ) : shared ? (
-            <Badge tone="warning">{t('hub.sources.rules.shared')}</Badge>
+            <Badge tone="info">{t('hub.sources.rules.shared')}</Badge>
           ) : null}
         </div>
       ))}

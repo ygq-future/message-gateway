@@ -285,6 +285,8 @@ export function LogsPage({ embedded = false }: { embedded?: boolean } = {}) {
       key: 'started',
       header: t('collector.logs.poll.column.started'),
       mobilePrimary: true,
+      headerClassName: 'w-[8.25rem]',
+      cellClassName: 'w-[8.25rem] whitespace-nowrap',
       cell: (entry) => (
         <span className="font-mono text-xs tabular-nums">
           {formatTimestamp(entry.startedAt, locale)}
@@ -294,8 +296,9 @@ export function LogsPage({ embedded = false }: { embedded?: boolean } = {}) {
     {
       key: 'account',
       header: t('collector.logs.poll.column.account'),
+      cellClassName: 'min-w-0',
       cell: (entry) => (
-        <span className="truncate text-xs">
+        <span className="block truncate text-xs">
           {accountNames.get(entry.accountId) ?? t('collector.logs.poll.unknownAccount')}
         </span>
       ),
@@ -303,12 +306,16 @@ export function LogsPage({ embedded = false }: { embedded?: boolean } = {}) {
     {
       key: 'folder',
       header: t('collector.logs.poll.column.folder'),
-      cell: (entry) => <span className="font-mono text-xs">{entry.folder}</span>,
+      headerClassName: 'w-[5.5rem]',
+      cellClassName: 'w-[5.5rem]',
+      cell: (entry) => <span className="block truncate font-mono text-xs">{entry.folder}</span>,
     },
     {
       key: 'status',
       header: t('collector.logs.poll.column.status'),
       mobileBadge: true,
+      headerClassName: 'w-[5.75rem]',
+      cellClassName: 'w-[5.75rem] whitespace-nowrap',
       cell: (entry) => (
         <Badge tone={pollStatusTone(entry.status)} dot>
           {t(`collector.logs.pollStatus.${entry.status}`)}
@@ -321,6 +328,8 @@ export function LogsPage({ embedded = false }: { embedded?: boolean } = {}) {
       align: 'right',
       mono: true,
       hideOnMobile: true,
+      headerClassName: 'w-[5.25rem]',
+      cellClassName: 'w-[5.25rem] whitespace-nowrap',
       cell: (entry) => `${entry.durationMs} ms`,
     },
     {
@@ -328,6 +337,8 @@ export function LogsPage({ embedded = false }: { embedded?: boolean } = {}) {
       header: t('collector.logs.poll.column.fetched'),
       align: 'right',
       mono: true,
+      headerClassName: 'w-[4.5rem]',
+      cellClassName: 'w-[4.5rem] whitespace-nowrap',
       cell: (entry) => entry.fetchedCount,
     },
     {
@@ -335,19 +346,20 @@ export function LogsPage({ embedded = false }: { embedded?: boolean } = {}) {
       header: t('collector.logs.poll.column.emitted'),
       align: 'right',
       mono: true,
+      headerClassName: 'w-[4.5rem]',
+      cellClassName: 'w-[4.5rem] whitespace-nowrap',
       cell: (entry) => entry.emittedCount,
     },
     {
       key: 'error',
       header: t('collector.logs.poll.column.error'),
       hideOnMobile: true,
+      headerClassName: 'w-[9.5rem]',
+      cellClassName: 'w-[9.5rem]',
       cell: (entry) => {
         const message = localizedImapError(t, entry.errorCode, entry.error);
         return message ? (
-          <span
-            className="block max-w-56 truncate text-xs text-danger"
-            title={entry.error ?? message}
-          >
+          <span className="block truncate text-xs text-danger" title={entry.error ?? message}>
             {message}
           </span>
         ) : (
@@ -361,6 +373,8 @@ export function LogsPage({ embedded = false }: { embedded?: boolean } = {}) {
     {
       key: 'select',
       header: t('collector.logs.outbox.column.select'),
+      headerClassName: 'w-[3.25rem]',
+      cellClassName: 'w-[3.25rem]',
       cell: (entry) => (
         <Checkbox
           checked={selectedIds.has(entry.id)}
@@ -373,6 +387,7 @@ export function LogsPage({ embedded = false }: { embedded?: boolean } = {}) {
       key: 'title',
       header: t('collector.logs.outbox.column.title'),
       mobilePrimary: true,
+      cellClassName: 'min-w-0',
       cell: (entry) => (
         <div className="flex min-w-0 flex-col gap-0.5">
           <span className="truncate text-xs font-medium text-fg">
@@ -390,6 +405,8 @@ export function LogsPage({ embedded = false }: { embedded?: boolean } = {}) {
       key: 'status',
       header: t('collector.logs.outbox.column.status'),
       mobileBadge: true,
+      headerClassName: 'w-[6rem]',
+      cellClassName: 'w-[6rem] whitespace-nowrap',
       cell: (entry) => (
         <div className="flex flex-wrap items-center gap-1">
           <Badge tone={outboxStatusTone(entry.status)} dot>
@@ -406,14 +423,14 @@ export function LogsPage({ embedded = false }: { embedded?: boolean } = {}) {
     {
       key: 'hubStatus',
       header: t('collector.logs.outbox.column.hubStatus'),
+      headerClassName: 'w-[5.75rem]',
+      cellClassName: 'w-[5.75rem] whitespace-nowrap',
       cell: (entry) => {
         const reason = hubStatusReasonText(t, entry.hubStatusReason);
         return (
-          <span title={reason ?? undefined}>
-            <Badge tone={hubStatusTone(entry.hubStatus)} dot>
-              {t(`collector.logs.outbox.hub.${entry.hubStatus ?? 'notSent'}`)}
-            </Badge>
-          </span>
+          <Badge tone={hubStatusTone(entry.hubStatus)} dot title={reason ?? undefined}>
+            {t(`collector.logs.outbox.hub.${entry.hubStatus ?? 'notSent'}`)}
+          </Badge>
         );
       },
     },
@@ -423,12 +440,16 @@ export function LogsPage({ embedded = false }: { embedded?: boolean } = {}) {
       align: 'right',
       mono: true,
       hideOnMobile: true,
+      headerClassName: 'w-[5rem]',
+      cellClassName: 'w-[5rem] whitespace-nowrap',
       cell: (entry) => `${entry.attemptCount} / ${entry.maxAttemptCount}`,
     },
     {
       key: 'nextAttempt',
       header: t('collector.logs.outbox.column.nextAttempt'),
       hideOnMobile: true,
+      headerClassName: 'w-[8.25rem]',
+      cellClassName: 'w-[8.25rem] whitespace-nowrap',
       cell: (entry) => (
         <span className="font-mono text-xs tabular-nums">
           {formatEpochMs(entry.nextAttemptAt, locale)}
@@ -439,11 +460,13 @@ export function LogsPage({ embedded = false }: { embedded?: boolean } = {}) {
       key: 'error',
       header: t('collector.logs.outbox.column.error'),
       hideOnMobile: true,
+      headerClassName: 'w-[5.5rem]',
+      cellClassName: 'w-[5.5rem]',
       cell: (entry) =>
         entry.lastError ? (
           <button
             type="button"
-            className="block max-w-56 cursor-pointer truncate text-left text-xs text-danger hover:underline"
+            className="block w-full cursor-pointer truncate text-left text-xs text-danger hover:underline"
             title={entry.lastError}
             onClick={() => setErrorEntry(entry)}
           >
@@ -457,50 +480,97 @@ export function LogsPage({ embedded = false }: { embedded?: boolean } = {}) {
       key: 'actions',
       header: t('collector.logs.outbox.column.actions'),
       isAction: true,
-      cell: (entry) => (
-        <div className="flex items-center justify-end gap-0.5">
-          <Button
-            size="icon"
-            variant="ghost"
-            aria-label={t('collector.logs.outbox.retry')}
-            title={
-              entry.retryMode === 'immediate'
-                ? t('collector.logs.outbox.retryNow')
-                : t('collector.logs.outbox.retry')
-            }
-            disabled={!entry.retryable}
-            loading={busyId === entry.id}
-            onClick={() => {
-              void handleRetryOne(entry);
-            }}
-          >
-            <PlayCircle className="size-3.5" aria-hidden="true" />
-          </Button>
-          {entry.lastError ? (
-            <Button
-              size="icon"
-              variant="ghost"
-              aria-label={t('collector.logs.outbox.detail')}
-              title={t('collector.logs.outbox.detail')}
-              onClick={() => setErrorEntry(entry)}
-            >
-              <FileWarning className="size-3.5" aria-hidden="true" />
-            </Button>
-          ) : null}
-          <Button
-            size="icon"
-            variant="ghost"
-            aria-label={t('collector.logs.outbox.purge')}
-            title={t('collector.logs.outbox.purge')}
-            disabled={!entry.purgeable}
-            onClick={() => setPurgeIds([entry.id])}
-          >
-            <Trash2 className="size-3.5" aria-hidden="true" />
-          </Button>
-        </div>
-      ),
+      headerClassName: 'w-[5.5rem]',
+      cellClassName: 'w-[5.5rem] whitespace-nowrap',
+      cell: (entry) => renderOutboxActions(entry),
     },
   ];
+
+  function renderOutboxActions(entry: OutboxEntry) {
+    return (
+      <div className="flex items-center justify-end gap-0.5">
+        <Button
+          size="icon"
+          variant="ghost"
+          aria-label={t('collector.logs.outbox.retry')}
+          title={
+            entry.retryMode === 'immediate'
+              ? t('collector.logs.outbox.retryNow')
+              : t('collector.logs.outbox.retry')
+          }
+          disabled={!entry.retryable}
+          loading={busyId === entry.id}
+          onClick={() => {
+            void handleRetryOne(entry);
+          }}
+        >
+          <PlayCircle className="size-3.5" aria-hidden="true" />
+        </Button>
+        {entry.lastError ? (
+          <Button
+            size="icon"
+            variant="ghost"
+            aria-label={t('collector.logs.outbox.detail')}
+            title={t('collector.logs.outbox.detail')}
+            onClick={() => setErrorEntry(entry)}
+          >
+            <FileWarning className="size-3.5" aria-hidden="true" />
+          </Button>
+        ) : null}
+        <Button
+          size="icon"
+          variant="ghost"
+          aria-label={t('collector.logs.outbox.purge')}
+          title={t('collector.logs.outbox.purge')}
+          disabled={!entry.purgeable}
+          onClick={() => setPurgeIds([entry.id])}
+        >
+          <Trash2 className="size-3.5" aria-hidden="true" />
+        </Button>
+      </div>
+    );
+  }
+
+  function renderOutboxMobileCard(entry: OutboxEntry) {
+    const hubReason = hubStatusReasonText(t, entry.hubStatusReason);
+    return (
+      <article className="flex flex-col overflow-hidden rounded-lg border border-border bg-surface">
+        <div className="flex min-w-0 flex-col gap-0.5 px-3 py-2.5">
+          <span className="truncate text-[13px] font-medium text-fg">
+            {entry.title ?? t('collector.logs.outbox.titleFallback')}
+          </span>
+          <span className="truncate text-[11px] text-fg-muted">
+            {[entry.senderAddress, formatTimestamp(entry.occurredAt, locale)]
+              .filter(Boolean)
+              .join(' · ')}
+          </span>
+        </div>
+        <div className="flex min-h-8 items-center justify-between gap-2 border-t border-border/60 px-3 py-1.5">
+          <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+            <Checkbox
+              checked={selectedIds.has(entry.id)}
+              aria-label={t('collector.logs.outbox.selectRow')}
+              onCheckedChange={(checked) => toggleSelected(entry.id, checked)}
+            />
+            <Badge tone={outboxStatusTone(entry.status)} dot>
+              {t(`collector.logs.status.${entry.status}`)}
+            </Badge>
+            {entry.pendingPhase ? (
+              <Badge tone={entry.pendingPhase === 'first' ? 'neutral' : 'warning'}>
+                {t(`collector.logs.outbox.phase.${entry.pendingPhase}`)}
+              </Badge>
+            ) : null}
+            <Badge tone={hubStatusTone(entry.hubStatus)} dot title={hubReason ?? undefined}>
+              {t(`collector.logs.outbox.hub.${entry.hubStatus ?? 'notSent'}`)}
+            </Badge>
+          </div>
+          <div className="shrink-0 [&_button]:min-h-6 [&_button]:min-w-6">
+            {renderOutboxActions(entry)}
+          </div>
+        </div>
+      </article>
+    );
+  }
 
   const tabs: TabItem[] = [
     {
@@ -508,8 +578,8 @@ export function LogsPage({ embedded = false }: { embedded?: boolean } = {}) {
       label: t('collector.logs.tab.poll'),
       badge: pollTotal,
       content: (
-        <div className="flex flex-col gap-3">
-          <div className="flex flex-wrap items-center justify-start gap-2">
+        <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-hidden">
+          <div className="flex shrink-0 flex-wrap items-center justify-start gap-2">
             <Select
               value={accountFilter}
               options={[
@@ -554,13 +624,14 @@ export function LogsPage({ embedded = false }: { embedded?: boolean } = {}) {
             </Button>
           </div>
           <ResponsiveTable
+            fill
+            tableClassName="md:table-fixed"
             columns={pollColumns}
             rows={pollLogs}
             getRowKey={(entry) => entry.id}
             caption={t('collector.logs.tab.poll')}
             loading={pollLoading}
             emptyTitle={t('collector.logs.poll.empty')}
-            mobileStatusKey="status"
           />
           <Pager
             total={pollTotal}
@@ -580,8 +651,8 @@ export function LogsPage({ embedded = false }: { embedded?: boolean } = {}) {
       label: t('collector.logs.tab.outbox'),
       badge: outboxTotal,
       content: (
-        <div className="flex flex-col gap-3">
-          <div className="flex flex-wrap items-center justify-start gap-2">
+        <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-hidden">
+          <div className="flex shrink-0 flex-wrap items-center justify-start gap-2">
             <Select
               value={outboxStatusFilter}
               options={[
@@ -649,17 +720,19 @@ export function LogsPage({ embedded = false }: { embedded?: boolean } = {}) {
               {t('common.action.refresh')}
             </Button>
           </div>
-          <p className="text-[11px] leading-snug text-fg-muted">
+          <p className="shrink-0 text-[11px] leading-snug text-fg-muted">
             {t('collector.logs.outbox.hub.note')}
           </p>
           <ResponsiveTable
+            fill
+            tableClassName="md:table-fixed"
             columns={outboxColumns}
             rows={outbox}
             getRowKey={(entry) => entry.id}
             caption={t('collector.logs.tab.outbox')}
             loading={outboxLoading}
             emptyTitle={t('collector.logs.outbox.empty')}
-            mobileStatusKey="status"
+            renderMobileCard={renderOutboxMobileCard}
           />
           <Pager
             total={outboxTotal}
@@ -678,26 +751,33 @@ export function LogsPage({ embedded = false }: { embedded?: boolean } = {}) {
   ];
 
   return (
-    <div className="flex flex-col gap-4">
+    <div
+      className={
+        embedded
+          ? 'flex min-h-0 flex-initial flex-col gap-3 overflow-hidden'
+          : 'flex max-h-[calc(100dvh-5.5rem)] flex-col gap-3 overflow-hidden md:max-h-[calc(100dvh-5.75rem)]'
+      }
+    >
       {embedded ? null : (
-        <PageHeader
-          title={t('collector.logs.title')}
-          meta={
-            <Badge tone="neutral" mono>
-              {typeof window === 'undefined' ? t('collector.service.port') : window.location.host}
-            </Badge>
-          }
-          sticky
-        />
+        <div className="shrink-0">
+          <PageHeader
+            title={t('collector.logs.title')}
+            meta={
+              <Badge tone="neutral" mono>
+                {typeof window === 'undefined' ? t('collector.service.port') : window.location.host}
+              </Badge>
+            }
+          />
+        </div>
       )}
 
       {error ? (
-        <p role="alert" className="text-xs text-danger">
+        <p role="alert" className="shrink-0 text-xs text-danger">
           {error}
         </p>
       ) : null}
 
-      <Tabs items={tabs} defaultValue="poll" />
+      <Tabs fill items={tabs} defaultValue="poll" />
 
       <Dialog
         open={errorEntry !== null}

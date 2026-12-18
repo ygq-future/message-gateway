@@ -437,20 +437,26 @@ export function RadioGroup<T extends string = string>({
           key={option.value}
           value={option.value}
           disabled={option.disabled}
-          className="inline-flex min-h-8 cursor-pointer items-center gap-1.5 rounded px-2.5 text-[13px] font-medium text-fg-muted transition-colors hover:bg-subtle hover:text-fg has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-accent has-[:focus-visible]:ring-offset-1 has-[:focus-visible]:ring-offset-surface data-checked:bg-surface data-checked:text-fg data-checked:shadow-2xs data-disabled:cursor-not-allowed data-disabled:opacity-45"
+          className={cn(
+            'inline-flex min-h-8 max-w-full min-w-0 cursor-pointer items-center gap-1.5 rounded px-2.5 text-left text-[13px] font-medium text-fg-muted transition-colors hover:bg-subtle hover:text-fg has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-accent has-[:focus-visible]:ring-offset-1 has-[:focus-visible]:ring-offset-surface data-checked:bg-surface data-checked:text-fg data-checked:shadow-2xs data-disabled:cursor-not-allowed data-disabled:opacity-45',
+            option.description && 'items-start py-1.5',
+          )}
         >
           <span
             aria-hidden="true"
-            className="inline-flex size-3.5 shrink-0 items-center justify-center rounded-full border border-border-strong"
+            className={cn(
+              'inline-flex size-3.5 shrink-0 items-center justify-center rounded-full border border-border-strong',
+              option.description && 'mt-0.5',
+            )}
           >
             <BaseRadio.Indicator className="flex items-center justify-center">
               <span className="size-1.5 rounded-full bg-accent" />
             </BaseRadio.Indicator>
           </span>
-          <span className="min-w-0">
-            <span className="block truncate">{option.label}</span>
+          <span className="min-w-0 flex-1">
+            <span className="block break-words whitespace-normal">{option.label}</span>
             {option.description ? (
-              <span className="block truncate text-[11px] font-normal text-fg-muted">
+              <span className="mt-0.5 block text-[11px] leading-snug font-normal break-words whitespace-normal text-fg-muted">
                 {option.description}
               </span>
             ) : null}

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import { MgUiProvider } from '@mg/ui';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { Pager } from './components/Pager';
-import { normalizeListOffset } from './pagination';
+import { normalizeListOffset, parseJumpPage } from './pagination';
 
 describe('list pagination helpers', () => {
   it('clamps an offset onto the last non-empty page', () => {
@@ -21,7 +21,17 @@ describe('list pagination helpers', () => {
       </MgUiProvider>,
     );
     expect(html).toContain('Page 2 of 3');
+    expect(html).toContain('Go to');
+    expect(html).toContain('aria-label="Jump to page"');
     expect(html).toContain('Previous');
     expect(html).toContain('Next');
+  });
+
+  it('parses and clamps numeric jump targets', () => {
+    expect(parseJumpPage('', 5)).toBeNull();
+    expect(parseJumpPage('abc', 5)).toBeNull();
+    expect(parseJumpPage('0', 5)).toBe(1);
+    expect(parseJumpPage('3', 5)).toBe(3);
+    expect(parseJumpPage('99', 5)).toBe(5);
   });
 });

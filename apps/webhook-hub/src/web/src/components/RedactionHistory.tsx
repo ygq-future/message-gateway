@@ -326,18 +326,37 @@ export function RedactionHistoryPanel() {
   }));
 
   return (
-    <div className="flex flex-col gap-3">
-      <div className="flex flex-wrap items-end justify-between gap-2">
-        <div className="flex flex-col gap-0.5">
+    <div className="flex min-h-0 flex-initial flex-col gap-2.5 overflow-hidden">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2">
+        <div className="flex min-w-0 items-center gap-2">
           <h2 className="text-sm font-semibold text-fg">{t('hub.redaction.history.title')}</h2>
-          <p className="text-xs text-fg-muted">{t('hub.redaction.history.desc')}</p>
+          <Badge tone="neutral" mono>
+            {t('hub.redaction.history.count', { count: total })}
+          </Badge>
         </div>
-        <Badge tone="neutral" mono>
-          {t('hub.redaction.history.count', { count: total })}
-        </Badge>
+        <div className="flex shrink-0 items-center gap-1.5">
+          <Button
+            size="sm"
+            variant="outline"
+            leadingIcon={<RefreshCw className="size-3.5" />}
+            loading={loading}
+            onClick={() => setReloadToken((value) => value + 1)}
+          >
+            {t('common.action.refresh')}
+          </Button>
+          <Button
+            size="sm"
+            variant="ghost"
+            leadingIcon={<Trash2 className="size-3.5" />}
+            disabled={total === 0 || deleting}
+            onClick={() => setPendingDelete({ kind: 'clear' })}
+          >
+            {t('hub.redaction.history.clear')}
+          </Button>
+        </div>
       </div>
 
-      <section className="grid grid-cols-1 gap-2 rounded-lg border border-border bg-surface p-3 sm:grid-cols-2 lg:grid-cols-4">
+      <section className="grid shrink-0 grid-cols-1 gap-2 rounded-lg border border-border bg-surface p-2.5 sm:grid-cols-2 lg:grid-cols-4">
         <label className="flex min-w-0 flex-col gap-1" htmlFor="redaction-history-search">
           <span className="text-[11px] font-medium text-fg-muted">
             {t('hub.redaction.history.search')}
@@ -448,10 +467,10 @@ export function RedactionHistoryPanel() {
             }}
           />
         </div>
-      </section>
-
-      <section className="flex flex-wrap items-end justify-between gap-2 rounded-lg border border-border bg-surface p-3">
-        <div className="flex min-w-0 flex-col gap-1 sm:w-52">
+        <div
+          className="flex min-w-0 flex-col gap-1"
+          title={t('hub.redaction.history.retentionHint')}
+        >
           <span className="text-[11px] font-medium text-fg-muted">
             {t('hub.redaction.history.retention')}
           </span>
@@ -465,29 +484,6 @@ export function RedactionHistoryPanel() {
             }}
             aria-label={t('hub.redaction.history.retention')}
           />
-          <span className="text-[11px] text-fg-muted">
-            {t('hub.redaction.history.retentionHint')}
-          </span>
-        </div>
-        <div className="flex shrink-0 items-center gap-1">
-          <Button
-            size="sm"
-            variant="outline"
-            leadingIcon={<RefreshCw className="size-3.5" />}
-            loading={loading}
-            onClick={() => setReloadToken((value) => value + 1)}
-          >
-            {t('common.action.refresh')}
-          </Button>
-          <Button
-            size="sm"
-            variant="ghost"
-            leadingIcon={<Trash2 className="size-3.5" />}
-            disabled={total === 0 || deleting}
-            onClick={() => setPendingDelete({ kind: 'clear' })}
-          >
-            {t('hub.redaction.history.clear')}
-          </Button>
         </div>
       </section>
 

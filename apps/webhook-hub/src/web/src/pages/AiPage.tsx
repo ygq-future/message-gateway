@@ -368,56 +368,66 @@ export function AiPage() {
     },
   ];
 
+  const isFailureTab = activeTab === 'failures';
+
   return (
-    <div className="flex flex-col gap-4">
-      <PageHeader
-        title={t('hub.ai.title')}
-        meta={
-          <Badge tone="neutral" mono>
-            {t('hub.ai.providerCount', { count: providers.length })}
-          </Badge>
-        }
-        actions={
-          <>
-            <Button
-              size="sm"
-              variant="outline"
-              leadingIcon={<FlaskConical className="size-3.5" />}
-              loading={testingAll}
-              disabled={providers.every((p) => !p.enabled)}
-              onClick={() => {
-                void testAll();
-              }}
-            >
-              {testingAll ? t('hub.ai.testingAll') : t('hub.ai.testAll')}
-            </Button>
-            <Button
-              size="sm"
-              variant="outline"
-              leadingIcon={<RefreshCw className="size-3.5" />}
-              loading={loading}
-              onClick={loadProviders}
-            >
-              {t('common.action.refresh')}
-            </Button>
-            <Button
-              size="sm"
-              variant="primary"
-              leadingIcon={<Plus className="size-3.5" />}
-              onClick={() => {
-                setEditing(null);
-                setDrawerOpen(true);
-              }}
-            >
-              {t('hub.ai.add')}
-            </Button>
-          </>
-        }
-        sticky
-      />
+    <div
+      className={
+        isFailureTab
+          ? 'flex max-h-[calc(100dvh-5.5rem)] flex-col gap-3 overflow-hidden md:max-h-[calc(100dvh-5.75rem)]'
+          : 'flex flex-col gap-4'
+      }
+    >
+      <div className="shrink-0">
+        <PageHeader
+          title={t('hub.ai.title')}
+          meta={
+            <Badge tone="neutral" mono>
+              {t('hub.ai.providerCount', { count: providers.length })}
+            </Badge>
+          }
+          actions={
+            <>
+              <Button
+                size="sm"
+                variant="outline"
+                leadingIcon={<FlaskConical className="size-3.5" />}
+                loading={testingAll}
+                disabled={providers.every((p) => !p.enabled)}
+                onClick={() => {
+                  void testAll();
+                }}
+              >
+                {testingAll ? t('hub.ai.testingAll') : t('hub.ai.testAll')}
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                leadingIcon={<RefreshCw className="size-3.5" />}
+                loading={loading}
+                onClick={loadProviders}
+              >
+                {t('common.action.refresh')}
+              </Button>
+              <Button
+                size="sm"
+                variant="primary"
+                leadingIcon={<Plus className="size-3.5" />}
+                onClick={() => {
+                  setEditing(null);
+                  setDrawerOpen(true);
+                }}
+              >
+                {t('hub.ai.add')}
+              </Button>
+            </>
+          }
+          sticky={!isFailureTab}
+        />
+      </div>
 
       {error ? (
-        <p role="alert" className="text-xs text-danger">
+        <p role="alert" className="shrink-0 text-xs text-danger">
           {error}
         </p>
       ) : null}
@@ -454,7 +464,7 @@ export function AiPage() {
         </section>
       ) : null}
 
-      <section className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-surface p-4">
+      <section className="flex shrink-0 flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-surface p-3.5">
         <div className="flex min-w-0 items-start gap-3">
           <span className="inline-flex size-9 shrink-0 items-center justify-center rounded-md border border-border bg-subtle text-fg-muted">
             <Bot className="size-4" aria-hidden="true" />
@@ -483,7 +493,7 @@ export function AiPage() {
         />
       </section>
 
-      <section className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-surface p-4">
+      <section className="flex shrink-0 flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-surface p-3.5">
         <div className="flex min-w-0 items-start gap-3">
           <span className="inline-flex size-9 shrink-0 items-center justify-center rounded-md border border-border bg-subtle text-fg-muted">
             <Settings2 className="size-4" aria-hidden="true" />
@@ -511,6 +521,7 @@ export function AiPage() {
       </section>
 
       <Tabs
+        fill={isFailureTab}
         value={activeTab}
         onValueChange={setActiveTab}
         items={[

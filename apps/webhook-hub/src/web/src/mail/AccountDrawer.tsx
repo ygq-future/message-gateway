@@ -18,7 +18,7 @@ import {
   useI18n,
   useToast,
 } from '@mg/ui';
-import { PlugZap, X } from 'lucide-react';
+import { PlugZap, Trash2, X } from 'lucide-react';
 import { MAIL_ACCOUNT_LIMITS } from '@mg/shared/defaults';
 import {
   type MailMonitoring,
@@ -51,6 +51,7 @@ export interface AccountDrawerProps {
   presets: ReadonlyArray<MailProviderPreset>;
   globalProxyUrl: string | null;
   onSaved: () => Promise<void>;
+  onDelete?: () => void;
   rulesSection?: ReactNode;
 }
 
@@ -61,6 +62,7 @@ export function AccountDrawer({
   presets,
   globalProxyUrl,
   onSaved,
+  onDelete,
   rulesSection,
 }: AccountDrawerProps) {
   const { t } = useI18n();
@@ -300,6 +302,18 @@ export function AccountDrawer({
       }
       footer={
         <>
+          {editingAccount && onDelete ? (
+            <Button
+              type="button"
+              variant="danger"
+              className="mr-auto"
+              leadingIcon={<Trash2 className="size-3.5" />}
+              disabled={saving}
+              onClick={onDelete}
+            >
+              {t('common.action.delete')}
+            </Button>
+          ) : null}
           <Button type="button" variant="outline" onClick={close} disabled={saving}>
             {t('common.action.cancel')}
           </Button>

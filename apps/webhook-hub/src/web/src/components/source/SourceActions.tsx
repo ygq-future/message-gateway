@@ -1,16 +1,6 @@
 import { useState } from 'react';
 import { Button, useI18n, useToast } from '@mg/ui';
-import {
-  Copy,
-  Ellipsis,
-  Pencil,
-  Power,
-  PowerOff,
-  QrCode,
-  RefreshCw,
-  RotateCcw,
-  Trash2,
-} from 'lucide-react';
+import { Copy, Ellipsis, Power, PowerOff, QrCode, RefreshCw, RotateCcw } from 'lucide-react';
 import { hubApi, type AdminSource } from '../../api';
 import type { MailAccount } from '../../mail/api';
 import { copyText, publicHookUrl } from '../../presentation';
@@ -26,10 +16,7 @@ type SourceItem = { mail: MailAccount; hook: null } | { mail: null; hook: AdminS
 export function SourceActions({
   row,
   tier,
-  readOnly,
   mailAvailable,
-  onEdit,
-  onDelete,
   onQr,
   onUpdate,
   onPoll,
@@ -37,10 +24,7 @@ export function SourceActions({
 }: {
   row: SourceItem;
   tier: ActionMenuTier;
-  readOnly: boolean;
   mailAvailable: boolean;
-  onEdit: () => void;
-  onDelete: () => void;
   onQr: (source: AdminSource) => void;
   onUpdate: (source: AdminSource) => void;
   onPoll: () => Promise<void>;
@@ -78,26 +62,8 @@ export function SourceActions({
     }
   };
 
-  const editEntry: ActionMenuEntry = {
-    id: 'edit',
-    label: t('common.action.edit'),
-    icon: Pencil,
-    disabled: readOnly,
-    inlineFrom: 'sm',
-    onSelect: onEdit,
-  };
-  const deleteEntry: ActionMenuEntry = {
-    id: 'delete',
-    label: t('common.action.delete'),
-    icon: Trash2,
-    destructive: true,
-    disabled: !!mail && !mailAvailable,
-    onSelect: onDelete,
-  };
   const actions: ActionMenuEntry[] = mail
     ? [
-        editEntry,
-        { type: 'separator', id: 'edit-divider' },
         {
           id: 'poll',
           label: t('hub.sources.mailbox.pollBtn'),
@@ -114,12 +80,8 @@ export function SourceActions({
           inlineFrom: 'lg',
           onSelect: () => onReset(mail),
         },
-        { type: 'separator', id: 'delete-divider' },
-        deleteEntry,
       ]
     : [
-        editEntry,
-        { type: 'separator', id: 'edit-divider' },
         {
           id: 'copy-url',
           label: t('hub.sources.action.copyUrl'),
@@ -147,11 +109,10 @@ export function SourceActions({
           disabled: busy,
           onSelect: () => void toggleSource(hook, !hook.enabled),
         },
-        { type: 'separator', id: 'delete-divider' },
-        deleteEntry,
       ];
 
   const inlineActions = inlineActionsForTier(actions, tier);
+  const overflowItems = overflowMenuItems(actions, tier);
   const menuLabel = t('hub.home.actions', { source: name });
   return (
     <div className="inline-flex items-center justify-end gap-1">
@@ -161,7 +122,7 @@ export function SourceActions({
           <Button
             key={entry.id}
             size="sm"
-            className="px-2"
+            className={entry.destructive ? 'px-2 text-fg-muted hover:text-danger' : 'px-2'}
             variant="ghost"
             aria-label={entry.label}
             title={entry.label}
@@ -173,15 +134,17 @@ export function SourceActions({
           </Button>
         );
       })}
-      <ActionMenu
-        label={menuLabel}
-        items={overflowMenuItems(actions, tier)}
-        trigger={
-          <Button size="icon" variant="ghost" aria-label={menuLabel} loading={busy}>
-            <Ellipsis className="size-4" aria-hidden="true" />
-          </Button>
-        }
-      />
+      {overflowItems.length > 0 ? (
+        <ActionMenu
+          label={menuLabel}
+          items={overflowItems}
+          trigger={
+            <Button size="icon" variant="ghost" aria-label={menuLabel} loading={busy}>
+              <Ellipsis className="size-4" aria-hidden="true" />
+            </Button>
+          }
+        />
+      ) : null}
     </div>
   );
 }

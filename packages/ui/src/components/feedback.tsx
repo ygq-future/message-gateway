@@ -55,19 +55,25 @@ function ToastViewportList() {
           const style = TOAST_STYLES[tone];
           const Icon = style.icon;
 
+          const hasDescription = Boolean(toast.description);
+
           return (
             <BaseToast.Root
               key={toast.id}
               toast={toast}
               className={cn(
-                'flex items-start gap-2.5 rounded-lg border bg-elevated px-3 py-2.5 text-fg shadow-lg transition-all duration-150 data-ending-style:translate-y-2 data-ending-style:opacity-0 data-starting-style:translate-y-2 data-starting-style:opacity-0',
+                'flex gap-2.5 rounded-lg border bg-elevated px-3 py-2 text-fg shadow-lg transition-all duration-150 data-ending-style:translate-y-2 data-ending-style:opacity-0 data-starting-style:translate-y-2 data-starting-style:opacity-0',
+                hasDescription ? 'items-start py-2.5' : 'items-center',
                 style.border,
               )}
             >
-              <Icon className={cn('mt-0.5 size-4 shrink-0', style.color)} aria-hidden="true" />
+              <Icon
+                className={cn('size-4 shrink-0', hasDescription && 'mt-0.5', style.color)}
+                aria-hidden="true"
+              />
               <BaseToast.Content className="min-w-0 flex-1">
                 {toast.title ? (
-                  <BaseToast.Title className="text-[13px] font-medium text-fg">
+                  <BaseToast.Title className="text-[13px] leading-snug font-medium text-fg">
                     {toast.title}
                   </BaseToast.Title>
                 ) : null}
@@ -79,7 +85,7 @@ function ToastViewportList() {
               </BaseToast.Content>
               <BaseToast.Close
                 aria-label={t('common.action.close')}
-                className="inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded text-fg-muted transition-colors hover:bg-subtle hover:text-fg"
+                className="inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded text-fg-muted transition-colors hover:bg-subtle hover:text-fg"
               >
                 <X className="size-3.5" aria-hidden="true" />
               </BaseToast.Close>
@@ -142,10 +148,19 @@ export interface TabsProps {
   value?: string;
   defaultValue?: string;
   onValueChange?: (value: string) => void;
+  /** Fill the parent flex column's remaining height so active tab panels can scroll internally. */
+  fill?: boolean;
   className?: string;
 }
 
-export function Tabs({ items, value, defaultValue, onValueChange, className }: TabsProps) {
+export function Tabs({
+  items,
+  value,
+  defaultValue,
+  onValueChange,
+  fill = false,
+  className,
+}: TabsProps) {
   const fallback = defaultValue ?? items[0]?.value ?? '';
   const indicatorId = useId();
   const activeValue = value ?? fallback;
@@ -159,9 +174,9 @@ export function Tabs({ items, value, defaultValue, onValueChange, className }: T
           onValueChange?.(next);
         }
       }}
-      className={cn('flex flex-col gap-3', className)}
+      className={cn('flex flex-col gap-3', fill && 'min-h-0 flex-1', className)}
     >
-      <BaseTabs.List className="relative flex max-w-full items-center gap-1 overflow-x-auto border-b border-border pb-px">
+      <BaseTabs.List className="relative flex max-w-full shrink-0 items-center gap-1 overflow-x-auto border-b border-border pb-px">
         {items.map((item) => {
           const isControlledActive = value !== undefined && activeValue === item.value;
           return (
@@ -193,7 +208,11 @@ export function Tabs({ items, value, defaultValue, onValueChange, className }: T
       </BaseTabs.List>
 
       {items.map((item) => (
-        <BaseTabs.Panel key={item.value} value={item.value} className="outline-none">
+        <BaseTabs.Panel
+          key={item.value}
+          value={item.value}
+          className={cn('outline-none', fill && 'flex min-h-0 flex-1 flex-col [&[hidden]]:hidden')}
+        >
           {item.content}
         </BaseTabs.Panel>
       ))}

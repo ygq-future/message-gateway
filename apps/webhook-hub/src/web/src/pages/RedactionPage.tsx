@@ -224,50 +224,61 @@ export function RedactionPage() {
     );
   };
 
+  const isHistoryTab = activeTab === 'history';
+
   return (
-    <div className="flex flex-col gap-4">
-      <PageHeader
-        title={t('hub.redaction.title')}
-        meta={
-          <Badge tone="neutral" mono>
-            {t('hub.redaction.ruleCount', { count: rules.length })}
-          </Badge>
-        }
-        actions={
-          <Button
-            size="sm"
-            variant="outline"
-            leadingIcon={<RefreshCw className="size-3.5" />}
-            loading={loading}
-            onClick={() => {
-              setLoading(true);
-              setError(null);
-              void hubApi
-                .listRedactionRules()
-                .then((response) => setRules(response.rules))
-                .catch((err: unknown) =>
-                  setError(
-                    t('hub.redaction.loadFailed', {
-                      message: err instanceof Error ? err.message : String(err),
-                    }),
-                  ),
-                )
-                .finally(() => setLoading(false));
-            }}
-          >
-            {t('common.action.refresh')}
-          </Button>
-        }
-        sticky
-      />
+    <div
+      className={
+        isHistoryTab
+          ? 'flex max-h-[calc(100dvh-5.5rem)] flex-col gap-3 overflow-hidden md:max-h-[calc(100dvh-5.75rem)]'
+          : 'flex flex-col gap-4'
+      }
+    >
+      <div className="shrink-0">
+        <PageHeader
+          title={t('hub.redaction.title')}
+          meta={
+            <Badge tone="neutral" mono>
+              {t('hub.redaction.ruleCount', { count: rules.length })}
+            </Badge>
+          }
+          actions={
+            <Button
+              size="sm"
+              variant="outline"
+              leadingIcon={<RefreshCw className="size-3.5" />}
+              loading={loading}
+              onClick={() => {
+                setLoading(true);
+                setError(null);
+                void hubApi
+                  .listRedactionRules()
+                  .then((response) => setRules(response.rules))
+                  .catch((err: unknown) =>
+                    setError(
+                      t('hub.redaction.loadFailed', {
+                        message: err instanceof Error ? err.message : String(err),
+                      }),
+                    ),
+                  )
+                  .finally(() => setLoading(false));
+              }}
+            >
+              {t('common.action.refresh')}
+            </Button>
+          }
+          sticky={!isHistoryTab}
+        />
+      </div>
 
       {error ? (
-        <p role="alert" className="text-xs text-danger">
+        <p role="alert" className="shrink-0 text-xs text-danger">
           {error}
         </p>
       ) : null}
 
       <Tabs
+        fill={isHistoryTab}
         value={activeTab}
         onValueChange={(value) => setActiveTab(value)}
         items={[

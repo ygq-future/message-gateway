@@ -112,17 +112,20 @@ export function AuditMessageCell({ item }: { item: AuditListItem }) {
 export function AuditsPage(props: AuditsPageProps) {
   const { t } = useI18n();
   return (
-    <Tabs
-      items={[
-        { value: 'messages', label: t('hub.nav.audits'), content: <MessageHistory {...props} /> },
-        { value: 'mail', label: t('collector.logs.title'), content: <LogsPage embedded /> },
-        {
-          value: 'deliveries',
-          label: t('gateway.deliveries.title'),
-          content: <DeliveriesPage embedded />,
-        },
-      ]}
-    />
+    <div className="flex max-h-[calc(100dvh-5.5rem)] flex-col overflow-hidden md:max-h-[calc(100dvh-5.75rem)]">
+      <Tabs
+        fill
+        items={[
+          { value: 'messages', label: t('hub.nav.audits'), content: <MessageHistory {...props} /> },
+          { value: 'mail', label: t('collector.logs.title'), content: <LogsPage embedded /> },
+          {
+            value: 'deliveries',
+            label: t('gateway.deliveries.title'),
+            content: <DeliveriesPage embedded />,
+          },
+        ]}
+      />
+    </div>
   );
 }
 
@@ -178,11 +181,15 @@ function MessageHistory({ onImportAudit }: AuditsPageProps) {
       key: 'receivedAt',
       header: t('hub.audits.col.receivedAt'),
       mono: true,
+      headerClassName: 'w-[8.25rem]',
+      cellClassName: 'w-[8.25rem] whitespace-nowrap',
       cell: (item) => <span className="text-xs">{formatTimestamp(item.receivedAt, locale)}</span>,
     },
     {
       key: 'source',
       header: t('hub.audits.col.source'),
+      headerClassName: 'w-[8rem]',
+      cellClassName: 'w-[8rem]',
       cell: (item) => {
         const detail = auditSourceDetail(item);
         return (
@@ -201,37 +208,51 @@ function MessageHistory({ onImportAudit }: AuditsPageProps) {
       key: 'message',
       header: t('hub.audits.col.message'),
       mobilePrimary: true,
+      cellClassName: 'min-w-0',
       cell: (item) => <AuditMessageCell item={item} />,
     },
     {
       key: 'status',
       header: t('hub.audits.col.status'),
       mobileBadge: true,
+      headerClassName: 'w-[7.25rem]',
+      cellClassName: 'w-[7.25rem] whitespace-nowrap',
       cell: (item) => {
         const summary = item.deliveryOutcome;
         const outcome = auditOutcome(item);
+        const targetSummary = summary && summary.totalTargets > 1 ? summary : null;
         return (
-          <div className="flex min-w-0 flex-col items-start gap-0.5">
-            <Badge tone={OUTCOME_TONE[outcome]} dot>
+          <Badge
+            tone={OUTCOME_TONE[outcome]}
+            dot
+            title={
+              targetSummary
+                ? t('hub.audits.outcome.summaryTargets', {
+                    delivered: targetSummary.deliveredCount,
+                    total: targetSummary.totalTargets,
+                  })
+                : undefined
+            }
+          >
+            <span>
               {item.status === 'deduplicated'
                 ? t('hub.audits.status.deduplicated')
                 : t(`hub.audits.outcome.${outcome}`)}
-            </Badge>
-            {summary && summary.totalTargets > 1 ? (
-              <span className="text-[11px] text-fg-muted">
-                {t('hub.audits.outcome.summaryTargets', {
-                  delivered: summary.deliveredCount,
-                  total: summary.totalTargets,
-                })}
+            </span>
+            {targetSummary ? (
+              <span className="font-mono tabular-nums opacity-85">
+                {targetSummary.deliveredCount}/{targetSummary.totalTargets}
               </span>
             ) : null}
-          </div>
+          </Badge>
         );
       },
     },
     {
       key: 'aiStatus',
       header: t('hub.audits.col.aiStatus'),
+      headerClassName: 'w-[4.75rem]',
+      cellClassName: 'w-[4.75rem] whitespace-nowrap',
       cell: (item) => (
         <Badge tone={AI_STATUS_TONE[item.aiStatus]}>
           {t(`hub.audits.aiStatus.${item.aiStatus}`)}
@@ -242,6 +263,8 @@ function MessageHistory({ onImportAudit }: AuditsPageProps) {
       key: 'raw',
       header: t('hub.audits.col.raw'),
       hideOnMobile: true,
+      headerClassName: 'w-[4.5rem]',
+      cellClassName: 'w-[4.5rem] whitespace-nowrap',
       cell: (item) =>
         item.hasRawPayload ? (
           <Badge tone="info">{t('hub.audits.rawRetained')}</Badge>
@@ -253,10 +276,13 @@ function MessageHistory({ onImportAudit }: AuditsPageProps) {
       key: 'actions',
       header: t('hub.audits.col.actions'),
       isAction: true,
+      headerClassName: 'w-[6.25rem]',
+      cellClassName: 'w-[6.25rem] whitespace-nowrap',
       cell: (item) => (
         <Button
           size="sm"
           variant="ghost"
+          className="px-2"
           leadingIcon={<Eye className="size-3.5" />}
           onClick={() => setSelectedId(item.id)}
         >
@@ -267,7 +293,7 @@ function MessageHistory({ onImportAudit }: AuditsPageProps) {
   ];
 
   return (
-    <div className="flex h-[calc(100dvh-130px)] min-h-[22rem] flex-col overflow-hidden md:h-[calc(100dvh-134px)]">
+    <div className="flex min-h-0 flex-initial flex-col overflow-hidden">
       <div className="shrink-0">
         <PageHeader
           title={t('hub.audits.title')}
@@ -373,6 +399,7 @@ function MessageHistory({ onImportAudit }: AuditsPageProps) {
       <ResponsiveTable
         key={`${sourceFilter}|${outcomeFilter}|${aiFilter}|${offset}`}
         fill
+        tableClassName="md:table-fixed"
         columns={columns}
         rows={items}
         getRowKey={(item) => item.id}

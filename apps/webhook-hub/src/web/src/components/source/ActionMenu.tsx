@@ -141,6 +141,9 @@ export function ActionMenu({
   className,
 }: ActionMenuProps) {
   const [open, setOpen] = useState(false);
+  if (!items.some((entry) => !isSeparator(entry))) {
+    return null;
+  }
   const triggerElement = trigger as ReactElement<TriggerProps>;
   const enhancedTrigger = cloneElement(triggerElement, {
     'aria-haspopup': 'menu',

@@ -1,5 +1,5 @@
 import { DEFAULT_PAGE_SIZE } from '../../../defaults';
-import { Badge, Button, Checkbox, Skeleton, useI18n } from '@mg/ui';
+import { Badge, Button, Checkbox, ScrollArea, Skeleton, useI18n } from '@mg/ui';
 import { Eye, EyeOff, Link2, Trash2 } from 'lucide-react';
 import {
   formatTimestamp,
@@ -9,6 +9,7 @@ import {
   type RedactionMappingItem,
   type RedactionRestorationStatus,
 } from '../api';
+import { Pager } from './Pager';
 
 const PAGE_SIZE = DEFAULT_PAGE_SIZE;
 
@@ -257,13 +258,12 @@ function MappingRow({
 export function RedactionHistoryList(props: RedactionHistoryViewProps) {
   const { t } = useI18n();
   const { items, total, offset, loading, error } = props;
-  const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
   const allSelected = items.length > 0 && items.every((item) => props.selected.has(item.id));
 
   return (
-    <div className="flex flex-col gap-3">
+    <div className="flex min-h-0 flex-initial flex-col gap-2.5 overflow-hidden">
       {error ? (
-        <p role="alert" className="text-xs text-danger">
+        <p role="alert" className="shrink-0 text-xs text-danger">
           {error}
         </p>
       ) : null}
@@ -271,13 +271,13 @@ export function RedactionHistoryList(props: RedactionHistoryViewProps) {
       {items.some((item) => item.restorationStatus === 'corrupted') ? (
         <p
           role="status"
-          className="rounded-lg border border-danger/30 bg-danger-soft/40 px-3 py-2 text-[11px] text-danger"
+          className="shrink-0 rounded-lg border border-danger/30 bg-danger-soft/40 px-3 py-2 text-[11px] text-danger"
         >
           {t('hub.redaction.history.damagedNotice')}
         </p>
       ) : null}
 
-      <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2">
         <Checkbox
           checked={allSelected}
           indeterminate={!allSelected && items.some((item) => props.selected.has(item.id))}
@@ -307,45 +307,33 @@ export function RedactionHistoryList(props: RedactionHistoryViewProps) {
       </div>
 
       {loading && items.length === 0 ? (
-        <Skeleton className="h-40 w-full" />
+        <div className="min-h-0 flex-initial overflow-y-auto">
+          <Skeleton className="h-40 w-full" />
+        </div>
       ) : (
-        <ul className="flex flex-col divide-y divide-border/70 overflow-hidden rounded-lg border border-border bg-surface">
-          {items.length === 0 ? (
-            <li className="flex flex-col gap-1 px-3 py-6 text-center text-xs text-fg-muted">
-              <span className="font-medium text-fg">
-                {t('hub.redaction.history.emptyFiltered')}
-              </span>
-              <span>{t('hub.redaction.history.emptyDesc')}</span>
-            </li>
-          ) : (
-            items.map((item) => <MappingRow key={item.id} item={item} props={props} />)
-          )}
-        </ul>
+        <ScrollArea className="rounded-lg border border-border bg-surface">
+          <ul className="flex flex-col divide-y divide-border/70">
+            {items.length === 0 ? (
+              <li className="flex flex-col gap-1 px-3 py-6 text-center text-xs text-fg-muted">
+                <span className="font-medium text-fg">
+                  {t('hub.redaction.history.emptyFiltered')}
+                </span>
+                <span>{t('hub.redaction.history.emptyDesc')}</span>
+              </li>
+            ) : (
+              items.map((item) => <MappingRow key={item.id} item={item} props={props} />)
+            )}
+          </ul>
+        </ScrollArea>
       )}
 
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="text-xs text-fg-muted">
-          {t('hub.audits.pageInfo', { page: Math.floor(offset / PAGE_SIZE) + 1, pages })}
-        </span>
-        <div className="flex items-center gap-2">
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={offset === 0 || loading}
-            onClick={() => props.onPageChange(Math.max(0, offset - PAGE_SIZE))}
-          >
-            {t('hub.audits.prev')}
-          </Button>
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={offset + PAGE_SIZE >= total || loading}
-            onClick={() => props.onPageChange(offset + PAGE_SIZE)}
-          >
-            {t('hub.audits.next')}
-          </Button>
-        </div>
-      </div>
+      <Pager
+        total={total}
+        offset={offset}
+        pageSize={PAGE_SIZE}
+        loading={loading}
+        onOffsetChange={props.onPageChange}
+      />
     </div>
   );
 }

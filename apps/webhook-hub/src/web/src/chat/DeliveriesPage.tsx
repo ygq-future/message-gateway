@@ -257,6 +257,8 @@ export function DeliveriesPage({ onDeadLetterCountChange, embedded = false }: De
       key: 'select',
       header: t('gateway.deliveries.col.select'),
       hideOnMobile: true,
+      headerClassName: 'w-[3.25rem]',
+      cellClassName: 'w-[3.25rem]',
       cell: (row) =>
         isRedrivable(row.status) ? (
           <Checkbox
@@ -272,14 +274,17 @@ export function DeliveriesPage({ onDeadLetterCountChange, embedded = false }: De
       key: 'channel',
       header: t('gateway.deliveries.col.channel'),
       mobilePrimary: true,
+      cellClassName: 'min-w-0',
       cell: (row) => (
-        <div className="flex flex-col gap-0.5">
-          <div className="flex items-center gap-1.5">
-            <span className="font-mono font-medium text-fg">{row.channelAlias}</span>
+        <div className="flex min-w-0 flex-col gap-0.5">
+          <div className="flex min-w-0 items-center gap-1.5">
+            <span className="truncate font-mono font-medium text-fg">{row.channelAlias}</span>
             <Badge tone="accent">{row.providerType === 'qq_official' ? 'QQ' : 'TG'}</Badge>
           </div>
           {row.title ? (
-            <span className="max-w-xs truncate text-xs text-fg-muted">{row.title}</span>
+            <span className="truncate text-xs text-fg-muted" title={row.title}>
+              {row.title}
+            </span>
           ) : null}
         </div>
       ),
@@ -288,6 +293,8 @@ export function DeliveriesPage({ onDeadLetterCountChange, embedded = false }: De
       key: 'status',
       header: t('gateway.deliveries.col.status'),
       mobileBadge: true,
+      headerClassName: 'w-[5.75rem]',
+      cellClassName: 'w-[5.75rem] whitespace-nowrap',
       cell: (row) => (
         <Badge tone={statusBadgeTone(row.status)} dot>
           {t(`gateway.deliveries.status.${row.status}`)}
@@ -298,12 +305,16 @@ export function DeliveriesPage({ onDeadLetterCountChange, embedded = false }: De
       key: 'target',
       header: t('gateway.deliveries.col.target'),
       mono: true,
+      headerClassName: 'w-[10.5rem]',
+      cellClassName: 'w-[10.5rem]',
       cell: (row) => (
-        <div className="flex items-center gap-1.5">
+        <div className="flex min-w-0 items-center gap-1.5">
           <Badge tone="neutral" mono>
             {row.targetType}
           </Badge>
-          <span className="max-w-44 truncate">{row.targetId}</span>
+          <span className="min-w-0 truncate" title={row.targetId}>
+            {row.targetId}
+          </span>
         </div>
       ),
     },
@@ -312,18 +323,24 @@ export function DeliveriesPage({ onDeadLetterCountChange, embedded = false }: De
       header: t('gateway.deliveries.col.attempts'),
       align: 'right',
       mono: true,
+      headerClassName: 'w-[5rem]',
+      cellClassName: 'w-[5rem] whitespace-nowrap',
       cell: (row) => `${row.attemptCount} / ${row.maxAttempts}`,
     },
     {
       key: 'updated',
       header: t('gateway.deliveries.col.updated'),
+      headerClassName: 'w-[8.75rem]',
+      cellClassName: 'w-[8.75rem]',
       cell: (row) => (
-        <div className="flex flex-col gap-0.5">
-          <span className="font-mono text-xs text-fg-muted tabular-nums">
+        <div className="flex min-w-0 flex-col gap-0.5">
+          <span className="font-mono text-xs whitespace-nowrap text-fg-muted tabular-nums">
             {formatShortTimestamp(row.deliveredAt ?? row.updatedAt, locale)}
           </span>
           {row.lastError ? (
-            <span className="max-w-xs truncate text-xs text-danger">{row.lastError}</span>
+            <span className="truncate text-xs text-danger" title={row.lastError}>
+              {row.lastError}
+            </span>
           ) : null}
         </div>
       ),
@@ -333,6 +350,8 @@ export function DeliveriesPage({ onDeadLetterCountChange, embedded = false }: De
       header: t('gateway.deliveries.col.actions'),
       isAction: true,
       align: 'right',
+      headerClassName: 'w-[6.5rem]',
+      cellClassName: 'w-[6.5rem] whitespace-nowrap',
       cell: (row) => (
         <div className="flex items-center justify-end gap-1">
           <Button
@@ -364,8 +383,10 @@ export function DeliveriesPage({ onDeadLetterCountChange, embedded = false }: De
   ];
 
   const tableElement = (
-    <div className="flex flex-col gap-3">
+    <div className="flex min-h-0 flex-initial flex-col gap-3 overflow-hidden">
       <ResponsiveTable
+        fill
+        tableClassName="md:table-fixed"
         caption={t('gateway.deliveries.title')}
         columns={columns}
         rows={data?.items ?? []}
@@ -422,7 +443,7 @@ export function DeliveriesPage({ onDeadLetterCountChange, embedded = false }: De
           {t('common.table.rowsCount', { count: data?.total ?? 0 })}
         </Badge>
       </span>
-      <div className="w-36 sm:w-56">
+      <div className="min-w-44 flex-1 sm:w-56 sm:flex-none">
         <Select
           aria-label={t('gateway.deliveries.filterAlias')}
           value={channelFilter}
@@ -478,22 +499,26 @@ export function DeliveriesPage({ onDeadLetterCountChange, embedded = false }: De
   );
 
   return (
-    <div className="flex flex-col gap-4">
+    <div
+      className={
+        embedded
+          ? 'flex min-h-0 flex-initial flex-col gap-3 overflow-hidden'
+          : 'flex max-h-[calc(100dvh-5.5rem)] flex-col gap-3 overflow-hidden md:max-h-[calc(100dvh-5.75rem)]'
+      }
+    >
       {embedded ? (
-        <div className="flex flex-wrap items-center justify-start gap-2">
+        <div className="flex shrink-0 flex-wrap items-center justify-start gap-2">
           {metaNode}
           {actionsNode}
         </div>
       ) : (
-        <PageHeader
-          title={t('gateway.deliveries.title')}
-          meta={metaNode}
-          actions={actionsNode}
-          sticky
-        />
+        <div className="shrink-0">
+          <PageHeader title={t('gateway.deliveries.title')} meta={metaNode} actions={actionsNode} />
+        </div>
       )}
 
       <Tabs
+        fill
         items={tabItems}
         value={tab}
         onValueChange={(next) => {

@@ -81,13 +81,16 @@ function OverflowTooltip({
   children,
   measureRef,
   disabled = false,
+  hoverOnly = false,
 }: {
   content: ReactNode;
   children: ReactElement;
   measureRef: RefObject<HTMLElement | null>;
   disabled?: boolean;
+  hoverOnly?: boolean;
 }) {
   const [overflow, setOverflow] = useState(false);
+  const [tooltipOpen, setTooltipOpen] = useState(false);
   const check = useCallback(() => {
     const element = measureRef.current;
     if (!element) {
@@ -109,8 +112,17 @@ function OverflowTooltip({
     return () => observer.disconnect();
   }, [check, content, measureRef]);
 
+  const isDisabled = disabled || !overflow;
+
   return (
-    <BaseTooltip.Root disabled={disabled || !overflow}>
+    <BaseTooltip.Root
+      disabled={isDisabled}
+      open={isDisabled ? false : tooltipOpen}
+      onOpenChange={(next, details) => {
+        if (next && hoverOnly && details?.reason === 'trigger-focus') return;
+        setTooltipOpen(next);
+      }}
+    >
       <BaseTooltip.Trigger render={children} />
       <BaseTooltip.Portal>
         <BaseTooltip.Positioner side="top" sideOffset={6} className="z-50">
@@ -419,7 +431,8 @@ function ComboSelect<T extends string>(props: SelectProps<T>) {
     <OverflowTooltip
       content={triggerTooltipText}
       measureRef={tooltipMeasureRef}
-      disabled={!triggerTooltipText}
+      disabled={!triggerTooltipText || open}
+      hoverOnly
     >
       {trigger}
     </OverflowTooltip>
@@ -442,6 +455,10 @@ function ComboSelect<T extends string>(props: SelectProps<T>) {
         </div>
       )}
       <BaseCombobox.Portal>
+        <BaseCombobox.Backdrop
+          className="fixed inset-0 z-50"
+          onClick={(event) => event.stopPropagation()}
+        />
         <BaseCombobox.Positioner anchor={triggerRef} sideOffset={6} align="start" className="z-50">
           <BaseCombobox.Popup
             className={cn(

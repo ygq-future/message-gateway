@@ -285,9 +285,9 @@ export function AppShell({
         title={serviceName}
         description={t('common.app.version', { version })}
       >
-        <div className="-mx-4 -my-4 flex min-h-full flex-col justify-between">
+        <div className="-mx-4 -my-4 flex min-h-[calc(100%+2rem)] flex-col justify-between">
           {renderNavList('mobile', () => setMobileMenuOpen(false))}
-          <div className="flex flex-col gap-3 border-t border-border p-3">
+          <div className="flex flex-col gap-2 border-t border-border p-3">
             {onLogout ? (
               <button
                 type="button"

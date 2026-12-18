@@ -136,7 +136,7 @@ describe('Source action menus', () => {
     expect(ids(overflowMenuItems(items, 'lg'))).toEqual(['qr', 'toggle', '|', 'delete']);
   });
 
-  it('renders compact accessible actions with container tiers and disabled state', () => {
+  it('renders mailbox actions inline without overflow menu at lg tier', () => {
     const mail = { id: 'acc-1', name: 'Work Mail', enabled: true } as unknown as MailAccount;
     const html = renderToStaticMarkup(
       <MgUiProvider defaultLocale="en-US" defaultTheme="light">
@@ -144,10 +144,7 @@ describe('Source action menus', () => {
           <SourceActions
             tier="lg"
             row={{ mail, hook: null }}
-            readOnly
             mailAvailable={false}
-            onEdit={() => {}}
-            onDelete={() => {}}
             onQr={() => {}}
             onUpdate={() => {}}
             onPoll={async () => {}}
@@ -156,18 +153,18 @@ describe('Source action menus', () => {
         </div>
       </MgUiProvider>,
     );
-    const editButton = html.match(/<button[^>]*aria-label="Edit"[^>]*>/)?.[0] ?? '';
     const pollButton = html.match(/<button[^>]*aria-label="Poll now"[^>]*>/)?.[0] ?? '';
     const resetButton = html.match(/<button[^>]*aria-label="Reset sync progress"[^>]*>/)?.[0] ?? '';
 
     expect(html).toContain('Reset sync progress');
-    expect(editButton).toContain('title="Edit"');
-    expect(editButton).toContain('disabled=""');
+    expect(html).not.toContain('aria-haspopup="menu"');
+    expect(html).not.toContain('aria-label="Edit"');
+    expect(html).not.toContain('aria-label="Delete"');
     expect(pollButton).toContain('disabled=""');
     expect(resetButton).not.toContain('disabled=""');
   });
 
-  it('renders webhook edit and copy inline by container tier', () => {
+  it('renders webhook copy inline and hides edit/delete from row actions', () => {
     const hook = {
       id: 'src-1',
       key: 'repo',
@@ -180,10 +177,7 @@ describe('Source action menus', () => {
           <SourceActions
             tier="md"
             row={{ mail: null, hook }}
-            readOnly={false}
             mailAvailable
-            onEdit={() => {}}
-            onDelete={() => {}}
             onQr={() => {}}
             onUpdate={() => {}}
             onPoll={async () => {}}
@@ -194,7 +188,9 @@ describe('Source action menus', () => {
     );
 
     expect(html).not.toContain('Reset sync progress');
-    expect(html).toMatch(/<button[^>]*aria-label="Edit"[^>]*title="Edit"/);
+    expect(html).not.toContain('aria-label="Edit"');
+    expect(html).not.toContain('aria-label="Delete"');
     expect(html).toMatch(/<button[^>]*aria-label="Copy URL"[^>]*title="Copy URL"/);
+    expect(html).toContain('aria-haspopup="menu"');
   });
 });

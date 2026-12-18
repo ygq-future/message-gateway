@@ -243,8 +243,6 @@
     background-color: var(--mg-canvas);
     color: var(--mg-fg);
     accent-color: var(--mg-primary);
-    scrollbar-color: var(--mg-scrollbar-thumb) var(--mg-scrollbar-track);
-    scrollbar-width: thin;
     text-size-adjust: 100%;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
@@ -287,23 +285,39 @@
   }
 }
 
-@supports not (scrollbar-color: auto) {
-  html {
-    scrollbar-width: auto;
-  }
+/* Thin pill scrollbars without arrow buttons (Chromium/WebKit); Firefox falls back below. */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
 
-  ::-webkit-scrollbar {
-    width: 8px;
-    height: 8px;
-  }
+::-webkit-scrollbar-button {
+  display: none;
+  width: 0;
+  height: 0;
+}
 
-  ::-webkit-scrollbar-track {
-    background: var(--mg-scrollbar-track);
-  }
+::-webkit-scrollbar-track {
+  background: transparent;
+}
 
-  ::-webkit-scrollbar-thumb {
-    background: var(--mg-scrollbar-thumb);
-    border-radius: 9999px;
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--mg-scrollbar-thumb);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--mg-border-strong);
+}
+
+@supports not selector(::-webkit-scrollbar) {
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--mg-scrollbar-thumb) transparent;
   }
 }
 

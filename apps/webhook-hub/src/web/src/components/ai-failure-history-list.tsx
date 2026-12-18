@@ -1,5 +1,5 @@
 import { DEFAULT_PAGE_SIZE } from '../../../defaults';
-import { Badge, Button, CodeBlock, Skeleton, useI18n } from '@mg/ui';
+import { Badge, Button, CodeBlock, ScrollArea, Skeleton, useI18n } from '@mg/ui';
 import { ChevronDown, ChevronRight, Trash2 } from 'lucide-react';
 import {
   formatTimestamp,
@@ -7,6 +7,7 @@ import {
   type AiFailureItem,
   type AiFailureStatus,
 } from '../api';
+import { Pager } from './Pager';
 
 const PAGE_SIZE = DEFAULT_PAGE_SIZE;
 
@@ -45,14 +46,18 @@ function FailureRow({ item, props }: { item: AiFailureItem; props: AiFailureHist
   const detail = open ? props.detail : null;
 
   return (
-    <li className="flex flex-col gap-2 px-3 py-2.5">
-      <div className="flex flex-wrap items-center gap-1.5">
+    <li className="flex shrink-0 flex-col gap-2 px-3 py-2.5">
+      <div className="flex min-w-0 flex-wrap items-center gap-1.5">
         <Badge tone={STATUS_TONE[item.status]}>{t(`hub.audits.aiStatus.${item.status}`)}</Badge>
         <Badge tone="neutral" mono>
           {t(`hub.ai.failures.kind.${item.kind}`)}
         </Badge>
-        <span className="truncate text-[13px] font-medium text-fg">{item.providerName}</span>
-        <code className="truncate font-mono text-[11px] text-fg-muted">{item.model}</code>
+        <span className="max-w-full truncate text-[13px] font-medium text-fg">
+          {item.providerName}
+        </span>
+        <code className="max-w-full truncate font-mono text-[11px] text-fg-muted">
+          {item.model}
+        </code>
         {item.httpStatus !== null ? (
           <Badge tone="neutral" mono>
             HTTP {item.httpStatus}
@@ -144,54 +149,40 @@ function FailureRow({ item, props }: { item: AiFailureItem; props: AiFailureHist
 export function AiFailureHistoryList(props: AiFailureHistoryViewProps) {
   const { t } = useI18n();
   const { items, total, offset, loading, error } = props;
-  const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
-
   return (
-    <div className="flex flex-col gap-3">
+    <div className="flex min-h-0 flex-initial flex-col gap-2.5 overflow-hidden">
       {error ? (
-        <p role="alert" className="text-xs text-danger">
+        <p role="alert" className="shrink-0 text-xs text-danger">
           {error}
         </p>
       ) : null}
 
       {loading && items.length === 0 ? (
-        <Skeleton className="h-40 w-full" />
+        <div className="min-h-0 flex-initial overflow-y-auto">
+          <Skeleton className="h-40 w-full" />
+        </div>
       ) : (
-        <ul className="flex flex-col divide-y divide-border/70 overflow-hidden rounded-lg border border-border bg-surface">
-          {items.length === 0 ? (
-            <li className="flex flex-col gap-1 px-3 py-6 text-center text-xs text-fg-muted">
-              <span className="font-medium text-fg">{t('hub.ai.failures.emptyTitle')}</span>
-              <span>{t('hub.ai.failures.emptyDesc')}</span>
-            </li>
-          ) : (
-            items.map((item) => <FailureRow key={item.id} item={item} props={props} />)
-          )}
-        </ul>
+        <ScrollArea className="rounded-lg border border-border bg-surface">
+          <ul className="flex flex-col divide-y divide-border/70">
+            {items.length === 0 ? (
+              <li className="flex flex-col gap-1 px-3 py-6 text-center text-xs text-fg-muted">
+                <span className="font-medium text-fg">{t('hub.ai.failures.emptyTitle')}</span>
+                <span>{t('hub.ai.failures.emptyDesc')}</span>
+              </li>
+            ) : (
+              items.map((item) => <FailureRow key={item.id} item={item} props={props} />)
+            )}
+          </ul>
+        </ScrollArea>
       )}
 
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="text-xs text-fg-muted">
-          {t('hub.audits.pageInfo', { page: Math.floor(offset / PAGE_SIZE) + 1, pages })}
-        </span>
-        <div className="flex flex-wrap items-center gap-1">
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={offset === 0 || loading}
-            onClick={() => props.onPageChange(Math.max(0, offset - PAGE_SIZE))}
-          >
-            {t('hub.audits.prev')}
-          </Button>
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={offset + PAGE_SIZE >= total || loading}
-            onClick={() => props.onPageChange(offset + PAGE_SIZE)}
-          >
-            {t('hub.audits.next')}
-          </Button>
-        </div>
-      </div>
+      <Pager
+        total={total}
+        offset={offset}
+        pageSize={PAGE_SIZE}
+        loading={loading}
+        onOffsetChange={props.onPageChange}
+      />
     </div>
   );
 }

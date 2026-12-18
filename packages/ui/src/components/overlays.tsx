@@ -42,10 +42,10 @@ export function Dialog({
     <BaseDialog.Root open={open} onOpenChange={(next) => onOpenChange(next)}>
       <BaseDialog.Portal>
         <BaseDialog.Backdrop className="fixed inset-0 z-50 bg-scrim backdrop-blur-[1px] transition-opacity data-ending-style:opacity-0 data-starting-style:opacity-0" />
-        <BaseDialog.Viewport className="fixed inset-0 z-50 flex items-end justify-center p-0 sm:items-center sm:p-4">
+        <BaseDialog.Viewport className="fixed inset-0 z-50 flex items-center justify-center p-4">
           <BaseDialog.Popup
             className={cn(
-              'flex max-h-[90dvh] w-full flex-col overflow-hidden rounded-t-xl border border-border bg-surface text-fg shadow-xl transition-all duration-150 outline-none data-ending-style:scale-98 data-ending-style:opacity-0 data-starting-style:scale-98 data-starting-style:opacity-0 sm:rounded-lg',
+              'flex max-h-[90dvh] w-full flex-col overflow-hidden rounded-lg border border-border bg-surface text-fg shadow-xl transition-all duration-150 outline-none data-ending-style:scale-98 data-ending-style:opacity-0 data-starting-style:scale-98 data-starting-style:opacity-0',
               DIALOG_SIZES[size],
               className,
             )}
@@ -70,7 +70,7 @@ export function Dialog({
             </div>
             <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">{children}</div>
             {footer ? (
-              <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-border bg-surface px-4 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]">
+              <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-border bg-surface px-4 py-2.5">
                 {footer}
               </div>
             ) : null}

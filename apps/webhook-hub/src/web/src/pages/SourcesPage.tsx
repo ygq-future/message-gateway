@@ -1,5 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Badge, Button, ConfirmDialog, PageHeader, Skeleton, useI18n, useToast } from '@mg/ui';
+import {
+  Badge,
+  Button,
+  ConfirmDialog,
+  PageHeader,
+  ScrollArea,
+  Skeleton,
+  useI18n,
+  useToast,
+} from '@mg/ui';
 import { ArrowUpRight, ChevronDown, Mail, Plus, RefreshCw, Webhook } from 'lucide-react';
 import { ActionMenu } from '../components/source/ActionMenu';
 import { mailboxListIdentity } from '../components/routing/selection';
@@ -43,7 +52,7 @@ import {
 import { AccountDrawer, MonitoringBadge } from '../mail/AccountDrawer';
 
 const rowLayout =
-  'grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 px-2 sm:px-4 @min-[48rem]/sources:grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)_8rem] @min-[64rem]/sources:grid-cols-[minmax(0,1fr)_minmax(0,1.35fr)_21rem]';
+  'grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 px-3 @min-[48rem]/sources:grid-cols-[minmax(0,1fr)_minmax(0,1.25fr)_7.5rem] @min-[64rem]/sources:grid-cols-[minmax(0,1fr)_minmax(0,1.35fr)_16.5rem]';
 
 export function RecentMessageRow({ message, source }: { message: AuditListItem; source: string }) {
   const { t, locale } = useI18n();
@@ -381,72 +390,80 @@ export function SourcesPage({
         save: (rule, conditions) => void saveRuleSource(rule, conditions),
       }}
     >
-      <div className="flex flex-col gap-4">
-        <PageHeader
-          title={t('hub.nav.sources')}
-          sticky
-          actions={
-            <>
-              <Button
-                size="icon"
-                variant="ghost"
-                aria-label={t('common.action.refresh')}
-                disabled={loading || mailboxLoading}
-                onClick={() => {
-                  setLoading(true);
-                  setMailboxLoading(true);
-                  setRefresh((n) => n + 1);
-                }}
-              >
-                <RefreshCw className="size-4" />
-              </Button>
-              {!empty ? (
-                <ActionMenu
-                  label={t('hub.home.add')}
-                  trigger={
-                    <Button
-                      size="sm"
-                      variant="primary"
-                      leadingIcon={<Plus className="size-4" />}
-                      trailingIcon={<ChevronDown className="size-3" />}
-                    >
-                      {t('hub.home.add')}
-                    </Button>
-                  }
-                  items={[
-                    {
-                      id: 'add-mailbox',
-                      label: t('hub.sources.addMailbox'),
-                      icon: Mail,
-                      disabled: !mailAvailable,
-                      onSelect: addMailbox,
-                    },
-                    {
-                      id: 'add-webhook',
-                      label: t('hub.sources.addWebhook'),
-                      icon: Webhook,
-                      onSelect: addWebhook,
-                    },
-                  ]}
-                />
-              ) : null}
-            </>
-          }
-        />
+      <div
+        className={
+          rows.length > 0
+            ? 'flex max-h-[calc(100dvh-5.5rem)] flex-col gap-3 overflow-hidden md:max-h-[calc(100dvh-5.75rem)]'
+            : 'flex flex-col gap-4'
+        }
+      >
+        <div className="shrink-0">
+          <PageHeader
+            title={t('hub.nav.sources')}
+            sticky={rows.length === 0}
+            actions={
+              <>
+                <Button
+                  size="icon"
+                  variant="ghost"
+                  aria-label={t('common.action.refresh')}
+                  disabled={loading || mailboxLoading}
+                  onClick={() => {
+                    setLoading(true);
+                    setMailboxLoading(true);
+                    setRefresh((n) => n + 1);
+                  }}
+                >
+                  <RefreshCw className="size-4" />
+                </Button>
+                {!empty ? (
+                  <ActionMenu
+                    label={t('hub.home.add')}
+                    trigger={
+                      <Button
+                        size="sm"
+                        variant="primary"
+                        leadingIcon={<Plus className="size-4" />}
+                        trailingIcon={<ChevronDown className="size-3" />}
+                      >
+                        {t('hub.home.add')}
+                      </Button>
+                    }
+                    items={[
+                      {
+                        id: 'add-mailbox',
+                        label: t('hub.sources.addMailbox'),
+                        icon: Mail,
+                        disabled: !mailAvailable,
+                        onSelect: addMailbox,
+                      },
+                      {
+                        id: 'add-webhook',
+                        label: t('hub.sources.addWebhook'),
+                        icon: Webhook,
+                        onSelect: addWebhook,
+                      },
+                    ]}
+                  />
+                ) : null}
+              </>
+            }
+          />
+        </div>
         {error || mailboxError ? (
-          <p role="alert" className="text-xs text-danger">
+          <p role="alert" className="shrink-0 text-xs text-danger">
             {error ?? mailboxError}
           </p>
         ) : null}
         {rulesError ? (
-          <p role="alert" className="text-xs text-danger">
+          <p role="alert" className="shrink-0 text-xs text-danger">
             {t('hub.routing.loadFailed', { message: rulesError })}
           </p>
         ) : null}
         {pausedSources.length ? (
           <section
             role="status"
-            className="flex flex-col gap-2 rounded-md border border-warning/30 bg-warning-soft/45 px-3 py-2 text-xs"
+            className="flex shrink-0 flex-col gap-2 rounded-md border border-warning/30 bg-warning-soft/45 px-3 py-2 text-xs"
           >
             <div className="flex flex-wrap items-center gap-2">
               <span className="font-medium text-warning">
@@ -489,9 +506,12 @@ export function SourcesPage({
         ) : null}
         {loading && !rows.length ? <Skeleton className="h-32 w-full" /> : null}
         {rows.length ? (
-          <section aria-label={t('hub.nav.sources')} className="@container/sources min-w-0">
+          <section
+            aria-label={t('hub.nav.sources')}
+            className="@container/sources flex min-h-0 min-w-0 flex-initial flex-col"
+          >
             {overview ? (
-              <p className="mb-3 text-xs text-fg-muted tabular-nums">
+              <p className="mb-2 shrink-0 text-xs text-fg-muted tabular-nums">
                 {t('hub.home.stats', {
                   hours: overview.hours,
                   received: overview.audits.ingress,
@@ -502,129 +522,130 @@ export function SourcesPage({
             ) : null}
             <div
               ref={observeActions}
-              className="divide-y divide-border rounded-lg border border-border bg-surface [--source-actions:base] @min-[36rem]/sources:[--source-actions:sm] @min-[48rem]/sources:[--source-actions:md] @min-[64rem]/sources:[--source-actions:lg]"
+              className="flex min-h-0 flex-initial flex-col overflow-hidden rounded-lg border border-border bg-surface [--source-actions:base] @min-[36rem]/sources:[--source-actions:sm] @min-[48rem]/sources:[--source-actions:md] @min-[64rem]/sources:[--source-actions:lg]"
             >
               <div
                 className={
                   rowLayout +
-                  ' hidden rounded-t-lg bg-subtle/60 py-2 text-xs text-fg-muted @min-[48rem]/sources:grid'
+                  ' hidden shrink-0 border-b border-border bg-subtle/70 py-2 text-[11px] font-medium tracking-wide text-fg-muted uppercase @min-[48rem]/sources:grid'
                 }
               >
                 <span>{t('hub.home.inbox')}</span>
                 <span className="px-1.5">{t('hub.sources.rules.title')}</span>
-                <span className="pr-2 text-right">{t('hub.sources.col.actions')}</span>
+                <span className="pr-1 text-right">{t('hub.sources.col.actions')}</span>
               </div>
-              {rows.map((row) => {
-                const { mail, hook, ref } = row;
-                const item = mail ?? hook;
-                const Icon = mail ? Mail : Webhook;
-                const edit = () => {
-                  if (mail) {
-                    void Promise.all([collectorApi.listPresets(), collectorApi.getSettings()])
-                      .then(([p, s]) => {
-                        setEditingMailbox({
-                          account: mail,
-                          presets: p.presets,
-                          proxy: s.settings.proxyUrl,
-                        });
-                      })
-                      .catch((err: unknown) =>
-                        toast.notify({
-                          tone: 'error',
-                          title: err instanceof Error ? err.message : String(err),
-                        }),
-                      );
-                  } else {
-                    setEditing(hook);
-                    setDrawerOpen(true);
-                  }
-                };
-                const problem = mail?.lastPollStatus === 'error';
-                const identity = mail
-                  ? mailboxListIdentity(mail)
-                  : { primary: item.name, customName: null };
-                const readOnly = loading || (!!mail && !mailAvailable);
-                return (
-                  <div key={ref} className={rowLayout + ' py-3 hover:bg-subtle/30'}>
-                    <button
-                      type="button"
-                      className="flex min-w-0 items-center gap-2 rounded-md py-1 text-left focus-visible:outline-accent"
-                      disabled={readOnly}
-                      onClick={edit}
+              <ScrollArea contentClassName="divide-y divide-border/80">
+                {rows.map((row) => {
+                  const { mail, hook, ref } = row;
+                  const item = mail ?? hook;
+                  const Icon = mail ? Mail : Webhook;
+                  const edit = () => {
+                    if (mail) {
+                      void Promise.all([collectorApi.listPresets(), collectorApi.getSettings()])
+                        .then(([p, s]) => {
+                          setEditingMailbox({
+                            account: mail,
+                            presets: p.presets,
+                            proxy: s.settings.proxyUrl,
+                          });
+                        })
+                        .catch((err: unknown) =>
+                          toast.notify({
+                            tone: 'error',
+                            title: err instanceof Error ? err.message : String(err),
+                          }),
+                        );
+                    } else {
+                      setEditing(hook);
+                      setDrawerOpen(true);
+                    }
+                  };
+                  const problem = mail?.lastPollStatus === 'error';
+                  const identity = mail
+                    ? mailboxListIdentity(mail)
+                    : { primary: item.name, customName: null };
+                  const readOnly = loading || (!!mail && !mailAvailable);
+                  return (
+                    <div
+                      key={ref}
+                      className={rowLayout + ' py-2 transition-colors hover:bg-subtle/50'}
                     >
-                      <Icon className="size-4 shrink-0 text-fg-muted" />
-                      <span className="min-w-0">
-                        <span
-                          className="block truncate text-[13px] font-medium hover:text-accent"
-                          title={
-                            mail?.lastPolledAt
-                              ? t('hub.sources.internal.lastPolled', {
-                                  time: formatTimestamp(mail.lastPolledAt, locale),
-                                })
-                              : identity.primary
-                          }
-                        >
-                          {identity.primary}
-                        </span>
-                        {mail ? (
-                          identity.customName || mail.enabled ? (
-                            <span className="mt-0.5 flex min-w-0 items-center gap-1.5 text-xs text-fg-muted">
-                              {identity.customName ? (
-                                <span className="truncate" title={identity.customName}>
-                                  {identity.customName}
-                                </span>
-                              ) : null}
-                              {mail.enabled ? (
-                                <MonitoringBadge
-                                  status={mailboxes?.monitoring[mail.id] ?? 'waiting'}
-                                />
-                              ) : null}
+                      <button
+                        type="button"
+                        className="flex max-w-full min-w-0 items-center gap-2 justify-self-start rounded-md text-left focus-visible:outline-accent"
+                        disabled={readOnly}
+                        onClick={edit}
+                      >
+                        <Icon className="size-4 shrink-0 text-fg-muted" />
+                        <span className="min-w-0">
+                          <span
+                            className="block truncate text-[13px] font-medium hover:text-accent"
+                            title={
+                              mail?.lastPolledAt
+                                ? t('hub.sources.internal.lastPolled', {
+                                    time: formatTimestamp(mail.lastPolledAt, locale),
+                                  })
+                                : identity.primary
+                            }
+                          >
+                            {identity.primary}
+                          </span>
+                          {mail ? (
+                            identity.customName || mail.enabled ? (
+                              <span className="mt-0.5 flex min-w-0 items-center gap-1.5 text-xs text-fg-muted">
+                                {identity.customName ? (
+                                  <span className="truncate" title={identity.customName}>
+                                    {identity.customName}
+                                  </span>
+                                ) : null}
+                                {mail.enabled ? (
+                                  <MonitoringBadge
+                                    status={mailboxes?.monitoring[mail.id] ?? 'waiting'}
+                                  />
+                                ) : null}
+                              </span>
+                            ) : null
+                          ) : (
+                            <span className="block truncate text-xs text-fg-muted" title="Webhook">
+                              Webhook
                             </span>
-                          ) : null
-                        ) : (
-                          <span className="block truncate text-xs text-fg-muted" title="Webhook">
-                            Webhook
-                          </span>
-                        )}
-                        {!item.enabled || problem ? (
-                          <span className="block truncate text-xs text-warning">
-                            {!item.enabled ? t('common.status.disabled') : t('hub.home.pollFailed')}
-                          </span>
-                        ) : null}
-                      </span>
-                    </button>
-                    <SourceRuleLinks
-                      sourceRef={ref}
-                      linkedRules={linkedByRef.get(ref) ?? []}
-                      className="col-span-full @min-[48rem]/sources:col-span-1"
-                    />
-                    <div className="col-start-2 row-start-1 justify-self-end @min-[48rem]/sources:col-start-3">
-                      <SourceActions
-                        tier={actionTier}
-                        row={row}
-                        readOnly={readOnly}
-                        mailAvailable={mailAvailable}
-                        onEdit={edit}
-                        onReset={setResettingAccount}
-                        onDelete={() => {
-                          if (mail) setDeletingMailbox(mail);
-                          else setDeleting(hook);
-                        }}
-                        onQr={setQrSource}
-                        onUpdate={(saved) =>
-                          setSources((prev) => prev.map((s) => (s.id === saved.id ? saved : s)))
-                        }
-                        onPoll={refreshMailboxes}
+                          )}
+                          {!item.enabled || problem ? (
+                            <span className="block truncate text-xs text-warning">
+                              {!item.enabled
+                                ? t('common.status.disabled')
+                                : t('hub.home.pollFailed')}
+                            </span>
+                          ) : null}
+                        </span>
+                      </button>
+                      <SourceRuleLinks
+                        sourceRef={ref}
+                        linkedRules={linkedByRef.get(ref) ?? []}
+                        className="col-span-full @min-[48rem]/sources:col-span-1"
                       />
+                      <div className="col-start-2 row-start-1 justify-self-end @min-[48rem]/sources:col-start-3">
+                        <SourceActions
+                          tier={actionTier}
+                          row={row}
+                          mailAvailable={mailAvailable}
+                          onReset={setResettingAccount}
+                          onQr={setQrSource}
+                          onUpdate={(saved) =>
+                            setSources((prev) => prev.map((s) => (s.id === saved.id ? saved : s)))
+                          }
+                          onPoll={refreshMailboxes}
+                        />
+                      </div>
                     </div>
-                  </div>
-                );
-              })}
+                  );
+                })}
+              </ScrollArea>
             </div>
           </section>
         ) : null}
         {!empty && (recent.length || summaryError) ? (
-          <section className="min-w-0">
+          <section className="min-w-0 shrink-0">
             <div className="mb-1 flex items-center justify-between">
               <h2 className="text-sm font-semibold">{t('hub.home.recent')}</h2>
               <Button
@@ -658,6 +679,14 @@ export function SourcesPage({
             rules={rules}
             linkContext={linkContext}
             onOpenChange={setDrawerOpen}
+            onDelete={
+              editing
+                ? () => {
+                    setDrawerOpen(false);
+                    setDeleting(editing);
+                  }
+                : undefined
+            }
             onSaved={(saved) => {
               setSources((prev) => {
                 const index = prev.findIndex((row) => row.id === saved.id);
@@ -683,6 +712,15 @@ export function SourcesPage({
                   linkedByRef.get(makeSourceRef('mailbox', editingMailbox.account.id)) ?? []
                 }
               />
+            }
+            onDelete={
+              mailAvailable
+                ? () => {
+                    const target = editingMailbox.account;
+                    setEditingMailbox(null);
+                    setDeletingMailbox(target);
+                  }
+                : undefined
             }
             onOpenChange={(open) => {
               if (!open) setEditingMailbox(null);

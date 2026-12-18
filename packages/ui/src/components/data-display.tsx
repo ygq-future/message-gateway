@@ -1,8 +1,68 @@
 import { useState, type ReactNode } from 'react';
+import { ScrollArea as BaseScrollArea } from '@base-ui/react/scroll-area';
 import { Check, Copy, Inbox } from 'lucide-react';
 import { cn } from '../cn';
 import { useI18n } from '../i18n';
 import { Button } from './forms';
+
+export interface ScrollAreaProps {
+  children: ReactNode;
+  /** Accessible region label for keyboard-scrollable containers. */
+  label?: string;
+  /** Allow horizontal scrolling inside the viewport. Defaults to false. */
+  horizontal?: boolean;
+  className?: string;
+  viewportClassName?: string;
+  contentClassName?: string;
+}
+
+/**
+ * Overlay-scrollbar container backed by Base UI ScrollArea.
+ * Native scrollbars are hidden so they occupy zero layout width, preventing header-gutter gaps.
+ */
+export function ScrollArea({
+  children,
+  label,
+  horizontal = false,
+  className,
+  viewportClassName,
+  contentClassName,
+}: ScrollAreaProps) {
+  return (
+    <BaseScrollArea.Root
+      className={cn('relative flex min-h-0 flex-initial flex-col overflow-hidden', className)}
+    >
+      <BaseScrollArea.Viewport
+        role={label ? 'region' : undefined}
+        aria-label={label}
+        tabIndex={label ? 0 : undefined}
+        className={cn(
+          'min-h-0 w-full flex-initial [scrollbar-width:none] overflow-y-auto [&::-webkit-scrollbar]:hidden',
+          horizontal ? 'overflow-x-auto' : 'overflow-x-hidden',
+          viewportClassName,
+        )}
+      >
+        <BaseScrollArea.Content className={cn('min-w-full', contentClassName)}>
+          {children}
+        </BaseScrollArea.Content>
+      </BaseScrollArea.Viewport>
+      <BaseScrollArea.Scrollbar
+        orientation="vertical"
+        className="pointer-events-auto absolute top-1 right-0.5 bottom-1 z-20 flex w-1.5 justify-center rounded-full opacity-45 transition-opacity duration-150 data-[hovering]:opacity-100 data-[scrolling]:opacity-100"
+      >
+        <BaseScrollArea.Thumb className="w-full rounded-full bg-border-strong/80 hover:bg-border-strong" />
+      </BaseScrollArea.Scrollbar>
+      {horizontal ? (
+        <BaseScrollArea.Scrollbar
+          orientation="horizontal"
+          className="pointer-events-auto absolute right-1 bottom-0.5 left-1 z-20 flex h-1.5 items-center rounded-full opacity-45 transition-opacity duration-150 data-[hovering]:opacity-100 data-[scrolling]:opacity-100"
+        >
+          <BaseScrollArea.Thumb className="h-full rounded-full bg-border-strong/80 hover:bg-border-strong" />
+        </BaseScrollArea.Scrollbar>
+      ) : null}
+    </BaseScrollArea.Root>
+  );
+}
 
 export type BadgeTone = 'neutral' | 'accent' | 'success' | 'warning' | 'danger' | 'info';
 
@@ -10,6 +70,7 @@ export interface BadgeProps {
   tone?: BadgeTone;
   dot?: boolean;
   mono?: boolean;
+  title?: string;
   children: ReactNode;
   className?: string;
 }
@@ -36,11 +97,13 @@ export function Badge({
   tone = 'neutral',
   dot = false,
   mono = false,
+  title,
   children,
   className,
 }: BadgeProps) {
   return (
     <span
+      title={title}
       className={cn(
         'inline-flex items-center gap-1.5 rounded border px-1.5 py-0.5 text-[11px] leading-tight font-medium whitespace-nowrap',
         BADGE_TONES[tone],
@@ -184,6 +247,7 @@ export interface ResponsiveTableProps<T> {
    * The parent must be a flex column with a bounded height.
    */
   fill?: boolean;
+  tableClassName?: string;
   className?: string;
 }
 
@@ -201,6 +265,7 @@ export function ResponsiveTable<T>({
   mobileStatusKey,
   renderMobileCard,
   fill = false,
+  tableClassName,
   className,
 }: ResponsiveTableProps<T>) {
   const { t } = useI18n();
@@ -210,7 +275,7 @@ export function ResponsiveTable<T>({
       <div
         className={cn(
           'flex flex-col gap-2 rounded-lg border border-border bg-surface p-3',
-          fill && 'min-h-0 flex-1 overflow-y-auto',
+          fill && 'min-h-0 flex-initial overflow-y-auto',
           className,
         )}
       >
@@ -227,7 +292,7 @@ export function ResponsiveTable<T>({
         title={emptyTitle ?? t('common.table.empty')}
         description={emptyDescription}
         action={emptyAction}
-        className={cn(fill && 'min-h-0 flex-1', className)}
+        className={className}
       />
     );
   }
@@ -236,7 +301,7 @@ export function ResponsiveTable<T>({
   const badgeCol = columns.find((col) => col.mobileBadge);
   const actionCol = columns.find((col) => col.isAction);
   const statusCol = mobileStatusKey
-    ? columns.find((col) => col.key === mobileStatusKey)
+    ? columns.find((col) => col.key === mobileStatusKey && col !== badgeCol)
     : undefined;
   const detailCols = columns.filter(
     (col) =>
@@ -247,74 +312,91 @@ export function ResponsiveTable<T>({
       !col.hideOnMobile,
   );
 
-  return (
-    <div className={cn('w-full min-w-0', fill && 'flex min-h-0 flex-1 flex-col', className)}>
-      {/* Desktop & tablet dense table */}
-      <div
-        role="region"
-        aria-label={caption}
-        tabIndex={0}
+  const isFixedTable = tableClassName?.includes('table-fixed') ?? false;
+
+  const desktopTable = (
+    <table className={cn('w-full border-collapse text-left text-[13px]', tableClassName)}>
+      <caption className="sr-only">{caption}</caption>
+      <thead
         className={cn(
-          'hidden max-w-full overflow-x-auto rounded-lg border border-border bg-surface md:block',
-          fill && 'min-h-0 flex-1 overflow-auto',
+          'border-b border-border text-[11px] font-medium tracking-wide text-fg-muted uppercase',
+          fill ? 'sticky top-0 z-10 bg-subtle' : 'bg-subtle/70',
         )}
       >
-        <table className="w-full border-collapse text-left text-[13px]">
-          <caption className="sr-only">{caption}</caption>
-          <thead
-            className={cn(
-              'border-b border-border text-[11px] font-medium tracking-wide text-fg-muted uppercase',
-              fill ? 'sticky top-0 z-10 bg-subtle' : 'bg-subtle/70',
-            )}
+        <tr>
+          {columns.map((col) => (
+            <th
+              key={col.key}
+              scope="col"
+              className={cn(
+                'px-3 py-2 font-medium whitespace-nowrap',
+                (col.align === 'right' || col.isAction) && 'text-right',
+                col.headerClassName,
+              )}
+            >
+              {col.header}
+            </th>
+          ))}
+        </tr>
+      </thead>
+      <tbody className="divide-y divide-border/80">
+        {rows.map((row, idx) => (
+          <tr
+            key={getRowKey(row, idx)}
+            onClick={onRowClick ? () => onRowClick(row) : undefined}
+            className={cn('transition-colors hover:bg-subtle/50', onRowClick && 'cursor-pointer')}
           >
-            <tr>
-              {columns.map((col) => (
-                <th
-                  key={col.key}
-                  scope="col"
-                  className={cn(
-                    'px-3 py-2 font-medium whitespace-nowrap',
-                    (col.align === 'right' || col.isAction) && 'text-right',
-                    col.headerClassName,
-                  )}
-                >
-                  {col.header}
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-border/80">
-            {rows.map((row, idx) => (
-              <tr
-                key={getRowKey(row, idx)}
-                onClick={onRowClick ? () => onRowClick(row) : undefined}
+            {columns.map((col) => (
+              <td
+                key={col.key}
                 className={cn(
-                  'transition-colors hover:bg-subtle/50',
-                  onRowClick && 'cursor-pointer',
+                  'px-3 py-2 align-middle text-fg',
+                  isFixedTable && 'min-w-0 overflow-hidden',
+                  (col.align === 'right' || col.isAction) && 'text-right',
+                  col.mono && 'font-mono text-xs tabular-nums',
+                  col.cellClassName,
                 )}
               >
-                {columns.map((col) => (
-                  <td
-                    key={col.key}
-                    className={cn(
-                      'px-3 py-2 align-middle text-fg',
-                      (col.align === 'right' || col.isAction) && 'text-right',
-                      col.mono && 'font-mono text-xs tabular-nums',
-                      col.cellClassName,
-                    )}
-                  >
-                    {col.cell(row)}
-                  </td>
-                ))}
-              </tr>
+                {col.cell(row)}
+              </td>
             ))}
-          </tbody>
-        </table>
-      </div>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+
+  return (
+    <div className={cn('w-full min-w-0', fill && 'flex min-h-0 flex-initial flex-col', className)}>
+      {/* Desktop & tablet dense table */}
+      {fill ? (
+        <ScrollArea
+          label={caption}
+          horizontal={!isFixedTable}
+          className="hidden max-w-full rounded-lg border border-border bg-surface md:flex"
+        >
+          {desktopTable}
+        </ScrollArea>
+      ) : (
+        <div
+          role="region"
+          aria-label={caption}
+          tabIndex={0}
+          className={cn(
+            'hidden max-w-full rounded-lg border border-border bg-surface md:block',
+            isFixedTable ? 'overflow-x-hidden' : 'overflow-x-auto',
+          )}
+        >
+          {desktopTable}
+        </div>
+      )}
 
       {/* Mobile high-density card list (< 768px) */}
       <div
-        className={cn('flex flex-col gap-2 md:hidden', fill && 'min-h-0 flex-1 overflow-y-auto')}
+        className={cn(
+          'flex flex-col gap-2 md:hidden',
+          fill && 'min-h-0 flex-initial overflow-y-auto',
+        )}
         role="list"
         aria-label={caption}
       >
@@ -322,7 +404,7 @@ export function ResponsiveTable<T>({
           const key = getRowKey(row, idx);
           if (renderMobileCard) {
             return (
-              <div key={key} role="listitem">
+              <div key={key} role="listitem" className="shrink-0">
                 {renderMobileCard(row, idx)}
               </div>
             );
@@ -334,7 +416,7 @@ export function ResponsiveTable<T>({
               role="listitem"
               onClick={onRowClick ? () => onRowClick(row) : undefined}
               className={cn(
-                'flex flex-col overflow-hidden rounded-lg border border-border bg-surface',
+                'flex shrink-0 flex-col overflow-hidden rounded-lg border border-border bg-surface',
                 onRowClick && 'cursor-pointer active:bg-subtle/60',
               )}
             >

@@ -14,7 +14,7 @@ import {
   useI18n,
   useToast,
 } from '@mg/ui';
-import { CheckCircle2 } from 'lucide-react';
+import { CheckCircle2, Trash2 } from 'lucide-react';
 import { hubApi, HubApiError, type AdminSource, type RoutingRule, type SourceInput } from '../api';
 import { publicHookUrl } from '../presentation';
 import { IngressQrDialog } from './network/IngressQr';
@@ -39,6 +39,7 @@ export interface SourceDrawerProps {
   linkContext?: SourceRuleLinkContext;
   onOpenChange: (open: boolean) => void;
   onSaved: (source: AdminSource) => void;
+  onDelete?: () => void;
 }
 
 /** Fields rendered inside the collapsed technical panel. */
@@ -62,6 +63,7 @@ export function SourceDrawer({
   linkContext = new Map(),
   onOpenChange,
   onSaved,
+  onDelete,
 }: SourceDrawerProps) {
   const { t } = useI18n();
   const toast = useToast();
@@ -343,6 +345,18 @@ export function SourceDrawer({
           ) : null}
 
           <StickyFormActions>
+            {source && onDelete ? (
+              <Button
+                type="button"
+                variant="danger"
+                className="mr-auto"
+                leadingIcon={<Trash2 className="size-3.5" />}
+                disabled={saving}
+                onClick={onDelete}
+              >
+                {t('common.action.delete')}
+              </Button>
+            ) : null}
             <Button type="button" variant="outline" onClick={close} disabled={saving}>
               {t('common.action.cancel')}
             </Button>
