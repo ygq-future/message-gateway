@@ -15,11 +15,17 @@ import { hubApi, type AdminSource } from '../../api';
 import type { MailAccount } from '../../mail/api';
 import { copyText, publicHookUrl } from '../../presentation';
 import { ActionMenu } from './ActionMenu';
-import type { ActionMenuEntry } from './action-menu-model';
+import {
+  inlineActionsForTier,
+  overflowMenuItems,
+  type ActionMenuEntry,
+  type ActionMenuTier,
+} from './action-menu-model';
 
 type SourceItem = { mail: MailAccount; hook: null } | { mail: null; hook: AdminSource };
 export function SourceActions({
   row,
+  tier,
   readOnly,
   mailAvailable,
   onEdit,
@@ -30,6 +36,7 @@ export function SourceActions({
   onReset,
 }: {
   row: SourceItem;
+  tier: ActionMenuTier;
   readOnly: boolean;
   mailAvailable: boolean;
   onEdit: () => void;
@@ -76,6 +83,7 @@ export function SourceActions({
     label: t('common.action.edit'),
     icon: Pencil,
     disabled: readOnly,
+    inlineFrom: 'sm',
     onSelect: onEdit,
   };
   const deleteEntry: ActionMenuEntry = {
@@ -95,6 +103,7 @@ export function SourceActions({
           label: t('hub.sources.mailbox.pollBtn'),
           icon: RefreshCw,
           disabled: !mailAvailable || busy,
+          inlineFrom: 'md',
           onSelect: () => void handlePollMailbox(mail),
         },
         {
@@ -102,6 +111,7 @@ export function SourceActions({
           label: t('collector.accounts.resetCursors'),
           icon: RotateCcw,
           disabled: busy,
+          inlineFrom: 'lg',
           onSelect: () => onReset(mail),
         },
         { type: 'separator', id: 'delete-divider' },
@@ -114,6 +124,7 @@ export function SourceActions({
           id: 'copy-url',
           label: t('hub.sources.action.copyUrl'),
           icon: Copy,
+          inlineFrom: 'md',
           onSelect: () => {
             void copyText(publicHookUrl(hook.key)).then((copied) =>
               toast.notify({
@@ -140,20 +151,37 @@ export function SourceActions({
         deleteEntry,
       ];
 
+  const inlineActions = inlineActionsForTier(actions, tier);
+  const menuLabel = t('hub.home.actions', { source: name });
   return (
-    <ActionMenu
-      label={t('hub.home.actions', { source: name })}
-      items={actions}
-      trigger={
-        <Button
-          size="icon"
-          variant="ghost"
-          aria-label={t('hub.home.actions', { source: name })}
-          loading={busy}
-        >
-          <Ellipsis className="size-4" />
-        </Button>
-      }
-    />
+    <div className="inline-flex items-center justify-end gap-1">
+      {inlineActions.map((entry) => {
+        const Icon = entry.icon;
+        return (
+          <Button
+            key={entry.id}
+            size="sm"
+            className="px-2"
+            variant="ghost"
+            aria-label={entry.label}
+            title={entry.label}
+            disabled={entry.disabled}
+            onClick={entry.onSelect}
+            leadingIcon={Icon ? <Icon className="size-3.5" aria-hidden="true" /> : undefined}
+          >
+            <span className="hidden @min-[64rem]/sources:inline">{entry.label}</span>
+          </Button>
+        );
+      })}
+      <ActionMenu
+        label={menuLabel}
+        items={overflowMenuItems(actions, tier)}
+        trigger={
+          <Button size="icon" variant="ghost" aria-label={menuLabel} loading={busy}>
+            <Ellipsis className="size-4" aria-hidden="true" />
+          </Button>
+        }
+      />
+    </div>
   );
 }

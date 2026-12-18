@@ -1,7 +1,6 @@
 import { DESTINATION_DRAFT_KEY } from './DestinationQuickWizard';
 import { ProxyFields } from './ProxyFields';
 import { useEffect, useMemo, useRef, useState, type SubmitEvent } from 'react';
-import type { ChannelAliasSummary } from '@mg/shared/contracts';
 import {
   Badge,
   Button,
@@ -19,28 +18,17 @@ import {
   useToast,
 } from '@mg/ui';
 import { ChevronDown } from 'lucide-react';
-import {
-  hubApi,
-  type MailProviderPreset,
-  type InternalMailbox,
-  type SourceNotificationSummary,
-} from '../api';
+import { hubApi, type MailProviderPreset, type InternalMailbox, type RoutingRule } from '../api';
 import { collectorApi, type MailProxyMode } from '../mail/api';
 import { isValidProxyUrl } from '../mail/presentation';
-import { SourceNotificationSection } from './SourceNotificationSection';
-import {
-  applyNotificationPlan,
-  initialNotifyDraft,
-  planNotificationSave,
-} from './source/notifications';
-import type { SourceNotificationDraft } from './source/model';
+import { SourceRuleLinks } from './source/SourceRuleLinks';
+import { linkedRulesForSource, makeSourceRef, type SourceRuleLinkContext } from './source/rules';
 
 export interface MailboxDrawerProps {
   open: boolean;
   mailbox: InternalMailbox | null;
-  notificationSummary?: SourceNotificationSummary;
-  destinations: ReadonlyArray<ChannelAliasSummary>;
-  onDestinationCreated: (created: ChannelAliasSummary) => void;
+  rules?: ReadonlyArray<RoutingRule>;
+  linkContext?: SourceRuleLinkContext;
   onOpenChange: (open: boolean) => void;
   onSaved: (mailbox: InternalMailbox) => void;
 }
@@ -60,9 +48,8 @@ function presetById(
 export function MailboxDrawer({
   open,
   mailbox,
-  notificationSummary,
-  destinations,
-  onDestinationCreated,
+  rules = [],
+  linkContext = new Map(),
   onOpenChange,
   onSaved,
 }: MailboxDrawerProps) {
@@ -86,18 +73,11 @@ export function MailboxDrawer({
   const [firstSyncPolicy, setFirstSyncPolicy] = useState<'future_only' | 'latest_n'>(
     mailbox?.firstSyncPolicy ?? 'future_only',
   );
-  const [notifyDraft, setNotifyDraft] = useState<SourceNotificationDraft>(() =>
-    initialNotifyDraft(notificationSummary),
-  );
-  const [notifyBaseline, setNotifyBaseline] = useState<SourceNotificationDraft>(() =>
-    initialNotifyDraft(notificationSummary),
-  );
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [verifying, setVerifying] = useState(false);
 
   const [probeMessage, setProbeMessage] = useState<{ ok: boolean; text: string } | null>(null);
   const [saving, setSaving] = useState(false);
-  const [partialError, setPartialError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const lastDomainRef = useRef(emailDomain(mailbox?.emailAddress ?? ''));
   const initializedKeyRef = useRef<string | null>(null);
@@ -117,9 +97,8 @@ export function MailboxDrawer({
       proxyUrl: mailbox?.proxyUrl ?? '',
       enabled: mailbox?.enabled ?? true,
       firstSyncPolicy: mailbox?.firstSyncPolicy ?? 'future_only',
-      notify: initialNotifyDraft(notificationSummary),
     }),
-    [mailbox, notificationSummary],
+    [mailbox],
   );
   const value = {
     emailAddress,
@@ -134,7 +113,6 @@ export function MailboxDrawer({
     proxyUrl: formProxyUrl,
     enabled,
     firstSyncPolicy,
-    notify: notifyDraft,
   };
   const formDraft = useDrawerDraft({ key: draftKey, baseline, value, enabled: open });
   const close = useDrawerCloseGuard({
@@ -169,10 +147,7 @@ export function MailboxDrawer({
     setFormProxyUrl(restored.proxyUrl);
     setEnabled(restored.enabled);
     setFirstSyncPolicy(restored.firstSyncPolicy);
-    setNotifyDraft(restored.notify);
-    setNotifyBaseline(baseline.notify);
     setError(null);
-    setPartialError(null);
     setProbeMessage(null);
   }, [open, draftKey, baseline, formDraft.restoredValue]);
 
@@ -302,17 +277,9 @@ export function MailboxDrawer({
     setVerifying(false);
   };
 
-  const applyNotification = async (account: InternalMailbox) => {
-    const plan = planNotificationSave(notificationSummary, notifyBaseline, notifyDraft);
-    if (plan.kind === 'none') return;
-    await applyNotificationPlan(`mailbox:${account.id}`, account.name, plan, notifyDraft);
-    setNotifyBaseline(notifyDraft);
-  };
-
   const submitAccount = async () => {
     if (saving) return;
     setError(null);
-    setPartialError(null);
 
     const email = emailAddress.trim();
     if (!email || !email.includes('@')) {
@@ -329,14 +296,6 @@ export function MailboxDrawer({
     }
     if (proxyMode === 'custom' && !isValidProxyUrl(formProxyUrl)) {
       setError(t('hub.sources.mailbox.proxyUrlInvalid'));
-      return;
-    }
-    if (
-      notificationSummary?.kind !== 'complex' &&
-      notifyDraft.enableNotify &&
-      notifyDraft.targetChannelAliases.length === 0
-    ) {
-      setError(t('hub.routing.error.channelRequired'));
       return;
     }
 
@@ -388,32 +347,10 @@ export function MailboxDrawer({
       return;
     }
 
-    try {
-      await applyNotification(account);
-      formDraft.markSaved();
-      toast.notify({ tone: 'success', title: t('hub.sources.mailbox.savedNotice') });
-      onSaved(account);
-    } catch (err) {
-      setPartialError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const handleRetryNotification = async () => {
-    if (!savedAccount) return;
-    setSaving(true);
-    setPartialError(null);
-    try {
-      await applyNotification(savedAccount);
-      formDraft.markSaved();
-      toast.notify({ tone: 'success', title: t('hub.sources.mailbox.savedNotice') });
-      onSaved(savedAccount);
-    } catch (err) {
-      setPartialError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setSaving(false);
-    }
+    formDraft.markSaved();
+    toast.notify({ tone: 'success', title: t('hub.sources.mailbox.savedNotice') });
+    onSaved(account);
+    setSaving(false);
   };
 
   const handleSubmit = (event: SubmitEvent<HTMLFormElement>) => {
@@ -527,25 +464,14 @@ export function MailboxDrawer({
           ) : null}
         </section>
 
-        {notificationSummary?.kind === 'complex' ? (
-          <p className="text-xs text-fg-muted">
-            {t('hub.sources.notify.status.complex', { count: notificationSummary.rules.length })}
-          </p>
-        ) : (
-          <SourceNotificationSection
-            draft={notifyDraft}
-            onChange={setNotifyDraft}
-            destinations={destinations}
-            onDestinationCreated={onDestinationCreated}
-            isNew={!mailbox && !savedAccount}
-            hasExistingRule={notificationSummary?.kind === 'simple'}
-            partialSaveError={partialError}
-            retrying={saving}
-            onRetry={() => {
-              void handleRetryNotification();
-            }}
-          />
-        )}
+        <SourceRuleLinks
+          sourceRef={mailbox ? makeSourceRef('mailbox', mailbox.id) : null}
+          linkedRules={
+            mailbox
+              ? linkedRulesForSource(rules, makeSourceRef('mailbox', mailbox.id), linkContext)
+              : []
+          }
+        />
 
         <details
           className="group rounded-lg border border-border bg-subtle/40"

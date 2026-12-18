@@ -31,6 +31,11 @@ export const MAIL_OUTBOX_LIMITS = {
   idFilterMaxCount: 500,
 } as const;
 
+/** Offset ceiling for console list pagination queries. */
+export const MAIL_CONSOLE_QUERY_LIMITS = {
+  maxOffset: 100_000,
+} as const;
+
 /** Global and per-account IMAP proxy defaults. */
 export const MAIL_PROXY_DEFAULTS = {
   maxUrlLength: 2048,

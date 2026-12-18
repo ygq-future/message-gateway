@@ -268,6 +268,14 @@
     outline-offset: 2px;
   }
 
+  /* Field shells own the focus border; nested controls must not draw a second outline. */
+  .mg-field:focus-visible,
+  .mg-field input:focus-visible,
+  .mg-field textarea:focus-visible,
+  .mg-field [tabindex]:focus-visible {
+    outline: none;
+  }
+
   /* Strip native number spinners if any input renders numeric */
   input[type='number']::-webkit-inner-spin-button,
   input[type='number']::-webkit-outer-spin-button {
@@ -320,15 +328,27 @@
  * Select triggers: Base UI returns focus to the trigger when the popup closes
  * after an outside click, so only keyboard focus or an open popup may highlight.
  */
-.mg-field[role='combobox']:focus-within {
+.mg-select-trigger:focus-within {
   border-color: var(--mg-border);
   box-shadow: none;
 }
 
-.mg-field[role='combobox']:focus-visible,
-.mg-field[role='combobox'][data-popup-open] {
+.mg-select-trigger.mg-select-inline {
+  border-color: transparent;
+  background-color: transparent;
+}
+
+.mg-select-trigger.mg-select-inline:hover:not(:focus-within):not([data-popup-open]):not(
+    [data-invalid='true']
+  ):not([data-disabled='true']) {
+  border-color: transparent;
+  background-color: var(--mg-subtle);
+}
+
+.mg-select-trigger:has(input:focus-visible),
+.mg-select-trigger[data-popup-open] {
   border-color: var(--mg-accent);
-  box-shadow: 0 0 0 2px color-mix(in oklch, var(--mg-accent) 20%, transparent);
+  box-shadow: none;
 }
 
 .mg-field[data-invalid='true'] {
@@ -339,15 +359,9 @@
   box-shadow: 0 0 0 2px color-mix(in oklch, var(--mg-danger) 20%, transparent);
 }
 
-.mg-field[data-invalid='true'][role='combobox']:focus-within {
+.mg-select-trigger[data-invalid='true']:focus-within {
   border-color: var(--mg-danger);
   box-shadow: none;
-}
-
-.mg-field[data-invalid='true'][role='combobox']:focus-visible,
-.mg-field[data-invalid='true'][role='combobox'][data-popup-open] {
-  border-color: var(--mg-danger);
-  box-shadow: 0 0 0 2px color-mix(in oklch, var(--mg-danger) 20%, transparent);
 }
 
 .mg-motion-pulse {

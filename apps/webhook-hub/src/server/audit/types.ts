@@ -56,26 +56,6 @@ export interface AuditNormalizedStage {
   event: AuditEventSnapshot;
 }
 
-export const AUDIT_RESTORATION_STATUSES = [
-  'none',
-  'complete',
-  'partial',
-  'expired',
-  'unavailable',
-] as const;
-export type AuditRestorationStatus = (typeof AUDIT_RESTORATION_STATUSES)[number];
-
-/** Operator-facing summary of automatic placeholder restoration for one audit display copy. */
-export interface AuditRestorationSummary {
-  status: AuditRestorationStatus;
-  /** Placeholder occurrences replaced with their decrypted source value in this response. */
-  restored: number;
-  /** Placeholder occurrences left redacted because the mapping retention window closed. */
-  expired: number;
-  /** Placeholder occurrences left redacted because no usable mapping exists. */
-  unavailable: number;
-}
-
 export interface AuditRedactionStage {
   totalHits: number;
   byType: Record<string, number>;
@@ -91,8 +71,9 @@ export interface AuditAiStage {
   latencyMs: number;
   providerId?: string;
   tokenUsage?: AiTokenUsage;
-  /** Placeholder-safe provider output; restored values are never written to disk. */
   output?: AiPatch;
+  /** Original response for the AI request comparison view. */
+  providerOutput?: AiPatch;
   fallbackApplied: boolean;
   fallbackReason?: string;
   error?: string;
@@ -120,6 +101,24 @@ export interface AuditRoutingStage {
   dedup?: MailDedupMatch;
 }
 
+/** Reference envelope fields from the first email in a deduplicated mail audit. */
+export interface AuditDedupReference {
+  mailbox?: AuditDedupMailbox;
+  eventId: string;
+  /** False when the original audit row is no longer retained. */
+  available: boolean;
+  subject: string;
+  senderName: string | null;
+  senderAddress: string | null;
+}
+
+/** Mailbox that collected the duplicate, resolved from the event's accountId. */
+export interface AuditDedupMailbox {
+  accountId: string;
+  name: string | null;
+  address: string | null;
+}
+
 export interface EventAuditRecord {
   id: string;
   eventId: string;
@@ -138,7 +137,6 @@ export interface EventAuditRecord {
   hasRawPayload: boolean;
   rawPayloadExpiresAt: number | null;
   createdAt: number;
-  restoration?: AuditRestorationSummary;
 }
 
 export interface EventAuditListItem {
@@ -153,12 +151,18 @@ export interface EventAuditListItem {
   receivedAt: string;
   createdAt: number;
   hasRawPayload: boolean;
-  /** Placeholder-safe message subject from the redacted normalized snapshot. */
   subject: string;
   senderName: string | null;
   senderAddress: string | null;
-  /** Source mailbox/folder metadata from the redacted normalized snapshot. */
+  recipientName: string | null;
+  recipientAddress: string | null;
   sourceMailbox: string | null;
+  sourceMailboxAddress: string | null;
   sourceFolder: string | null;
-  restoration?: AuditRestorationSummary;
+  /** Mailbox account id stored on the event metadata, when present. */
+  sourceAccountId: string | null;
+  /** Reference metadata from the first email; present only on deduplicated rows. */
+  dedupReference?: AuditDedupReference;
+  /** Actual collecting mailbox resolved from the duplicate row's accountId. */
+  dedupMailbox?: AuditDedupMailbox;
 }

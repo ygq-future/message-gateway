@@ -14,7 +14,12 @@ import {
 import type { ChannelAliasSummary } from '@mg/shared/contracts';
 import { DEFAULT_PAGE_SIZE } from '../../../defaults';
 import { HubApiError, hubApi, type AuditListItem, type RoutingRule, type SourceType } from '../api';
-import { draftHasSourceConstraint, hasExplicitSourceChoice } from './routing/selection';
+import {
+  applySourceRefToDraft,
+  draftHasSourceConstraint,
+  hasExplicitSourceChoice,
+  parseRoutingSourceRef,
+} from './routing/selection';
 import { useAiReadiness } from '../ai-readiness-context';
 import {
   RoutingRuleForm,
@@ -52,6 +57,8 @@ function hasExtraConditions(draft: RoutingDraft): boolean {
 export interface RoutingRuleDrawerProps {
   open: boolean;
   rule: RoutingRule | null;
+  /** Source ref (`mailbox:<id>` / `webhook:<key>`) prefilled for a new rule, never dirty. */
+  initialSourceRef?: string | null;
   channels: ReadonlyArray<ChannelAliasSummary>;
   mailboxes?: ReadonlyArray<{ id: string; name: string; emailAddress: string }>;
   sources?: ReadonlyArray<RoutingSourceOption>;
@@ -63,6 +70,7 @@ export interface RoutingRuleDrawerProps {
 export function RoutingRuleDrawer({
   open,
   rule,
+  initialSourceRef = null,
   channels,
   mailboxes = [],
   sources = [],
@@ -76,7 +84,12 @@ export function RoutingRuleDrawer({
   // Freeze readiness for the new-rule default so a later readiness refresh never dirties an
   // untouched form; existing rules always keep their saved mode and preset.
   const [initialAiReady] = useState(aiReady);
-  const [draft, setDraft] = useState<RoutingDraft>(() => toRoutingDraft(rule, initialAiReady));
+  const prefillSourceRef = rule ? null : (parseRoutingSourceRef(initialSourceRef)?.ref ?? null);
+  const baseline = useMemo(() => {
+    const base = toRoutingDraft(rule, initialAiReady);
+    return rule ? base : applySourceRefToDraft(base, prefillSourceRef);
+  }, [rule, initialAiReady, prefillSourceRef]);
+  const [draft, setDraft] = useState<RoutingDraft>(() => baseline);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [versionConflictRule, setVersionConflictRule] = useState<RoutingRule | null>(null);
@@ -96,8 +109,11 @@ export function RoutingRuleDrawer({
   const formRef = useRef<HTMLFormElement>(null);
   const initializedKeyRef = useRef<string | null>(null);
 
-  const draftKey = rule ? `hub:routing:${rule.id}` : 'hub:routing:new';
-  const baseline = useMemo(() => toRoutingDraft(rule, initialAiReady), [rule, initialAiReady]);
+  const draftKey = rule
+    ? `hub:routing:${rule.id}`
+    : prefillSourceRef
+      ? `hub:routing:new:source:${prefillSourceRef}`
+      : 'hub:routing:new';
   const formDraft = useDrawerDraft({ key: draftKey, baseline, value: draft, enabled: open });
   const close = useDrawerCloseGuard({
     isDirty: formDraft.isDirty,

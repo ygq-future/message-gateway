@@ -420,10 +420,7 @@ function readAiField(patch: AiPatch | undefined, token: string): string | null {
 }
 
 /**
- * Builds the operator comparison for one mapping: what the AI saw, what it returned (still
- * placeholder-safe) and the push body when retained. Nothing here re-introduces plaintext; the
- * restored variant is only produced when a caller passes the explicitly revealed value.
- */
+/** Compare the exact AI response with the value the operator chose to reveal. */
 export function buildRedactionComparison(
   mapping: RedactionMappingListItem,
   audit: EventAuditRecord | null,
@@ -441,7 +438,7 @@ export function buildRedactionComparison(
 
   const match = findMatchingAuditHit(mapping, audit.redaction.hits);
   const aiStage: AuditAiStage = audit.ai;
-  const rawOutput = readAiField(aiStage.output, mapping.placeholder);
+  const rawOutput = readAiField(aiStage.providerOutput ?? aiStage.output, mapping.placeholder);
   const outbound = audit.routing.routes.find((route) => route.status === 'dispatched');
   const comparison: RedactionMappingComparison = {
     ...base,

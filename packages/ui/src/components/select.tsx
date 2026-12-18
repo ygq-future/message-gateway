@@ -1,6 +1,17 @@
-import { useState, useMemo, type KeyboardEvent } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactElement,
+  type ReactNode,
+  type RefObject,
+} from 'react';
 import { Combobox as BaseCombobox } from '@base-ui/react/combobox';
-import { Select as BaseSelect } from '@base-ui/react/select';
+import { Tooltip as BaseTooltip } from '@base-ui/react/tooltip';
 import { Check, ChevronDown } from 'lucide-react';
 import { cn } from '../cn';
 import { useI18n } from '../i18n';
@@ -8,6 +19,7 @@ import {
   clearFilteredSelection,
   filterSelectOptions,
   invertFilteredSelection,
+  resolveSelectInputState,
   selectAllFiltered,
   type SelectOption,
 } from './select-model';
@@ -31,6 +43,15 @@ interface SelectCommonProps<T extends string> {
   'aria-labelledby'?: string;
   'aria-describedby'?: string;
   className?: string;
+  /** Optional helper line rendered under the trigger as a single truncated line. */
+  description?: string;
+  /** Optional content rendered at the bottom of the popup panel (e.g. AI readiness notice). */
+  footer?: ReactNode;
+  /** Popup width follows the trigger by default; content mode sizes to the panel content up to viewport limits. */
+  popupWidth?: 'trigger' | 'content';
+  /** Inline renders a compact ghost trigger; field renders the standard bordered field trigger. */
+  triggerVariant?: 'field' | 'inline';
+  triggerTone?: 'default' | 'warning';
   /** Turns the trigger into a real editable input that filters label, description and keywords. */
   searchable?: boolean;
 }
@@ -44,6 +65,7 @@ interface SingleSelectProps<T extends string = string> extends SelectCommonProps
 
 interface MultiSelectProps<T extends string = string> extends SelectCommonProps<T> {
   multiple: true;
+  bulkActions?: boolean;
   value?: T[];
   defaultValue?: T[];
   onValueChange?: (value: T[]) => void;
@@ -51,31 +73,87 @@ interface MultiSelectProps<T extends string = string> extends SelectCommonProps<
 
 export type SelectProps<T extends string = string> = SingleSelectProps<T> | MultiSelectProps<T>;
 
+const TOOLTIP_POPUP_CLASS =
+  'max-w-[min(20rem,var(--available-width))] rounded-md border border-border bg-elevated px-2.5 py-1.5 text-xs font-medium text-fg shadow-md data-ending-style:animate-out data-ending-style:fade-out-0 data-starting-style:animate-in data-starting-style:fade-in-0';
+
+function OverflowTooltip({
+  content,
+  children,
+  measureRef,
+  disabled = false,
+}: {
+  content: ReactNode;
+  children: ReactElement;
+  measureRef: RefObject<HTMLElement | null>;
+  disabled?: boolean;
+}) {
+  const [overflow, setOverflow] = useState(false);
+  const check = useCallback(() => {
+    const element = measureRef.current;
+    if (!element) {
+      setOverflow(false);
+      return;
+    }
+    setOverflow(
+      element.scrollWidth > element.clientWidth + 1 ||
+        element.scrollHeight > element.clientHeight + 1,
+    );
+  }, [measureRef]);
+
+  useEffect(() => {
+    check();
+    const element = measureRef.current;
+    if (!element || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(check);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [check, content, measureRef]);
+
+  return (
+    <BaseTooltip.Root disabled={disabled || !overflow}>
+      <BaseTooltip.Trigger render={children} />
+      <BaseTooltip.Portal>
+        <BaseTooltip.Positioner side="top" sideOffset={6} className="z-50">
+          <BaseTooltip.Popup role="tooltip" className={TOOLTIP_POPUP_CLASS}>
+            <span className="block max-h-52 overflow-y-auto wrap-anywhere whitespace-pre-wrap">
+              {content}
+            </span>
+          </BaseTooltip.Popup>
+        </BaseTooltip.Positioner>
+      </BaseTooltip.Portal>
+    </BaseTooltip.Root>
+  );
+}
+
+function OverflowText({ text, className, id }: { text: string; className?: string; id?: string }) {
+  const ref = useRef<HTMLSpanElement>(null);
+  return (
+    <OverflowTooltip content={text} measureRef={ref} disabled={!text}>
+      <span ref={ref} id={id} className={cn('block min-w-0 truncate', className)}>
+        {text}
+      </span>
+    </OverflowTooltip>
+  );
+}
+
 export function Select<T extends string = string>(props: SelectProps<T>) {
   const {
     options,
-    placeholder,
     emptyText,
     emptyAction,
     loading = false,
     loadError,
     onRetry,
     disabled = false,
-    invalid = false,
     id,
-    name,
     'aria-label': ariaLabel,
     'aria-labelledby': ariaLabelledBy,
     'aria-describedby': ariaDescribedBy,
     className,
-    searchable = false,
   } = props;
   const { t } = useI18n();
-  const isMultiple = props.multiple === true;
-  const controlledSingle = isMultiple ? undefined : props.value;
-  const stale = controlledSingle != null && !options.some((o) => o.value === controlledSingle);
-
   if (loading || loadError || options.length === 0) {
+    const stale = !props.multiple && props.value != null;
     const message = loading
       ? t('common.status.loading')
       : loadError ||
@@ -115,80 +193,6 @@ export function Select<T extends string = string>(props: SelectProps<T>) {
     );
   }
 
-  if (!isMultiple && !searchable) {
-    const items = options.map((opt) => ({ value: opt.value, label: opt.label }));
-    const singleValueChange = props.onValueChange;
-    return (
-      <BaseSelect.Root<T>
-        value={controlledSingle}
-        defaultValue={props.defaultValue}
-        items={items}
-        disabled={disabled}
-        name={name}
-        onValueChange={(nextValue) => {
-          if (nextValue !== null && singleValueChange) {
-            singleValueChange(nextValue);
-          }
-        }}
-      >
-        <BaseSelect.Trigger
-          id={id}
-          aria-label={ariaLabel}
-          aria-labelledby={ariaLabelledBy}
-          aria-describedby={ariaDescribedBy}
-          aria-invalid={invalid || stale || undefined}
-          data-invalid={invalid || stale || undefined}
-          className={cn(
-            'mg-field inline-flex min-h-8 w-full cursor-pointer items-center justify-between gap-2 rounded-md border bg-surface px-2.5 text-left text-[13px] text-fg transition-colors disabled:cursor-not-allowed disabled:bg-subtle disabled:opacity-60',
-            className,
-          )}
-        >
-          {stale && controlledSingle !== undefined ? (
-            <span className="truncate">{t('common.form.unavailable')}</span>
-          ) : (
-            <BaseSelect.Value
-              className="truncate data-placeholder:text-fg-subtle"
-              placeholder={placeholder ?? t('common.form.selectPlaceholder')}
-            />
-          )}
-          <BaseSelect.Icon className="shrink-0 text-fg-muted">
-            <ChevronDown className="size-3.5" aria-hidden="true" />
-          </BaseSelect.Icon>
-        </BaseSelect.Trigger>
-        <BaseSelect.Portal>
-          <BaseSelect.Positioner sideOffset={6} alignItemWithTrigger={false} className="z-50">
-            <BaseSelect.Popup className="max-h-[min(18rem,var(--available-height))] w-(--anchor-width) max-w-(--available-width) overflow-y-auto rounded-md border border-border bg-elevated p-1 text-fg shadow-md outline-none data-ending-style:animate-out data-ending-style:fade-out-0 data-ending-style:zoom-out-95 data-starting-style:animate-in data-starting-style:fade-in-0 data-starting-style:zoom-in-95">
-              <BaseSelect.List className="flex flex-col gap-0.5">
-                {options.map((opt) => (
-                  <BaseSelect.Item
-                    key={opt.value}
-                    value={opt.value}
-                    disabled={opt.disabled}
-                    className="flex min-h-8 shrink-0 cursor-pointer items-center justify-between gap-2 rounded px-2 py-1.5 text-[13px] text-fg outline-none select-none data-disabled:cursor-not-allowed data-disabled:opacity-45 data-highlighted:bg-subtle"
-                  >
-                    <div className="min-w-0 flex-1">
-                      <BaseSelect.ItemText className="block truncate font-medium">
-                        {opt.label}
-                      </BaseSelect.ItemText>
-                      {opt.description ? (
-                        <span className="block text-xs wrap-anywhere whitespace-normal text-fg-muted">
-                          {opt.description}
-                        </span>
-                      ) : null}
-                    </div>
-                    <BaseSelect.ItemIndicator className="shrink-0 text-accent">
-                      <Check className="size-3.5" aria-hidden="true" />
-                    </BaseSelect.ItemIndicator>
-                  </BaseSelect.Item>
-                ))}
-              </BaseSelect.List>
-            </BaseSelect.Popup>
-          </BaseSelect.Positioner>
-        </BaseSelect.Portal>
-      </BaseSelect.Root>
-    );
-  }
-
   return <ComboSelect {...props} />;
 }
 
@@ -198,6 +202,11 @@ function ComboSelect<T extends string>(props: SelectProps<T>) {
     placeholder,
     searchPlaceholder,
     emptyText,
+    description,
+    footer,
+    popupWidth = 'trigger',
+    triggerVariant = 'field',
+    triggerTone = 'default',
     disabled = false,
     invalid = false,
     id,
@@ -210,8 +219,12 @@ function ComboSelect<T extends string>(props: SelectProps<T>) {
   } = props;
   const { t } = useI18n();
   const isMultiple = props.multiple === true;
+  const inline = triggerVariant === 'inline';
+  const descriptionId = useId();
+  const tooltipMeasureRef = useRef<HTMLSpanElement>(null);
+  const triggerRef = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
-  const [query, setQuery] = useState('');
+  const [query, setQuery] = useState<string | null>(null);
   const [uncontrolledSingle, setUncontrolledSingle] = useState<T | null>(() =>
     isMultiple ? null : (props.defaultValue ?? null),
   );
@@ -237,7 +250,7 @@ function ComboSelect<T extends string>(props: SelectProps<T>) {
     () => selectedValues.map((value) => optionByValue.get(value) ?? { value, label: value }),
     [selectedValues, optionByValue],
   );
-  const activeQuery = searchable ? query : '';
+  const activeQuery = searchable ? (query ?? '') : '';
   const filteredOptions = useMemo(
     () => filterSelectOptions(options, activeQuery),
     [options, activeQuery],
@@ -268,8 +281,20 @@ function ComboSelect<T extends string>(props: SelectProps<T>) {
     : stale
       ? t('common.form.unavailable')
       : (selectedSingleOption?.label ?? '');
-  const inputValue = searchable && open ? query : closedInputValue;
-  const inputPlaceholder = searchable && open ? resolvedSearch : resolvedPlaceholder;
+  // Open/focus shows the selected label as a muted placeholder until typing starts; blur/Escape
+  // or clearing the query restores it without selecting any input text.
+  const inputState = resolveSelectInputState({
+    searchable,
+    open,
+    query,
+    closedValue: closedInputValue,
+    placeholder: resolvedPlaceholder,
+    searchPlaceholder: resolvedSearch,
+  });
+  const triggerTooltipText = isMultiple ? fullSummary : closedInputValue;
+  const describedBy = description
+    ? [ariaDescribedBy, descriptionId].filter(Boolean).join(' ')
+    : ariaDescribedBy;
   const selectableFiltered = filteredOptions.filter((option) => !option.disabled);
   const allFilteredSelected =
     selectableFiltered.length > 0 &&
@@ -278,7 +303,7 @@ function ComboSelect<T extends string>(props: SelectProps<T>) {
 
   const closePopup = () => {
     setOpen(false);
-    setQuery('');
+    setQuery(null);
   };
   const handleOpenChange = (next: boolean, details?: { reason?: string; cancel?: () => void }) => {
     if (next) {
@@ -292,11 +317,9 @@ function ComboSelect<T extends string>(props: SelectProps<T>) {
     closePopup();
   };
   const handleInputValueChange = (next: string, details?: { reason?: string }) => {
-    if (!searchable) return;
-    if (details?.reason === 'input-change') {
-      setQuery(next);
-      setOpen(true);
-    }
+    if (!searchable || details?.reason !== 'input-change') return;
+    setQuery(next || null);
+    setOpen(true);
   };
   const handleInputKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.nativeEvent.isComposing) return;
@@ -309,6 +332,11 @@ function ComboSelect<T extends string>(props: SelectProps<T>) {
       return;
     }
     if (event.key === 'ArrowDown' && !open) {
+      event.preventDefault();
+      setOpen(true);
+      return;
+    }
+    if (!searchable && !open && (event.key === 'Enter' || event.key === ' ')) {
       event.preventDefault();
       setOpen(true);
     }
@@ -328,43 +356,107 @@ function ComboSelect<T extends string>(props: SelectProps<T>) {
     closePopup();
   };
 
+  const trigger = (
+    <div
+      ref={triggerRef}
+      data-invalid={invalid || stale || undefined}
+      data-popup-open={open || undefined}
+      data-disabled={disabled || undefined}
+      className={cn(
+        'mg-field mg-select-trigger relative flex min-w-0 items-center rounded-md border transition-colors',
+        inline
+          ? 'mg-select-inline min-h-7 max-w-full overflow-hidden pl-1.5 text-xs'
+          : 'min-h-8 w-full pl-2.5 text-[13px]',
+        triggerTone === 'warning' ? 'text-warning' : 'text-fg',
+        disabled
+          ? cn('cursor-not-allowed opacity-60', !inline && 'bg-subtle')
+          : inline
+            ? 'bg-transparent'
+            : 'bg-surface',
+      )}
+    >
+      <BaseCombobox.Input
+        id={id}
+        readOnly={!searchable}
+        aria-label={ariaLabel}
+        aria-labelledby={ariaLabelledBy}
+        aria-describedby={describedBy}
+        aria-invalid={invalid || stale || undefined}
+        data-invalid={invalid || stale || undefined}
+        placeholder={inputState.placeholder}
+        onFocus={() => {
+          if (searchable && !disabled) setOpen(true);
+        }}
+        onKeyDown={handleInputKeyDown}
+        className={cn(
+          'max-w-full min-w-0 bg-transparent text-inherit outline-none disabled:cursor-not-allowed',
+          inputState.muted ? 'placeholder:text-fg-muted' : 'placeholder:text-fg-subtle',
+          inline ? 'field-sizing-content w-auto py-1 pr-5' : 'w-full py-1.5 pr-6',
+          !searchable && 'cursor-pointer caret-transparent select-none',
+        )}
+      />
+      <span
+        ref={tooltipMeasureRef}
+        aria-hidden="true"
+        className={cn(
+          'pointer-events-none invisible absolute inset-y-0 block overflow-hidden whitespace-nowrap',
+          inline ? 'right-5 left-1.5' : 'right-6 left-2.5',
+        )}
+      >
+        {triggerTooltipText}
+      </span>
+      <ChevronDown
+        className={cn(
+          'pointer-events-none absolute top-1/2 size-3.5 -translate-y-1/2 text-fg-muted',
+          inline ? 'right-1.5' : 'right-2.5',
+        )}
+        aria-hidden="true"
+      />
+    </div>
+  );
+
+  const triggerWithTooltip = (
+    <OverflowTooltip
+      content={triggerTooltipText}
+      measureRef={tooltipMeasureRef}
+      disabled={!triggerTooltipText}
+    >
+      {trigger}
+    </OverflowTooltip>
+  );
+
   const comboboxContent = (
     <>
-      <div className={cn('relative min-w-0', className)}>
-        <BaseCombobox.Input
-          id={id}
-          readOnly={!searchable}
-          aria-label={ariaLabel}
-          aria-labelledby={ariaLabelledBy}
-          aria-describedby={ariaDescribedBy}
-          aria-invalid={invalid || stale || undefined}
-          data-invalid={invalid || stale || undefined}
-          placeholder={inputPlaceholder}
-          title={isMultiple && fullSummary ? fullSummary : undefined}
-          onFocus={() => {
-            if (searchable && !disabled) setOpen(true);
-          }}
-          onKeyDown={handleInputKeyDown}
-          className={cn(
-            'mg-field min-h-8 w-full rounded-md border bg-surface pr-8 pl-2.5 text-[13px] text-fg transition-colors placeholder:text-fg-subtle disabled:cursor-not-allowed disabled:bg-subtle disabled:opacity-60',
-            !searchable && 'cursor-pointer caret-transparent',
-          )}
-        />
-        <ChevronDown
-          className="pointer-events-none absolute top-1/2 right-2.5 size-3.5 -translate-y-1/2 text-fg-muted"
-          aria-hidden="true"
-        />
-      </div>
+      {description ? (
+        <div className={cn('flex min-w-0 flex-col gap-1', className)}>
+          {triggerWithTooltip}
+          <OverflowText
+            id={descriptionId}
+            text={description}
+            className="text-[11px] leading-snug text-fg-muted"
+          />
+        </div>
+      ) : (
+        <div className={cn('min-w-0', inline ? 'inline-flex max-w-full' : 'relative', className)}>
+          {triggerWithTooltip}
+        </div>
+      )}
       <BaseCombobox.Portal>
-        <BaseCombobox.Positioner sideOffset={6} align="start" className="z-50">
-          <BaseCombobox.Popup className="flex max-h-[min(20rem,var(--available-height))] w-(--anchor-width) max-w-(--available-width) flex-col overflow-hidden rounded-md border border-border bg-elevated p-1 text-fg shadow-md outline-none data-ending-style:animate-out data-ending-style:fade-out-0 data-ending-style:zoom-out-95 data-starting-style:animate-in data-starting-style:fade-in-0 data-starting-style:zoom-in-95">
-            {isMultiple ? (
+        <BaseCombobox.Positioner anchor={triggerRef} sideOffset={6} align="start" className="z-50">
+          <BaseCombobox.Popup
+            className={cn(
+              'flex max-h-[min(20rem,var(--available-height))] flex-col overflow-hidden rounded-md border border-border bg-elevated p-1 text-fg shadow-md outline-none data-ending-style:animate-out data-ending-style:fade-out-0 data-ending-style:zoom-out-95 data-starting-style:animate-in data-starting-style:fade-in-0 data-starting-style:zoom-in-95',
+              popupWidth === 'content'
+                ? 'w-max max-w-[min(22rem,var(--available-width))]'
+                : 'w-(--anchor-width) max-w-(--available-width)',
+            )}
+          >
+            {props.multiple && props.bulkActions !== false ? (
               <div className="mb-1 flex shrink-0 flex-wrap items-center justify-between gap-x-2 gap-y-1 border-b border-border px-1.5 pt-0.5 pb-1.5 text-[11px] text-fg-muted">
                 <span>{t('common.form.selectedCount', { count: selectedValues.length })}</span>
                 <div className="flex items-center gap-0.5">
                   <button
                     type="button"
-
                     disabled={selectableFiltered.length === 0 || allFilteredSelected}
                     onMouseDown={(event) => event.preventDefault()}
                     onClick={() =>
@@ -376,7 +468,6 @@ function ComboSelect<T extends string>(props: SelectProps<T>) {
                   </button>
                   <button
                     type="button"
-
                     disabled={selectableFiltered.length === 0}
                     onMouseDown={(event) => event.preventDefault()}
                     onClick={() =>
@@ -388,7 +479,6 @@ function ComboSelect<T extends string>(props: SelectProps<T>) {
                   </button>
                   <button
                     type="button"
-
                     disabled={!anyFilteredSelected}
                     onMouseDown={(event) => event.preventDefault()}
                     onClick={() =>
@@ -407,28 +497,62 @@ function ComboSelect<T extends string>(props: SelectProps<T>) {
               </p>
             ) : (
               <BaseCombobox.List className="flex min-h-0 flex-col gap-0.5 overflow-y-auto overscroll-contain">
-                {filteredOptions.map((opt) => (
-                  <BaseCombobox.Item
-                    key={opt.value}
-                    value={opt.value}
-                    disabled={opt.disabled}
-                    className="flex min-h-8 shrink-0 cursor-pointer items-center justify-between gap-2 rounded px-2 py-1.5 text-[13px] text-fg outline-none select-none data-disabled:cursor-not-allowed data-disabled:opacity-45 data-highlighted:bg-subtle"
-                  >
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate font-medium">{opt.label}</span>
-                      {opt.description ? (
-                        <span className="block text-xs wrap-anywhere whitespace-normal text-fg-muted">
-                          {opt.description}
+                {filteredOptions.map((opt) => {
+                  const hasDescription = Boolean(opt.description);
+                  return (
+                    <BaseCombobox.Item
+                      key={opt.value}
+                      value={opt.value}
+                      disabled={opt.disabled}
+                      className={cn(
+                        'flex min-h-9 w-full shrink-0 cursor-pointer gap-2 rounded px-2 py-1.5 text-left text-[13px] text-fg outline-none select-none data-disabled:cursor-not-allowed data-disabled:opacity-45 data-highlighted:bg-subtle data-selected:bg-accent/10 data-selected:text-accent data-selected:data-highlighted:bg-accent/15',
+                        hasDescription ? 'items-start' : 'items-center',
+                      )}
+                    >
+                      {opt.icon ? (
+                        <span
+                          className={cn(
+                            'flex size-3.5 shrink-0 items-center justify-center',
+                            hasDescription && 'mt-0.5',
+                          )}
+                          aria-hidden="true"
+                        >
+                          {opt.icon}
                         </span>
                       ) : null}
-                    </span>
-                    <BaseCombobox.ItemIndicator className="shrink-0 text-accent">
-                      <Check className="size-3.5" aria-hidden="true" />
-                    </BaseCombobox.ItemIndicator>
-                  </BaseCombobox.Item>
-                ))}
+                      <span className="flex min-w-0 flex-1 flex-col text-left">
+                        <OverflowText
+                          text={opt.label}
+                          className={cn('font-medium', hasDescription && 'leading-snug')}
+                        />
+                        {opt.description ? (
+                          <OverflowText
+                            text={opt.description}
+                            className="text-[11px] leading-snug text-fg-muted"
+                          />
+                        ) : null}
+                      </span>
+                      <span
+                        className={cn(
+                          'flex size-3.5 shrink-0 items-center justify-center text-accent',
+                          hasDescription && 'mt-0.5',
+                        )}
+                        aria-hidden="true"
+                      >
+                        <BaseCombobox.ItemIndicator>
+                          <Check className="size-3.5" aria-hidden="true" />
+                        </BaseCombobox.ItemIndicator>
+                      </span>
+                    </BaseCombobox.Item>
+                  );
+                })}
               </BaseCombobox.List>
             )}
+            {footer ? (
+              <div className="mt-1 w-0 min-w-full shrink-0 border-t border-border px-2 pt-2 text-xs whitespace-normal text-fg-muted">
+                {footer}
+              </div>
+            ) : null}
           </BaseCombobox.Popup>
         </BaseCombobox.Positioner>
       </BaseCombobox.Portal>
@@ -441,11 +565,12 @@ function ComboSelect<T extends string>(props: SelectProps<T>) {
         multiple
         items={optionValues}
         filteredItems={filteredValues}
+        filter={null}
         value={selectedValues}
         onValueChange={handleMultipleValueChange}
         open={open}
         onOpenChange={handleOpenChange}
-        inputValue={inputValue}
+        inputValue={inputState.value}
         onInputValueChange={handleInputValueChange}
         name={name}
         disabled={disabled}
@@ -460,11 +585,12 @@ function ComboSelect<T extends string>(props: SelectProps<T>) {
     <BaseCombobox.Root<T, false>
       items={optionValues}
       filteredItems={filteredValues}
+      filter={null}
       value={selectedSingle}
       onValueChange={handleSingleValueChange}
       open={open}
       onOpenChange={handleOpenChange}
-      inputValue={inputValue}
+      inputValue={inputState.value}
       onInputValueChange={handleInputValueChange}
       name={name}
       disabled={disabled}

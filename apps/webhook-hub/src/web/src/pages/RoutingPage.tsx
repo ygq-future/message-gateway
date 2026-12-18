@@ -1,4 +1,9 @@
-import { groupRulesBySource } from '../components/routing/selection';
+import {
+  buildRoutingPageUrl,
+  groupRulesBySource,
+  parseRoutingDeepLink,
+  type RoutingDeepLink,
+} from '../components/routing/selection';
 import { RuleCard } from '../components/routing/RuleCard';
 import { useEffect, useState } from 'react';
 import {
@@ -42,7 +47,20 @@ async function loadRoutingPage(refresh: boolean) {
   return { list, sync, mailboxDiscovery, sourceList, pushCopy };
 }
 
-export function RoutingPage({ initialRuleId }: { initialRuleId?: string } = {}) {
+function readRoutingDeepLink(): RoutingDeepLink | null {
+  if (typeof window === 'undefined') return null;
+  return parseRoutingDeepLink(window.location.search);
+}
+
+function clearRoutingDeepLinkFromUrl(): void {
+  if (typeof window === 'undefined') return;
+  const { pathname, search, hash } = window.location;
+  const current = `${pathname}${search}${hash}`;
+  const next = buildRoutingPageUrl(pathname, search, hash);
+  if (next !== current) window.history.replaceState(window.history.state, '', next);
+}
+
+export function RoutingPage() {
   const { t } = useI18n();
   const toast = useToast();
   const { ready: aiReady, readiness } = useAiReadiness();
@@ -58,12 +76,16 @@ export function RoutingPage({ initialRuleId }: { initialRuleId?: string } = {}) 
   const [pushLocale, setPushLocale] = useState<RoutingPushLocale>('zh-CN');
   const [error, setError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
-  const [drawerOpen, setDrawerOpen] = useState(false);
-  const [editing, setEditing] = useState<RoutingRule | null>(null);
+  const [drawer, setDrawer] = useState<RoutingDeepLink | { kind: 'new' } | null>(
+    readRoutingDeepLink,
+  );
+  const editing =
+    drawer?.kind === 'rule' ? (rules.find((rule) => rule.id === drawer.ruleId) ?? null) : null;
+  const prefillSourceRef = drawer?.kind === 'source' ? drawer.sourceRef : null;
+  const drawerOpen = drawer !== null && !loading && (drawer.kind !== 'rule' || editing !== null);
   const [deleting, setDeleting] = useState<RoutingRule | null>(null);
   const [deleteBusy, setDeleteBusy] = useState(false);
   const [upgradeConfirm, setUpgradeConfirm] = useState(false);
-
   useEffect(() => {
     let active = true;
     loadRoutingPage(false)
@@ -76,13 +98,6 @@ export function RoutingPage({ initialRuleId }: { initialRuleId?: string } = {}) 
         setMailboxes(mailboxDiscovery.mailboxes);
         setSources(sourceList.sources);
         setPushLocale(pushCopy.pushLocale);
-        if (initialRuleId) {
-          const target = list.rules.find((r) => r.id === initialRuleId);
-          if (target) {
-            setEditing(target);
-            setDrawerOpen(true);
-          }
-        }
       })
       .catch((err: unknown) => {
         if (active) {
@@ -99,7 +114,21 @@ export function RoutingPage({ initialRuleId }: { initialRuleId?: string } = {}) 
     return () => {
       active = false;
     };
-  }, [t, initialRuleId]);
+  }, [t]);
+
+  function closeDrawer() {
+    clearRoutingDeepLinkFromUrl();
+    setDrawer(null);
+  }
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onPopState = () => {
+      setDrawer(readRoutingDeepLink());
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
 
   const refreshRouting = async () => {
     setRefreshing(true);
@@ -277,8 +306,7 @@ export function RoutingPage({ initialRuleId }: { initialRuleId?: string } = {}) 
               variant="primary"
               leadingIcon={<Plus className="size-3.5" />}
               onClick={() => {
-                setEditing(null);
-                setDrawerOpen(true);
+                setDrawer({ kind: 'new' });
               }}
             >
               {t('hub.routing.add')}
@@ -358,8 +386,7 @@ export function RoutingPage({ initialRuleId }: { initialRuleId?: string } = {}) 
                       void moveRule(index, direction);
                     }}
                     onEdit={() => {
-                      setEditing(rule);
-                      setDrawerOpen(true);
+                      setDrawer({ kind: 'rule', ruleId: rule.id });
                     }}
                     onDelete={() => setDeleting(rule)}
                   />
@@ -399,23 +426,26 @@ export function RoutingPage({ initialRuleId }: { initialRuleId?: string } = {}) 
 
       {drawerOpen ? (
         <RoutingRuleDrawer
-          key={editing?.id ?? 'new'}
+          key={editing ? `rule:${editing.id}` : `new:${prefillSourceRef ?? 'blank'}`}
           open={drawerOpen}
           rule={editing}
+          initialSourceRef={editing ? null : prefillSourceRef}
           channels={channels}
           mailboxes={mailboxes}
           sources={sources}
           onDestinationCreated={(created) => {
             setChannels((prev) => [...prev.filter((c) => c.id !== created.id), created]);
           }}
-          onOpenChange={setDrawerOpen}
+          onOpenChange={(open) => {
+            if (!open) closeDrawer();
+          }}
           onSaved={(saved) => {
             setRules((prev) => {
               const index = prev.findIndex((row) => row.id === saved.id);
               if (index === -1) return [...prev, saved];
               return prev.map((row) => (row.id === saved.id ? saved : row));
             });
-            setDrawerOpen(false);
+            closeDrawer();
           }}
         />
       ) : null}

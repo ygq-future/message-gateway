@@ -2,12 +2,16 @@ import { describe, expect, it } from 'bun:test';
 import { canonicalEventSchema, type CanonicalEvent, type MailDedupMatch } from '@mg/shared';
 import type { FetchLike } from '../ai/types';
 import { recordMailDuplicate, sanitizeAuditPreviewText } from '../audit/store';
+import type { AuditDedupMailbox, AuditDedupReference } from '../audit/types';
+import { eventAudits } from '../db';
 import type { ChatGatewayPort } from '../gateway/client';
 import { createRoutingRule } from '../routing/store';
 import { routingRuleInputSchema } from '../routing/types';
+import type { WebhookHubRuntime } from '../runtime';
 import {
   adminCookieHeader,
   createFakeChatGatewayPort,
+  createFakeMailSourcePort,
   createTestAdminApp,
   createTestRuntime,
   seedQualifiedAiProvider,
@@ -97,8 +101,14 @@ interface AuditListEnvelope {
     subject: string;
     senderName: string | null;
     senderAddress: string | null;
+    recipientName: string | null;
+    recipientAddress: string | null;
     sourceMailbox: string | null;
+    sourceMailboxAddress: string | null;
     sourceFolder: string | null;
+    sourceAccountId: string | null;
+    dedupReference?: AuditDedupReference;
+    dedupMailbox?: AuditDedupMailbox;
   }>;
   total: number;
   limit: number;
@@ -109,6 +119,14 @@ interface AuditDetailEnvelope {
   audit: {
     id: string;
     status: string;
+    subject: string;
+    recipientName: string | null;
+    recipientAddress: string | null;
+    sourceMailbox: string | null;
+    sourceMailboxAddress: string | null;
+    sourceAccountId: string | null;
+    dedupReference?: AuditDedupReference;
+    dedupMailbox?: AuditDedupMailbox;
     ingress: { headers: Record<string, string> };
     normalized: {
       event: {
@@ -126,6 +144,76 @@ interface AuditDetailEnvelope {
       dedup?: MailDedupMatch;
     };
   };
+}
+
+function insertHistoricalAudit(
+  runtime: WebhookHubRuntime,
+  input: {
+    id: string;
+    eventId: string;
+    status: string;
+    createdAt: number;
+    title: string;
+    sender: Record<string, unknown>;
+    metadata: Record<string, unknown>;
+    routing: Record<string, unknown>;
+  },
+): void {
+  const occurredAt = '2026-12-11T01:00:00.000Z';
+  const receivedAt = '2026-12-11T01:00:01.000Z';
+  const aiStatus = input.status === 'deduplicated' ? 'skipped' : 'ok';
+  runtime.db.db
+    .insert(eventAudits)
+    .values({
+      id: input.id,
+      eventId: input.eventId,
+      sourceKey: 'mail-collector',
+      sourceType: 'email',
+      origin: 'internal',
+      status: input.status,
+      aiStatus,
+      occurredAt,
+      receivedAt,
+      stageIngressJson: JSON.stringify({
+        origin: 'internal',
+        sourceKey: 'mail-collector',
+        receivedAt,
+        contentType: null,
+        bodyBytes: 0,
+        headers: {},
+        rawPayload: 'disabled',
+        rawPayloadTruncated: false,
+      }),
+      stageNormalizedJson: JSON.stringify({
+        event: {
+          eventId: input.eventId,
+          idempotencyKey: `idem-${input.eventId}`,
+          sourceType: 'email',
+          sourceKey: 'mail-collector',
+          occurredAt,
+          receivedAt,
+          sender: input.sender,
+          title: input.title,
+          content: '',
+          tags: [],
+          metadata: input.metadata,
+        },
+      }),
+      stageRedactionJson: JSON.stringify({ totalHits: 0, byType: {}, byField: {}, hits: [] }),
+      stageAiJson: JSON.stringify({
+        status: aiStatus,
+        policy: 'inherit',
+        aiEnabled: false,
+        externalRequestMade: false,
+        latencyMs: 0,
+        fallbackApplied: false,
+      }),
+      stageRoutingJson: JSON.stringify(input.routing),
+      rawPayloadEnc: null,
+      rawPayloadExpiresAt: null,
+      createdAt: input.createdAt,
+    })
+    .run();
 }
 
 describe('audit admin API', () => {
@@ -213,8 +301,8 @@ describe('audit admin API', () => {
       });
       expect(detailRes.status).toBe(200);
       const detail = (await detailRes.json()) as AuditDetailEnvelope;
-      expect(detail.audit.redaction.totalHits).toBeGreaterThan(0);
-      expect(detail.audit.normalized.event.content).not.toContain('654321');
+      expect(detail.audit.redaction.totalHits).toBe(0);
+      expect(detail.audit.normalized.event.content).toContain('654321');
       expect(detail.audit.ingress.headers.authorization).toBe('[redacted]');
       expect(detail.audit.routing.routes[0]?.status).toBe('dispatched');
     } finally {
@@ -222,7 +310,7 @@ describe('audit admin API', () => {
     }
   });
 
-  it('records privacy-safe deduplicated mail audits and exposes them through filters', async () => {
+  it('records deduplicated mail audits with envelope fields but no body', async () => {
     const runtime = createTestRuntime({ now: () => NOW_MS });
     try {
       const event = canonicalEventSchema.parse({
@@ -239,7 +327,11 @@ describe('audit admin API', () => {
         tags: ['email', '163'],
         metadata: {
           accountId: 'acct-2',
+          accountName: 'Work Mail',
+          accountAddress: 'me@example.com',
           folder: 'INBOX',
+          recipientName: 'Ops',
+          recipientAddress: 'alice@example.com',
           bodyHashes: { exact: 'a'.repeat(64), normalized: 'b'.repeat(64) },
         },
       });
@@ -294,20 +386,235 @@ describe('audit admin API', () => {
       const detail = (await detailRes.json()) as AuditDetailEnvelope;
       expect(detail.audit.status).toBe('deduplicated');
       expect(detail.audit.ai.status).toBe('skipped');
+      const dedupItem = list.items[0];
+      expect(dedupItem).toMatchObject({
+        subject: 'Sensitive subject',
+        dedupMailbox: { accountId: 'acct-2', name: 'Work Mail', address: 'me@example.com' },
+        senderName: 'Sender',
+        senderAddress: 'sender@example.test',
+        recipientName: 'Ops',
+        recipientAddress: 'alice@example.com',
+        sourceMailbox: 'Work Mail',
+        sourceMailboxAddress: 'me@example.com',
+        sourceFolder: 'INBOX',
+      });
       expect(detail.audit.routing.routes).toEqual([]);
       expect(detail.audit.routing.dedup).toEqual(match);
       expect(detail.audit.normalized.event).toMatchObject({
-        title: '',
+        title: 'Sensitive subject',
         content: '',
-        sender: {},
+        sender: { name: 'Sender', address: 'sender@example.test' },
         tags: [],
-        metadata: { accountId: 'acct-2' },
+        metadata: {
+          accountId: 'acct-2',
+          accountName: 'Work Mail',
+          accountAddress: 'me@example.com',
+          folder: 'INBOX',
+          recipientName: 'Ops',
+          recipientAddress: 'alice@example.com',
+        },
       });
       const serialized = JSON.stringify(detail.audit);
-      expect(serialized).not.toContain('Sensitive subject');
       expect(serialized).not.toContain('Sensitive body');
       expect(serialized).not.toContain('a'.repeat(64));
       expect(serialized).not.toContain('b'.repeat(64));
+    } finally {
+      runtime.close();
+    }
+  });
+
+  it('shows historical dedup rows with first-email reference and collecting mailbox from accountId', async () => {
+    let mailboxListCalls = 0;
+    const runtime = createTestRuntime({
+      now: () => NOW_MS,
+      mailSources: createFakeMailSourcePort({
+        listMailboxes: () => {
+          mailboxListCalls += 1;
+          return Promise.resolve({
+            sourceKey: 'mail-collector',
+            fetchedAt: NOW_MS,
+            mailboxes: [
+              {
+                id: 'acct-first',
+                name: 'First Mailbox',
+                emailAddress: 'first@example.test',
+                providerPreset: 'custom',
+                enabled: true,
+                folders: ['INBOX'],
+                pollIntervalSeconds: 300,
+                lastPolledAt: null,
+                lastPollStatus: null,
+                lastError: null,
+                createdAt: '2026-12-11T00:00:00.000Z',
+                updatedAt: '2026-12-11T00:00:00.000Z',
+              },
+              {
+                id: 'acct-collect',
+                name: 'Collecting Mailbox',
+                emailAddress: 'collect@example.test',
+                providerPreset: 'custom',
+                enabled: true,
+                folders: ['INBOX'],
+                pollIntervalSeconds: 300,
+                lastPolledAt: null,
+                lastPollStatus: null,
+                lastError: null,
+                createdAt: '2026-12-11T00:00:00.000Z',
+                updatedAt: '2026-12-11T00:00:00.000Z',
+              },
+            ],
+          });
+        },
+      }),
+    });
+    try {
+      insertHistoricalAudit(runtime, {
+        id: 'audit-first',
+        eventId: 'evt-first',
+        status: 'unrouted',
+        createdAt: NOW_MS,
+        title: 'Original subject',
+        sender: { name: 'Original Sender', address: '{{EMAIL_original}}' },
+        metadata: {
+          accountId: 'acct-first',
+          accountName: 'First Mailbox',
+          accountAddress: 'first@example.test',
+          folder: 'INBOX',
+          recipientName: 'Original Recipient',
+          recipientAddress: '{{EMAIL_recipient}}',
+        },
+        routing: { suppressed: false, matchedRules: [], routes: [] },
+      });
+      const historicalMetadata = { accountId: 'acct-collect' };
+      const dedup = {
+        firstEventId: 'evt-first',
+        firstAccountId: 'acct-first',
+        accountId: 'acct-collect',
+        mode: 'normalized',
+        scope: 'all',
+        windowMinutes: 30,
+        stripForwardHeaders: true,
+      };
+      const routing = { suppressed: false, matchedRules: [], routes: [], dedup };
+      insertHistoricalAudit(runtime, {
+        id: 'audit-dup-1',
+        eventId: 'evt-dup-1',
+        status: 'deduplicated',
+        createdAt: NOW_MS + 1000,
+        title: '',
+        sender: {},
+        metadata: historicalMetadata,
+        routing,
+      });
+      insertHistoricalAudit(runtime, {
+        id: 'audit-dup-2',
+        eventId: 'evt-dup-2',
+        status: 'deduplicated',
+        createdAt: NOW_MS + 2000,
+        title: '',
+        sender: {},
+        metadata: historicalMetadata,
+        routing,
+      });
+      insertHistoricalAudit(runtime, {
+        id: 'audit-dup-missing',
+        eventId: 'evt-dup-missing',
+        status: 'deduplicated',
+        createdAt: NOW_MS + 3000,
+        title: '',
+        sender: {},
+        metadata: historicalMetadata,
+        routing: { ...routing, dedup: { ...dedup, firstEventId: 'evt-pruned' } },
+      });
+
+      const app = createTestAdminApp(runtime);
+      const listRes = await app.request('/api/audits?status=deduplicated', {
+        headers: headers(),
+      });
+      expect(listRes.status).toBe(200);
+      const list = (await listRes.json()) as AuditListEnvelope;
+      expect(list.total).toBe(3);
+      expect(mailboxListCalls).toBe(1);
+      const item = list.items.find((entry) => entry.id === 'audit-dup-1');
+      expect(item).toMatchObject({
+        status: 'deduplicated',
+        subject: '',
+        senderName: null,
+        senderAddress: null,
+        recipientName: null,
+        recipientAddress: null,
+        sourceAccountId: 'acct-collect',
+        sourceMailbox: 'Collecting Mailbox',
+        sourceMailboxAddress: 'collect@example.test',
+        dedupReference: {
+          eventId: 'evt-first',
+          available: true,
+          subject: 'Original subject',
+          senderName: 'Original Sender',
+          senderAddress: '{{EMAIL_original}}',
+        },
+        dedupMailbox: {
+          accountId: 'acct-collect',
+          name: 'Collecting Mailbox',
+          address: 'collect@example.test',
+        },
+      });
+      const serialized = JSON.stringify(item);
+      expect(serialized).not.toContain('First Mailbox');
+      expect(serialized).not.toContain('Original Recipient');
+      expect(serialized).not.toContain('{{EMAIL_recipient}}');
+      const missing = list.items.find((entry) => entry.id === 'audit-dup-missing');
+      expect(missing).toMatchObject({
+        dedupReference: {
+          eventId: 'evt-pruned',
+          available: false,
+          subject: '',
+          senderName: null,
+          senderAddress: null,
+        },
+        dedupMailbox: {
+          accountId: 'acct-collect',
+          name: 'Collecting Mailbox',
+          address: 'collect@example.test',
+        },
+      });
+
+      const stored = runtime.db.db
+        .select()
+        .from(eventAudits)
+        .all()
+        .find((row) => row.id === 'audit-dup-1');
+      expect(JSON.parse(stored?.stageNormalizedJson ?? '{}')).toMatchObject({
+        event: { title: '', sender: {}, metadata: historicalMetadata },
+      });
+
+      const detailRes = await app.request('/api/audits/audit-dup-1', { headers: headers() });
+      expect(detailRes.status).toBe(200);
+      const detail = (await detailRes.json()) as AuditDetailEnvelope;
+      expect(detail.audit).toMatchObject({
+        id: 'audit-dup-1',
+        status: 'deduplicated',
+        subject: '',
+        recipientName: null,
+        recipientAddress: null,
+        sourceAccountId: 'acct-collect',
+        sourceMailbox: 'Collecting Mailbox',
+        sourceMailboxAddress: 'collect@example.test',
+        dedupReference: {
+          eventId: 'evt-first',
+          available: true,
+          subject: 'Original subject',
+          senderName: 'Original Sender',
+          senderAddress: '{{EMAIL_original}}',
+        },
+        dedupMailbox: {
+          accountId: 'acct-collect',
+          name: 'Collecting Mailbox',
+          address: 'collect@example.test',
+        },
+      });
+      expect(detail.audit.normalized.event.metadata).toEqual(historicalMetadata);
+      expect(mailboxListCalls).toBe(2);
     } finally {
       runtime.close();
     }
@@ -332,7 +639,13 @@ describe('audit admin API', () => {
         title: 'Login code 654321\nsecond line',
         content: 'Your code is 654321',
         tags: [],
-        metadata: { accountName: 'Work Mail', folder: 'INBOX' },
+        metadata: {
+          accountName: 'Work Mail',
+          accountAddress: 'me@example.com',
+          folder: 'INBOX',
+          recipientName: 'Ops',
+          recipientAddress: 'alice@example.com',
+        },
       });
       await runtime.processEvent(event, {
         origin: 'hook',
@@ -347,17 +660,16 @@ describe('audit admin API', () => {
       const list = (await listRes.json()) as AuditListEnvelope;
       expect(list.total).toBe(1);
       const item = list.items[0];
-      expect(item?.subject).toContain('{{OTP_');
-      expect(item?.subject).not.toContain('654321');
+      expect(item?.subject).toContain('654321');
       expect(item?.subject).not.toContain('\n');
       expect(item?.senderName).toBe('Bank Alert');
-      expect(item?.senderAddress).toContain('{{EMAIL_');
-      expect(item?.senderAddress).not.toContain('alice@example.com');
+      expect(item?.senderAddress).toBe('alice@example.com');
+      expect(item?.recipientName).toBe('Ops');
+      expect(item?.recipientAddress).toBe('alice@example.com');
       expect(item?.sourceMailbox).toBe('Work Mail');
+      expect(item?.sourceMailboxAddress).toBe('me@example.com');
       expect(item?.sourceFolder).toBe('INBOX');
       const serialized = JSON.stringify(list);
-      expect(serialized).not.toContain('654321');
-      expect(serialized).not.toContain('alice@example.com');
       expect(serialized).not.toContain('"content"');
 
       expect(sanitizeAuditPreviewText('a\u0000b\n\tc   d', 20)).toBe('a b c d');

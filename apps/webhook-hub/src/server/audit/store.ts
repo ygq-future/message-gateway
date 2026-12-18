@@ -1,11 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import { decryptSecret, type CanonicalEvent, type MailDedupMatch } from '@mg/shared';
-import { and, count, desc, eq, gte, lt, lte, sql, type SQL } from 'drizzle-orm';
+import { and, asc, count, desc, eq, gte, inArray, lt, lte, sql, type SQL } from 'drizzle-orm';
 import { AUDIT_PREVIEW_LIMITS } from '../../defaults';
 import type { WebhookHubDbHandle } from '../db';
 import { eventAudits, type EventAuditRow } from '../db/schema';
 import {
   type AuditAiStage,
+  type AuditDedupMailbox,
+  type AuditDedupReference,
   type AuditEventSnapshot,
   type AuditIngressStage,
   type AuditNormalizedStage,
@@ -87,39 +89,66 @@ export interface AuditListPreview {
   subject: string;
   senderName: string | null;
   senderAddress: string | null;
+  recipientName: string | null;
+  recipientAddress: string | null;
   sourceMailbox: string | null;
+  sourceMailboxAddress: string | null;
   sourceFolder: string | null;
+  sourceAccountId: string | null;
 }
 
 function previewFromRaw(raw: {
   subject: string | null;
   senderName: string | null;
   senderAddress: string | null;
+  recipientName: string | null;
+  recipientAddress: string | null;
   sourceMailbox: string | null;
+  sourceMailboxAddress: string | null;
   sourceFolder: string | null;
+  sourceAccountId: string | null;
 }): AuditListPreview {
   return {
     subject: sanitizeAuditPreviewText(raw.subject, AUDIT_PREVIEW_LIMITS.subjectChars),
     senderName: nullablePreviewText(raw.senderName, AUDIT_PREVIEW_LIMITS.senderNameChars),
     senderAddress: nullablePreviewText(raw.senderAddress, AUDIT_PREVIEW_LIMITS.senderAddressChars),
+    recipientName: nullablePreviewText(raw.recipientName, AUDIT_PREVIEW_LIMITS.recipientNameChars),
+    recipientAddress: nullablePreviewText(
+      raw.recipientAddress,
+      AUDIT_PREVIEW_LIMITS.recipientAddressChars,
+    ),
     sourceMailbox: nullablePreviewText(raw.sourceMailbox, AUDIT_PREVIEW_LIMITS.sourceMailboxChars),
+    sourceMailboxAddress: nullablePreviewText(
+      raw.sourceMailboxAddress,
+      AUDIT_PREVIEW_LIMITS.sourceMailboxAddressChars,
+    ),
     sourceFolder: nullablePreviewText(raw.sourceFolder, AUDIT_PREVIEW_LIMITS.sourceFolderChars),
+    sourceAccountId: nullablePreviewText(
+      raw.sourceAccountId,
+      AUDIT_PREVIEW_LIMITS.sourceMailboxChars,
+    ),
   };
+}
+
+function metadataString(metadata: Record<string, unknown> | undefined, key: string): string | null {
+  const value = metadata?.[key];
+  return typeof value === 'string' ? value : null;
 }
 
 export function auditPreviewFromEvent(
   event: Partial<AuditEventSnapshot> | undefined,
 ): AuditListPreview {
   const metadata = event?.metadata;
-  const accountName =
-    metadata && typeof metadata.accountName === 'string' ? metadata.accountName : null;
-  const folder = metadata && typeof metadata.folder === 'string' ? metadata.folder : null;
   return previewFromRaw({
     subject: event?.title ?? null,
     senderName: event?.sender?.name ?? null,
     senderAddress: event?.sender?.address ?? null,
-    sourceMailbox: accountName,
-    sourceFolder: folder,
+    recipientName: metadataString(metadata, 'recipientName'),
+    recipientAddress: metadataString(metadata, 'recipientAddress'),
+    sourceMailbox: metadataString(metadata, 'accountName'),
+    sourceMailboxAddress: metadataString(metadata, 'accountAddress'),
+    sourceFolder: metadataString(metadata, 'folder'),
+    sourceAccountId: metadataString(metadata, 'accountId'),
   });
 }
 
@@ -139,7 +168,7 @@ function rowToListItem(row: EventAuditRow): Omit<EventAuditListItem, keyof Audit
   };
 }
 
-function rowToRecord(row: EventAuditRow): EventAuditRecord {
+function rowToRecord(row: EventAuditRow): EventAuditRecord & AuditListPreview {
   const normalized = parseJsonColumn<AuditNormalizedStage>(
     row.stageNormalizedJson,
     'stage_normalized_json',
@@ -185,10 +214,20 @@ export function insertEventAudit(handle: WebhookHubDbHandle, input: AuditWriteIn
     .run();
 }
 
+const DUPLICATE_ENVELOPE_METADATA_KEYS = [
+  'accountId',
+  'accountName',
+  'accountAddress',
+  'folder',
+  'recipientName',
+  'recipientAddress',
+] as const;
+
 /**
  * Persists a privacy-safe audit for an internal mail event that was skipped because its body
- * matched an earlier event. The snapshot carries identity only: no mail body, sender, tags or
- * body hashes are written, and AI/routing are explicitly marked as skipped.
+ * matched an earlier event. The snapshot keeps envelope display fields (subject, sender,
+ * recipient, mailbox and folder) but never the body, tags or body hashes; AI/routing are
+ * explicitly marked as skipped.
  */
 export function recordMailDuplicate(
   handle: WebhookHubDbHandle,
@@ -215,8 +254,14 @@ export function recordMailDuplicate(
   };
 
   const metadata: Record<string, unknown> = {};
-  const accountId = event.metadata.accountId;
-  if (typeof accountId === 'string' && accountId.length > 0) metadata.accountId = accountId;
+  for (const key of DUPLICATE_ENVELOPE_METADATA_KEYS) {
+    const value = event.metadata[key];
+    if (typeof value === 'string' && value.length > 0) metadata[key] = value;
+  }
+  const sender: AuditEventSnapshot['sender'] = {};
+  if (event.sender.name) sender.name = event.sender.name;
+  if (event.sender.address) sender.address = event.sender.address;
+  if (event.sender.platformId) sender.platformId = event.sender.platformId;
 
   insertEventAudit(handle, {
     id: randomUUID(),
@@ -246,8 +291,8 @@ export function recordMailDuplicate(
         sourceKey: event.sourceKey,
         occurredAt: event.occurredAt,
         receivedAt: event.receivedAt,
-        sender: {},
-        title: '',
+        sender,
+        title: event.title,
         content: '',
         tags: [],
         metadata,
@@ -308,8 +353,12 @@ function mapAuditListRow(row: {
   subject: string | null;
   senderName: string | null;
   senderAddress: string | null;
+  recipientName: string | null;
+  recipientAddress: string | null;
   sourceMailbox: string | null;
+  sourceMailboxAddress: string | null;
   sourceFolder: string | null;
+  sourceAccountId: string | null;
 }): EventAuditListItem {
   return {
     id: row.id,
@@ -327,41 +376,52 @@ function mapAuditListRow(row: {
   };
 }
 
+const previewColumns = {
+  id: eventAudits.id,
+  eventId: eventAudits.eventId,
+  sourceKey: eventAudits.sourceKey,
+  sourceType: eventAudits.sourceType,
+  origin: eventAudits.origin,
+  status: eventAudits.status,
+  aiStatus: eventAudits.aiStatus,
+  occurredAt: eventAudits.occurredAt,
+  receivedAt: eventAudits.receivedAt,
+  createdAt: eventAudits.createdAt,
+  hasRawPayload: sql<number>`case when ${eventAudits.rawPayloadEnc} is null then 0 else 1 end`,
+  subject: sql<string | null>`json_extract(${eventAudits.stageNormalizedJson}, '$.event.title')`,
+  senderName: sql<
+    string | null
+  >`json_extract(${eventAudits.stageNormalizedJson}, '$.event.sender.name')`,
+  senderAddress: sql<
+    string | null
+  >`json_extract(${eventAudits.stageNormalizedJson}, '$.event.sender.address')`,
+  recipientName: sql<
+    string | null
+  >`json_extract(${eventAudits.stageNormalizedJson}, '$.event.metadata.recipientName')`,
+  recipientAddress: sql<
+    string | null
+  >`json_extract(${eventAudits.stageNormalizedJson}, '$.event.metadata.recipientAddress')`,
+  sourceMailbox: sql<
+    string | null
+  >`json_extract(${eventAudits.stageNormalizedJson}, '$.event.metadata.accountName')`,
+  sourceMailboxAddress: sql<
+    string | null
+  >`json_extract(${eventAudits.stageNormalizedJson}, '$.event.metadata.accountAddress')`,
+  sourceFolder: sql<
+    string | null
+  >`json_extract(${eventAudits.stageNormalizedJson}, '$.event.metadata.folder')`,
+  sourceAccountId: sql<
+    string | null
+  >`json_extract(${eventAudits.stageNormalizedJson}, '$.event.metadata.accountId')`,
+};
+
 export function listEventAuditsWithRouting(
   handle: WebhookHubDbHandle,
   filter: AuditListFilter,
 ): { items: Array<EventAuditListItem & { routing: AuditRoutingStage }>; total: number } {
   const where = buildAuditFilter(filter);
   const items = handle.db
-    .select({
-      id: eventAudits.id,
-      eventId: eventAudits.eventId,
-      sourceKey: eventAudits.sourceKey,
-      sourceType: eventAudits.sourceType,
-      origin: eventAudits.origin,
-      status: eventAudits.status,
-      aiStatus: eventAudits.aiStatus,
-      occurredAt: eventAudits.occurredAt,
-      receivedAt: eventAudits.receivedAt,
-      createdAt: eventAudits.createdAt,
-      hasRawPayload: sql<number>`case when ${eventAudits.rawPayloadEnc} is null then 0 else 1 end`,
-      subject: sql<
-        string | null
-      >`json_extract(${eventAudits.stageNormalizedJson}, '$.event.title')`,
-      senderName: sql<
-        string | null
-      >`json_extract(${eventAudits.stageNormalizedJson}, '$.event.sender.name')`,
-      senderAddress: sql<
-        string | null
-      >`json_extract(${eventAudits.stageNormalizedJson}, '$.event.sender.address')`,
-      sourceMailbox: sql<
-        string | null
-      >`json_extract(${eventAudits.stageNormalizedJson}, '$.event.metadata.accountName')`,
-      sourceFolder: sql<
-        string | null
-      >`json_extract(${eventAudits.stageNormalizedJson}, '$.event.metadata.folder')`,
-      stageRoutingJson: eventAudits.stageRoutingJson,
-    })
+    .select({ ...previewColumns, stageRoutingJson: eventAudits.stageRoutingJson })
     .from(eventAudits)
     .where(where)
     .orderBy(desc(eventAudits.createdAt), desc(eventAudits.id))
@@ -383,34 +443,7 @@ export function listEventAudits(
 ): { items: EventAuditListItem[]; total: number } {
   const where = buildAuditFilter(filter);
   const items = handle.db
-    .select({
-      id: eventAudits.id,
-      eventId: eventAudits.eventId,
-      sourceKey: eventAudits.sourceKey,
-      sourceType: eventAudits.sourceType,
-      origin: eventAudits.origin,
-      status: eventAudits.status,
-      aiStatus: eventAudits.aiStatus,
-      occurredAt: eventAudits.occurredAt,
-      receivedAt: eventAudits.receivedAt,
-      createdAt: eventAudits.createdAt,
-      hasRawPayload: sql<number>`case when ${eventAudits.rawPayloadEnc} is null then 0 else 1 end`,
-      subject: sql<
-        string | null
-      >`json_extract(${eventAudits.stageNormalizedJson}, '$.event.title')`,
-      senderName: sql<
-        string | null
-      >`json_extract(${eventAudits.stageNormalizedJson}, '$.event.sender.name')`,
-      senderAddress: sql<
-        string | null
-      >`json_extract(${eventAudits.stageNormalizedJson}, '$.event.sender.address')`,
-      sourceMailbox: sql<
-        string | null
-      >`json_extract(${eventAudits.stageNormalizedJson}, '$.event.metadata.accountName')`,
-      sourceFolder: sql<
-        string | null
-      >`json_extract(${eventAudits.stageNormalizedJson}, '$.event.metadata.folder')`,
-    })
+    .select(previewColumns)
     .from(eventAudits)
     .where(where)
     .orderBy(desc(eventAudits.createdAt), desc(eventAudits.id))
@@ -423,10 +456,101 @@ export function listEventAudits(
   return { items, total: Number(totalRow?.value ?? 0) };
 }
 
+export interface AuditReferenceSummary {
+  subject: string;
+  senderName: string | null;
+  senderAddress: string | null;
+}
+
+export interface AuditMailboxDirectoryEntry {
+  name: string;
+  address: string;
+}
+
+/** First-email references are limited to original internal mail records. */
+export function findAuditReferencesByEventIds(
+  handle: WebhookHubDbHandle,
+  eventIds: readonly string[],
+): Map<string, AuditReferenceSummary> {
+  const ids = Array.from(new Set(eventIds.map((id) => id.trim()).filter(Boolean)));
+  if (ids.length === 0) return new Map();
+  const rows = handle.db
+    .select({
+      eventId: eventAudits.eventId,
+      subject: previewColumns.subject,
+      senderName: previewColumns.senderName,
+      senderAddress: previewColumns.senderAddress,
+    })
+    .from(eventAudits)
+    .where(
+      and(
+        inArray(eventAudits.eventId, ids),
+        eq(eventAudits.origin, 'internal'),
+        eq(eventAudits.sourceType, 'email'),
+        sql`${eventAudits.status} <> 'deduplicated'`,
+      ),
+    )
+    .orderBy(asc(eventAudits.createdAt), asc(eventAudits.id))
+    .all();
+  const picked = new Map<string, AuditReferenceSummary>();
+  for (const row of rows) {
+    if (!picked.has(row.eventId))
+      picked.set(row.eventId, {
+        subject: sanitizeAuditPreviewText(row.subject, AUDIT_PREVIEW_LIMITS.subjectChars),
+        senderName: nullablePreviewText(row.senderName, AUDIT_PREVIEW_LIMITS.senderNameChars),
+        senderAddress: nullablePreviewText(
+          row.senderAddress,
+          AUDIT_PREVIEW_LIMITS.senderAddressChars,
+        ),
+      });
+  }
+  return picked;
+}
+
+/**
+ * Projects historical deduplicated rows at read time: reference subject/sender come from the
+ * first email, while the collecting mailbox comes from this row's own accountId. Recipient fields
+ * are never copied from the first email or inferred from the mailbox.
+ */
+export function applyAuditDedupDisplay<
+  T extends EventAuditListItem & { routing?: AuditRoutingStage },
+>(
+  item: T,
+  references: ReadonlyMap<string, AuditReferenceSummary>,
+  mailboxes: ReadonlyMap<string, AuditMailboxDirectoryEntry>,
+): T {
+  const match = item.routing?.dedup;
+  if (!match) return item;
+  const accountId = item.sourceAccountId ?? match.accountId;
+  const mailbox = mailboxes.get(accountId);
+  const reference = references.get(match.firstEventId);
+  const firstMailbox = 'normalized' in item ? mailboxes.get(match.firstAccountId) : undefined;
+  const dedupReference: AuditDedupReference = {
+    ...(firstMailbox ? { mailbox: { accountId: match.firstAccountId, ...firstMailbox } } : {}),
+    eventId: match.firstEventId,
+    available: reference !== undefined,
+    subject: reference?.subject ?? '',
+    senderName: reference?.senderName ?? null,
+    senderAddress: reference?.senderAddress ?? null,
+  };
+  const dedupMailbox: AuditDedupMailbox = {
+    accountId,
+    name: item.sourceMailbox ?? mailbox?.name ?? null,
+    address: item.sourceMailboxAddress ?? mailbox?.address ?? null,
+  };
+  return {
+    ...item,
+    dedupReference,
+    dedupMailbox,
+    sourceMailbox: dedupMailbox.name,
+    sourceMailboxAddress: dedupMailbox.address,
+  };
+}
+
 export function findEventAudit(
   handle: WebhookHubDbHandle,
   id: string,
-): EventAuditRecord | undefined {
+): (EventAuditRecord & AuditListPreview) | undefined {
   const row = handle.db.select().from(eventAudits).where(eq(eventAudits.id, id)).get();
   return row ? rowToRecord(row) : undefined;
 }

@@ -3,9 +3,9 @@ import { MgUiProvider } from '@mg/ui';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { GUARD_FAST_POLL_MS, GUARD_IDLE_POLL_MS, GUARD_TEST_LIMIT } from '../../defaults';
 import type { GuardInstallation, GuardStatus, GuardTestResult } from '../../guard';
-import type { AiFailureItem, DryRunResult, MailDedupMatch } from './api';
+import type { AiFailureItem, AuditListItem, DryRunResult, MailDedupMatch } from './api';
 import { App } from './App';
-import { AuditDedupSummary } from './components/AuditDetailDrawer';
+import { AuditDedupSummary, AuditEnvelopeSection } from './components/AuditDetailDrawer';
 import {
   AiFailureHistoryList,
   type AiFailureHistoryViewProps,
@@ -33,12 +33,12 @@ import {
   type GuardBusy,
 } from './guard-model';
 import { AiPage } from './pages/AiPage';
-import { AuditsPage } from './pages/AuditsPage';
+import { AuditMessageCell, AuditsPage } from './pages/AuditsPage';
 import { DryRunPage } from './pages/DryRunPage';
 import { RedactionPage } from './pages/RedactionPage';
 import { RoutingPage } from './pages/RoutingPage';
 import { SettingsPage } from './pages/SettingsPage';
-import { SourcesPage } from './pages/SourcesPage';
+import { RecentMessageRow, SourcesPage } from './pages/SourcesPage';
 import {
   RedactionHistoryList,
   type RedactionHistoryViewProps,
@@ -46,6 +46,8 @@ import {
 import type { RedactionMappingItem } from './api';
 import {
   aiTokenTotal,
+  auditMessageDisplay,
+  auditRecipientLabel,
   auditSenderLabel,
   auditSourceDetail,
   formatCounter,
@@ -625,6 +627,172 @@ describe('Webhook Hub Slice 08 Web UI contracts', () => {
     expect(en).toContain('Group');
     expect(en).toContain('30-minute window');
     expect(en).toContain('Stripped');
+  });
+
+  it('projects historical dedup references without inferring recipient or first mailbox', () => {
+    const historical: AuditListItem = {
+      id: 'audit-dup',
+      eventId: 'evt-dup',
+      sourceKey: 'mail-collector',
+      sourceType: 'email',
+      origin: 'internal',
+      status: 'deduplicated',
+      aiStatus: 'skipped',
+      occurredAt: '2026-12-11T01:00:00.000Z',
+      receivedAt: '2026-12-11T01:00:01.000Z',
+      createdAt: 1_700_000_000_000,
+      hasRawPayload: false,
+      subject: '',
+      senderName: null,
+      senderAddress: null,
+      recipientName: null,
+      recipientAddress: null,
+      sourceMailbox: null,
+      sourceMailboxAddress: null,
+      sourceFolder: null,
+      sourceAccountId: 'acct-collect',
+      dedupReference: {
+        eventId: 'evt-first',
+        available: true,
+        subject: 'First email subject',
+        senderName: 'First Sender',
+        senderAddress: '{{EMAIL_first}}',
+      },
+      dedupMailbox: {
+        accountId: 'acct-collect',
+        name: 'Collecting Mailbox',
+        address: '{{EMAIL_collect}}',
+      },
+    };
+    expect(auditMessageDisplay(historical)).toMatchObject({
+      subject: 'First email subject',
+      subjectIsReference: true,
+      sender: 'First Sender <{{EMAIL_first}}>',
+      senderIsReference: true,
+      recipient: '',
+      mailbox: 'Collecting Mailbox <{{EMAIL_collect}}>',
+      mailboxIsFromAccount: true,
+      referenceAvailable: true,
+      referenceMissing: false,
+    });
+    expect(auditSourceDetail({ ...historical, sourceFolder: 'INBOX' })).toBe(
+      'Collecting Mailbox <{{EMAIL_collect}}> · INBOX',
+    );
+
+    const missing: AuditListItem = {
+      ...historical,
+      dedupReference: {
+        eventId: 'evt-pruned',
+        available: false,
+        subject: '',
+        senderName: null,
+        senderAddress: null,
+      },
+      dedupMailbox: { accountId: 'acct-deleted', name: null, address: null },
+    };
+    expect(auditMessageDisplay(missing)).toMatchObject({
+      subject: '',
+      sender: '',
+      recipient: '',
+      mailbox: 'acct-deleted',
+      referenceAvailable: false,
+      referenceMissing: true,
+    });
+
+    const owned: AuditListItem = {
+      ...historical,
+      subject: 'Own subject',
+      senderName: 'Own Sender',
+      senderAddress: '{{EMAIL_own}}',
+      recipientName: 'Own Recipient',
+      recipientAddress: '{{EMAIL_recipient}}',
+    };
+    expect(auditMessageDisplay(owned)).toMatchObject({
+      subject: 'Own subject',
+      subjectIsReference: false,
+      sender: 'Own Sender <{{EMAIL_own}}>',
+      senderIsReference: false,
+      recipient: 'Own Recipient <{{EMAIL_recipient}}>',
+      mailbox: 'Collecting Mailbox <{{EMAIL_collect}}>',
+    });
+
+    const zhList = renderToStaticMarkup(
+      <MgUiProvider defaultLocale="zh-CN" defaultTheme="light">
+        <AuditMessageCell item={historical} />
+      </MgUiProvider>,
+    );
+    expect(zhList).toContain('首封主题：First email subject');
+    expect(zhList).toContain('首封发件人：First Sender &lt;{{EMAIL_first}}&gt;');
+    expect(zhList).not.toContain('收件人');
+    expect(zhList).not.toContain('First Mailbox');
+
+    const enList = renderToStaticMarkup(
+      <MgUiProvider defaultLocale="en-US" defaultTheme="dark">
+        <AuditMessageCell item={historical} />
+      </MgUiProvider>,
+    );
+    expect(enList).toContain('First-email subject: First email subject');
+    expect(enList).toContain('First-email sender: First Sender &lt;{{EMAIL_first}}&gt;');
+
+    const zhDetail = renderToStaticMarkup(
+      <MgUiProvider defaultLocale="zh-CN" defaultTheme="light">
+        <AuditEnvelopeSection audit={historical} />
+      </MgUiProvider>,
+    );
+    expect(zhDetail).toContain('首封主题：First email subject');
+    expect(zhDetail).toContain('Collecting Mailbox &lt;{{EMAIL_collect}}&gt;');
+    expect(zhDetail).not.toContain('收件人');
+    expect(zhDetail).not.toContain('First Mailbox');
+
+    const zhRecent = renderToStaticMarkup(
+      <MgUiProvider defaultLocale="zh-CN" defaultTheme="light">
+        <RecentMessageRow message={historical} source="Collecting Mailbox <{{EMAIL_collect}}>" />
+      </MgUiProvider>,
+    );
+    expect(zhRecent).toContain('首封主题：First email subject');
+    expect(zhRecent).toContain('首封发件人：First Sender &lt;{{EMAIL_first}}&gt;');
+    expect(zhRecent).toContain('Collecting Mailbox &lt;{{EMAIL_collect}}&gt;');
+    expect(zhRecent).not.toContain('First Mailbox');
+    expect(zhRecent).not.toContain('→');
+    expect(zhRecent).toContain('已去重');
+
+    const match: MailDedupMatch = {
+      firstEventId: 'evt-first',
+      firstAccountId: 'acct-first',
+      accountId: 'acct-collect',
+      mode: 'normalized',
+      scope: 'all',
+      windowMinutes: 30,
+      stripForwardHeaders: true,
+    };
+    const zhSummary = renderToStaticMarkup(
+      <MgUiProvider defaultLocale="zh-CN" defaultTheme="light">
+        <AuditDedupSummary
+          match={match}
+          reference={historical.dedupReference}
+          mailbox={historical.dedupMailbox}
+        />
+      </MgUiProvider>,
+    );
+    expect(zhSummary).toContain('首封主题');
+    expect(zhSummary).toContain('First email subject');
+    expect(zhSummary).toContain('首封发件人');
+    expect(zhSummary).toContain('First Sender &lt;{{EMAIL_first}}&gt;');
+    expect(zhSummary).toContain('Collecting Mailbox &lt;{{EMAIL_collect}}&gt;');
+    expect(zhSummary).toContain('acct-collect');
+    expect(zhSummary).toContain('acct-first');
+
+    const missingSummary = renderToStaticMarkup(
+      <MgUiProvider defaultLocale="en-US" defaultTheme="dark">
+        <AuditDedupSummary
+          match={match}
+          reference={missing.dedupReference}
+          mailbox={missing.dedupMailbox}
+        />
+      </MgUiProvider>,
+    );
+    expect(missingSummary).toContain('First-email record is unavailable');
+    expect(missingSummary).toContain('acct-deleted');
   });
 });
 
@@ -1336,6 +1504,17 @@ describe('AstrLink Guard redaction card', () => {
       '{{EMAIL_abc123}}',
     );
     expect(auditSenderLabel({ senderName: null, senderAddress: null })).toBe('');
+    expect(
+      auditRecipientLabel({ recipientName: 'Ops', recipientAddress: '{{EMAIL_abc123}}' }),
+    ).toBe('Ops <{{EMAIL_abc123}}>');
+    expect(auditRecipientLabel({ recipientName: null, recipientAddress: null })).toBe('');
+    expect(
+      auditSourceDetail({
+        sourceMailbox: 'Work Mail',
+        sourceMailboxAddress: '{{EMAIL_abc123}}',
+        sourceFolder: 'INBOX',
+      }),
+    ).toBe('Work Mail · {{EMAIL_abc123}} · INBOX');
     expect(auditSourceDetail({ sourceMailbox: 'Work Mail', sourceFolder: 'INBOX' })).toBe(
       'Work Mail · INBOX',
     );

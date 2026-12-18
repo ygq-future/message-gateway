@@ -15,13 +15,24 @@ import {
   formatTimestamp,
   hubApi,
   type AiPipelineStatus,
+  type AuditDedupMailbox,
+  type AuditDedupReference,
   type AuditRecord,
-  type AuditRestorationSummary,
   type GatewayDeliveryStatusItem,
   type MailDedupMatch,
   type MessageDeliveryOutcomeSummary,
 } from '../api';
-import { OUTCOME_TONE, aiTokenTotal, formatTokenCount } from '../presentation';
+import {
+  OUTCOME_TONE,
+  aiTokenTotal,
+  auditDedupMailboxLabel,
+  auditDedupReferenceSender,
+  auditDedupReferenceSubject,
+  auditMessageDisplay,
+  auditSourceDetail,
+  formatTokenCount,
+  type AuditMessageDisplayInput,
+} from '../presentation';
 
 const OUTCOME_REASON_KEYS = {
   source_notifications_paused: 'hub.audits.reason.source_notifications_paused',
@@ -41,39 +52,6 @@ function isKnownOutcomeReason(reason: string): reason is keyof typeof OUTCOME_RE
   return Object.prototype.hasOwnProperty.call(OUTCOME_REASON_KEYS, reason);
 }
 
-export function AuditRestorationNotice({ restoration }: { restoration?: AuditRestorationSummary }) {
-  const { t } = useI18n();
-  if (!restoration || restoration.status === 'none') return null;
-  const tone: 'info' | 'warning' = restoration.status === 'complete' ? 'info' : 'warning';
-  const message =
-    restoration.status === 'complete'
-      ? t('hub.audits.restoration.complete', { count: restoration.restored })
-      : restoration.status === 'partial'
-        ? t('hub.audits.restoration.partial', {
-            restored: restoration.restored,
-            expired: restoration.expired,
-            unavailable: restoration.unavailable,
-          })
-        : restoration.status === 'expired'
-          ? t('hub.audits.restoration.expired', { count: restoration.expired })
-          : t('hub.audits.restoration.unavailable', { count: restoration.unavailable });
-  return (
-    <section
-      role="status"
-      aria-label={t('hub.audits.restoration.title')}
-      className="flex flex-col gap-1 rounded-md border border-border bg-subtle/60 px-3 py-2"
-    >
-      <div className="flex flex-wrap items-center gap-1.5">
-        <Badge tone={tone}>{t(`hub.audits.restoration.status.${restoration.status}`)}</Badge>
-        <span className="text-xs text-fg">{message}</span>
-      </div>
-      {restoration.expired > 0 || restoration.unavailable > 0 ? (
-        <p className="text-[11px] text-fg-muted">{t('hub.audits.restoration.expiredHint')}</p>
-      ) : null}
-    </section>
-  );
-}
-
 const AI_STATUS_TONE: Record<AiPipelineStatus, 'success' | 'warning' | 'neutral' | 'danger'> = {
   ok: 'success',
   skipped: 'neutral',
@@ -87,9 +65,60 @@ const AI_STATUS_TONE: Record<AiPipelineStatus, 'success' | 'warning' | 'neutral'
   corrupted_placeholder: 'danger',
 };
 
-/** Explains why a mail event was skipped and which earlier event/account it matched. */
-export function AuditDedupSummary({ match }: { match: MailDedupMatch }) {
+export function AiRequestRedaction({
+  requested,
+  redaction,
+}: {
+  requested: boolean;
+  redaction: AuditRecord['redaction'];
+}) {
   const { t } = useI18n();
+  if (!requested) return null;
+  return (
+    <section className="flex flex-col gap-2 rounded-lg border border-border bg-surface p-3">
+      <div className="flex items-center justify-between gap-2">
+        <h3 className="text-sm font-semibold text-fg">{t('hub.dryRun.stage.redaction')}</h3>
+        <Badge tone={redaction.totalHits > 0 ? 'warning' : 'neutral'} mono>
+          {t('hub.dryRun.redaction.totalHits', { count: redaction.totalHits })}
+        </Badge>
+      </div>
+      {redaction.hits.length > 0 ? (
+        <ul className="flex flex-col gap-1 text-xs">
+          {redaction.hits.map((hit, index) => (
+            <li
+              key={`${hit.ruleKey}-${index}`}
+              className="flex items-center justify-between gap-2 rounded border border-border/70 bg-canvas/40 px-2 py-1"
+            >
+              <span className="truncate text-fg-muted">{hit.field}</span>
+              <Badge tone="warning" mono>
+                {hit.placeholder}
+              </Badge>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="text-xs text-fg-muted">{t('hub.dryRun.redaction.noHits')}</p>
+      )}
+    </section>
+  );
+}
+export function AuditDedupSummary({
+  match,
+  reference,
+  mailbox,
+}: {
+  match: MailDedupMatch;
+  reference?: AuditDedupReference;
+  mailbox?: AuditDedupMailbox;
+}) {
+  const { t } = useI18n();
+  const referenceSubject = auditDedupReferenceSubject(reference);
+  const referenceSender = auditDedupReferenceSender(reference);
+  const collectingMailbox = auditDedupMailboxLabel(mailbox);
+  const collectingValue =
+    collectingMailbox && collectingMailbox !== match.accountId
+      ? `${collectingMailbox} (${match.accountId})`
+      : match.accountId;
   return (
     <section className="flex flex-col gap-1.5 rounded-lg border border-border bg-surface p-3">
       <div className="flex items-center justify-between gap-2">
@@ -102,10 +131,35 @@ export function AuditDedupSummary({ match }: { match: MailDedupMatch }) {
       <dl className="grid grid-cols-2 gap-x-3 gap-y-1 text-xs">
         <dt className="text-fg-muted">{t('hub.audits.dedup.originalEventId')}</dt>
         <dd className="truncate text-right font-mono text-fg">{match.firstEventId}</dd>
+        {reference ? (
+          reference.available ? (
+            <>
+              <dt className="text-fg-muted">{t('hub.audits.dedup.referenceSubject')}</dt>
+              <dd className="min-w-0 truncate text-right text-fg" title={referenceSubject}>
+                {referenceSubject || t('hub.audits.noSubject')}
+              </dd>
+              <dt className="text-fg-muted">{t('hub.audits.dedup.referenceSender')}</dt>
+              <dd className="min-w-0 truncate text-right text-fg" title={referenceSender}>
+                {referenceSender || t('hub.audits.unknownSender')}
+              </dd>
+            </>
+          ) : (
+            <>
+              <dt className="text-fg-muted">{t('hub.audits.dedup.referenceTitle')}</dt>
+              <dd className="text-right text-fg-muted">
+                {t('hub.audits.dedup.referenceUnavailable')}
+              </dd>
+            </>
+          )
+        ) : null}
         <dt className="text-fg-muted">{t('hub.audits.dedup.firstAccount')}</dt>
-        <dd className="truncate text-right font-mono text-fg">{match.firstAccountId}</dd>
+        <dd className="truncate text-right text-fg" title={match.firstAccountId}>
+          {auditDedupMailboxLabel(reference?.mailbox) || match.firstAccountId}
+        </dd>
         <dt className="text-fg-muted">{t('hub.audits.dedup.account')}</dt>
-        <dd className="truncate text-right font-mono text-fg">{match.accountId}</dd>
+        <dd className="min-w-0 truncate text-right font-mono text-fg" title={collectingValue}>
+          {collectingValue}
+        </dd>
         {match.groupName ? (
           <>
             <dt className="text-fg-muted">{t('hub.audits.dedup.group')}</dt>
@@ -127,6 +181,61 @@ export function AuditDedupSummary({ match }: { match: MailDedupMatch }) {
             : t('hub.audits.dedup.stripForwardHeadersOff')}
         </dd>
       </dl>
+    </section>
+  );
+}
+
+export type AuditEnvelopeView = AuditMessageDisplayInput & { status: string };
+
+export function AuditEnvelopeSection({ audit }: { audit: AuditEnvelopeView }) {
+  const { t } = useI18n();
+  const display = auditMessageDisplay(audit);
+  const subject = display.subject
+    ? display.subjectIsReference
+      ? t('hub.audits.dedup.referenceSubjectValue', { subject: display.subject })
+      : display.subject
+    : t('hub.audits.noSubject');
+  const sender = display.sender
+    ? display.senderIsReference
+      ? t('hub.audits.dedup.referenceSenderValue', { sender: display.sender })
+      : display.sender
+    : t('hub.audits.unknownSender');
+  const recipient =
+    display.recipient || (audit.status === 'deduplicated' ? '—' : t('hub.audits.unknownRecipient'));
+  const mailbox = auditSourceDetail({ ...audit, sourceFolder: null });
+  return (
+    <section className="flex flex-col gap-2 rounded-lg border border-border bg-surface p-3">
+      <h3 className="text-sm font-semibold text-fg">{t('hub.audits.detail.envelopeTitle')}</h3>
+      <dl className="grid grid-cols-2 gap-x-3 gap-y-1 text-xs">
+        <dt className="text-fg-muted">{t('hub.audits.detail.subject')}</dt>
+        <dd className="min-w-0 truncate text-right text-fg" title={subject}>
+          {subject}
+        </dd>
+        <dt className="text-fg-muted">{t('hub.audits.detail.sender')}</dt>
+        <dd className="min-w-0 truncate text-right text-fg" title={sender}>
+          {sender}
+        </dd>
+        {(display.recipient || audit.status !== 'deduplicated') && (
+          <>
+            {' '}
+            <dt className="text-fg-muted">{t('hub.audits.detail.recipient')}</dt>
+            <dd className="min-w-0 truncate text-right text-fg" title={recipient}>
+              {recipient}
+            </dd>
+          </>
+        )}
+        <dt className="text-fg-muted">{t('hub.audits.detail.mailbox')}</dt>
+        <dd className="min-w-0 truncate text-right text-fg" title={mailbox}>
+          {mailbox || '—'}
+        </dd>
+        <dt className="text-fg-muted">{t('hub.audits.detail.folder')}</dt>
+        <dd className="min-w-0 truncate text-right font-mono text-fg">
+          {audit.sourceFolder ?? '—'}
+        </dd>
+      </dl>
+      {display.referenceMissing ? (
+        <p className="text-[11px] text-fg-muted">{t('hub.audits.dedup.referenceUnavailable')}</p>
+      ) : null}
     </section>
   );
 }
@@ -269,7 +378,9 @@ export function AuditDetailDrawer({
           <div className="flex flex-wrap items-center gap-1.5">
             {deliveryOutcome ? (
               <Badge tone={OUTCOME_TONE[deliveryOutcome.outcome]} dot>
-                {t(`hub.audits.outcome.${deliveryOutcome.outcome}`)}
+                {audit.status === 'deduplicated'
+                  ? t('hub.audits.status.deduplicated')
+                  : t(`hub.audits.outcome.${deliveryOutcome.outcome}`)}
               </Badge>
             ) : (
               <Badge tone="neutral" dot>
@@ -292,7 +403,7 @@ export function AuditDetailDrawer({
             )}
           </div>
 
-          <AuditRestorationNotice restoration={audit.restoration} />
+          <AuditEnvelopeSection audit={audit} />
 
           {deliveryOutcome?.reason ? (
             <p className="rounded-md border border-border bg-subtle/60 px-3 py-2 text-xs text-fg">
@@ -390,7 +501,13 @@ export function AuditDetailDrawer({
             </section>
           ) : null}
 
-          {audit.routing.dedup ? <AuditDedupSummary match={audit.routing.dedup} /> : null}
+          {audit.routing.dedup ? (
+            <AuditDedupSummary
+              match={audit.routing.dedup}
+              reference={audit.dedupReference}
+              mailbox={audit.dedupMailbox}
+            />
+          ) : null}
 
           <details className="group flex flex-col gap-2 rounded-lg border border-border bg-subtle/40 p-3">
             <summary className="flex cursor-pointer list-none items-center justify-between gap-2 text-xs font-medium text-fg select-none [&::-webkit-details-marker]:hidden">
@@ -437,33 +554,10 @@ export function AuditDetailDrawer({
                 />
               </section>
 
-              <section className="flex flex-col gap-2 rounded-lg border border-border bg-surface p-3">
-                <div className="flex items-center justify-between gap-2">
-                  <h3 className="text-sm font-semibold text-fg">
-                    {t('hub.dryRun.stage.redaction')}
-                  </h3>
-                  <Badge tone={audit.redaction.totalHits > 0 ? 'warning' : 'neutral'} mono>
-                    {t('hub.dryRun.redaction.totalHits', { count: audit.redaction.totalHits })}
-                  </Badge>
-                </div>
-                {audit.redaction.hits.length > 0 ? (
-                  <ul className="flex flex-col gap-1 text-xs">
-                    {audit.redaction.hits.map((hit, index) => (
-                      <li
-                        key={`${hit.ruleKey}-${index}`}
-                        className="flex items-center justify-between gap-2 rounded border border-border/70 bg-canvas/40 px-2 py-1"
-                      >
-                        <span className="truncate text-fg-muted">{hit.field}</span>
-                        <Badge tone="warning" mono>
-                          {hit.placeholder}
-                        </Badge>
-                      </li>
-                    ))}
-                  </ul>
-                ) : (
-                  <p className="text-xs text-fg-muted">{t('hub.dryRun.redaction.noHits')}</p>
-                )}
-              </section>
+              <AiRequestRedaction
+                requested={audit.ai.externalRequestMade}
+                redaction={audit.redaction}
+              />
 
               <section className="flex flex-col gap-1.5 rounded-lg border border-border bg-surface p-3">
                 <div className="flex items-center justify-between gap-2">

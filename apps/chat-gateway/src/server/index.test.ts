@@ -555,6 +555,32 @@ describe('Chat Gateway HTTP API seams (multi-account, auth, idempotent dispatch 
       if (delay > 0) setNow(getNow() + delay);
     }
 
+    const dlqPageOneRes = await app.request('/api/deliveries?status=dead_letter&limit=1&offset=0');
+    expect(dlqPageOneRes.status).toBe(200);
+    const dlqPageOne = (await dlqPageOneRes.json()) as {
+      items: Array<{ id: string; status: string }>;
+      total: number;
+      limit: number;
+      offset: number;
+    };
+    expect(dlqPageOne.total).toBe(2);
+    expect(dlqPageOne.limit).toBe(1);
+    expect(dlqPageOne.offset).toBe(0);
+    expect(dlqPageOne.items).toHaveLength(1);
+    expect(dlqPageOne.items[0]?.status).toBe('dead_letter');
+
+    const dlqPageTwoRes = await app.request('/api/deliveries?status=dead_letter&limit=1&offset=1');
+    const dlqPageTwo = (await dlqPageTwoRes.json()) as {
+      items: Array<{ id: string; status: string }>;
+      total: number;
+      offset: number;
+    };
+    expect(dlqPageTwo.total).toBe(2);
+    expect(dlqPageTwo.offset).toBe(1);
+    expect(dlqPageTwo.items).toHaveLength(1);
+    expect(dlqPageTwo.items[0]?.status).toBe('dead_letter');
+    expect(dlqPageTwo.items[0]?.id).not.toBe(dlqPageOne.items[0]?.id);
+
     failUpstream = false;
     const batchRedriveRes = await app.request('/api/deliveries/redrive', {
       method: 'POST',
@@ -573,10 +599,45 @@ describe('Chat Gateway HTTP API seams (multi-account, auth, idempotent dispatch 
 
     const finalSummaryRes = await app.request('/api/deliveries');
     const finalSummary = (await finalSummaryRes.json()) as {
+      items: Array<{ id: string }>;
+      total: number;
       summary: { delivered: number; deadLetter: number };
     };
     expect(finalSummary.summary.delivered).toBe(3);
     expect(finalSummary.summary.deadLetter).toBe(0);
+    expect(finalSummary.total).toBe(3);
+
+    const deliveriesPageOneRes = await app.request('/api/deliveries?limit=2&offset=0');
+    const deliveriesPageOne = (await deliveriesPageOneRes.json()) as {
+      items: Array<{ id: string }>;
+      total: number;
+      limit: number;
+      offset: number;
+    };
+    expect(deliveriesPageOne.total).toBe(3);
+    expect(deliveriesPageOne.limit).toBe(2);
+    expect(deliveriesPageOne.offset).toBe(0);
+    expect(deliveriesPageOne.items).toHaveLength(2);
+
+    const deliveriesPageTwoRes = await app.request('/api/deliveries?limit=2&offset=2');
+    const deliveriesPageTwo = (await deliveriesPageTwoRes.json()) as {
+      items: Array<{ id: string }>;
+      total: number;
+      offset: number;
+    };
+    expect(deliveriesPageTwo.total).toBe(3);
+    expect(deliveriesPageTwo.offset).toBe(2);
+    expect(deliveriesPageTwo.items).toHaveLength(1);
+    expect(deliveriesPageTwo.items[0]?.id).not.toBe(deliveriesPageOne.items[0]?.id);
+    expect(deliveriesPageTwo.items[0]?.id).not.toBe(deliveriesPageOne.items[1]?.id);
+
+    const boundedDeliveriesRes = await app.request('/api/deliveries?limit=9999&offset=-5');
+    const boundedDeliveries = (await boundedDeliveriesRes.json()) as {
+      limit: number;
+      offset: number;
+    };
+    expect(boundedDeliveries.limit).toBe(200);
+    expect(boundedDeliveries.offset).toBe(0);
 
     // Deleting a provider account cascades its bindings while preserving historical deliveries
     const deleteAccRes = await app.request(`/api/providers/${accId}`, {

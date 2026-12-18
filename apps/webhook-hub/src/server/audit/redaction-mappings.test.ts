@@ -146,7 +146,6 @@ describe('redaction mapping history', () => {
       for (const value of [patch.title, patch.summary, ...patch.keyPoints, ...patch.actions]) {
         expect(value).not.toContain('{{');
       }
-      // The pre-restoration copy stays placeholder-safe for the audit row.
       expect(result.rawPatch?.keyPoints[0]).toContain('{{OTP_');
     } finally {
       runtime.close();

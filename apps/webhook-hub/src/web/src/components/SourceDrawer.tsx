@@ -7,36 +7,21 @@ import {
   FormField,
   Input,
   StickyFormActions,
-  discardDrawerDraft,
   focusDrawerField,
   focusFirstInvalid,
-  readDrawerDraft,
-  retainDrawerDraft,
   useDrawerCloseGuard,
   useDrawerDraft,
   useI18n,
   useToast,
 } from '@mg/ui';
-import type { ChannelAliasSummary } from '@mg/shared/contracts';
 import { CheckCircle2 } from 'lucide-react';
-import {
-  hubApi,
-  HubApiError,
-  type AdminSource,
-  type SourceInput,
-  type SourceNotificationSummary,
-} from '../api';
+import { hubApi, HubApiError, type AdminSource, type RoutingRule, type SourceInput } from '../api';
 import { publicHookUrl } from '../presentation';
 import { IngressQrDialog } from './network/IngressQr';
-import { SourceNotificationSection } from './SourceNotificationSection';
+import { SourceRuleLinks } from './source/SourceRuleLinks';
+import { linkedRulesForSource, makeSourceRef, type SourceRuleLinkContext } from './source/rules';
 import { AdapterPicker } from './source/AdapterSection';
 import { WebhookSettings } from './source/WebhookSettings';
-import {
-  initialNotifyDraft,
-  notificationDraftEquals,
-  planNotificationSave,
-  applyNotificationPlan,
-} from './source/notifications';
 import {
   buildSourcePayload,
   draftFromSource,
@@ -45,15 +30,13 @@ import {
   createSourceDraft,
   sourceAuthInfo,
   type SourceDraft,
-  type SourceNotificationDraft,
 } from './source/model';
 
 export interface SourceDrawerProps {
   open: boolean;
   source: AdminSource | null;
-  notificationSummary?: SourceNotificationSummary;
-  destinations?: ReadonlyArray<ChannelAliasSummary>;
-  onDestinationCreated?: (created: ChannelAliasSummary) => void;
+  rules?: ReadonlyArray<RoutingRule>;
+  linkContext?: SourceRuleLinkContext;
   onOpenChange: (open: boolean) => void;
   onSaved: (source: AdminSource) => void;
 }
@@ -75,9 +58,8 @@ const ADVANCED_FIELD_IDS: Record<string, true> = {
 export function SourceDrawer({
   open,
   source,
-  notificationSummary,
-  destinations = [],
-  onDestinationCreated = () => undefined,
+  rules = [],
+  linkContext = new Map(),
   onOpenChange,
   onSaved,
 }: SourceDrawerProps) {
@@ -93,17 +75,10 @@ export function SourceDrawer({
   const [draft, setDraft] = useState<SourceDraft>(() =>
     source ? draftFromSource(source) : newBaseline,
   );
-  const [notifyDraft, setNotifyDraft] = useState<SourceNotificationDraft>(() =>
-    initialNotifyDraft(notificationSummary),
-  );
-  const [notifyBaseline, setNotifyBaseline] = useState<SourceNotificationDraft>(() =>
-    initialNotifyDraft(notificationSummary),
-  );
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [keyTouched, setKeyTouched] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [partialError, setPartialError] = useState<string | null>(null);
   const [qrOpen, setQrOpen] = useState(false);
   const formRef = useRef<HTMLFormElement>(null);
   const initializedKeyRef = useRef<string | null>(null);
@@ -111,7 +86,6 @@ export function SourceDrawer({
   const reportedCreatedIdRef = useRef<string | null>(null);
 
   const draftKey = source ? `hub:source:${source.id}` : 'hub:source:new';
-  const notifyDraftKey = `${draftKey}:notify`;
   const baseline = useMemo(
     () => (source ? draftFromSource(source) : newBaseline),
     [source, newBaseline],
@@ -125,17 +99,8 @@ export function SourceDrawer({
     return true;
   };
 
-  const discardAll = () => {
-    formDraft.discard();
-    discardDrawerDraft(notifyDraftKey);
-  };
-  const retainAll = () => {
-    formDraft.retain();
-    retainDrawerDraft(notifyDraftKey, notifyDraft);
-  };
   const close = useDrawerCloseGuard({
-    isDirty:
-      formDraft.isDirty || (!created && !notificationDraftEquals(notifyBaseline, notifyDraft)),
+    isDirty: formDraft.isDirty,
     saving,
     nestedDraftKey: DESTINATION_DRAFT_KEY,
     onClose: () => {
@@ -143,8 +108,8 @@ export function SourceDrawer({
       if (savedSource && savedSource !== source) onSaved(savedSource);
       else onOpenChange(false);
     },
-    onDiscard: discardAll,
-    onRetain: retainAll,
+    onDiscard: formDraft.discard,
+    onRetain: formDraft.retain,
   });
 
   useEffect(() => {
@@ -157,22 +122,10 @@ export function SourceDrawer({
     setSavedSource(source);
     setCreated(null);
     setDraft(formDraft.restoredValue ?? formDraft.baselineValue);
-    const notifyBaselineValue = initialNotifyDraft(notificationSummary);
-    setNotifyDraft(readDrawerDraft<SourceNotificationDraft>(notifyDraftKey) ?? notifyBaselineValue);
-    setNotifyBaseline(notifyBaselineValue);
-    setPartialError(null);
     setError(null);
     setAdvancedOpen(false);
     setKeyTouched(false);
-  }, [
-    open,
-    draftKey,
-    notifyDraftKey,
-    formDraft.baselineValue,
-    formDraft.restoredValue,
-    source,
-    notificationSummary,
-  ]);
+  }, [open, draftKey, formDraft.baselineValue, formDraft.restoredValue, source]);
 
   const patch = (next: Partial<SourceDraft>) => setDraft((prev) => ({ ...prev, ...next }));
   const handleNameChange = (value: string) => {
@@ -194,13 +147,6 @@ export function SourceDrawer({
     globalThis.setTimeout(() => {
       if (!focusDrawerField(formRef.current, fieldId)) focusFirstInvalid(formRef.current);
     }, 0);
-  };
-
-  const applyNotification = async (account: AdminSource, sourceRef: string) => {
-    const plan = planNotificationSave(notificationSummary, notifyBaseline, notifyDraft);
-    if (plan.kind === 'none') return;
-    await applyNotificationPlan(sourceRef, account.name, plan, notifyDraft);
-    setNotifyBaseline(notifyDraft);
   };
 
   const handleSave = async (event: SubmitEvent<HTMLFormElement>) => {
@@ -242,15 +188,6 @@ export function SourceDrawer({
       fail(t('hub.sources.error.contentPathRequired'), 'source-mapping-content');
       return;
     }
-    if (
-      notificationSummary?.kind !== 'complex' &&
-      notifyDraft.enableNotify &&
-      notifyDraft.targetChannelAliases.length === 0
-    ) {
-      setError(t('hub.routing.error.channelRequired'));
-      return;
-    }
-
     let replyBody: unknown = draft.replyBody;
     if (draft.replyBodyType === 'json') {
       try {
@@ -262,7 +199,6 @@ export function SourceDrawer({
     }
 
     setSaving(true);
-    setPartialError(null);
     const isCreate = !savedSource;
     let currentSource: AdminSource | null = savedSource;
     let secret = draft.secret.trim();
@@ -300,38 +236,11 @@ export function SourceDrawer({
       return;
     }
 
-    const sourceRef = `webhook:${currentSource.key}`;
-    const createdResult = isCreate ? { source: currentSource, secret: secret || null } : null;
-    try {
-      await applyNotification(currentSource, sourceRef);
-      toast.notify({ tone: 'success', title: t('hub.sources.savedToast') });
-      formDraft.markSaved();
-      discardDrawerDraft(notifyDraftKey);
-      if (createdResult) setCreated(createdResult);
-      else onSaved(currentSource);
-    } catch (err) {
-      setPartialError(err instanceof Error ? err.message : String(err));
-      if (createdResult) setCreated(createdResult);
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const handleRetryNotify = async () => {
-    if (!savedSource) return;
-    setSaving(true);
-    setPartialError(null);
-    try {
-      await applyNotification(savedSource, `webhook:${savedSource.key}`);
-      toast.notify({ tone: 'success', title: t('hub.sources.savedToast') });
-      formDraft.markSaved();
-      discardDrawerDraft(notifyDraftKey);
-      if (!created) onSaved(savedSource);
-    } catch (err) {
-      setPartialError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setSaving(false);
-    }
+    toast.notify({ tone: 'success', title: t('hub.sources.savedToast') });
+    formDraft.markSaved();
+    if (isCreate) setCreated({ source: currentSource, secret: secret || null });
+    else onSaved(currentSource);
+    setSaving(false);
   };
 
   const hookUrl = publicHookUrl(created?.source.key ?? (draft.key.trim() || 'your-source-key'));
@@ -362,26 +271,15 @@ export function SourceDrawer({
             ) : (
               <p className="text-xs text-fg-muted">{t('hub.sources.created.noAuth')}</p>
             )}
-            {partialError ? (
-              <div
-                role="alert"
-                className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-warning-soft/45 px-3 py-2 text-xs"
-              >
-                <span>{t('hub.sources.notify.partialSaved', { error: partialError })}</span>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  loading={saving}
-                  onClick={() => {
-                    void handleRetryNotify();
-                  }}
-                >
-                  {t('hub.sources.notify.retrySave')}
-                </Button>
-              </div>
-            ) : null}
           </section>
+          <SourceRuleLinks
+            sourceRef={makeSourceRef('webhook', created.source.key)}
+            linkedRules={linkedRulesForSource(
+              rules,
+              makeSourceRef('webhook', created.source.key),
+              linkContext,
+            )}
+          />
           <StickyFormActions>
             <Button type="button" onClick={() => reportCreated()}>
               {t('hub.sources.created.done')}
@@ -417,25 +315,14 @@ export function SourceDrawer({
             </FormField>
           </section>
 
-          {notificationSummary?.kind === 'complex' ? (
-            <p className="text-xs text-fg-muted">
-              {t('hub.sources.notify.status.complex', { count: notificationSummary.rules.length })}
-            </p>
-          ) : (
-            <SourceNotificationSection
-              draft={notifyDraft}
-              onChange={setNotifyDraft}
-              destinations={destinations}
-              onDestinationCreated={onDestinationCreated}
-              isNew={!source && !savedSource}
-              hasExistingRule={notificationSummary?.kind === 'simple'}
-              partialSaveError={partialError}
-              retrying={saving}
-              onRetry={() => {
-                void handleRetryNotify();
-              }}
-            />
-          )}
+          <SourceRuleLinks
+            sourceRef={source ? makeSourceRef('webhook', source.key) : null}
+            linkedRules={
+              source
+                ? linkedRulesForSource(rules, makeSourceRef('webhook', source.key), linkContext)
+                : []
+            }
+          />
 
           <WebhookSettings
             draft={draft}

@@ -17,7 +17,7 @@ import { AiDisabledNotice } from '../ai-readiness';
 import { useAiReadiness } from '../ai-readiness-context';
 import type { RoutingMode, SourceType, TextCondition } from '../api';
 import { RoutingOptions } from './routing/RoutingOptions';
-import { NotificationModePicker } from './SourceNotificationSection';
+import { NotificationModePicker } from './routing/NotificationModePicker';
 import { RoutingAiControls } from './routing/RoutingAiControls';
 import { RoutingTargetPicker } from './routing/RoutingTargetPicker';
 import { applyRoutingModeChange, hasNotifyCondition } from './routing/ai-filters';

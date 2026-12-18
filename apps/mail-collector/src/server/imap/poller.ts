@@ -459,6 +459,8 @@ export class MailPoller {
     let body = { content: '', truncated: false, originalLength: 0 };
     let fromName: string | null = null;
     let fromAddress: string | null = null;
+    let toName: string | null = null;
+    let toAddress: string | null = null;
     let parsedDate: Date | null = null;
     let messageId: string | null = null;
     let attachmentCount = 0;
@@ -474,6 +476,8 @@ export class MailPoller {
       body = parsed.body;
       fromName = parsed.fromName;
       fromAddress = parsed.fromAddress;
+      toName = parsed.toName;
+      toAddress = parsed.toAddress;
       parsedDate = parsed.date;
       messageId = parsed.messageId;
       attachmentCount = parsed.attachmentCount;
@@ -497,7 +501,10 @@ export class MailPoller {
     const metadata: Record<string, unknown> = {
       accountId: context.account.id,
       accountName: context.account.name,
+      accountAddress: context.account.emailAddress,
       folder: context.folder,
+      recipientName: toName,
+      recipientAddress: toAddress,
       uid: message.uid,
       uidValidity: context.uidValidity,
       messageId,

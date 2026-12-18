@@ -3,8 +3,7 @@ import { MgUiProvider, createTranslator } from '@mg/ui';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { ChannelAliasSummary } from '@mg/shared/contracts';
 import { AiReadinessProvider } from './ai-readiness';
-import type { AiReadinessState, RoutingRule, SourceNotificationSummary } from './api';
-import { planNotificationSave } from './components/source/notifications';
+import type { AiReadinessState, RoutingRule } from './api';
 import { RoutingRuleForm } from './components/RoutingRuleForm';
 import { RoutingTargetPicker } from './components/routing/RoutingTargetPicker';
 import {
@@ -43,9 +42,13 @@ import {
   validateRoutingDraft,
 } from './components/routing/model';
 import {
+  applySourceRefToDraft,
+  buildRoutingPageUrl,
   draftHasSourceConstraint,
   hasExplicitSourceChoice,
   groupRulesBySource,
+  parseRoutingDeepLink,
+  parseRoutingSourceRef,
 } from './components/routing/selection';
 import { RuleCard } from './components/routing/RuleCard';
 import { RoutingPage } from './pages/RoutingPage';
@@ -189,33 +192,6 @@ describe('Routing drawer draft handling', () => {
       messageTemplate: DEFAULT_MESSAGE_TEMPLATE,
     });
     expect(payload.name).toBeUndefined();
-  });
-
-  it('keeps unset source notifications rule-free until notification setup is enabled', () => {
-    const none: SourceNotificationSummary = {
-      sourceRef: 'webhook:repo',
-      kind: 'none',
-      mode: null,
-      ruleId: null,
-      ruleVersion: null,
-      rules: [],
-      activeRuleCount: 0,
-      paused: false,
-      pausedAt: null,
-      targetChannelAliases: [],
-    };
-    const base = { enableNotify: false, mode: 'direct' as const, targetChannelAliases: [] };
-    expect(planNotificationSave(none, base, { ...base })).toEqual({ kind: 'none' });
-    expect(
-      planNotificationSave(none, base, {
-        ...base,
-        enableNotify: true,
-        targetChannelAliases: ['tg'],
-      }),
-    ).toEqual({
-      kind: 'upsert',
-      resume: false,
-    });
   });
 
   it('allows blank name (auto-generated) and validates destinations, priority, and custom template', () => {
@@ -562,7 +538,7 @@ describe('Routing UI surfaces', () => {
     expect(html).toContain('全部发送 AI 摘要');
     expect(html).not.toContain('全部发送原文');
     expect(html).toContain('规则效果预览');
-    expect(html).toContain('刷新最新配置');
+    expect(html).toContain('这条规则已被修改，请刷新后再保存');
     // Advanced settings stay collapsed until opened.
     expect(html).not.toMatch(/<details[^>]*\bopen\b/);
     expect(html).not.toContain('消息模板');
@@ -1016,6 +992,207 @@ describe('RoutingTargetPicker compact layout', () => {
     expect(html).toContain(
       'aria-label="我 · Telegram Bot（Ops TG Bot）、家人 · Telegram Bot（Ops TG Bot）"',
     );
+  });
+});
+
+describe('Routing deep links and source prefill', () => {
+  it('parses source-page refs and encoded routing query params', () => {
+    expect(parseRoutingSourceRef('mailbox:mbx-1')).toEqual({
+      kind: 'mailbox',
+      id: 'mbx-1',
+      ref: 'mailbox:mbx-1',
+    });
+    expect(parseRoutingSourceRef('webhook:github')).toEqual({
+      kind: 'webhook',
+      key: 'github',
+      ref: 'webhook:github',
+    });
+    expect(parseRoutingSourceRef(' webhook:repo:alerts ')).toEqual({
+      kind: 'webhook',
+      key: 'repo:alerts',
+      ref: 'webhook:repo:alerts',
+    });
+    expect(parseRoutingSourceRef('mailbox:')).toBeNull();
+    expect(parseRoutingSourceRef('source:github')).toBeNull();
+
+    expect(parseRoutingDeepLink(`?sourceRef=${encodeURIComponent('webhook:github')}`)).toEqual({
+      kind: 'source',
+      sourceRef: 'webhook:github',
+      source: { kind: 'webhook', key: 'github', ref: 'webhook:github' },
+    });
+    expect(parseRoutingDeepLink(`?sourceRef=${encodeURIComponent('mailbox:mbx-1')}`)).toEqual({
+      kind: 'source',
+      sourceRef: 'mailbox:mbx-1',
+      source: { kind: 'mailbox', id: 'mbx-1', ref: 'mailbox:mbx-1' },
+    });
+    expect(parseRoutingDeepLink(`?ruleId=${encodeURIComponent('astrlink-guard:name')}`)).toEqual({
+      kind: 'rule',
+      ruleId: 'astrlink-guard:name',
+    });
+    // Existing-rule links take precedence over a stray sourceRef.
+    expect(parseRoutingDeepLink('?sourceRef=webhook%3Agithub&ruleId=rule-1')).toEqual({
+      kind: 'rule',
+      ruleId: 'rule-1',
+    });
+    expect(parseRoutingDeepLink('?sourceRef=webhook%3A')).toBeNull();
+    expect(parseRoutingDeepLink('?sourceRef=unknown%3Ax')).toBeNull();
+    expect(parseRoutingDeepLink('')).toBeNull();
+  });
+
+  it('prefills a single source as a clean source constraint', () => {
+    const base = toRoutingDraft(null, true);
+    const webhook = applySourceRefToDraft(base, 'webhook:github');
+    expect(webhook.sourceKeys).toBe('github');
+    expect(webhook.mailboxIds).toEqual([]);
+    expect(webhook.mode).toBe(base.mode);
+    expect(draftHasSourceConstraint(webhook)).toBe(true);
+    expect(hasExplicitSourceChoice(webhook, false)).toBe(true);
+
+    const mailbox = applySourceRefToDraft(
+      { ...base, sourceKeys: 'old', sourceTypes: ['email'] },
+      'mailbox:mbx-1',
+    );
+    expect(mailbox.mailboxIds).toEqual(['mbx-1']);
+    expect(mailbox.sourceKeys).toBe('');
+    expect(mailbox.sourceTypes).toEqual([]);
+    expect(applySourceRefToDraft(base, 'bad-ref')).toBe(base);
+  });
+
+  it('cleans deep-link params on close while preserving unrelated params and hash', () => {
+    expect(buildRoutingPageUrl('/routing', '?ruleId=r1')).toBe('/routing');
+    expect(buildRoutingPageUrl('/routing', '?sourceRef=webhook%3Agithub&tab=x')).toBe(
+      '/routing?tab=x',
+    );
+    expect(buildRoutingPageUrl('/routing', '?sourceRef=a&ruleId=b', '#top')).toBe('/routing#top');
+    expect(buildRoutingPageUrl('/routing', '')).toBe('/routing');
+  });
+
+  it('renders the prefilled new-rule source in the editor form', () => {
+    const html = renderToStaticMarkup(
+      <MgUiProvider defaultLocale="zh-CN" defaultTheme="light">
+        <AiReadinessProvider initialReadiness={READY_AI}>
+          <RoutingRuleForm
+            draft={applySourceRefToDraft(toRoutingDraft(null, true), 'webhook:github')}
+            patch={() => {}}
+            channels={[]}
+            sources={[{ key: 'github', name: 'GitHub', sourceType: 'webhook' }]}
+            isNewRule
+            previewOptions={[]}
+            previewAuditId=""
+            onPreviewAuditChange={() => {}}
+            onRunPreview={() => {}}
+            previewing={false}
+            preview={null}
+            saving={false}
+            error={null}
+            onSubmit={() => {}}
+            onClose={() => {}}
+          />
+        </AiReadinessProvider>
+      </MgUiProvider>,
+    );
+    expect(html).toContain('GitHub');
+    expect(html).toContain('选择邮箱或 Webhook');
+  });
+});
+
+describe('RoutingTargetPicker selected target visibility', () => {
+  const single: ChannelAliasSummary = {
+    id: 'dest-personal',
+    alias: 'tg-personal',
+    displayName: 'Personal Telegram',
+    enabled: true,
+    kind: 'destination',
+    hasGroupTarget: false,
+    status: 'active',
+    bindingCount: 1,
+    providers: ['telegram'],
+    targets: [
+      {
+        targetType: 'chat',
+        targetId: '10001',
+        label: 'Me',
+        providerType: 'telegram',
+        accountName: 'TG Bot',
+        isGroup: false,
+      },
+    ],
+  };
+  const group: ChannelAliasSummary = {
+    id: 'dest-group',
+    alias: 'qq-group',
+    displayName: 'Alerts Group',
+    enabled: true,
+    kind: 'destination',
+    hasGroupTarget: true,
+    status: 'active',
+    bindingCount: 1,
+    providers: ['qq_official'],
+    targets: [
+      {
+        targetType: 'group',
+        targetId: 'GROUP_1',
+        label: 'Team Group',
+        providerType: 'qq_official',
+        accountName: 'QQ Bot',
+        isGroup: true,
+      },
+    ],
+  };
+  const collection: ChannelAliasSummary = {
+    id: 'dest-collection',
+    alias: 'group-all',
+    displayName: '全部提醒',
+    enabled: true,
+    kind: 'group',
+    hasGroupTarget: false,
+    status: 'active',
+    bindingCount: 2,
+    providers: ['telegram'],
+    targets: [
+      {
+        targetType: 'chat',
+        targetId: '10001',
+        label: '我',
+        providerType: 'telegram',
+        accountName: 'Ops TG Bot',
+        isGroup: false,
+      },
+      {
+        targetType: 'group',
+        targetId: 'GROUP_2',
+        label: '家人群',
+        providerType: 'telegram',
+        accountName: 'Ops TG Bot',
+        isGroup: true,
+      },
+    ],
+  };
+
+  it('keeps group and single destinations and their targets visible after selecting groups', () => {
+    const html = renderToStaticMarkup(
+      <MgUiProvider defaultLocale="zh-CN" defaultTheme="light">
+        <RoutingTargetPicker
+          compact
+          selectedAliases={['tg-personal', 'qq-group', 'group-all']}
+          onChange={() => {}}
+          destinations={[single, group, collection]}
+        />
+      </MgUiProvider>,
+    );
+    for (const text of [
+      'Personal Telegram',
+      'Alerts Group',
+      '全部提醒',
+      'Me · Telegram Bot（TG Bot）',
+      'Team Group · QQ 官方 Bot（QQ Bot）',
+      '我 · Telegram Bot（Ops TG Bot）、家人群 · Telegram Bot（Ops TG Bot）',
+      '个人',
+      '群聊',
+      '接收组 (2)',
+    ]) {
+      expect(html).toContain(text);
+    }
   });
 });
 

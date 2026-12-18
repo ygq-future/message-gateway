@@ -3,6 +3,8 @@ import type { DiffSegment } from '@mg/ui';
 import {
   hubApi,
   type AiProviderStats,
+  type AuditDedupMailbox,
+  type AuditDedupReference,
   type AuditListItem,
   type MessageOutcome,
   type RestoredSpan,
@@ -118,24 +120,116 @@ export function restorationSegments(
   return segments;
 }
 
+function addressLabel(name: string | null | undefined, address: string | null | undefined): string {
+  const cleanName = name?.trim() ?? '';
+  const cleanAddress = address?.trim() ?? '';
+  if (cleanName && cleanAddress && cleanName.toLowerCase() !== cleanAddress.toLowerCase())
+    return `${cleanName} <${cleanAddress}>`;
+  return cleanName || cleanAddress;
+}
+
 export function auditSenderLabel(item: {
   senderName: string | null;
   senderAddress: string | null;
 }): string {
-  const name = item.senderName?.trim() ?? '';
-  const address = item.senderAddress?.trim() ?? '';
-  if (name && address) return `${name} <${address}>`;
-  return name || address;
+  return addressLabel(item.senderName, item.senderAddress);
+}
+
+export function auditRecipientLabel(item: {
+  recipientName: string | null;
+  recipientAddress: string | null;
+}): string {
+  return addressLabel(item.recipientName, item.recipientAddress);
+}
+
+export function auditDedupMailboxLabel(
+  mailbox: Pick<AuditDedupMailbox, 'accountId' | 'name' | 'address'> | undefined,
+): string {
+  if (!mailbox) return '';
+  return addressLabel(mailbox.name, mailbox.address) || mailbox.accountId;
+}
+
+export function auditDedupReferenceSender(reference: AuditDedupReference | undefined): string {
+  if (!reference?.available) return '';
+  return addressLabel(reference.senderName, reference.senderAddress);
+}
+
+export function auditDedupReferenceSubject(reference: AuditDedupReference | undefined): string {
+  if (!reference?.available) return '';
+  return reference.subject.trim();
 }
 
 export function auditSourceDetail(item: {
   sourceMailbox: string | null;
+  sourceMailboxAddress?: string | null;
   sourceFolder: string | null;
+  dedupMailbox?: AuditDedupMailbox;
 }): string {
-  return [item.sourceMailbox, item.sourceFolder]
+  if (item.dedupMailbox) {
+    return [auditDedupMailboxLabel(item.dedupMailbox), item.sourceFolder]
+      .map((part) => part?.trim() ?? '')
+      .filter(Boolean)
+      .join(' · ');
+  }
+  const mailbox = item.sourceMailbox?.trim();
+  const address = item.sourceMailboxAddress?.trim();
+  return [
+    mailbox?.toLowerCase() === address?.toLowerCase() ? undefined : mailbox,
+    address,
+    item.sourceFolder,
+  ]
     .map((part) => part?.trim() ?? '')
     .filter(Boolean)
     .join(' · ');
+}
+
+export interface AuditMessageDisplay {
+  subject: string;
+  subjectIsReference: boolean;
+  sender: string;
+  senderIsReference: boolean;
+  /** Only the row's own recipient is ever used; never inferred from mailbox or first email. */
+  recipient: string;
+  mailbox: string;
+  mailboxIsFromAccount: boolean;
+  referenceAvailable: boolean;
+  referenceMissing: boolean;
+}
+
+export type AuditMessageDisplayInput = Pick<
+  AuditListItem,
+  | 'subject'
+  | 'senderName'
+  | 'senderAddress'
+  | 'recipientName'
+  | 'recipientAddress'
+  | 'sourceMailbox'
+  | 'sourceMailboxAddress'
+  | 'sourceFolder'
+  | 'dedupReference'
+  | 'dedupMailbox'
+>;
+
+export function auditMessageDisplay(item: AuditMessageDisplayInput): AuditMessageDisplay {
+  const reference = item.dedupReference;
+  const referenceAvailable = reference?.available === true;
+  const referenceSubject = auditDedupReferenceSubject(reference);
+  const referenceSender = auditDedupReferenceSender(reference);
+  const ownSubject = item.subject.trim();
+  const ownSender = auditSenderLabel(item);
+  const subjectIsReference = ownSubject.length === 0 && referenceSubject.length > 0;
+  const senderIsReference = ownSender.length === 0 && referenceSender.length > 0;
+  return {
+    subject: ownSubject || referenceSubject,
+    subjectIsReference,
+    sender: ownSender || referenceSender,
+    senderIsReference,
+    recipient: auditRecipientLabel(item),
+    mailbox: auditSourceDetail(item),
+    mailboxIsFromAccount: item.dedupMailbox !== undefined,
+    referenceAvailable,
+    referenceMissing: reference !== undefined && !reference.available,
+  };
 }
 
 export async function copyText(text: string): Promise<boolean> {

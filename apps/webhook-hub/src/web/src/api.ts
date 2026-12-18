@@ -506,29 +506,11 @@ export interface RoutingRuleInput {
   expectedVersion?: number;
 }
 
-export interface SourceRuleReference {
-  id: string;
-  name: string;
-  enabled: boolean;
-  version: number;
-  mode: RoutingMode;
-  targetChannelAliases: string[];
-  shared: boolean;
-  impactedSourceCount: number;
-  hasExtraConditions: boolean;
-}
-
-export interface SourceNotificationSummary {
+export interface PausedSourceNotification {
   sourceRef: string;
   paused: boolean;
   pausedAt: string | null;
-  kind: 'none' | 'simple' | 'complex';
-  mode: RoutingMode | null;
-  targetChannelAliases: string[];
-  ruleId: string | null;
-  ruleVersion: number | null;
-  rules: SourceRuleReference[];
-  activeRuleCount: number;
+  updatedAt: string;
 }
 
 export interface GatewayProviderAccount {
@@ -615,13 +597,20 @@ export interface MailboxDiscovery {
   error?: string;
 }
 
-export type AuditRestorationStatus = 'none' | 'complete' | 'partial' | 'expired' | 'unavailable';
+export interface AuditDedupReference {
+  mailbox?: AuditDedupMailbox;
+  eventId: string;
+  /** False when the original audit row is no longer retained. */
+  available: boolean;
+  subject: string;
+  senderName: string | null;
+  senderAddress: string | null;
+}
 
-export interface AuditRestorationSummary {
-  status: AuditRestorationStatus;
-  restored: number;
-  expired: number;
-  unavailable: number;
+export interface AuditDedupMailbox {
+  accountId: string;
+  name: string | null;
+  address: string | null;
 }
 
 export interface AuditListItem {
@@ -640,10 +629,18 @@ export interface AuditListItem {
   subject: string;
   senderName: string | null;
   senderAddress: string | null;
+  recipientName: string | null;
+  recipientAddress: string | null;
   sourceMailbox: string | null;
+  sourceMailboxAddress: string | null;
   sourceFolder: string | null;
+  /** Mailbox account id stored on the event metadata, when present. */
+  sourceAccountId?: string | null;
+  /** Reference metadata from the first email; present only on deduplicated rows. */
+  dedupReference?: AuditDedupReference;
+  /** Actual collecting mailbox resolved from the duplicate row's accountId. */
+  dedupMailbox?: AuditDedupMailbox;
   deliveryOutcome?: MessageDeliveryOutcomeSummary;
-  restoration?: AuditRestorationSummary;
 }
 
 export interface AuditSpanHit {
@@ -808,7 +805,7 @@ export interface DryRunResult {
     };
     normalized: { event: CanonicalEvent };
     redaction: {
-      aiSafePayload: AiSafeEventPayload;
+      aiSafePayload: AiSafeEventPayload | null;
       reports: FieldRedactionReport[];
       totalHits: number;
     };
@@ -1346,28 +1343,15 @@ export const hubApi = {
   getGatewayOverview: () => requestJson<GatewayOverviewSummary>('/api/gateway/overview'),
 
   // Source Notifications & Mailbox proxy
-  listSourceNotifications: () =>
-    requestJson<{ ok: true; notifications: Record<string, SourceNotificationSummary> }>(
-      '/api/sources/notifications',
+  listPausedSourceNotifications: () =>
+    requestJson<{ ok: true; paused: PausedSourceNotification[] }>(
+      '/api/sources/notifications/paused',
     ),
-  setSourceNotificationPaused: (sourceRef: string, paused: boolean) =>
-    requestJson<{ ok: true; state: { sourceRef: string; paused: boolean } }>(
-      '/api/sources/notifications/pause',
-      { method: 'PUT', body: JSON.stringify({ sourceRef, paused }) },
+  resumeSourceNotification: (sourceRef: string) =>
+    requestJson<{ ok: true; state: PausedSourceNotification }>(
+      '/api/sources/notifications/resume',
+      { method: 'PUT', body: JSON.stringify({ sourceRef }) },
     ),
-  upsertQuickSourceNotification: (payload: {
-    resume?: boolean;
-    sourceRef: string;
-    sourceLabel?: string;
-    mode: RoutingMode;
-    targetChannelAliases: string[];
-    ruleId?: string;
-    expectedVersion?: number;
-  }) =>
-    requestJson<{ ok: true; rule: RoutingRule }>('/api/sources/notifications/quick', {
-      method: 'PUT',
-      body: JSON.stringify(payload),
-    }),
   getMailboxPresets: () =>
     requestJson<{ ok: true; presets: MailProviderPreset[] }>('/api/mailboxes/presets'),
   probeMailbox: (payload: {

@@ -24,7 +24,7 @@ interface DryRunResponse {
   ok: boolean;
   stages: {
     redaction: {
-      aiSafePayload: { content: string };
+      aiSafePayload: { content: string } | null;
       reports: Array<{ field: string; spans: Array<{ ruleKey: string }> }>;
     };
     ai: { status: string; output: { summary: string } | null; error?: string | null };
@@ -131,7 +131,8 @@ describe('Dry-Run AstrLink Guard integration', () => {
         aiMode: 'mock',
       });
 
-      const safeContent = result.stages.redaction.aiSafePayload.content;
+      const safeContent = result.stages.redaction.aiSafePayload?.content;
+      if (!safeContent) throw new Error('Missing simulated AI payload');
       expect(safeContent).not.toContain(NAME);
       expect(safeContent).not.toContain(ADDRESS);
       expect(safeContent).toContain('{{NAME_');
@@ -192,7 +193,8 @@ describe('Dry-Run AstrLink Guard integration', () => {
         aiMode: 'mock',
       });
 
-      const safeContent = result.stages.redaction.aiSafePayload.content;
+      const safeContent = result.stages.redaction.aiSafePayload?.content;
+      if (!safeContent) throw new Error('Missing simulated AI payload');
       expect(safeContent).toContain(NAME);
       expect(safeContent).toContain(ADDRESS);
       expect(safeContent).not.toContain('{{NAME_');
@@ -222,7 +224,7 @@ describe('Dry-Run AstrLink Guard integration', () => {
       });
 
       expect(result.stages.ai.status).toBe('skipped');
-      expect(result.stages.redaction.aiSafePayload.content).toContain(NAME);
+      expect(result.stages.redaction.aiSafePayload).toBeNull();
       expect(detector.calls).toBe(0);
     } finally {
       runtime.close();
@@ -294,7 +296,7 @@ describe('Dry-Run AstrLink Guard integration', () => {
 
       expect(result.stages.ai.status).toBe('provider_error');
       expect(result.stages.ai.error).toContain('AI provider configuration is unreadable');
-      expect(result.stages.redaction.aiSafePayload.content).toContain(NAME);
+      expect(result.stages.redaction.aiSafePayload).toBeNull();
       expect(detector.calls).toBe(0);
     } finally {
       runtime.close();

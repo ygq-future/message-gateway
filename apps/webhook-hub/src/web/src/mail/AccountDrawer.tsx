@@ -1,5 +1,5 @@
 import { ProxyFields } from '../components/ProxyFields';
-import { useEffect, useMemo, useRef, useState, type SubmitEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode, type SubmitEvent } from 'react';
 import {
   Badge,
   Button,
@@ -51,6 +51,7 @@ export interface AccountDrawerProps {
   presets: ReadonlyArray<MailProviderPreset>;
   globalProxyUrl: string | null;
   onSaved: () => Promise<void>;
+  rulesSection?: ReactNode;
 }
 
 export function AccountDrawer({
@@ -60,6 +61,7 @@ export function AccountDrawer({
   presets,
   globalProxyUrl,
   onSaved,
+  rulesSection,
 }: AccountDrawerProps) {
   const { t } = useI18n();
   const toast = useToast();
@@ -670,6 +672,8 @@ export function AccountDrawer({
           label={t('collector.accounts.form.enabled')}
           onCheckedChange={(checked) => setForm((prev) => ({ ...prev, enabled: checked }))}
         />
+
+        {rulesSection}
 
         {formError ? (
           <p role="alert" className="text-xs text-danger">

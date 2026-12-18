@@ -29,6 +29,8 @@ export interface ParsedMailSummary {
   bodyHashes: MailBodyHashes;
   fromName: string | null;
   fromAddress: string | null;
+  toName: string | null;
+  toAddress: string | null;
   date: Date | null;
   messageId: string | null;
   attachmentCount: number;
@@ -59,11 +61,14 @@ export function htmlToPlainText(html: string): string {
     .trim();
 }
 
-function readAddress(parsed: ParsedMail): {
+type AddressSource = ParsedMail['from'] | ParsedMail['to'];
+
+function readFirstAddress(source: AddressSource): {
   name: string | null;
   address: string | null;
 } {
-  const first = parsed.from?.value[0];
+  const firstObject = Array.isArray(source) ? source[0] : source;
+  const first = firstObject?.value[0];
   return {
     name: first?.name?.trim() ? first.name.trim() : null,
     address: first?.address?.trim() ? first.address.trim() : null,
@@ -74,7 +79,8 @@ async function parseMailSource({ source, maxChars }: ParseRequest): Promise<Pars
   const parsed = await simpleParser(
     Buffer.from(source.buffer, source.byteOffset, source.byteLength),
   );
-  const sender = readAddress(parsed);
+  const sender = readFirstAddress(parsed.from);
+  const recipient = readFirstAddress(parsed.to);
   const text = parsed.text?.trim() ? parsed.text : parsed.html ? htmlToPlainText(parsed.html) : '';
 
   return {
@@ -83,6 +89,8 @@ async function parseMailSource({ source, maxChars }: ParseRequest): Promise<Pars
     bodyHashes: computeMailBodyHashes(text),
     fromName: sender.name,
     fromAddress: sender.address,
+    toName: recipient.name,
+    toAddress: recipient.address,
     date: parsed.date ?? null,
     messageId: parsed.messageId?.trim() ?? null,
     attachmentCount: parsed.attachments.length,

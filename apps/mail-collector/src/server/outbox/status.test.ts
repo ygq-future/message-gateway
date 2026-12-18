@@ -566,6 +566,74 @@ describe('outbox operator actions over HTTP', () => {
   });
 });
 
+describe('outbox list pagination', () => {
+  it('returns bounded pages with stable ordering and filtered totals', async () => {
+    const runtime = createTestRuntime({ now: () => NOW_MS });
+    runtimes.push(runtime);
+    const app = createTestApp(runtime);
+    const cookie = await loginAsAdmin(app);
+
+    const pendingA = insertOutbox(runtime.db, { status: 'pending' });
+    const pendingB = insertOutbox(runtime.db, { status: 'pending' });
+    const delivered = insertOutbox(runtime.db, { status: 'delivered' });
+
+    const firstRes = await app.request('/api/outbox?limit=2&offset=0', {
+      headers: { cookie },
+    });
+    expect(firstRes.status).toBe(200);
+    const first = (await firstRes.json()) as {
+      entries: Array<{ id: string }>;
+      total: number;
+      limit: number;
+      offset: number;
+    };
+    expect(first.total).toBe(3);
+    expect(first.limit).toBe(2);
+    expect(first.offset).toBe(0);
+    expect(first.entries).toHaveLength(2);
+
+    const secondRes = await app.request('/api/outbox?limit=2&offset=2', {
+      headers: { cookie },
+    });
+    const second = (await secondRes.json()) as {
+      entries: Array<{ id: string }>;
+      total: number;
+      offset: number;
+    };
+    expect(second.total).toBe(3);
+    expect(second.offset).toBe(2);
+    expect(second.entries).toHaveLength(1);
+    expect(second.entries[0]?.id).not.toBe(first.entries[0]?.id);
+    expect(second.entries[0]?.id).not.toBe(first.entries[1]?.id);
+
+    const filteredRes = await app.request('/api/outbox?status=pending&limit=1&offset=1', {
+      headers: { cookie },
+    });
+    const filtered = (await filteredRes.json()) as {
+      entries: Array<{ id: string; status: string }>;
+      total: number;
+      offset: number;
+    };
+    expect(filtered.total).toBe(2);
+    expect(filtered.offset).toBe(1);
+    expect(filtered.entries).toHaveLength(1);
+    expect(filtered.entries[0]?.status).toBe('pending');
+    const filteredId = filtered.entries[0]?.id;
+    expect(filteredId === pendingA.id || filteredId === pendingB.id).toBe(true);
+
+    const beyondRes = await app.request('/api/outbox?limit=2&offset=10', {
+      headers: { cookie },
+    });
+    const beyond = (await beyondRes.json()) as { entries: unknown[]; total: number };
+    expect(beyond.entries).toHaveLength(0);
+    expect(beyond.total).toBe(3);
+    expect(delivered.id).not.toBe(filtered.entries[0]?.id);
+
+    const boundedRes = await app.request('/api/outbox?offset=-1', { headers: { cookie } });
+    expect(boundedRes.status).toBe(400);
+  });
+});
+
 describe('hub route summaries', () => {
   it('drops malformed stored summaries instead of throwing', () => {
     expect(parseHubRoutes(null)).toEqual([]);

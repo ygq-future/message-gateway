@@ -101,9 +101,7 @@ export function RoutingTargetPicker({
       (entry): entry is { destination: ChannelAliasSummary; warning: DestinationStatusWarning } =>
         Boolean(entry.warning),
     );
-  const selectedGroupDetails = selectedDestinations.filter(
-    (destination) => destination.kind === 'group' || isGroupDestination(destination),
-  );
+  const selectedDestinationDetails = selectedDestinations;
   const unknownAliases = selectedAliases.filter((alias) => !byAlias.has(alias));
 
   return (
@@ -205,9 +203,9 @@ export function RoutingTargetPicker({
         <p className="text-[11px] text-warning">{t('hub.routing.destGroupWarning')}</p>
       ) : null}
 
-      {selectedGroupDetails.length > 0 ? (
-        <ul className="flex flex-col gap-1 rounded-md border border-border bg-subtle/30 px-2.5 py-1.5 text-[11px] text-fg-muted">
-          {selectedGroupDetails.map((destination) => {
+      {selectedDestinationDetails.length > 0 ? (
+        <ul className="flex min-w-0 flex-col gap-1.5 rounded-md border border-border bg-subtle/30 px-2.5 py-1.5 text-[11px] text-fg-muted">
+          {selectedDestinationDetails.map((destination) => {
             const targets = destination.targets ?? [];
             const label = targets.map((target) => describeChannelTarget(target, t)).join('、');
             const kind =
@@ -215,27 +213,34 @@ export function RoutingTargetPicker({
                 ? t('hub.routing.destKindCollection', {
                     count: destination.bindingCount ?? targets.length,
                   })
-                : t('hub.routing.destKindGroup');
+                : isGroupDestination(destination)
+                  ? t('hub.routing.destKindGroup')
+                  : t('hub.routing.destKindPersonal');
             return (
-              <li key={destination.alias} className="flex min-w-0 items-center gap-1.5">
-                <span className="truncate text-fg">{destination.displayName}</span>
-                {label ? (
-                  <Tooltip
-                    content={
-                      <span className="block max-h-52 overflow-y-auto wrap-anywhere">{label}</span>
-                    }
-                  >
-                    <button
-                      type="button"
-                      aria-label={label}
-                      className="shrink-0 cursor-help rounded text-accent hover:underline"
+              <li key={destination.alias} className="flex min-w-0 flex-col gap-0.5">
+                <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                  <span className="min-w-0 wrap-anywhere text-fg">{destination.displayName}</span>
+                  {label ? (
+                    <Tooltip
+                      content={
+                        <span className="block max-h-52 overflow-y-auto wrap-anywhere">
+                          {label}
+                        </span>
+                      }
                     >
-                      {kind}
-                    </button>
-                  </Tooltip>
-                ) : (
-                  <Badge>{kind}</Badge>
-                )}
+                      <button
+                        type="button"
+                        aria-label={label}
+                        className="shrink-0 cursor-help rounded text-accent hover:underline"
+                      >
+                        {kind}
+                      </button>
+                    </Tooltip>
+                  ) : (
+                    <Badge>{kind}</Badge>
+                  )}
+                </span>
+                {label ? <span className="min-w-0 wrap-anywhere">{label}</span> : null}
               </li>
             );
           })}

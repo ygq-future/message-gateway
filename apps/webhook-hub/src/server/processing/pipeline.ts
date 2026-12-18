@@ -12,19 +12,13 @@ import { ignoreTerms, type AiPolicy } from '../../ai-policy';
 import { getAiPolicy } from '../ai/providers';
 import type { AnalyzeEventOptions } from '../runtime';
 import type { AuditAiStage, AuditRouteOutcome, AuditStatus } from '../audit/types';
-import {
-  redactEventForAudit,
-  sanitizeAuditHeaders,
-  summarizeRedactionHits,
-} from '../audit/privacy';
+import { auditSnapshot, sanitizeAuditHeaders, summarizeRedactionHits } from '../audit/privacy';
 import { auditRawPayloadAad, insertEventAudit } from '../audit/store';
 import { linkRedactionMappings } from '../audit/redaction-mappings';
 import { RAW_PAYLOAD_BODY_CAP_BYTES } from '../../defaults';
 import { describeError } from '../errors';
 import type { WebhookHubDbHandle } from '../db';
 import type { ChatGatewayPort } from '../gateway/client';
-import { RegexDetector } from '../redaction/regex-detector';
-import { listEnabledRedactionRules } from '../redaction/rules';
 import {
   describeMatchedRule,
   deterministicDispatchId,
@@ -107,7 +101,12 @@ function buildAiStage(result: AiPipelineResult, aiFailure: boolean): AuditAiStag
     latencyMs: result.latencyMs,
     ...(result.providerId ? { providerId: result.providerId } : {}),
     ...(result.tokenUsage ? { tokenUsage: result.tokenUsage } : {}),
-    ...(result.rawPatch ? { output: result.rawPatch } : {}),
+    ...(result.patch ? { output: result.patch } : {}),
+    ...(result.rawPatch &&
+    result.externalRequestMade &&
+    result.reports?.some((report) => report.spans.length)
+      ? { providerOutput: result.rawPatch }
+      : {}),
     fallbackApplied: aiFailure,
     ...(aiFailure ? { fallbackReason: result.error ?? `AI status: ${result.status}` } : {}),
     ...(result.error ? { error: result.error } : {}),
@@ -126,11 +125,6 @@ function resolveAuditStatus(
   return 'unrouted';
 }
 
-/**
- * End-to-end hub pipeline: ingress metadata → normalized snapshot (placeholder-redacted) →
- * local redaction summary → routing/AI → gateway dispatch receipts, persisted as a 5-stage audit.
- * AI degradation never drops the event; the matched rule's fallback policy decides.
- */
 export async function processEvent(
   deps: EventProcessorDeps,
   event: CanonicalEvent,
@@ -146,11 +140,6 @@ export async function processEvent(
       : source
         ? { retainRawPayload: source.retainRawPayload, rawRetentionDays: source.rawRetentionDays }
         : undefined;
-  const detector = new RegexDetector(listEnabledRedactionRules(deps.db));
-
-  const snapshot = redactEventForAudit(event, detector);
-  const hitSummary = summarizeRedactionHits(snapshot.hits);
-
   const bodyBytes = context.rawBody?.byteLength ?? 0;
   const rawPayloadTruncated = bodyBytes > RAW_PAYLOAD_BODY_CAP_BYTES;
   let rawPayloadEnc: string | null = null;
@@ -194,8 +183,8 @@ export async function processEvent(
         rawPayload: rawPayloadState,
         rawPayloadTruncated,
       },
-      normalized: { event: snapshot.event },
-      redaction: { ...hitSummary, hits: snapshot.hits },
+      normalized: { event: auditSnapshot(event) },
+      redaction: summarizeRedactionHits(),
       ai: buildAiStage(
         {
           status: 'skipped',
@@ -237,7 +226,7 @@ export async function processEvent(
   const literalMatch = matchesIgnoreTerms(event, terms);
   const aiPolicy = resolveRoutingAiPolicy(candidates);
   const aiResult =
-    literalMatch || !promptPolicy
+    literalMatch || !promptPolicy || aiPolicy === 'skip_fast_path'
       ? {
           status: 'skipped' as const,
           policy: aiPolicy,
@@ -376,8 +365,8 @@ export async function processEvent(
       rawPayload: rawPayloadState,
       rawPayloadTruncated,
     },
-    normalized: { event: snapshot.event },
-    redaction: { ...hitSummary, hits: snapshot.hits },
+    normalized: { event: auditSnapshot(event) },
+    redaction: summarizeRedactionHits(aiResult.externalRequestMade ? aiResult.reports : undefined),
     ai: buildAiStage(aiResult, (aiFailed || aiFallbackTriggered) && !suppressed),
     routing: {
       suppressed,
@@ -390,14 +379,15 @@ export async function processEvent(
     createdAt: nowMs,
   });
 
-  try {
-    linkRedactionMappings(deps.db, event.eventId, auditId);
-  } catch (err) {
-    deps.logger.warn('audit', 'Failed to link redaction mappings to the audit record', {
-      error: err,
-    });
+  if (aiResult.externalRequestMade && aiResult.reports?.some((report) => report.spans.length)) {
+    try {
+      linkRedactionMappings(deps.db, event.eventId, auditId);
+    } catch (err) {
+      deps.logger.warn('audit', 'Failed to link redaction mappings to the audit record', {
+        error: err,
+      });
+    }
   }
-
   deps.logger.info('routing', 'Processed event through hub pipeline', {
     auditId,
     eventId: event.eventId,

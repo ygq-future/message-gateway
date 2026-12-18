@@ -71,6 +71,7 @@ export interface StageTimelineProps {
 export function StageTimeline({ result }: StageTimelineProps) {
   const { t, locale } = useI18n();
   const stages = result.stages;
+  const safePayload = stages.redaction.aiSafePayload;
   const aiTokens = stages.ai.tokenUsage
     ? formatTokenCount(aiTokenTotal(stages.ai.tokenUsage), locale)
     : null;
@@ -138,58 +139,58 @@ export function StageTimeline({ result }: StageTimelineProps) {
         />
       </StageCard>
 
-      <StageCard
-        index={3}
-        title={t('hub.dryRun.stage.redaction')}
-        badge={
-          <Badge tone={stages.redaction.totalHits > 0 ? 'warning' : 'neutral'} mono>
-            {t('hub.dryRun.redaction.totalHits', { count: stages.redaction.totalHits })}
-          </Badge>
-        }
-      >
-        {stages.redaction.reports.length > 0 ? (
-          <div className="flex flex-col gap-2">
-            {stages.redaction.reports.map((report) => (
-              <div key={report.field} className="flex flex-col gap-1">
-                <span className="font-mono text-[11px] text-fg-muted">{report.field}</span>
-                <DiffHighlight
-                  segments={placeholderSegments(fieldValue(stages.redaction.aiSafePayload, report))}
-                />
-              </div>
-            ))}
-            <ul className="flex flex-col divide-y divide-border/70 overflow-hidden rounded-lg border border-border">
-              {stages.redaction.reports.flatMap((report) =>
-                report.spans.map((span, index) => (
-                  <li
-                    key={`${report.field}-${span.ruleKey}-${index}`}
-                    className="flex items-center justify-between gap-2 px-2.5 py-1.5 text-xs"
-                  >
-                    <span className="truncate font-mono text-fg-muted">
-                      {report.field} · {span.ruleKey}
-                    </span>
-                    <div className="flex shrink-0 items-center gap-1.5">
-                      <Badge tone="warning" mono>
-                        {t(`hub.redaction.placeholder.${span.type}`)}
-                      </Badge>
-                      <code className="text-fg">{span.placeholder}</code>
-                    </div>
-                  </li>
-                )),
-              )}
-            </ul>
-          </div>
-        ) : (
-          <p className="text-xs text-fg-muted">{t('hub.dryRun.redaction.noHits')}</p>
-        )}
-        <CodeBlock
-          label={t('hub.dryRun.redaction.aiSafe')}
-          code={JSON.stringify(stages.redaction.aiSafePayload, null, 2)}
-          language="json"
-        />
-      </StageCard>
+      {safePayload && (
+        <StageCard
+          index={3}
+          title={t('hub.dryRun.stage.redaction')}
+          badge={
+            <Badge tone={stages.redaction.totalHits > 0 ? 'warning' : 'neutral'} mono>
+              {t('hub.dryRun.redaction.totalHits', { count: stages.redaction.totalHits })}
+            </Badge>
+          }
+        >
+          {stages.redaction.reports.length > 0 ? (
+            <div className="flex flex-col gap-2">
+              {stages.redaction.reports.map((report) => (
+                <div key={report.field} className="flex flex-col gap-1">
+                  <span className="font-mono text-[11px] text-fg-muted">{report.field}</span>
+                  <DiffHighlight segments={placeholderSegments(fieldValue(safePayload, report))} />
+                </div>
+              ))}
+              <ul className="flex flex-col divide-y divide-border/70 overflow-hidden rounded-lg border border-border">
+                {stages.redaction.reports.flatMap((report) =>
+                  report.spans.map((span, index) => (
+                    <li
+                      key={`${report.field}-${span.ruleKey}-${index}`}
+                      className="flex items-center justify-between gap-2 px-2.5 py-1.5 text-xs"
+                    >
+                      <span className="truncate font-mono text-fg-muted">
+                        {report.field} · {span.ruleKey}
+                      </span>
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        <Badge tone="warning" mono>
+                          {t(`hub.redaction.placeholder.${span.type}`)}
+                        </Badge>
+                        <code className="text-fg">{span.placeholder}</code>
+                      </div>
+                    </li>
+                  )),
+                )}
+              </ul>
+            </div>
+          ) : (
+            <p className="text-xs text-fg-muted">{t('hub.dryRun.redaction.noHits')}</p>
+          )}
+          <CodeBlock
+            label={t('hub.dryRun.redaction.aiSafe')}
+            code={JSON.stringify(safePayload, null, 2)}
+            language="json"
+          />
+        </StageCard>
+      )}
 
       <StageCard
-        index={4}
+        index={safePayload ? 4 : 3}
         title={t('hub.dryRun.stage.ai')}
         badge={
           <div className="flex flex-wrap items-center gap-1.5">
@@ -252,7 +253,7 @@ export function StageTimeline({ result }: StageTimelineProps) {
       </StageCard>
 
       <StageCard
-        index={5}
+        index={safePayload ? 5 : 4}
         title={t('hub.dryRun.stage.routing')}
         badge={
           <Badge tone={stages.routing.suppressed ? 'warning' : 'neutral'} mono>

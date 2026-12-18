@@ -200,9 +200,7 @@ function MappingRow({
             </p>
           ) : compare.comparison ? (
             <>
-              <p className="text-[11px] text-fg-muted">
-                {t('hub.redaction.history.auditPlaceholderOnly')}
-              </p>
+              <p className="text-[11px] text-fg-muted">{t('hub.redaction.history.aiBoundary')}</p>
               <dl className="grid grid-cols-1 gap-1 text-xs sm:grid-cols-2">
                 <ComparisonLine
                   label={t('hub.redaction.history.field.status')}

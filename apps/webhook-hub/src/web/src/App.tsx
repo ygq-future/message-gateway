@@ -44,7 +44,6 @@ function HubConsole() {
   const [authSubmitting, setAuthSubmitting] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
   const [dryRunSeed, setDryRunSeed] = useState<DryRunSeed | null>(null);
-  const [routingInitialRuleId, setRoutingInitialRuleId] = useState<string | null>(null);
 
   useEffect(() => {
     setUnauthorizedListener(() => {
@@ -186,30 +185,14 @@ function HubConsole() {
         version={APP_VERSION}
         navItems={navItems}
         activeNavId={section === 'redaction' || section === 'dryRun' ? 'settings' : section}
-        onSelectNav={(id) => {
-          if (id === 'routing') setRoutingInitialRuleId(null);
-          navigate(id as HubSection);
-        }}
+        onSelectNav={(id) => navigate(id as HubSection)}
         onLogout={handleLogout}
       >
-        {section === 'sources' ? (
-          <SourcesPage
-            onNavigate={navigate}
-            onOpenRule={(ruleId) => {
-              setRoutingInitialRuleId(ruleId);
-              navigate('routing');
-            }}
-          />
-        ) : null}
+        {section === 'sources' ? <SourcesPage onNavigate={navigate} /> : null}
         {section === 'destinations' ? <DestinationsPage /> : null}
         {section === 'redaction' ? <RedactionPage /> : null}
         {section === 'ai' ? <AiPage /> : null}
-        {section === 'routing' ? (
-          <RoutingPage
-            key={routingInitialRuleId ?? 'all'}
-            initialRuleId={routingInitialRuleId ?? undefined}
-          />
-        ) : null}
+        {section === 'routing' ? <RoutingPage /> : null}
         {section === 'dryRun' ? (
           <DryRunPage key={dryRunSeed?.nonce ?? 'fresh'} seed={dryRunSeed} />
         ) : null}

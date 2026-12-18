@@ -13,10 +13,6 @@ export const PROVIDER_SELECTION = {
   telegramTargetType: 'chat',
 } as const;
 
-export const PAGINATION_DEFAULTS = {
-  uiDeliveriesPageSize: 100,
-} as const;
-
 export const BINDING_DEFAULTS = {
   ttlMs: 120_000,
 } as const;

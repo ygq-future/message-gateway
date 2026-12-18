@@ -79,7 +79,7 @@ interface DryRunResponse {
     ingress: { sourceKey: string; bodyBytes: number };
     normalized: { event: { content: string; metadata: Record<string, unknown> }; hits: unknown[] };
     redaction: {
-      aiSafePayload: { content: string };
+      aiSafePayload: { content: string } | null;
       totalHits: number;
       reports: Array<{ field: string; spans: Array<{ start: number; placeholder: string }> }>;
     };
@@ -186,7 +186,7 @@ describe('Dry-Run simulator', () => {
 
       expect(result.stages.ingress.sourceKey).toBe('android-sms');
       expect(result.stages.normalized.event.content).toContain('654321');
-      expect(result.stages.redaction.aiSafePayload.content).not.toContain('654321');
+      expect(result.stages.redaction.aiSafePayload?.content).not.toContain('654321');
       expect(result.stages.redaction.totalHits).toBeGreaterThan(0);
       expect(result.stages.redaction.reports[0]?.spans[0]?.placeholder).toContain('{{OTP_');
       expect(result.stages.ai.status).toBe('ok');
@@ -347,7 +347,7 @@ describe('Dry-Run simulator', () => {
     }
   });
 
-  it('imports a retained audit payload and warns when only the redacted snapshot exists', async () => {
+  it('imports a retained audit payload for local replay', async () => {
     const runtime = createTestRuntime({
       now: () => NOW_MS,
       fetchImpl: () => Promise.resolve(new Response('not found', { status: 404 })),
@@ -384,7 +384,7 @@ describe('Dry-Run simulator', () => {
     }
   });
 
-  it('falls back to the redacted snapshot for audits without a raw payload', async () => {
+  it('replays normalized content without preparing an AI request in skip mode', async () => {
     const runtime = createTestRuntime({
       now: () => NOW_MS,
       fetchImpl: () => Promise.resolve(new Response('not found', { status: 404 })),
@@ -405,7 +405,8 @@ describe('Dry-Run simulator', () => {
         aiMode: 'skip',
       });
       expect(imported.warnings[0]).toContain('Raw payload was not retained');
-      expect(imported.stages.normalized.event.content).not.toContain('654321');
+      expect(imported.stages.normalized.event.content).toContain('654321');
+      expect(imported.stages.redaction).toEqual({ totalHits: 0, reports: [], aiSafePayload: null });
     } finally {
       runtime.close();
     }
@@ -602,6 +603,8 @@ describe('Dry-Run simulator', () => {
         draftRule: { ...draft, conditions: { sourceKeys: ['other-source'] } },
       });
       expect(unrelated.stages.ai.status).toBe('skipped');
+      expect(unrelated.stages.redaction.totalHits).toBe(0);
+      expect(unrelated.stages.redaction.aiSafePayload).toBeNull();
       expect(unrelated.stages.routing.suppressed).toBe(false);
       expect(unrelated.stages.routing.previews).toHaveLength(0);
 

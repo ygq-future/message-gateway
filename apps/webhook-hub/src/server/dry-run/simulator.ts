@@ -196,12 +196,10 @@ export async function runDryRun(deps: DryRunDeps, input: DryRunRequest) {
     try {
       rawBody = readAuditRawPayload(deps.db, auditRecord.id, deps.secrets.encryptKey);
     } catch {
-      warnings.push(
-        'Raw payload could not be decrypted; replaying the redacted normalized snapshot.',
-      );
+      warnings.push('Raw payload could not be decrypted; replaying the normalized snapshot.');
     }
     if (!rawBody && warnings.length === 0) {
-      warnings.push('Raw payload was not retained; replaying the redacted normalized snapshot.');
+      warnings.push('Raw payload was not retained; replaying the normalized snapshot.');
     }
   } else {
     throw new DryRunError('rawBody or body is required when no auditId is imported');
@@ -257,7 +255,6 @@ export async function runDryRun(deps: DryRunDeps, input: DryRunRequest) {
     headers: sanitizeAuditHeaders(headers),
   };
 
-  const regexDetector = new RegexDetector(listEnabledRedactionRules(deps.db));
   // Eligibility is resolved exactly once: the plan both gates model inference and drives the AI
   // stage, so a provider error surfaces instead of being re-resolved (or swallowed) later.
   const matchOptions = { internal: internalAudit };
@@ -278,118 +275,101 @@ export async function runDryRun(deps: DryRunDeps, input: DryRunRequest) {
   const terms = candidates.length ? ignoreTerms(promptPolicy.ignoreWords) : [];
   const literalMatch = matchesIgnoreTerms(event, terms);
   const aiPlan = planAiSimulation(deps, literalMatch || skipDraft ? 'skip' : input.aiMode);
-  const aiDetector =
-    aiPlan.kind === 'mock' || aiPlan.kind === 'live'
-      ? (deps.detector ?? regexDetector)
-      : regexDetector;
-  const vault = new PlaceholderVault();
-  try {
-    const built = await buildAiSafeEvent(event, aiDetector, vault);
-    const aiSafeEvent: AiSafeEvent = built.aiSafeEvent;
-    const ai = await simulateAi(deps, {
-      plan: aiPlan,
-      promptPolicy,
-      aiSafeEvent,
-      reports: built.reports,
-      vault,
-      mockPatch: input.mockPatch,
-    });
+  const simulation = await runAiSimulation(deps, event, aiPlan, promptPolicy, input.mockPatch);
+  const { ai, built } = simulation;
 
-    const aiSucceeded = ai.status === 'ok';
-    const { suppressed, suppressionReason, matchedRules } = selectRoutes(
-      candidates,
-      event,
-      aiSucceeded ? 'ok' : ai.status === 'skipped' ? 'skipped' : 'failed',
-      ai.output ?? ai.rawOutput,
-      { ...matchOptions, literalMatch, hasIgnoreTerms: terms.length > 0 },
-    );
+  const aiSucceeded = ai.status === 'ok';
+  const { suppressed, suppressionReason, matchedRules } = selectRoutes(
+    candidates,
+    event,
+    aiSucceeded ? 'ok' : ai.status === 'skipped' ? 'skipped' : 'failed',
+    ai.output ?? ai.rawOutput,
+    { ...matchOptions, literalMatch, hasIgnoreTerms: terms.length > 0 },
+  );
 
-    const renderContext = {
-      locale: getPushLocale(deps.db),
-      ...(source ? { sourceName: source.name } : {}),
-    };
-    // A lone `direct` rule never triggers a model call, so its preview must not use simulated AI
-    // output either: the operator sees the same fallback body production would send.
-    const renderPatch = draftRule && !ruleUsesAi(draftRule) ? undefined : ai.output;
-    const previews: PushPreview[] = [];
-    const dispatchedAliasKeys = new Set<string>();
-    for (const rule of matchedRules) {
-      const base = describeMatchedRule(rule);
-      const aliasKey = [...rule.targetChannelAliases].sort().join(',');
-      const dispatchId =
-        rule.targetChannelAliases.length <= 1
-          ? deterministicDispatchId(event.idempotencyKey, rule.targetChannelAlias)
-          : deterministicDispatchId(event.idempotencyKey, `${rule.id}:${aliasKey}`);
-      const action = resolveRuleDeliveryAction(rule, aiSucceeded);
-      if (action === 'drop' || action === 'pause') {
-        previews.push({
-          ...base,
-          wouldDispatch: false,
-          dispatchId,
-          reason: action === 'drop' ? 'ai_failure_fallback_drop' : 'ai_unavailable_paused',
-        });
-        continue;
-      }
-      if (dispatchedAliasKeys.has(aliasKey)) continue;
-      dispatchedAliasKeys.add(aliasKey);
-      const rendered = renderRulePush(rule, event, renderPatch, {
-        ...renderContext,
-        ...(action === 'fallback_original' ? { forceOriginal: true } : {}),
-      });
+  const renderContext = {
+    locale: getPushLocale(deps.db),
+    ...(source ? { sourceName: source.name } : {}),
+  };
+  // A lone `direct` rule never triggers a model call, so its preview must not use simulated AI
+  // output either: the operator sees the same fallback body production would send.
+  const renderPatch = draftRule && !ruleUsesAi(draftRule) ? undefined : ai.output;
+  const previews: PushPreview[] = [];
+  const dispatchedAliasKeys = new Set<string>();
+  for (const rule of matchedRules) {
+    const base = describeMatchedRule(rule);
+    const aliasKey = [...rule.targetChannelAliases].sort().join(',');
+    const dispatchId =
+      rule.targetChannelAliases.length <= 1
+        ? deterministicDispatchId(event.idempotencyKey, rule.targetChannelAlias)
+        : deterministicDispatchId(event.idempotencyKey, `${rule.id}:${aliasKey}`);
+    const action = resolveRuleDeliveryAction(rule, aiSucceeded);
+    if (action === 'drop' || action === 'pause') {
       previews.push({
         ...base,
-        wouldDispatch: true,
+        wouldDispatch: false,
         dispatchId,
-        content: rendered.content,
-        urgency: rendered.urgency,
-        fallbackApplied: rendered.fallbackApplied || action === 'fallback_original',
+        reason: action === 'drop' ? 'ai_failure_fallback_drop' : 'ai_unavailable_paused',
       });
+      continue;
     }
-
-    return {
-      ok: true,
-      sourceKey: effectiveSourceKey,
-      sourceName,
-      aiMode: input.aiMode,
-      importedFromAuditId: auditRecord?.id ?? null,
-      warnings,
-      stages: {
-        ingress,
-        normalized: {
-          event,
-        },
-        redaction: {
-          aiSafePayload: aiSafeEvent,
-          reports: built.reports,
-          totalHits: built.reports.reduce((total, report) => total + report.spans.length, 0),
-        },
-        ai: {
-          status: ai.status,
-          policy: ai.policy,
-          providerId: ai.providerId ?? null,
-          latencyMs: ai.latencyMs,
-          externalRequestMade: ai.externalRequestMade,
-          tokenUsage: ai.tokenUsage ?? null,
-          rawOutput: ai.rawOutput ?? null,
-          output: ai.output ?? null,
-          error: ai.error ?? null,
-        },
-        routing: {
-          suppressed,
-          suppressionReason: suppressionReason ?? null,
-          matchedRules: matchedRules.map(describeMatchedRule),
-          previews,
-        },
-      },
-      restoration: {
-        summary: ai.restoration?.summary ?? null,
-        reason: ai.restoration?.reason ?? null,
-        tags: ai.restoration?.tags ?? [],
-      },
-    };
-  } finally {
-    vault.destroy();
+    if (dispatchedAliasKeys.has(aliasKey)) continue;
+    dispatchedAliasKeys.add(aliasKey);
+    const rendered = renderRulePush(rule, event, renderPatch, {
+      ...renderContext,
+      ...(action === 'fallback_original' ? { forceOriginal: true } : {}),
+    });
+    previews.push({
+      ...base,
+      wouldDispatch: true,
+      dispatchId,
+      content: rendered.content,
+      urgency: rendered.urgency,
+      fallbackApplied: rendered.fallbackApplied || action === 'fallback_original',
+    });
   }
+
+  return {
+    ok: true,
+    sourceKey: effectiveSourceKey,
+    sourceName,
+    aiMode: input.aiMode,
+    importedFromAuditId: auditRecord?.id ?? null,
+    warnings,
+    stages: {
+      ingress,
+      normalized: {
+        event,
+      },
+      redaction: {
+        aiSafePayload: built?.aiSafeEvent ?? null,
+        reports: built?.reports ?? [],
+        totalHits: built?.reports.reduce((total, report) => total + report.spans.length, 0) ?? 0,
+      },
+      ai: {
+        status: ai.status,
+        policy: ai.policy,
+        providerId: ai.providerId ?? null,
+        latencyMs: ai.latencyMs,
+        externalRequestMade: ai.externalRequestMade,
+        tokenUsage: ai.tokenUsage ?? null,
+        rawOutput: ai.rawOutput ?? null,
+        output: ai.output ?? null,
+        error: ai.error ?? null,
+      },
+      routing: {
+        suppressed,
+        suppressionReason: suppressionReason ?? null,
+        matchedRules: matchedRules.map(describeMatchedRule),
+        previews,
+      },
+    },
+    restoration: {
+      summary: ai.restoration?.summary ?? null,
+      reason: ai.restoration?.reason ?? null,
+      tags: ai.restoration?.tags ?? [],
+    },
+  };
 }
 
 /**
@@ -423,16 +403,39 @@ function planAiSimulation(deps: DryRunDeps, mode: DryRunRequest['aiMode']): AiSi
 /** The model only runs when the AI stage will actually consume an AI-bound payload. */
 interface SimulateAiInput {
   promptPolicy: AiPolicy;
-  plan: AiSimulationPlan;
+  plan: Extract<AiSimulationPlan, { kind: 'mock' | 'live' }>;
   aiSafeEvent: AiSafeEvent;
   reports: Awaited<ReturnType<typeof buildAiSafeEvent>>['reports'];
   vault: PlaceholderVault;
   mockPatch: DryRunRequest['mockPatch'];
 }
 
-async function simulateAi(deps: DryRunDeps, input: SimulateAiInput): Promise<AiSimulationOutcome> {
-  const { plan } = input;
-
+async function runAiSimulation(
+  deps: DryRunDeps,
+  event: CanonicalEvent,
+  plan: AiSimulationPlan,
+  promptPolicy: AiPolicy,
+  mockPatch: DryRunRequest['mockPatch'],
+): Promise<{ ai: AiSimulationOutcome; built?: Awaited<ReturnType<typeof buildAiSafeEvent>> }> {
+  if (plan.kind === 'mock' || plan.kind === 'live') {
+    const vault = new PlaceholderVault();
+    try {
+      const built = await buildAiSafeEvent(
+        event,
+        deps.detector ?? new RegexDetector(listEnabledRedactionRules(deps.db)),
+        vault,
+      );
+      const ai = await simulateAi(deps, { plan, promptPolicy, ...built, vault, mockPatch });
+      return { ai, built };
+    } finally {
+      vault.destroy();
+    }
+  }
+  return { ai: skippedSimulation(plan) };
+}
+function skippedSimulation(
+  plan: Exclude<AiSimulationPlan, { kind: 'mock' | 'live' }>,
+): AiSimulationOutcome {
   if (plan.kind === 'skip') {
     return {
       status: 'skipped',
@@ -462,15 +465,15 @@ async function simulateAi(deps: DryRunDeps, input: SimulateAiInput): Promise<AiS
     };
   }
 
-  if (plan.kind === 'no_provider') {
-    return {
-      status: 'no_provider',
-      policy: 'inherit',
-      latencyMs: 0,
-      externalRequestMade: false,
-    };
-  }
-
+  return {
+    status: 'no_provider',
+    policy: 'inherit',
+    latencyMs: 0,
+    externalRequestMade: false,
+  };
+}
+async function simulateAi(deps: DryRunDeps, input: SimulateAiInput): Promise<AiSimulationOutcome> {
+  const { plan } = input;
   if (plan.kind === 'mock') {
     const rawPatch = aiPatchSchema.parse({
       shouldNotify: true,

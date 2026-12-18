@@ -99,7 +99,7 @@ function createFakeFactory(folders: Map<string, FakeFolder>): MailConnectionFact
 function mailSource(uid: number, subject: string, body: string): RawMailMessage {
   const source = [
     'From: Alert Bot <alerts@example.com>',
-    'To: me@example.com',
+    'To: Receiving Desk <me@example.com>',
     `Subject: ${subject}`,
     'Date: Fri, 12 Dec 2026 10:00:00 +0800',
     `Message-ID: <msg-${uid}@example.com>`,
@@ -222,9 +222,18 @@ describe('MailPoller UID cursor and outbox seam', () => {
       const rows = first.db.db.select().from(pushOutbox).all();
       expect(rows).toHaveLength(1);
       const event = canonicalEventSchema.parse(JSON.parse(rows[0]?.payloadJson ?? '{}'));
-      expect(event.metadata).toMatchObject({ uid: 3, uidValidity: 100 });
+      expect(event.metadata).toMatchObject({
+        uid: 3,
+        uidValidity: 100,
+        accountName: 'Primary Mail',
+        accountAddress: 'me@example.com',
+        folder: 'INBOX',
+        recipientName: 'Receiving Desk',
+        recipientAddress: 'me@example.com',
+      });
       expect(event.sourceKey).toBe('mail-collector');
       expect(event.title).toBe('Three');
+      expect(event.sender.name).toBe('Alert Bot');
       expect(event.sender.address).toBe('alerts@example.com');
 
       const repeated = await poller.pollAccount(accountId);

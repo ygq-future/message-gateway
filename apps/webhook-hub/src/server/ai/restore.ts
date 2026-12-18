@@ -28,9 +28,6 @@ export function includeVerificationCode(
 
 /**
  * Restores every placeholder-bearing AI field from the per-request vault.
- *
- * The vault lives only for this request, so the restored copy is the single point where real
- * values re-enter the pipeline; `rawPatch` stays placeholder-safe for audit rows.
  */
 export function restoreAiPatch(vault: PlaceholderVault, raw: AiPatch): RestoredAiPatch {
   const title = vault.restore(raw.title);

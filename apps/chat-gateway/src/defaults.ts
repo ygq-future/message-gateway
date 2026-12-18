@@ -101,8 +101,6 @@ export const PAGINATION_DEFAULTS = {
   redriveMaxLimit: 500,
   redriveMaxIds: 500,
   telegramUpdatesLimit: 20,
-  /** Console deliveries table page size. */
-  uiDeliveriesPageSize: 100,
 } as const;
 
 /** Admin payload field budgets shared by the request schemas. */

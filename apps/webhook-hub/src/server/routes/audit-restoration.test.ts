@@ -6,7 +6,7 @@ import {
   setRedactionMappingRetentionDays,
 } from '../audit/redaction-mappings';
 import { findEventAudit } from '../audit/store';
-import type { AuditRestorationSummary } from '../audit/types';
+import { setInternalMailRetention } from '../settings';
 import type { ChatGatewayPort } from '../gateway/client';
 import { createRoutingRule } from '../routing/store';
 import { routingRuleInputSchema } from '../routing/types';
@@ -125,164 +125,95 @@ function seedRestoreRuntime(now: () => number) {
   seedQualifiedAiProvider(runtime, { timeoutMs: 2000 }, { enableMaster: true, nowMs: NOW_MS });
   return runtime;
 }
-
-interface AuditListResponse {
-  items: Array<{
-    id: string;
-    subject: string;
-    senderAddress: string | null;
-    restoration?: AuditRestorationSummary;
-  }>;
+function mappingCount(runtime: ReturnType<typeof createTestRuntime>) {
+  return runtime.db.client
+    .query<{ n: number }, []>('SELECT COUNT(*) AS n FROM redaction_mappings')
+    .get()?.n;
 }
 
-interface AuditDetailResponse {
-  audit: {
-    normalized: {
-      event: {
-        title: string;
-        content: string;
-        sender: { address?: string };
-      };
-    };
-    ingress: { headers: Record<string, string> };
-    ai: { output?: { summary: string } };
-    restoration?: AuditRestorationSummary;
-  };
-}
-
-describe('authenticated audit placeholder restoration', () => {
-  it('restores list and detail placeholders from mappings while keeping stored data redacted', async () => {
-    const runtime = seedRestoreRuntime(() => NOW_MS);
-    try {
-      const event = makeEvent();
-      const processed = await runtime.processEvent(event, {
-        origin: 'hook',
-        sourceKey: 'restore-src',
-        receivedAt: event.receivedAt,
-        headers: { authorization: 'Bearer inbound-secret' },
-      });
-      expect(processed.aiStatus).toBe('ok');
-
-      const storedBefore = findEventAudit(runtime.db, processed.auditId);
-      expect(storedBefore?.normalized.event.content).not.toContain(OTP);
-      expect(storedBefore?.normalized.event.content).toContain('{{OTP_');
-      expect(storedBefore?.normalized.event.sender.address).not.toContain(EMAIL);
-      expect(storedBefore?.ai.output?.summary).toContain('{{OTP_');
-      expect(storedBefore?.ai.output?.summary).not.toContain(OTP);
-
-      const app = createTestAdminApp(runtime);
-
-      // Unauthenticated access remains blocked; restoration only happens on the authenticated API.
-      expect((await app.request('/api/audits')).status).toBe(401);
-      expect((await app.request(`/api/audits/${processed.auditId}`)).status).toBe(401);
-
-      const listRes = await app.request('/api/audits?sourceKey=restore-src', {
-        headers: headers(),
-      });
-      expect(listRes.status).toBe(200);
-      const list = (await listRes.json()) as AuditListResponse;
-      expect(list.items).toHaveLength(1);
-      expect(list.items[0]?.subject).toContain(OTP);
-      expect(list.items[0]?.senderAddress).toBe(EMAIL);
-      expect(list.items[0]?.restoration?.status).toBe('complete');
-      expect(list.items[0]?.restoration?.restored).toBeGreaterThanOrEqual(2);
-      expect(list.items[0]?.restoration?.expired).toBe(0);
-
-      const detailRes = await app.request(`/api/audits/${processed.auditId}`, {
-        headers: headers(),
-      });
-      expect(detailRes.status).toBe(200);
-      const detail = (await detailRes.json()) as AuditDetailResponse;
-      expect(detail.audit.normalized.event.title).toContain(OTP);
-      expect(detail.audit.normalized.event.content).toContain(OTP);
-      expect(detail.audit.normalized.event.sender.address).toBe(EMAIL);
-      expect(detail.audit.ai.output?.summary).toContain(OTP);
-      expect(detail.audit.ingress.headers.authorization).toBe('[redacted]');
-      expect(detail.audit.restoration?.status).toBe('complete');
-
-      // Responses are projections only: the persisted stages and AI output stay placeholder-safe.
-      const storedAfter = findEventAudit(runtime.db, processed.auditId);
-      expect(storedAfter?.normalized.event.content).not.toContain(OTP);
-      expect(storedAfter?.normalized.event.title).not.toContain(OTP);
-      expect(storedAfter?.normalized.event.sender.address).not.toContain(EMAIL);
-      expect(storedAfter?.ai.output?.summary).not.toContain(OTP);
-    } finally {
-      runtime.close();
-    }
-  });
-
-  it('leaves placeholders redacted and reports expired mappings once retention closes', async () => {
-    let nowMs = NOW_MS;
-    const runtime = seedRestoreRuntime(() => nowMs);
-    try {
-      const event = makeEvent();
-      const processed = await runtime.processEvent(event, {
-        origin: 'hook',
-        sourceKey: 'restore-src',
-        receivedAt: event.receivedAt,
-        headers: {},
-      });
-      expect(processed.aiStatus).toBe('ok');
-      const app = createTestAdminApp(runtime);
-
-      nowMs = NOW_MS + 8 * DAY_MS;
-      const expiredDetail = (await (
-        await app.request(`/api/audits/${processed.auditId}`, { headers: headers(nowMs) })
-      ).json()) as AuditDetailResponse;
-      expect(expiredDetail.audit.normalized.event.content).not.toContain(OTP);
-      expect(expiredDetail.audit.normalized.event.content).toContain('{{OTP_');
-      expect(expiredDetail.audit.normalized.event.sender.address).not.toContain(EMAIL);
-      expect(expiredDetail.audit.ai.output?.summary).not.toContain(OTP);
-      expect(expiredDetail.audit.restoration?.status).toBe('expired');
-      expect(expiredDetail.audit.restoration?.expired).toBeGreaterThan(0);
-      expect(expiredDetail.audit.restoration?.restored).toBe(0);
-
-      const expiredList = (await (
-        await app.request('/api/audits?sourceKey=restore-src', { headers: headers(nowMs) })
-      ).json()) as AuditListResponse;
-      expect(expiredList.items[0]?.subject).not.toContain(OTP);
-      expect(expiredList.items[0]?.senderAddress).not.toContain(EMAIL);
-      expect(expiredList.items[0]?.restoration?.status).toBe('expired');
-
-      // Once the retention worker removes the expired rows, the same view reports them unavailable.
-      expect(pruneRedactionMappings(runtime.db, nowMs)).toBeGreaterThan(0);
-      const prunedDetail = (await (
-        await app.request(`/api/audits/${processed.auditId}`, { headers: headers(nowMs) })
-      ).json()) as AuditDetailResponse;
-      expect(prunedDetail.audit.normalized.event.content).not.toContain(OTP);
-      expect(prunedDetail.audit.restoration?.status).toBe('unavailable');
-      expect(prunedDetail.audit.restoration?.unavailable).toBeGreaterThan(0);
-    } finally {
-      runtime.close();
-    }
-  });
-
-  it('keeps placeholders when mapping retention is off and never decrypts anything', async () => {
-    const runtime = seedRestoreRuntime(() => NOW_MS);
-    try {
-      setRedactionMappingRetentionDays(runtime.db, 0, NOW_MS);
-      const event = makeEvent();
-      const processed = await runtime.processEvent(event, {
-        origin: 'hook',
-        sourceKey: 'restore-src',
-        receivedAt: event.receivedAt,
-        headers: {},
-      });
-      expect(processed.aiStatus).toBe('ok');
-
-      const app = createTestAdminApp(runtime);
-      const detailRes = await app.request(`/api/audits/${processed.auditId}`, {
-        headers: headers(),
-      });
-      const detail = (await detailRes.json()) as AuditDetailResponse;
-      expect(detail.audit.normalized.event.content).not.toContain(OTP);
-      expect(detail.audit.normalized.event.content).toContain('{{OTP_');
-      expect(detail.audit.restoration?.status).toBe('unavailable');
-      expect(detail.audit.restoration?.restored).toBe(0);
-      expect(JSON.stringify(detail)).not.toContain(OTP);
-      expect(JSON.stringify(detail)).not.toContain(EMAIL);
-    } finally {
-      runtime.close();
-    }
-  });
+describe('audit data and AI requests', () => {
+  for (const retainRawPayload of [false, true]) {
+    it(`keeps unrouted mail readable without AI processing (raw storage ${retainRawPayload})`, async () => {
+      const runtime = createTestRuntime({ now: () => NOW_MS });
+      try {
+        setInternalMailRetention(runtime.db, { retainRawPayload, rawRetentionDays: 1 }, NOW_MS);
+        const event = canonicalEventSchema.parse({
+          ...makeEvent(),
+          sourceKey: 'mail-collector',
+          sourceType: 'email',
+          metadata: {
+            accountName: 'inbox@example.org',
+            folder: 'INBOX',
+            nested: { password: 'secret', address: EMAIL },
+          },
+        });
+        const result = await runtime.processEvent(event, {
+          sourceKey: event.sourceKey,
+          origin: 'internal',
+          headers: { cookie: 'session' },
+          receivedAt: event.receivedAt,
+          rawBody: Buffer.from(JSON.stringify(event)),
+        });
+        expect(result).toMatchObject({ status: 'unrouted', aiStatus: 'skipped' });
+        const record = findEventAudit(runtime.db, result.auditId);
+        expect(record?.redaction).toEqual({ hits: [], totalHits: 0, byType: {}, byField: {} });
+        expect(record?.normalized.event).toMatchObject({
+          content: event.content,
+          title: event.title,
+          sender: event.sender,
+          metadata: { nested: { password: '[redacted]', address: EMAIL } },
+        });
+        expect(record?.ingress.headers.cookie).toBe('[redacted]');
+        expect(mappingCount(runtime)).toBe(0);
+        const app = createTestAdminApp(runtime);
+        const list = await app.request('/api/audits?limit=5', { headers: headers() });
+        expect(await list.json()).toMatchObject({
+          items: [
+            { subject: event.title, sourceMailbox: 'inbox@example.org', senderAddress: EMAIL },
+          ],
+        });
+      } finally {
+        runtime.close();
+      }
+    });
+  }
+  for (const retentionDays of [0, 1]) {
+    it(`keeps restored AI output independent of mapping retention (${retentionDays} days)`, async () => {
+      let now = NOW_MS;
+      const runtime = seedRestoreRuntime(() => now);
+      try {
+        setRedactionMappingRetentionDays(runtime.db, retentionDays, now);
+        const event = makeEvent();
+        const result = await runtime.processEvent(event, {
+          origin: 'hook',
+          sourceKey: event.sourceKey,
+          receivedAt: event.receivedAt,
+          headers: { authorization: 'Bearer inbound-secret' },
+        });
+        expect(result.aiStatus).toBe('ok');
+        const stored = findEventAudit(runtime.db, result.auditId);
+        expect(stored?.normalized.event.content).toBe(event.content);
+        expect(stored?.ai.output?.summary).toContain(OTP);
+        expect(stored?.redaction.hits.some((hit) => hit.type === 'OTP')).toBe(true);
+        expect((mappingCount(runtime) ?? 0) > 0).toBe(retentionDays > 0);
+        now += 2 * DAY_MS;
+        pruneRedactionMappings(runtime.db, now);
+        expect(mappingCount(runtime)).toBe(0);
+        const app = createTestAdminApp(runtime);
+        const url = '/api/audits/' + result.auditId;
+        expect((await app.request(url)).status).toBe(401);
+        expect((await app.request('/api/audits')).status).toBe(401);
+        const detail = await app.request(url, { headers: headers(now) });
+        expect(await detail.json()).toMatchObject({
+          audit: {
+            ingress: { headers: { authorization: '[redacted]' } },
+            normalized: { event: { content: event.content, sender: event.sender } },
+            ai: { output: { summary: stored?.ai.output?.summary } },
+          },
+        });
+      } finally {
+        runtime.close();
+      }
+    });
+  }
 });

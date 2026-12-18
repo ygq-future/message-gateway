@@ -16,7 +16,7 @@ import {
   type TabItem,
 } from '@mg/ui';
 import { FileWarning, PlayCircle, RefreshCw, Trash2 } from 'lucide-react';
-import { MAIL_CONSOLE_DEFAULTS } from '@mg/shared/defaults';
+import { DEFAULT_PAGE_SIZE as PAGE_SIZE } from '../../../defaults';
 import {
   collectorApi,
   formatEpochMs,
@@ -35,6 +35,8 @@ import {
   pollStatusTone,
   summarizeOutboxSelection,
 } from './presentation';
+import { Pager } from '../components/Pager';
+import { normalizeListOffset } from '../pagination';
 
 const ALL = '__all__';
 
@@ -64,6 +66,8 @@ export function LogsPage({ embedded = false }: { embedded?: boolean } = {}) {
   const [accounts, setAccounts] = useState<MailAccount[]>([]);
   const [pollLogs, setPollLogs] = useState<PollLogEntry[]>([]);
   const [outbox, setOutbox] = useState<OutboxEntry[]>([]);
+  const [pollTotal, setPollTotal] = useState(0);
+  const [outboxTotal, setOutboxTotal] = useState(0);
   const [pollLoading, setPollLoading] = useState(true);
   const [outboxLoading, setOutboxLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -71,6 +75,8 @@ export function LogsPage({ embedded = false }: { embedded?: boolean } = {}) {
   const [accountFilter, setAccountFilter] = useState(ALL);
   const [pollStatusFilter, setPollStatusFilter] = useState(ALL);
   const [outboxStatusFilter, setOutboxStatusFilter] = useState(ALL);
+  const [pollOffset, setPollOffset] = useState(0);
+  const [outboxOffset, setOutboxOffset] = useState(0);
 
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -98,16 +104,26 @@ export function LogsPage({ embedded = false }: { embedded?: boolean } = {}) {
 
   useEffect(() => {
     let active = true;
+    let clamped = false;
     collectorApi
       .listPollLogs({
         accountId: accountFilter === ALL ? undefined : accountFilter,
         status: pollStatusFilter === ALL ? undefined : pollStatusFilter,
-        limit: MAIL_CONSOLE_DEFAULTS.listPageSize,
+        limit: PAGE_SIZE,
+        offset: pollOffset,
       })
       .then((response) => {
         if (!active) return;
-        setPollLogs(response.logs);
         setError(null);
+        setPollTotal(response.total);
+        const normalized = normalizeListOffset(pollOffset, response.total, PAGE_SIZE);
+        if (normalized !== pollOffset) {
+          clamped = true;
+          setPollLoading(true);
+          setPollOffset(normalized);
+          return;
+        }
+        setPollLogs(response.logs);
       })
       .catch((err: unknown) => {
         if (!active) return;
@@ -118,25 +134,35 @@ export function LogsPage({ embedded = false }: { embedded?: boolean } = {}) {
         );
       })
       .finally(() => {
-        if (active) setPollLoading(false);
+        if (active && !clamped) setPollLoading(false);
       });
     return () => {
       active = false;
     };
-  }, [accountFilter, pollStatusFilter, pollRefreshToken, t]);
+  }, [accountFilter, pollStatusFilter, pollOffset, pollRefreshToken, t]);
 
   useEffect(() => {
     let active = true;
+    let clamped = false;
     collectorApi
       .listOutbox({
         ...(isOutboxStatus(outboxStatusFilter) ? { status: outboxStatusFilter } : {}),
-        limit: MAIL_CONSOLE_DEFAULTS.listPageSize,
+        limit: PAGE_SIZE,
+        offset: outboxOffset,
       })
       .then((response) => {
         if (!active) return;
-        setOutbox(response.entries);
-        setSelectedIds(new Set());
         setError(null);
+        setOutboxTotal(response.total);
+        setSelectedIds(new Set());
+        const normalized = normalizeListOffset(outboxOffset, response.total, PAGE_SIZE);
+        if (normalized !== outboxOffset) {
+          clamped = true;
+          setOutboxLoading(true);
+          setOutboxOffset(normalized);
+          return;
+        }
+        setOutbox(response.entries);
       })
       .catch((err: unknown) => {
         if (!active) return;
@@ -147,12 +173,12 @@ export function LogsPage({ embedded = false }: { embedded?: boolean } = {}) {
         );
       })
       .finally(() => {
-        if (active) setOutboxLoading(false);
+        if (active && !clamped) setOutboxLoading(false);
       });
     return () => {
       active = false;
     };
-  }, [outboxStatusFilter, outboxRefreshToken, t]);
+  }, [outboxStatusFilter, outboxOffset, outboxRefreshToken, t]);
 
   const refreshOutbox = () => {
     setSelectedIds(new Set());
@@ -480,10 +506,10 @@ export function LogsPage({ embedded = false }: { embedded?: boolean } = {}) {
     {
       value: 'poll',
       label: t('collector.logs.tab.poll'),
-      badge: pollLogs.length,
+      badge: pollTotal,
       content: (
         <div className="flex flex-col gap-3">
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center justify-start gap-2">
             <Select
               value={accountFilter}
               options={[
@@ -492,6 +518,7 @@ export function LogsPage({ embedded = false }: { embedded?: boolean } = {}) {
               ]}
               onValueChange={(value) => {
                 setPollLoading(true);
+                setPollOffset(0);
                 setAccountFilter(value);
               }}
               aria-label={t('collector.logs.poll.accountFilter')}
@@ -508,6 +535,7 @@ export function LogsPage({ embedded = false }: { embedded?: boolean } = {}) {
               ]}
               onValueChange={(value) => {
                 setPollLoading(true);
+                setPollOffset(0);
                 setPollStatusFilter(value);
               }}
               aria-label={t('collector.logs.poll.statusFilter')}
@@ -534,16 +562,26 @@ export function LogsPage({ embedded = false }: { embedded?: boolean } = {}) {
             emptyTitle={t('collector.logs.poll.empty')}
             mobileStatusKey="status"
           />
+          <Pager
+            total={pollTotal}
+            offset={pollOffset}
+            pageSize={PAGE_SIZE}
+            loading={pollLoading}
+            onOffsetChange={(next) => {
+              setPollLoading(true);
+              setPollOffset(next);
+            }}
+          />
         </div>
       ),
     },
     {
       value: 'outbox',
       label: t('collector.logs.tab.outbox'),
-      badge: outbox.length,
+      badge: outboxTotal,
       content: (
         <div className="flex flex-col gap-3">
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center justify-start gap-2">
             <Select
               value={outboxStatusFilter}
               options={[
@@ -556,6 +594,7 @@ export function LogsPage({ embedded = false }: { embedded?: boolean } = {}) {
               onValueChange={(value) => {
                 setSelectedIds(new Set());
                 setOutboxLoading(true);
+                setOutboxOffset(0);
                 setOutboxStatusFilter(value);
               }}
               aria-label={t('collector.logs.outbox.statusFilter')}
@@ -621,6 +660,17 @@ export function LogsPage({ embedded = false }: { embedded?: boolean } = {}) {
             loading={outboxLoading}
             emptyTitle={t('collector.logs.outbox.empty')}
             mobileStatusKey="status"
+          />
+          <Pager
+            total={outboxTotal}
+            offset={outboxOffset}
+            pageSize={PAGE_SIZE}
+            loading={outboxLoading}
+            onOffsetChange={(next) => {
+              setSelectedIds(new Set());
+              setOutboxLoading(true);
+              setOutboxOffset(next);
+            }}
           />
         </div>
       ),

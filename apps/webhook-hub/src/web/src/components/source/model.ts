@@ -7,7 +7,6 @@ import {
 import type {
   AdminSource,
   GenericMapping,
-  RoutingMode,
   SourceAdapter,
   SourceAdapterType,
   SourceAuth,
@@ -15,20 +14,6 @@ import type {
   SourceMode,
   SourceType,
 } from '../../api';
-
-export interface SourceNotificationDraft {
-  enableNotify: boolean;
-  mode: RoutingMode;
-  targetChannelAliases: string[];
-  ruleId?: string;
-  expectedVersion?: number;
-}
-
-export const INITIAL_SOURCE_NOTIFICATION_DRAFT: SourceNotificationDraft = {
-  enableNotify: false,
-  mode: 'direct',
-  targetChannelAliases: [],
-};
 
 export const ANDROID_SAMPLE =
   '{\n  "from": "95588",\n  "text": "验证码 482913，请勿泄露",\n  "sentStamp": 1765000000000\n}';

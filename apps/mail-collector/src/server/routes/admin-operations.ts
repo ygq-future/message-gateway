@@ -3,7 +3,7 @@ import { and, desc, eq, gte, sql } from 'drizzle-orm';
 import type { Context, Hono } from 'hono';
 import { z } from 'zod';
 import { MAIL_CONSOLE_DEFAULTS } from '@mg/shared/defaults';
-import { MAIL_OUTBOX_LIMITS } from '../../defaults';
+import { MAIL_CONSOLE_QUERY_LIMITS, MAIL_OUTBOX_LIMITS } from '../../defaults';
 import { mailAccounts, pollLogs, pushOutbox, type PushOutboxRow } from '../db';
 import {
   isPurgeable,
@@ -25,6 +25,7 @@ const listQuerySchema = z.object({
     .min(1)
     .max(MAIL_CONSOLE_DEFAULTS.pollLogLimitMax)
     .default(MAIL_CONSOLE_DEFAULTS.pollLogLimit),
+  offset: z.coerce.number().int().min(0).max(MAIL_CONSOLE_QUERY_LIMITS.maxOffset).default(0),
 });
 
 const outboxQuerySchema = z.object({
@@ -35,6 +36,7 @@ const outboxQuerySchema = z.object({
     .min(1)
     .max(MAIL_CONSOLE_DEFAULTS.outboxLimitMax)
     .default(MAIL_CONSOLE_DEFAULTS.outboxLimit),
+  offset: z.coerce.number().int().min(0).max(MAIL_CONSOLE_QUERY_LIMITS.maxOffset).default(0),
 });
 
 const batchFilterSchema = z
@@ -182,14 +184,27 @@ export function registerAdminOperationRoutes(app: Hono, runtime: MailCollectorRu
     const conditions = [];
     if (parsed.data.accountId) conditions.push(eq(pollLogs.accountId, parsed.data.accountId));
     if (parsed.data.status) conditions.push(eq(pollLogs.status, parsed.data.status));
+    const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
     const rows = runtime.db.db
       .select()
       .from(pollLogs)
-      .where(conditions.length > 0 ? and(...conditions) : undefined)
-      .orderBy(desc(pollLogs.startedAt))
+      .where(whereClause)
+      .orderBy(desc(pollLogs.startedAt), desc(pollLogs.id))
       .limit(parsed.data.limit)
+      .offset(parsed.data.offset)
       .all();
-    return c.json({ ok: true, logs: rows });
+    const totalRow = runtime.db.db
+      .select({ count: sql<number>`count(*)` })
+      .from(pollLogs)
+      .where(whereClause)
+      .get();
+    return c.json({
+      ok: true,
+      logs: rows,
+      total: Number(totalRow?.count ?? 0),
+      limit: parsed.data.limit,
+      offset: parsed.data.offset,
+    });
   });
 
   app.get('/api/outbox', (c) => {
@@ -200,16 +215,26 @@ export function registerAdminOperationRoutes(app: Hono, runtime: MailCollectorRu
         400,
       );
     }
+    const whereClause = parsed.data.status ? eq(pushOutbox.status, parsed.data.status) : undefined;
     const rows = runtime.db.db
       .select()
       .from(pushOutbox)
-      .where(parsed.data.status ? eq(pushOutbox.status, parsed.data.status) : undefined)
-      .orderBy(desc(pushOutbox.createdAt))
+      .where(whereClause)
+      .orderBy(desc(pushOutbox.createdAt), desc(pushOutbox.id))
       .limit(parsed.data.limit)
+      .offset(parsed.data.offset)
       .all();
+    const totalRow = runtime.db.db
+      .select({ count: sql<number>`count(*)` })
+      .from(pushOutbox)
+      .where(whereClause)
+      .get();
     return c.json({
       ok: true,
       entries: rows.map((row) => serializeOutboxRow(row, runtime.outbox.maxAttemptCount)),
+      total: Number(totalRow?.count ?? 0),
+      limit: parsed.data.limit,
+      offset: parsed.data.offset,
     });
   });
 

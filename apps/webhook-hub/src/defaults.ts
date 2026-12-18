@@ -59,7 +59,10 @@ export const AUDIT_PREVIEW_LIMITS = {
   subjectChars: 160,
   senderNameChars: 80,
   senderAddressChars: 120,
+  recipientNameChars: 80,
+  recipientAddressChars: 120,
   sourceMailboxChars: 80,
+  sourceMailboxAddressChars: 120,
   sourceFolderChars: 80,
 } as const;
 export const DEFAULT_RETENTION_INTERVAL_MS = 60 * 60 * 1000;

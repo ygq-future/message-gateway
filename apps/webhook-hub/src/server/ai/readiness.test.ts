@@ -208,19 +208,7 @@ describe('AI readiness & probe lifecycle', () => {
       });
       expect(directRuleRes.status).toBe(201);
 
-      // 4. Quick source notification AI mode blocked, direct allowed!
-      const quickAiRes = await app.request('/api/sources/notifications/quick', {
-        method: 'PUT',
-        headers: headers(),
-        body: JSON.stringify({
-          sourceRef: 'webhook:hook-1',
-          mode: 'ai_filter',
-          targetChannelAliases: ['tg-me'],
-        }),
-      });
-      expect(quickAiRes.status).toBe(409);
-
-      // 5. Dry-run live mode blocked, skip mode allowed!
+      // 4. Dry-run live mode blocked, skip mode allowed!
       const dryLiveRes = await app.request('/api/dry-run', {
         method: 'POST',
         headers: headers(),

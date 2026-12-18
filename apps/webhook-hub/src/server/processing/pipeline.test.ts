@@ -175,7 +175,7 @@ async function process(runtime: ReturnType<typeof createTestRuntime>, event: Can
 }
 
 describe('hub event processor', () => {
-  it('organizes internal mail, restores key points, and keeps originals out of the AI request and audit', async () => {
+  it('organizes internal mail and keeps originals out of the AI request', async () => {
     const harness = createHarness({
       aiContent: (text) => {
         const otp = /{{OTP_[a-f0-9]+}}/.exec(text)?.[0];
@@ -237,8 +237,9 @@ describe('hub event processor', () => {
       expect(message).not.toContain('Your verification code');
       expect(message).not.toContain('{{OTP_');
       const audit = findEventAudit(runtime.db, result.auditId);
-      expect(audit?.ai.output?.summary).toBe('请确认本次登录');
-      expect(JSON.stringify(audit)).not.toContain('654321');
+      expect(audit?.ai.output?.summary).toBe('请确认本次登录\n654321');
+      expect(audit?.normalized.event.content).toContain('654321');
+      expect(JSON.stringify(harness.aiCalls)).not.toContain('654321');
     } finally {
       runtime.close();
     }
@@ -463,15 +464,17 @@ describe('hub event processor', () => {
       const audit = findEventAudit(runtime.db, result.auditId);
       expect(JSON.stringify(harness.aiCalls)).toContain('优先提醒确认登录请求');
       expect(JSON.stringify(audit)).not.toContain('优先提醒确认登录请求');
-      expect(audit?.ai.output?.summary).toBe('登录验证，5 分钟内有效');
+      expect(audit?.ai.output?.summary).toBe('登录验证，5 分钟内有效\n654321');
+      expect(audit?.ai.providerOutput?.summary).toBe('登录验证，5 分钟内有效');
       expect(audit?.ai.output?.category).toBe('verification');
-      expect(JSON.stringify(audit)).not.toContain('654321');
+      expect(audit?.normalized.event.content).toContain('654321');
+      expect(JSON.stringify(harness.aiCalls)).not.toContain('654321');
     } finally {
       runtime.close();
     }
   });
 
-  it('restores locally for dispatch while audit rows keep only placeholders', async () => {
+  it('uses the restored AI result for both dispatch and the internal audit', async () => {
     const harness = createHarness({
       aiContent: (text) => {
         const otp = /{{OTP_[a-f0-9]+}}/.exec(text)?.[0] ?? 'code';
@@ -509,12 +512,12 @@ describe('hub event processor', () => {
 
       const audit = findEventAudit(runtime.db, result.auditId);
       expect(audit).toBeDefined();
-      const persisted = JSON.stringify(audit);
-      expect(persisted).not.toContain('654321');
-      expect(persisted).not.toContain(SYNTHETIC_KEY);
-      expect(audit?.ai.output?.summary).toContain('{{OTP_');
+      expect(audit?.normalized.event.content).toBe(event.content);
+      expect(audit?.ai.output?.summary).toContain(SYNTHETIC_KEY);
+      expect(JSON.stringify(harness.aiCalls)).not.toContain(SYNTHETIC_KEY);
       expect(audit?.ingress.headers.authorization).toBe('[redacted]');
-      expect(audit?.ai.output?.summary).not.toContain('654321');
+      expect(audit?.ai.output?.summary).toContain('654321');
+      expect(audit?.redaction.hits.some((hit) => hit.type === 'OTP')).toBe(true);
     } finally {
       runtime.close();
     }
@@ -747,8 +750,8 @@ describe('hub event processor', () => {
       expect(pushed).toContain(HOME_ADDRESS);
 
       const audit = findEventAudit(runtime.db, result.auditId);
-      expect(audit?.ai.output?.summary).toContain('{{NAME_');
-      expect(audit?.ai.output?.summary).not.toContain(PERSON);
+      expect(audit?.ai.output?.summary).toContain(PERSON);
+      expect(audit?.redaction.hits.some((hit) => hit.type === 'NAME')).toBe(true);
     } finally {
       runtime.close();
     }

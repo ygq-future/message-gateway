@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   Badge,
   Button,
@@ -25,8 +25,10 @@ import {
   type DeliveryJobStatus,
   type DeliveryListResponse,
 } from './api';
-import { PAGINATION_DEFAULTS } from './defaults';
+import { DEFAULT_PAGE_SIZE as PAGE_SIZE } from '../../../defaults';
 import { DeliveryDetailDrawer } from './components/DeliveryDetailDrawer';
+import { Pager } from '../components/Pager';
+import { normalizeListOffset } from '../pagination';
 
 type DeliveryTabKey = 'all' | 'retrying' | 'dead_letter' | 'delivered';
 
@@ -62,6 +64,8 @@ export function DeliveriesPage({ onDeadLetterCountChange, embedded = false }: De
   const [channelFilter, setChannelFilter] = useState<string>('__all__');
   const [channels, setChannels] = useState<ChannelAlias[]>([]);
   const [data, setData] = useState<DeliveryListResponse | null>(null);
+  const [offset, setOffset] = useState(0);
+  const [refreshToken, setRefreshToken] = useState(0);
   const [loading, setLoading] = useState(true);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
 
@@ -72,32 +76,6 @@ export function DeliveriesPage({ onDeadLetterCountChange, embedded = false }: De
   const [detailOpen, setDetailOpen] = useState(false);
   const [detailLoading, setDetailLoading] = useState(false);
   const [detail, setDetail] = useState<DeliveryDetailResponse | null>(null);
-
-  const loadDeliveries = useCallback(
-    async (activeTab: DeliveryTabKey, aliasFilter: string) => {
-      setLoading(true);
-      try {
-        const res = await gatewayApi.listDeliveries({
-          status: activeTab === 'all' ? undefined : activeTab,
-          channelAlias: aliasFilter === '__all__' ? undefined : aliasFilter,
-          limit: PAGINATION_DEFAULTS.uiDeliveriesPageSize,
-        });
-        setData(res);
-        setSelectedIds(new Set());
-        onDeadLetterCountChange?.(res.summary.deadLetter);
-      } catch (err) {
-        toast.notify({
-          tone: 'error',
-          title: t('gateway.error.loadFailed', {
-            message: err instanceof Error ? err.message : String(err),
-          }),
-        });
-      } finally {
-        setLoading(false);
-      }
-    },
-    [onDeadLetterCountChange, t, toast],
-  );
 
   useEffect(() => {
     let active = true;
@@ -116,17 +94,26 @@ export function DeliveriesPage({ onDeadLetterCountChange, embedded = false }: De
 
   useEffect(() => {
     let active = true;
+    let clamped = false;
     gatewayApi
       .listDeliveries({
         status: tab === 'all' ? undefined : tab,
         channelAlias: channelFilter === '__all__' ? undefined : channelFilter,
-        limit: PAGINATION_DEFAULTS.uiDeliveriesPageSize,
+        limit: PAGE_SIZE,
+        offset,
       })
       .then((res) => {
         if (!active) return;
-        setData(res);
-        setSelectedIds(new Set());
         onDeadLetterCountChange?.(res.summary.deadLetter);
+        setSelectedIds(new Set());
+        const normalized = normalizeListOffset(offset, res.total, PAGE_SIZE);
+        if (normalized !== offset) {
+          clamped = true;
+          setLoading(true);
+          setOffset(normalized);
+          return;
+        }
+        setData(res);
       })
       .catch((err: unknown) => {
         if (!active) return;
@@ -138,12 +125,17 @@ export function DeliveriesPage({ onDeadLetterCountChange, embedded = false }: De
         });
       })
       .finally(() => {
-        if (active) setLoading(false);
+        if (active && !clamped) setLoading(false);
       });
     return () => {
       active = false;
     };
-  }, [tab, channelFilter, onDeadLetterCountChange, t, toast]);
+  }, [tab, channelFilter, offset, refreshToken, onDeadLetterCountChange, t, toast]);
+
+  const refreshDeliveries = () => {
+    setLoading(true);
+    setRefreshToken((value) => value + 1);
+  };
 
   const openDetail = async (job: DeliveryJob) => {
     setDetailOpen(true);
@@ -169,7 +161,7 @@ export function DeliveriesPage({ onDeadLetterCountChange, embedded = false }: De
     try {
       await gatewayApi.redriveDelivery(id);
       toast.notify({ tone: 'success', title: t('gateway.deliveries.redriveSingleToast') });
-      await loadDeliveries(tab, channelFilter);
+      refreshDeliveries();
       if (detail?.delivery.id === id) {
         setDetail(await gatewayApi.getDeliveryDetail(id));
       }
@@ -194,7 +186,7 @@ export function DeliveriesPage({ onDeadLetterCountChange, embedded = false }: De
         tone: 'success',
         title: t('gateway.deliveries.redrivenToast', { count: res.redrivenCount }),
       });
-      await loadDeliveries(tab, channelFilter);
+      refreshDeliveries();
     } catch (err) {
       toast.notify({
         tone: 'error',
@@ -219,7 +211,7 @@ export function DeliveriesPage({ onDeadLetterCountChange, embedded = false }: De
         tone: 'success',
         title: t('gateway.deliveries.redrivenToast', { count: res.redrivenCount }),
       });
-      await loadDeliveries(tab, channelFilter);
+      refreshDeliveries();
     } catch (err) {
       toast.notify({
         tone: 'error',
@@ -372,15 +364,28 @@ export function DeliveriesPage({ onDeadLetterCountChange, embedded = false }: De
   ];
 
   const tableElement = (
-    <ResponsiveTable
-      caption={t('gateway.deliveries.title')}
-      columns={columns}
-      rows={data?.items ?? []}
-      loading={loading}
-      getRowKey={(row) => row.id}
-      emptyTitle={t('gateway.deliveries.emptyTitle')}
-      emptyDescription={t('gateway.deliveries.emptyDesc')}
-    />
+    <div className="flex flex-col gap-3">
+      <ResponsiveTable
+        caption={t('gateway.deliveries.title')}
+        columns={columns}
+        rows={data?.items ?? []}
+        loading={loading}
+        getRowKey={(row) => row.id}
+        emptyTitle={t('gateway.deliveries.emptyTitle')}
+        emptyDescription={t('gateway.deliveries.emptyDesc')}
+      />
+      <Pager
+        total={data?.total ?? 0}
+        offset={offset}
+        pageSize={PAGE_SIZE}
+        loading={loading}
+        onOffsetChange={(next) => {
+          setSelectedIds(new Set());
+          setLoading(true);
+          setOffset(next);
+        }}
+      />
+    </div>
   );
 
   const tabItems: TabItem[] = [
@@ -414,21 +419,26 @@ export function DeliveriesPage({ onDeadLetterCountChange, embedded = false }: De
     <>
       <span className="hidden sm:inline-flex">
         <Badge tone="neutral" mono>
-          {t('common.table.rowsCount', { count: data?.items.length ?? 0 })}
+          {t('common.table.rowsCount', { count: data?.total ?? 0 })}
         </Badge>
       </span>
       <div className="w-36 sm:w-56">
         <Select
           aria-label={t('gateway.deliveries.filterAlias')}
           value={channelFilter}
-          onValueChange={setChannelFilter}
+          onValueChange={(value) => {
+            setSelectedIds(new Set());
+            setLoading(true);
+            setOffset(0);
+            setChannelFilter(value);
+          }}
           options={channelOptions}
         />
       </div>
     </>
   );
   const actionsNode = (
-    <search className="flex flex-wrap items-center justify-end gap-2">
+    <search className="flex flex-wrap items-center justify-start gap-2">
       {selectedIds.size > 0 ? (
         <Button
           size="sm"
@@ -460,9 +470,7 @@ export function DeliveriesPage({ onDeadLetterCountChange, embedded = false }: De
         variant="outline"
         loading={loading}
         leadingIcon={<RefreshCw className="size-3.5" />}
-        onClick={() => {
-          void loadDeliveries(tab, channelFilter);
-        }}
+        onClick={refreshDeliveries}
       >
         {t('common.action.refresh')}
       </Button>
@@ -472,7 +480,7 @@ export function DeliveriesPage({ onDeadLetterCountChange, embedded = false }: De
   return (
     <div className="flex flex-col gap-4">
       {embedded ? (
-        <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center justify-start gap-2">
           {metaNode}
           {actionsNode}
         </div>
@@ -485,7 +493,16 @@ export function DeliveriesPage({ onDeadLetterCountChange, embedded = false }: De
         />
       )}
 
-      <Tabs items={tabItems} value={tab} onValueChange={(next) => setTab(next as DeliveryTabKey)} />
+      <Tabs
+        items={tabItems}
+        value={tab}
+        onValueChange={(next) => {
+          setTab(next as DeliveryTabKey);
+          setLoading(true);
+          setOffset(0);
+          setSelectedIds(new Set());
+        }}
+      />
 
       <DeliveryDetailDrawer
         open={detailOpen}

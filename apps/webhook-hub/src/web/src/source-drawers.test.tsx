@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'bun:test';
-import type { SourceNotificationSummary } from './api';
-
+import { MgUiProvider } from '@mg/ui';
+import { renderToStaticMarkup } from 'react-dom/server';
+import type { RoutingRule } from './api';
 import {
   detectMailboxPresetId,
   createSourceDraft,
@@ -8,8 +9,30 @@ import {
   sourceAuthInfo,
   sourceKeyIsValid,
 } from './components/source/model';
-import { initialNotifyDraft, planNotificationSave } from './components/source/notifications';
+import { linkedRulesForSource, makeSourceRef, toggleRuleSource } from './components/source/rules';
+import { SourceRuleLinks } from './components/source/SourceRuleLinks';
 import { buildSourcePayload } from './components/source/model';
+
+const baseRule: RoutingRule = {
+  id: 'rule-1',
+  name: 'Repo alerts',
+  enabled: true,
+  priority: 10,
+  stopOnMatch: true,
+  conditions: {},
+  mode: 'direct',
+  contentPreset: 'original',
+  pushLocale: 'inherit',
+  aiPolicy: 'inherit',
+  aiFailureFallback: 'forward_original',
+  aiFailureFallbackExplicit: true,
+  targetChannelAlias: 'tg',
+  targetChannelAliases: ['tg'],
+  messageTemplate: '',
+  version: 1,
+  createdAt: '2026-12-15T00:00:00.000Z',
+  updatedAt: '2026-12-15T00:00:00.000Z',
+};
 
 describe('Personal source setup', () => {
   it('recognizes provider domains and keeps custom servers explicit', () => {
@@ -37,44 +60,100 @@ describe('Personal source setup', () => {
     );
     expect(sourceAuthInfo({ type: 'none' }, null)).toBeNull();
   });
-  const rule: SourceNotificationSummary = {
-    sourceRef: 'webhook:repo',
-    kind: 'simple',
-    paused: false,
-    pausedAt: null,
-    mode: 'direct',
-    ruleId: 'one',
-    ruleVersion: 2,
-    activeRuleCount: 1,
-    rules: [],
-    targetChannelAliases: ['private'],
-  };
-  it('keeps new sources unset and metadata changes independent of paused or disabled notifications', () => {
-    expect(initialNotifyDraft().enableNotify).toBe(false);
-    expect(initialNotifyDraft().mode).toBe('direct');
-    expect(initialNotifyDraft(undefined, true).mode).toBe('ai_organize');
-    expect(initialNotifyDraft(rule, false).mode).toBe('direct');
-    for (const summary of [
-      { ...rule, paused: true },
-      { ...rule, activeRuleCount: 0 },
-    ]) {
-      const draft = initialNotifyDraft(summary);
-      expect(draft.enableNotify).toBe(false);
-      expect(planNotificationSave(summary, draft, { ...draft })).toEqual({ kind: 'none' });
-    }
+
+  it('links every associated rule, including disabled, shared and all-sources rules', () => {
+    const context = new Map([
+      ['repo', 'webhook'],
+      ['sms', 'sms'],
+    ]);
+    const rules: RoutingRule[] = [
+      { ...baseRule, id: 'own', name: 'Own rule', conditions: { sourceKeys: ['repo'] } },
+      {
+        ...baseRule,
+        id: 'off',
+        name: 'Disabled rule',
+        enabled: false,
+        conditions: { sourceKeys: ['repo'] },
+      },
+      {
+        ...baseRule,
+        id: 'shared',
+        name: 'Shared rule',
+        conditions: { sourceKeys: ['repo', 'sms'] },
+      },
+      { ...baseRule, id: 'all', name: 'All sources', conditions: {} },
+      { ...baseRule, id: 'mail', name: 'Mailbox rule', conditions: { mailboxIds: ['mbx-1'] } },
+    ];
+    const linked = linkedRulesForSource(rules, makeSourceRef('webhook', 'repo'), context);
+    expect(linked.map((item) => item.rule.id)).toEqual(['own', 'off', 'shared', 'all']);
+    expect(linked.find((item) => item.rule.id === 'off')?.disabled).toBe(true);
+    expect(linked.find((item) => item.rule.id === 'shared')?.shared).toBe(true);
+    expect(linked.find((item) => item.rule.id === 'all')).toMatchObject({
+      shared: true,
+      allSources: true,
+    });
   });
-  it('pauses one source and protects shared rules from quick edits', () => {
-    const base = initialNotifyDraft(rule);
-    expect(planNotificationSave(rule, base, { ...base, enableNotify: false })).toEqual({
-      kind: 'pause',
-    });
+
+  it('adds and removes a mailbox while preserving all other conditions', () => {
+    const source = { kind: 'mailbox' as const, id: 'second', ref: 'mailbox:second' };
+    const rule = {
+      ...baseRule,
+      conditions: { mailboxIds: ['first'], sourceTypes: ['email' as const] },
+    };
+    const conditions = toggleRuleSource(rule, source, undefined);
+    expect(conditions).toEqual({ mailboxIds: ['first', 'second'], sourceTypes: ['email'] });
+    if (!conditions) throw Error('Expected mailbox link');
+    expect(toggleRuleSource({ ...rule, conditions }, source, undefined)).toEqual(rule.conditions);
+    expect(toggleRuleSource(rule, { ...source, id: 'first' }, undefined)).toBeNull();
+    expect(toggleRuleSource(baseRule, source, undefined)).toBeNull();
     expect(
-      planNotificationSave({ ...rule, kind: 'complex' }, base, { ...base, mode: 'ai_filter' }),
-    ).toEqual({ kind: 'none' });
-    const paused = { ...rule, paused: true };
-    expect(planNotificationSave(paused, initialNotifyDraft(paused), base)).toEqual({
-      kind: 'upsert',
-      resume: true,
+      toggleRuleSource({ ...baseRule, conditions: { sourceKeys: ['repo'] } }, source, undefined),
+    ).toBeNull();
+  });
+  it('preserves webhook type restrictions and refuses implicit all-source edits', () => {
+    const source = { kind: 'webhook' as const, key: 'build', ref: 'webhook:build' };
+    const rule = {
+      ...baseRule,
+      conditions: { sourceKeys: ['repo'], sourceTypes: ['webhook' as const] },
+    };
+    expect(toggleRuleSource(rule, source, 'webhook')).toEqual({
+      sourceKeys: ['repo', 'build'],
+      sourceTypes: ['webhook'],
     });
+    expect(toggleRuleSource(rule, source, 'sms')).toBeNull();
+    expect(
+      toggleRuleSource({ ...baseRule, conditions: { mailboxIds: ['first'] } }, source, 'webhook'),
+    ).toBeNull();
+  });
+  it('shows the linked rule editor as the action for configured sources', () => {
+    const html = renderToStaticMarkup(
+      <MgUiProvider defaultLocale="en-US" defaultTheme="light">
+        <SourceRuleLinks
+          sourceRef="webhook:repo"
+          linkedRules={[
+            {
+              rule: { ...baseRule, id: 'rule/1', name: 'Repo alerts' },
+              disabled: false,
+              shared: false,
+              allSources: false,
+            },
+          ]}
+        />
+      </MgUiProvider>,
+    );
+    expect(html).toContain('/routing?ruleId=rule%2F1');
+    expect(html).not.toContain('/routing?sourceRef=webhook%3Arepo');
+    expect(html).toContain('Repo alerts');
+  });
+
+  it('renders an explicit new-rule link when no rule is linked', () => {
+    const html = renderToStaticMarkup(
+      <MgUiProvider defaultLocale="zh-CN" defaultTheme="light">
+        <SourceRuleLinks sourceRef="mailbox:mbx-1" linkedRules={[]} />
+      </MgUiProvider>,
+    );
+    expect(html).toContain('/routing?sourceRef=mailbox%3Ambx-1');
+    expect(html).toContain('暂无关联通知规则');
+    expect(html).toContain('新建通知规则');
   });
 });

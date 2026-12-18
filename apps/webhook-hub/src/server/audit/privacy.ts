@@ -1,6 +1,5 @@
 import type { CanonicalEvent } from '@mg/shared';
-import { PlaceholderVault } from '../redaction/placeholder-vault';
-import type { SyncRedactionDetector } from '../redaction/types';
+import type { FieldRedactionReport } from '../redaction/types';
 import {
   AUDIT_HEADER_MAX_ENTRIES,
   AUDIT_HEADER_VALUE_MAX_CHARS,
@@ -37,130 +36,53 @@ function clipText(value: string): string {
   return value.length <= AUDIT_TEXT_MAX_CHARS ? value : value.slice(0, AUDIT_TEXT_MAX_CHARS);
 }
 
-function redactText(
-  value: string,
-  field: string,
-  detector: SyncRedactionDetector,
-  vault: PlaceholderVault,
-  hits: AuditRedactionHit[],
-): string {
-  const text = clipText(value);
-  const protectedValue = vault.protect(text, detector.detect(text));
-  if (hits.length < AUDIT_MAX_REDACTION_HITS) {
-    for (const span of protectedValue.spans) {
+function auditMetadata(value: unknown, depth = 0): unknown {
+  if (typeof value === 'string') return value.slice(0, AUDIT_METADATA_MAX_STRING_CHARS);
+  if (typeof value !== 'object' || value === null) return value;
+  if (depth >= AUDIT_METADATA_MAX_DEPTH) return '[truncated]';
+  if (Array.isArray(value))
+    return value.slice(0, AUDIT_METADATA_MAX_ITEMS).map((entry) => auditMetadata(entry, depth + 1));
+  const output: Record<string, unknown> = {};
+  for (const [key, entry] of Object.entries(value).slice(0, AUDIT_METADATA_MAX_ITEMS)) {
+    output[key] = SENSITIVE_KEY_RE.test(key) ? '[redacted]' : auditMetadata(entry, depth + 1);
+  }
+  return output;
+}
+
+export function auditSnapshot(event: CanonicalEvent): AuditEventSnapshot {
+  const { eventId, idempotencyKey, sourceType, sourceKey, occurredAt, receivedAt, sender } = event;
+  return {
+    eventId,
+    idempotencyKey,
+    sourceType,
+    sourceKey,
+    occurredAt,
+    receivedAt,
+    sender: {
+      name: sender.name && clipText(sender.name),
+      address: sender.address && clipText(sender.address),
+      platformId: sender.platformId && clipText(sender.platformId),
+    },
+    title: clipText(event.title),
+    content: clipText(event.content),
+    tags: event.tags.slice(0, 50).map(clipText),
+    metadata: auditMetadata(event.metadata) as Record<string, unknown>,
+  };
+}
+
+export function summarizeRedactionHits(reports: readonly FieldRedactionReport[] = []) {
+  const hits: AuditRedactionHit[] = [];
+  for (const { field, spans } of reports) {
+    for (const span of spans) {
+      if (hits.length >= AUDIT_MAX_REDACTION_HITS) break;
       hits.push({ field, ...span });
     }
   }
-  return protectedValue.text;
-}
-
-function redactMetadataValue(
-  value: unknown,
-  field: string,
-  detector: SyncRedactionDetector,
-  vault: PlaceholderVault,
-  hits: AuditRedactionHit[],
-  depth: number,
-): unknown {
-  if (typeof value === 'string') {
-    return redactText(
-      value.slice(0, AUDIT_METADATA_MAX_STRING_CHARS),
-      field,
-      detector,
-      vault,
-      hits,
-    );
-  }
-  if (typeof value === 'number' || typeof value === 'boolean' || value === null) return value;
-  if (depth >= AUDIT_METADATA_MAX_DEPTH) return '[truncated]';
-  if (Array.isArray(value)) {
-    return value
-      .slice(0, AUDIT_METADATA_MAX_ITEMS)
-      .map((entry, index) =>
-        redactMetadataValue(entry, `${field}[${index}]`, detector, vault, hits, depth + 1),
-      );
-  }
-  if (typeof value === 'object') {
-    const output: Record<string, unknown> = {};
-    for (const [key, entry] of Object.entries(value).slice(0, AUDIT_METADATA_MAX_ITEMS)) {
-      const childField = `${field}.${key}`;
-      output[key] = SENSITIVE_KEY_RE.test(key)
-        ? '[redacted]'
-        : redactMetadataValue(entry, childField, detector, vault, hits, depth + 1);
-    }
-    return output;
-  }
-  if (typeof value === 'bigint') return value.toString();
-  return '';
-}
-
-/**
- * Produces the audit copy of a normalized event: every free-text field and metadata value is
- * replaced with HMAC placeholders. The vault is destroyed before returning, so no restoration map
- * survives the call and the persisted row holds no raw secrets.
- */
-export function redactEventForAudit(
-  event: CanonicalEvent,
-  detector: SyncRedactionDetector,
-): { event: AuditEventSnapshot; hits: AuditRedactionHit[] } {
-  const vault = new PlaceholderVault();
-  const hits: AuditRedactionHit[] = [];
-  try {
-    const sender: AuditEventSnapshot['sender'] = {};
-    if (event.sender.name !== undefined) {
-      sender.name = redactText(event.sender.name, 'sender.name', detector, vault, hits);
-    }
-    if (event.sender.address !== undefined) {
-      sender.address = redactText(event.sender.address, 'sender.address', detector, vault, hits);
-    }
-    if (event.sender.platformId !== undefined) {
-      sender.platformId = redactText(
-        event.sender.platformId,
-        'sender.platformId',
-        detector,
-        vault,
-        hits,
-      );
-    }
-
-    const metadata = redactMetadataValue(
-      event.metadata,
-      'metadata',
-      detector,
-      vault,
-      hits,
-      0,
-    ) as Record<string, unknown>;
-
-    return {
-      event: {
-        eventId: event.eventId,
-        idempotencyKey: event.idempotencyKey,
-        sourceType: event.sourceType,
-        sourceKey: event.sourceKey,
-        occurredAt: event.occurredAt,
-        receivedAt: event.receivedAt,
-        sender,
-        title: redactText(event.title, 'title', detector, vault, hits),
-        content: redactText(event.content, 'content', detector, vault, hits),
-        tags: event.tags
-          .slice(0, 50)
-          .map((tag, index) => redactText(tag, `tags[${index}]`, detector, vault, hits)),
-        metadata,
-      },
-      hits,
-    };
-  } finally {
-    vault.destroy();
-  }
-}
-
-export function summarizeRedactionHits(hits: readonly AuditRedactionHit[]) {
   const byType: Record<string, number> = {};
   const byField: Record<string, number> = {};
   for (const hit of hits) {
     byType[hit.type] = (byType[hit.type] ?? 0) + 1;
     byField[hit.field] = (byField[hit.field] ?? 0) + 1;
   }
-  return { totalHits: hits.length, byType, byField };
+  return { totalHits: hits.length, byType, byField, hits };
 }

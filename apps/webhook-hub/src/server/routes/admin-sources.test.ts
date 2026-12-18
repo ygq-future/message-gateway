@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'bun:test';
 import { eq } from 'drizzle-orm';
 import { sources } from '../db';
+import { createRoutingRule, listRoutingRules } from '../routing/store';
+import { routingRuleInputSchema } from '../routing/types';
 import { decryptSourceSecret, findSourceById } from '../sources/repository';
 import {
   adminCookieHeader,
@@ -104,6 +106,68 @@ describe('Sources admin API', () => {
         headers: adminHeaders(),
       });
       expect(missingRes.status).toBe(404);
+    } finally {
+      runtime.close();
+    }
+  });
+
+  it('deleting a source keeps saved routing rules and unrelated sources intact', async () => {
+    const runtime = createTestRuntime({ now: () => NOW_MS });
+    try {
+      const app = createTestAdminApp(runtime);
+      const create = async (key: string) => {
+        const res = await app.request('/api/sources', {
+          method: 'POST',
+          headers: adminHeaders(),
+          body: JSON.stringify({
+            key,
+            name: key,
+            auth: { type: 'none' },
+            trustedInternal: true,
+            adapter: { type: 'generic_text' },
+          }),
+        });
+        expect(res.status).toBe(201);
+        return ((await res.json()) as SourceEnvelope).source.id;
+      };
+      const sourceA = await create('hook-a');
+      const sourceB = await create('hook-b');
+
+      const ruleA = createRoutingRule(
+        runtime.db,
+        routingRuleInputSchema.parse({
+          name: 'Only A',
+          mode: 'direct',
+          targetChannelAliases: ['tg-me'],
+          conditions: { sourceKeys: ['hook-a'] },
+        }),
+        NOW_MS,
+      );
+      const sharedRule = createRoutingRule(
+        runtime.db,
+        routingRuleInputSchema.parse({
+          name: 'Shared A and B',
+          mode: 'direct',
+          targetChannelAliases: ['tg-me'],
+          conditions: { sourceKeys: ['hook-a', 'hook-b'] },
+        }),
+        NOW_MS + 1,
+      );
+
+      const deleteRes = await app.request(`/api/sources/${sourceA}`, {
+        method: 'DELETE',
+        headers: adminHeaders(),
+      });
+      expect(deleteRes.status).toBe(200);
+
+      expect(listRoutingRules(runtime.db).map((rule) => rule.id)).toEqual([
+        ruleA.id,
+        sharedRule.id,
+      ]);
+      const remaining = (await (
+        await app.request('/api/sources', { headers: adminHeaders() })
+      ).json()) as SourceListEnvelope;
+      expect(remaining.sources.map((source) => source.id)).toEqual([sourceB]);
     } finally {
       runtime.close();
     }

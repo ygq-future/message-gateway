@@ -153,6 +153,14 @@ export interface PollLogEntry {
   finishedAt: string;
 }
 
+export interface PollLogListResponse {
+  ok: true;
+  logs: PollLogEntry[];
+  total: number;
+  limit: number;
+  offset: number;
+}
+
 /** How an operator retry acts: pull a queued row forward, or replay a settled one. */
 export type OutboxRetryMode = 'immediate' | 'replay';
 
@@ -187,6 +195,14 @@ export interface OutboxEntry {
   title?: string;
   senderAddress?: string;
   occurredAt?: string;
+}
+
+export interface OutboxListResponse {
+  ok: true;
+  entries: OutboxEntry[];
+  total: number;
+  limit: number;
+  offset: number;
 }
 
 export interface CollectorOverview {
@@ -304,10 +320,14 @@ export const collectorApi = {
 
   // Overview & logs
   getOverview: () => requestJson<{ ok: true; overview: CollectorOverview }>('/api/overview'),
-  listPollLogs: (params: { accountId?: string; status?: string; limit?: number }) =>
-    requestJson<{ ok: true; logs: PollLogEntry[] }>(`/api/poll-logs${queryString(params)}`),
-  listOutbox: (params: { status?: OutboxStatus; limit?: number }) =>
-    requestJson<{ ok: true; entries: OutboxEntry[] }>(`/api/outbox${queryString(params)}`),
+  listPollLogs: (params: {
+    accountId?: string;
+    status?: string;
+    limit?: number;
+    offset?: number;
+  }) => requestJson<PollLogListResponse>(`/api/poll-logs${queryString(params)}`),
+  listOutbox: (params: { status?: OutboxStatus; limit?: number; offset?: number }) =>
+    requestJson<OutboxListResponse>(`/api/outbox${queryString(params)}`),
   retryOutbox: (payload: { ids?: string[]; status?: OutboxStatus }) =>
     requestJson<RetryBatchResult>('/api/outbox/retry', {
       method: 'POST',

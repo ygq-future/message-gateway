@@ -544,10 +544,52 @@ describe('mail-collector admin HTTP seams', () => {
     const logsRes = await app.request(`/api/poll-logs?accountId=${accountId}`, {
       headers: { cookie },
     });
-    const logs = (await logsRes.json()) as { logs: { status: string }[] };
+    const logs = (await logsRes.json()) as {
+      logs: { id: string; status: string }[];
+      total: number;
+      limit: number;
+      offset: number;
+    };
     expect(logs.logs.length).toBeGreaterThanOrEqual(2);
+    expect(logs.total).toBe(logs.logs.length);
+    expect(logs.limit).toBe(50);
+    expect(logs.offset).toBe(0);
     expect(logs.logs.map((log) => log.status)).toContain('success');
     expect(logs.logs.map((log) => log.status)).toContain('baseline');
+
+    const firstPageRes = await app.request(
+      `/api/poll-logs?accountId=${accountId}&limit=1&offset=0`,
+      { headers: { cookie } },
+    );
+    const firstPage = (await firstPageRes.json()) as {
+      logs: { id: string }[];
+      total: number;
+      limit: number;
+      offset: number;
+    };
+    expect(firstPage.logs).toHaveLength(1);
+    expect(firstPage.total).toBe(logs.total);
+    expect(firstPage.limit).toBe(1);
+    expect(firstPage.offset).toBe(0);
+
+    const secondPageRes = await app.request(
+      `/api/poll-logs?accountId=${accountId}&limit=1&offset=1`,
+      { headers: { cookie } },
+    );
+    const secondPage = (await secondPageRes.json()) as {
+      logs: { id: string }[];
+      total: number;
+      offset: number;
+    };
+    expect(secondPage.logs).toHaveLength(1);
+    expect(secondPage.total).toBe(logs.total);
+    expect(secondPage.offset).toBe(1);
+    expect(secondPage.logs[0]?.id).not.toBe(firstPage.logs[0]?.id);
+
+    const boundedRes = await app.request(`/api/poll-logs?accountId=${accountId}&offset=100001`, {
+      headers: { cookie },
+    });
+    expect(boundedRes.status).toBe(400);
 
     const resetRes = await app.request(`/api/accounts/${accountId}/cursors/reset`, {
       method: 'POST',

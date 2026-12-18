@@ -11,7 +11,9 @@ import {
   useI18n,
   type TableColumn,
 } from '@mg/ui';
-import { ChevronLeft, ChevronRight, Eye, RefreshCw } from 'lucide-react';
+import { Eye, RefreshCw } from 'lucide-react';
+import { Pager } from '../components/Pager';
+import { normalizeListOffset } from '../pagination';
 import {
   formatTimestamp,
   hubApi,
@@ -22,7 +24,12 @@ import {
 import { AuditDetailDrawer } from '../components/AuditDetailDrawer';
 import { LogsPage } from '../mail/LogsPage';
 import { DeliveriesPage } from '../chat/DeliveriesPage';
-import { OUTCOME_TONE, auditOutcome, auditSenderLabel, auditSourceDetail } from '../presentation';
+import {
+  OUTCOME_TONE,
+  auditMessageDisplay,
+  auditOutcome,
+  auditSourceDetail,
+} from '../presentation';
 
 const OUTCOMES: ReadonlyArray<MessageOutcome> = [
   'collected_only',
@@ -63,6 +70,43 @@ const AI_STATUS_TONE: Record<AiPipelineStatus, 'success' | 'warning' | 'neutral'
 
 export interface AuditsPageProps {
   onImportAudit: (seed: { auditId: string; sourceKey: string }) => void;
+}
+
+export function AuditMessageCell({ item }: { item: AuditListItem }) {
+  const { t } = useI18n();
+  const display = auditMessageDisplay(item);
+  const subject = display.subject
+    ? display.subjectIsReference
+      ? t('hub.audits.dedup.referenceSubjectValue', { subject: display.subject })
+      : display.subject
+    : t('hub.audits.noSubject');
+  const sender = display.sender
+    ? display.senderIsReference
+      ? t('hub.audits.dedup.referenceSenderValue', { sender: display.sender })
+      : display.sender
+    : t('hub.audits.unknownSender');
+  const recipient =
+    display.recipient || (item.status === 'deduplicated' ? '' : t('hub.audits.unknownRecipient'));
+  return (
+    <div className="flex min-w-0 flex-col gap-0.5">
+      <span className="truncate text-xs font-medium text-fg" title={subject}>
+        {subject}
+      </span>
+      <span className="truncate text-[11px] text-fg-muted" title={sender}>
+        {sender}
+      </span>
+      {item.sourceType === 'email' && recipient ? (
+        <span className="truncate text-[11px] text-fg-muted" title={recipient}>
+          {t('hub.audits.recipientLabel')}: {recipient}
+        </span>
+      ) : null}
+      {display.referenceMissing ? (
+        <span className="truncate text-[11px] text-fg-muted">
+          {t('hub.audits.dedup.referenceUnavailable')}
+        </span>
+      ) : null}
+    </div>
+  );
 }
 
 export function AuditsPage(props: AuditsPageProps) {
@@ -109,6 +153,7 @@ function MessageHistory({ onImportAudit }: AuditsPageProps) {
         if (!active) return;
         setItems(response.items);
         setTotal(response.total);
+        setOffset(normalizeListOffset(offset, response.total, PAGE_SIZE));
         setError(null);
       })
       .catch((err: unknown) => {
@@ -127,9 +172,6 @@ function MessageHistory({ onImportAudit }: AuditsPageProps) {
       active = false;
     };
   }, [sourceFilter, outcomeFilter, aiFilter, offset, reloadToken, t]);
-
-  const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
-  const page = Math.floor(offset / PAGE_SIZE) + 1;
 
   const columns: TableColumn<AuditListItem>[] = [
     {
@@ -159,32 +201,7 @@ function MessageHistory({ onImportAudit }: AuditsPageProps) {
       key: 'message',
       header: t('hub.audits.col.message'),
       mobilePrimary: true,
-      cell: (item) => {
-        const subject = item.subject || t('hub.audits.noSubject');
-        const sender = auditSenderLabel(item) || t('hub.audits.unknownSender');
-        const restoration = item.restoration;
-        return (
-          <div className="flex min-w-0 flex-col gap-0.5">
-            <span className="truncate text-xs font-medium text-fg" title={subject}>
-              {subject}
-            </span>
-            <span className="truncate text-[11px] text-fg-muted" title={sender}>
-              {sender}
-            </span>
-            {restoration && restoration.status !== 'none' ? (
-              <span
-                className={
-                  restoration.status === 'complete'
-                    ? 'truncate text-[10px] text-fg-muted'
-                    : 'truncate text-[10px] text-warning'
-                }
-              >
-                {t(`hub.audits.restoration.status.${restoration.status}`)}
-              </span>
-            ) : null}
-          </div>
-        );
-      },
+      cell: (item) => <AuditMessageCell item={item} />,
     },
     {
       key: 'status',
@@ -194,9 +211,11 @@ function MessageHistory({ onImportAudit }: AuditsPageProps) {
         const summary = item.deliveryOutcome;
         const outcome = auditOutcome(item);
         return (
-          <div className="flex min-w-0 flex-col gap-0.5">
+          <div className="flex min-w-0 flex-col items-start gap-0.5">
             <Badge tone={OUTCOME_TONE[outcome]} dot>
-              {t(`hub.audits.outcome.${outcome}`)}
+              {item.status === 'deduplicated'
+                ? t('hub.audits.status.deduplicated')
+                : t(`hub.audits.outcome.${outcome}`)}
             </Badge>
             {summary && summary.totalTargets > 1 ? (
               <span className="text-[11px] text-fg-muted">
@@ -364,29 +383,13 @@ function MessageHistory({ onImportAudit }: AuditsPageProps) {
         onRowClick={(item) => setSelectedId(item.id)}
       />
 
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-border/70 pt-3">
-        <span className="text-xs text-fg-muted">{t('hub.audits.pageInfo', { page, pages })}</span>
-        <div className="flex items-center gap-2">
-          <Button
-            size="sm"
-            variant="outline"
-            leadingIcon={<ChevronLeft className="size-3.5" />}
-            disabled={offset === 0 || loading}
-            onClick={() => setOffset((value) => Math.max(0, value - PAGE_SIZE))}
-          >
-            {t('hub.audits.prev')}
-          </Button>
-          <Button
-            size="sm"
-            variant="outline"
-            trailingIcon={<ChevronRight className="size-3.5" />}
-            disabled={offset + PAGE_SIZE >= total || loading}
-            onClick={() => setOffset((value) => value + PAGE_SIZE)}
-          >
-            {t('hub.audits.next')}
-          </Button>
-        </div>
-      </div>
+      <Pager
+        total={total}
+        offset={offset}
+        pageSize={PAGE_SIZE}
+        loading={loading}
+        onOffsetChange={setOffset}
+      />
 
       {selectedId ? (
         <AuditDetailDrawer

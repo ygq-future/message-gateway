@@ -255,3 +255,81 @@ export function buildDestinationOptions(
     };
   });
 }
+
+export type RoutingSourceRef =
+  { kind: 'mailbox'; id: string; ref: string } | { kind: 'webhook'; key: string; ref: string };
+
+export const ROUTING_SOURCE_REF_MAILBOX_PREFIX = 'mailbox:';
+export const ROUTING_SOURCE_REF_WEBHOOK_PREFIX = 'webhook:';
+
+/** Parses the source-page ref format: `mailbox:<id>` or `webhook:<key>`. */
+export function parseRoutingSourceRef(value: string | null | undefined): RoutingSourceRef | null {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  if (trimmed.startsWith(ROUTING_SOURCE_REF_MAILBOX_PREFIX)) {
+    const id = trimmed.slice(ROUTING_SOURCE_REF_MAILBOX_PREFIX.length);
+    return id ? { kind: 'mailbox', id, ref: `mailbox:${id}` } : null;
+  }
+  if (trimmed.startsWith(ROUTING_SOURCE_REF_WEBHOOK_PREFIX)) {
+    const key = trimmed.slice(ROUTING_SOURCE_REF_WEBHOOK_PREFIX.length);
+    return key ? { kind: 'webhook', key, ref: `webhook:${key}` } : null;
+  }
+  return null;
+}
+
+export type RoutingDeepLink =
+  | { kind: 'rule'; ruleId: string }
+  | { kind: 'source'; sourceRef: string; source: RoutingSourceRef };
+
+/**
+ * Reads `/routing?ruleId=<id>` (open an existing rule) and `/routing?sourceRef=<ref>`
+ * (new rule with one preselected source). `ruleId` wins when both are present.
+ */
+export function parseRoutingDeepLink(search: string | null | undefined): RoutingDeepLink | null {
+  const raw = search ?? '';
+  const params = new URLSearchParams(raw.startsWith('?') ? raw.slice(1) : raw);
+  const ruleId = params.get('ruleId')?.trim();
+  if (ruleId) return { kind: 'rule', ruleId };
+  const source = parseRoutingSourceRef(params.get('sourceRef'));
+  if (source) return { kind: 'source', sourceRef: source.ref, source };
+  return null;
+}
+
+/** Removes routing deep-link params while leaving unrelated query params and hash intact. */
+export function buildRoutingPageUrl(
+  pathname: string,
+  search: string | null | undefined,
+  hash = '',
+): string {
+  const params = new URLSearchParams(search ?? '');
+  params.delete('ruleId');
+  params.delete('sourceRef');
+  const query = params.toString();
+  return `${pathname}${query ? `?${query}` : ''}${hash}`;
+}
+
+/**
+ * Applies a source-page ref to a fresh new-rule draft so the preselected source is also the
+ * clean baseline instead of an edit. Unknown refs leave the draft untouched.
+ */
+export function applySourceRefToDraft(
+  draft: RoutingDraft,
+  sourceRef: string | null | undefined,
+): RoutingDraft {
+  const source = parseRoutingSourceRef(sourceRef);
+  if (!source) return draft;
+  if (source.kind === 'mailbox') {
+    return {
+      ...draft,
+      mailboxIds: [source.id],
+      sourceKeys: '',
+      sourceTypes: [],
+    };
+  }
+  return {
+    ...draft,
+    mailboxIds: [],
+    sourceKeys: source.key,
+    sourceTypes: [],
+  };
+}

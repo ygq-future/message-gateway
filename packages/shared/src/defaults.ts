@@ -61,7 +61,5 @@ export const MAIL_CONSOLE_DEFAULTS = {
   pollLogLimitMax: 200,
   outboxLimit: 50,
   outboxLimitMax: 200,
-  /** Rows requested per page by the Logs view. */
-  listPageSize: 100,
   overviewWindowMs: 24 * 60 * 60 * 1000,
 } as const;
