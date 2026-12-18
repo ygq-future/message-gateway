@@ -3,6 +3,8 @@ export const MAIL_POLLER_DEFAULTS = {
   tickIntervalMs: 5_000,
   maxReconnectDelayMs: 300_000,
   maxIdleFolders: 3,
+  /** Maximum retained rows in `poll_logs`; older entries are pruned automatically. */
+  maxPollLogs: 500,
 } as const;
 
 /** IMAP transport timeouts applied by the `imapflow` connection factory. */

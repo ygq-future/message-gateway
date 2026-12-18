@@ -7,7 +7,7 @@ import {
   type ServiceLogger,
 } from '@mg/shared';
 import { and, eq } from 'drizzle-orm';
-import { MAIL_DIAGNOSTICS_LIMITS } from '../../defaults';
+import { MAIL_DIAGNOSTICS_LIMITS, MAIL_POLLER_DEFAULTS } from '../../defaults';
 import type { AccountWatch } from './scheduler';
 import { type FIRST_SYNC_POLICY_VALUES, parseFoldersJson } from '../accounts';
 import {
@@ -84,6 +84,23 @@ export interface MailPollerOptions {
   imapFactory: MailConnectionFactory;
   now?: () => number;
   logger?: ServiceLogger;
+  maxPollLogs?: number;
+}
+
+/** Retain only the newest `maxRows` rows in `poll_logs`. */
+export function prunePollLogs(
+  db: MailCollectorDbHandle,
+  maxRows: number = MAIL_POLLER_DEFAULTS.maxPollLogs,
+): number {
+  const keep = Math.max(0, Math.floor(maxRows));
+  const result = db.client
+    .query(
+      `DELETE FROM poll_logs WHERE id NOT IN (
+        SELECT id FROM poll_logs ORDER BY started_at DESC, id DESC LIMIT ?
+      )`,
+    )
+    .run(keep);
+  return result.changes;
 }
 
 interface IngestContext {
@@ -118,6 +135,7 @@ export class MailPoller {
   private readonly imapFactory: MailConnectionFactory;
   private readonly now: () => number;
   private readonly logger: ServiceLogger;
+  private readonly maxPollLogs: number;
   private readonly active = new Map<string, Promise<void>>();
 
   constructor(options: MailPollerOptions) {
@@ -126,6 +144,7 @@ export class MailPoller {
     this.imapFactory = options.imapFactory;
     this.now = options.now ?? (() => Date.now());
     this.logger = options.logger ?? createSilentLogger('mail-collector');
+    this.maxPollLogs = options.maxPollLogs ?? MAIL_POLLER_DEFAULTS.maxPollLogs;
   }
 
   async pollAccount(
@@ -607,6 +626,9 @@ export class MailPoller {
       startedMs: number;
     },
   ): void {
+    if (entry.status === 'success' && entry.fetchedCount === 0 && entry.emittedCount === 0) {
+      return;
+    }
     this.db.db
       .insert(pollLogs)
       .values({
@@ -623,5 +645,6 @@ export class MailPoller {
         finishedAt: new Date(this.now()).toISOString(),
       })
       .run();
+    prunePollLogs(this.db, this.maxPollLogs);
   }
 }

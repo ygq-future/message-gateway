@@ -8,7 +8,7 @@ import {
 } from '@mg/shared';
 import { openMailCollectorDatabase, type MailCollectorDbHandle } from './db';
 import { createImapConnectionFactory } from './imap/client';
-import { MailPoller } from './imap/poller';
+import { MailPoller, prunePollLogs } from './imap/poller';
 import { MailPollScheduler } from './imap/scheduler';
 import type { MailConnectionFactory } from './imap/types';
 import { PushOutboxWorker, type DeliverToHub } from './outbox/worker';
@@ -115,6 +115,7 @@ export function createMailCollectorRuntime(
   });
 
   const startWorkers = (): void => {
+    prunePollLogs(db);
     outbox.start();
     scheduler.start();
   };

@@ -13,7 +13,7 @@ import {
   type MailCollectorDbHandle,
 } from '../db';
 import { mailAccountSecretAad } from './probe';
-import { MailPoller } from './poller';
+import { MailPoller, prunePollLogs } from './poller';
 import { truncateMailBody } from './parser';
 import {
   ImapConnectionError,
@@ -642,5 +642,102 @@ describe('MailPoller UID cursor and outbox seam', () => {
       createHash('sha256').update('Your code is 123456').digest('hex'),
     );
     expect(events[1]?.metadata).not.toHaveProperty('bodyHashes');
+  });
+
+  it('skips persisting empty success polls while still recording message polls and errors', async () => {
+    let clock = NOW_MS;
+    let shouldFail = false;
+    const folders = new Map<string, FakeFolder>([
+      ['INBOX', { uidValidity: 100, messages: [mailSource(1, 'Initial', 'initial')] }],
+    ]);
+    const runtime = createTestRuntime({
+      now: () => clock,
+      imapFactory: {
+        connect: (config: ImapConnectConfig) => {
+          const base = new FakeConnection(folders, config);
+          if (shouldFail) {
+            base.openFolder = () => Promise.reject(new Error('IMAP folder timeout'));
+          }
+          return Promise.resolve(base);
+        },
+      },
+    });
+    runtimes.push(runtime);
+    const accountId = insertAccount(runtime.db, runtime.secrets.encryptKey);
+    const poller = makePoller(runtime);
+
+    // Baseline poll is recorded.
+    await poller.pollAccount(accountId);
+    expect(runtime.db.db.select().from(pollLogs).all()).toHaveLength(1);
+
+    // Subsequent empty success polls are not persisted, while account lastPolledAt still updates.
+    clock += 60_000;
+    const emptyResult = await poller.pollAccount(accountId);
+    expect(emptyResult.fetchedCount).toBe(0);
+    expect(emptyResult.emittedCount).toBe(0);
+    expect(runtime.db.db.select().from(pollLogs).all()).toHaveLength(1);
+    const accountAfterEmpty = runtime.db.db
+      .select()
+      .from(mailAccounts)
+      .where(eq(mailAccounts.id, accountId))
+      .get();
+    expect(accountAfterEmpty?.lastPolledAt).toBe(new Date(clock).toISOString());
+    expect(accountAfterEmpty?.lastPollStatus).toBe('success');
+
+    // Poll with a new message is recorded.
+    clock += 60_000;
+    folders.get('INBOX')?.messages.push(mailSource(2, 'New mail', 'hello'));
+    await poller.pollAccount(accountId);
+    expect(runtime.db.db.select().from(pollLogs).all()).toHaveLength(2);
+
+    // Poll error is recorded.
+    clock += 60_000;
+    shouldFail = true;
+    await poller.pollAccount(accountId);
+    const finalLogs = runtime.db.db.select().from(pollLogs).all();
+    expect(finalLogs).toHaveLength(3);
+    expect(finalLogs.map((l) => l.status)).toEqual(['baseline', 'success', 'error']);
+  });
+
+  it('prunes poll_logs to keep only the newest maxPollLogs rows', async () => {
+    let clock = NOW_MS;
+    const folders = new Map<string, FakeFolder>([
+      ['INBOX', { uidValidity: 100, messages: [mailSource(1, 'Init', 'init')] }],
+    ]);
+    const runtime = createTestRuntime({
+      now: () => clock,
+      imapFactory: createFakeFactory(folders),
+    });
+    runtimes.push(runtime);
+    const accountId = insertAccount(runtime.db, runtime.secrets.encryptKey);
+    const poller = new MailPoller({
+      db: runtime.db,
+      encryptKey: runtime.secrets.encryptKey,
+      imapFactory: runtime.imapFactory,
+      now: runtime.now,
+      maxPollLogs: 3,
+    });
+
+    await poller.pollAccount(accountId);
+    for (let uid = 2; uid <= 6; uid += 1) {
+      clock += 60_000;
+      folders.get('INBOX')?.messages.push(mailSource(uid, `Msg ${uid}`, `body ${uid}`));
+      await poller.pollAccount(accountId);
+    }
+
+    const retained = runtime.db.db
+      .select()
+      .from(pollLogs)
+      .all()
+      .sort((a, b) => a.startedAt.localeCompare(b.startedAt));
+    expect(retained).toHaveLength(3);
+    expect(retained.map((row) => row.startedAt)).toEqual([
+      new Date(NOW_MS + 3 * 60_000).toISOString(),
+      new Date(NOW_MS + 4 * 60_000).toISOString(),
+      new Date(NOW_MS + 5 * 60_000).toISOString(),
+    ]);
+
+    expect(prunePollLogs(runtime.db, 2)).toBe(1);
+    expect(runtime.db.db.select().from(pollLogs).all()).toHaveLength(2);
   });
 });
