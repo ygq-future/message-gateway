@@ -12,7 +12,7 @@ import {
   useI18n,
   type SelectOption,
 } from '@mg/ui';
-import { ChevronDown } from 'lucide-react';
+import { ChevronDown, Trash2 } from 'lucide-react';
 import { AiDisabledNotice } from '../ai-readiness';
 import { useAiReadiness } from '../ai-readiness-context';
 import type { RoutingMode, SourceType, TextCondition } from '../api';
@@ -68,12 +68,25 @@ function TextConditionEditor({
   caseLabel,
 }: TextConditionEditorProps) {
   return (
-    <div className="flex flex-col gap-2 rounded-md border border-border bg-subtle/40 p-2.5">
-      <Checkbox
-        checked={draft.enabled}
-        onCheckedChange={(checked) => patch({ enabled: checked })}
-        label={label}
-      />
+    <div
+      className={`flex flex-col gap-2 rounded-md border border-border bg-surface px-2.5 ${
+        draft.enabled ? 'py-2' : 'py-1.5'
+      }`}
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <Checkbox
+          checked={draft.enabled}
+          onCheckedChange={(checked) => patch({ enabled: checked })}
+          label={label}
+        />
+        {draft.enabled ? (
+          <Checkbox
+            checked={draft.caseSensitive}
+            onCheckedChange={(checked) => patch({ caseSensitive: checked })}
+            label={caseLabel}
+          />
+        ) : null}
+      </div>
       {draft.enabled ? (
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-[110px_minmax(0,1fr)]">
           <Select
@@ -88,13 +101,6 @@ function TextConditionEditor({
             placeholder={placeholder}
             aria-label={label}
           />
-          <div className="sm:col-span-2">
-            <Checkbox
-              checked={draft.caseSensitive}
-              onCheckedChange={(checked) => patch({ caseSensitive: checked })}
-              label={caseLabel}
-            />
-          </div>
         </div>
       ) : null}
     </div>
@@ -133,6 +139,7 @@ export interface RoutingRuleFormProps {
   formRef?: RefObject<HTMLFormElement | null>;
   onSubmit: (event: SubmitEvent<HTMLFormElement>) => void;
   onClose: () => void;
+  onDelete?: () => void;
 }
 
 export function RoutingRuleForm({
@@ -162,6 +169,7 @@ export function RoutingRuleForm({
   formRef,
   onSubmit,
   onClose,
+  onDelete,
 }: RoutingRuleFormProps) {
   const { t } = useI18n();
   const { ready: aiReady } = useAiReadiness();
@@ -349,7 +357,7 @@ export function RoutingRuleForm({
         </div>
 
         <details
-          className="group rounded-md border border-border bg-subtle/40"
+          className="group rounded-md border border-border bg-canvas/50"
           open={filtersOpen}
           onToggle={(event) => setFiltersOpen((event.target as HTMLDetailsElement).open)}
         >
@@ -363,10 +371,10 @@ export function RoutingRuleForm({
               aria-hidden="true"
             />
           </summary>
-          <div className="flex flex-col gap-2.5 border-t border-border p-3">
+          <div className="flex flex-col gap-2 border-t border-border p-2.5">
             <FormField label={t('hub.routing.conditions.sourceTypes')}>
               {() => (
-                <div className="flex flex-wrap gap-2">
+                <div className="flex flex-wrap gap-x-3 gap-y-1.5">
                   {sourceTypeItems.map((type) => (
                     <Checkbox
                       key={type}
@@ -498,6 +506,18 @@ export function RoutingRuleForm({
       ) : null}
 
       <StickyFormActions>
+        {!isNewRule && onDelete ? (
+          <Button
+            type="button"
+            variant="danger"
+            className="mr-auto"
+            leadingIcon={<Trash2 className="size-3.5" />}
+            disabled={saving}
+            onClick={onDelete}
+          >
+            {t('common.action.delete')}
+          </Button>
+        ) : null}
         <Button type="button" variant="outline" onClick={onClose} disabled={saving}>
           {t('common.action.cancel')}
         </Button>

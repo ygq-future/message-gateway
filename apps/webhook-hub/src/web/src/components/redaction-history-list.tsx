@@ -156,7 +156,7 @@ function MappingRow({
           <Button
             size="sm"
             variant="ghost"
-            leadingIcon={<Trash2 className="size-3.5" />}
+            leadingIcon={<Trash2 className="size-3.5 text-danger" />}
             disabled={props.clearing}
             onClick={() => props.onDeleteOne(item)}
           >

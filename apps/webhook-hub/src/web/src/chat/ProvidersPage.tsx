@@ -256,7 +256,7 @@ export function ProvidersPanel({ onBindProvider, onChanged }: ProvidersPanelProp
               setDrawerOpen(true);
             }}
           >
-            <Pencil className="size-3.5" />
+            <Pencil className="size-3.5 text-accent" />
           </Button>
           <Button
             size="icon"

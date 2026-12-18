@@ -91,7 +91,7 @@ export function SourceRuleLinks({ sourceRef, linkedRules, className }: SourceRul
             aria-label={t('common.action.edit') + ' · ' + rule.name}
             className="inline-flex min-w-0 items-center gap-1 rounded px-1 py-1 text-xs text-accent hover:bg-subtle focus-visible:outline-accent"
           >
-            <Pencil className="size-3.5 shrink-0" aria-hidden="true" />
+            <Pencil className="size-3.5 shrink-0 text-accent" aria-hidden="true" />
             {!single || !options.length ? <span className="truncate">{rule.name}</span> : null}
           </a>
           {disabled ? <Badge tone="neutral">{t('common.status.disabled')}</Badge> : null}

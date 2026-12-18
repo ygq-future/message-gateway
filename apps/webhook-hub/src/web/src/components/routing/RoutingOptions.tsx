@@ -58,7 +58,7 @@ export function RoutingOptions({
     <>
       {' '}
       <details
-        className="group rounded-md border border-border bg-subtle/40"
+        className="group rounded-md border border-border bg-canvas/50"
         open={advancedOpen}
         onToggle={(event) => setAdvancedOpen((event.target as HTMLDetailsElement).open)}
       >
@@ -199,7 +199,7 @@ export function RoutingOptions({
         </div>
       </details>
       {/* Collapsible Preview */}
-      <details className="group rounded-md border border-border bg-subtle">
+      <details className="group rounded-md border border-border bg-canvas/50">
         <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-3 py-2 text-xs font-medium text-fg select-none [&::-webkit-details-marker]:hidden">
           <span className="flex min-w-0 flex-wrap items-center gap-2">
             <span>{t('hub.routing.preview.title')}</span>

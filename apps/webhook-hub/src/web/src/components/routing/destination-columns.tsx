@@ -113,7 +113,7 @@ export function useDestinationColumns({
                 setRenameValue(row.displayName);
               }}
             >
-              <Pencil className="size-3.5" />
+              <Pencil className="size-3.5 text-accent" />
             </Button>
             <Button
               type="button"
@@ -123,7 +123,7 @@ export function useDestinationColumns({
               title={t('hub.dest.action.delete')}
               onClick={() => setDeleting(row)}
             >
-              <Trash2 className="size-3.5" />
+              <Trash2 className="size-3.5 text-danger" />
             </Button>
           </div>
         );
@@ -195,7 +195,7 @@ export function useDestinationColumns({
             title={t('common.action.edit')}
             onClick={() => openGroupEditor(row)}
           >
-            <Pencil className="size-3.5" />
+            <Pencil className="size-3.5 text-accent" />
           </Button>
           <Button
             type="button"
@@ -205,7 +205,7 @@ export function useDestinationColumns({
             title={t('hub.dest.action.delete')}
             onClick={() => setDeleting(row)}
           >
-            <Trash2 className="size-3.5" />
+            <Trash2 className="size-3.5 text-danger" />
           </Button>
         </div>
       ),

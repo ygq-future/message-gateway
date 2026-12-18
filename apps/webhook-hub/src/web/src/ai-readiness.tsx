@@ -26,7 +26,7 @@ export function AiReadinessProvider({
   const refresh = useCallback(async () => {
     if (!authenticated) return;
     const id = ++request.current;
-    setStatus('loading');
+    setStatus((prev) => (prev === 'loaded' ? 'loaded' : 'loading'));
     try {
       const res = await hubApi.getAiReadiness();
       if (id !== request.current) return;
@@ -41,15 +41,24 @@ export function AiReadinessProvider({
 
   useEffect(() => {
     if (!authenticated || initialReadiness) return;
-    const reload = () => {
-      void refresh();
-    };
-    reload();
-    window.addEventListener('focus', reload);
+    let active = true;
+    const id = ++request.current;
+    void hubApi
+      .getAiReadiness()
+      .then((res) => {
+        if (!active || id !== request.current) return;
+        setReadiness(res.readiness);
+        setStatus('loaded');
+      })
+      .catch(() => {
+        if (!active || id !== request.current) return;
+        setReadiness(null);
+        setStatus('error');
+      });
     return () => {
-      window.removeEventListener('focus', reload);
+      active = false;
     };
-  }, [authenticated, initialReadiness, refresh]);
+  }, [authenticated, initialReadiness]);
 
   const ready = status === 'loaded' && readiness?.ready === true;
   const canEnableMaster = status === 'loaded' && readiness?.canEnableMaster === true;

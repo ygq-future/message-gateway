@@ -462,14 +462,14 @@ function ComboSelect<T extends string>(props: SelectProps<T>) {
         <BaseCombobox.Positioner anchor={triggerRef} sideOffset={6} align="start" className="z-50">
           <BaseCombobox.Popup
             className={cn(
-              'flex max-h-[min(20rem,var(--available-height))] flex-col overflow-hidden rounded-md border border-border bg-elevated p-1 text-fg shadow-md outline-none data-ending-style:animate-out data-ending-style:fade-out-0 data-ending-style:zoom-out-95 data-starting-style:animate-in data-starting-style:fade-in-0 data-starting-style:zoom-in-95',
+              'flex max-h-[min(20rem,var(--available-height))] flex-col overflow-hidden rounded-md border border-border-strong/70 bg-elevated text-fg shadow-lg outline-none data-ending-style:animate-out data-ending-style:fade-out-0 data-ending-style:zoom-out-95 data-starting-style:animate-in data-starting-style:fade-in-0 data-starting-style:zoom-in-95',
               popupWidth === 'content'
                 ? 'w-max max-w-[min(22rem,var(--available-width))]'
                 : 'w-(--anchor-width) max-w-(--available-width)',
             )}
           >
             {props.multiple && props.bulkActions !== false ? (
-              <div className="mb-1 flex shrink-0 flex-wrap items-center justify-between gap-x-2 gap-y-1 border-b border-border px-1.5 pt-0.5 pb-1.5 text-[11px] text-fg-muted">
+              <div className="flex shrink-0 flex-wrap items-center justify-between gap-x-2 gap-y-1 border-b border-border px-2.5 py-1.5 text-[11px] text-fg-muted">
                 <span>{t('common.form.selectedCount', { count: selectedValues.length })}</span>
                 <div className="flex items-center gap-0.5">
                   <button
@@ -479,7 +479,7 @@ function ComboSelect<T extends string>(props: SelectProps<T>) {
                     onClick={() =>
                       commitMultiple(selectAllFiltered(filteredOptions, selectedValues))
                     }
-                    className="min-h-6 cursor-pointer rounded px-2 py-1 text-accent hover:bg-subtle disabled:cursor-not-allowed disabled:opacity-45"
+                    className="min-h-6 cursor-pointer rounded px-1.5 py-0.5 text-fg-muted transition-colors hover:bg-subtle hover:text-fg disabled:cursor-not-allowed disabled:opacity-45"
                   >
                     {t('common.form.selectAll')}
                   </button>
@@ -490,7 +490,7 @@ function ComboSelect<T extends string>(props: SelectProps<T>) {
                     onClick={() =>
                       commitMultiple(invertFilteredSelection(filteredOptions, selectedValues))
                     }
-                    className="min-h-6 cursor-pointer rounded px-2 py-1 text-accent hover:bg-subtle disabled:cursor-not-allowed disabled:opacity-45"
+                    className="min-h-6 cursor-pointer rounded px-1.5 py-0.5 text-fg-muted transition-colors hover:bg-subtle hover:text-fg disabled:cursor-not-allowed disabled:opacity-45"
                   >
                     {t('common.form.invertSelection')}
                   </button>
@@ -501,7 +501,7 @@ function ComboSelect<T extends string>(props: SelectProps<T>) {
                     onClick={() =>
                       commitMultiple(clearFilteredSelection(filteredOptions, selectedValues))
                     }
-                    className="min-h-6 cursor-pointer rounded px-2 py-1 text-accent hover:bg-subtle disabled:cursor-not-allowed disabled:opacity-45"
+                    className="min-h-6 cursor-pointer rounded px-1.5 py-0.5 text-fg-muted transition-colors hover:bg-subtle hover:text-fg disabled:cursor-not-allowed disabled:opacity-45"
                   >
                     {t('common.form.clearSelection')}
                   </button>
@@ -509,11 +509,11 @@ function ComboSelect<T extends string>(props: SelectProps<T>) {
               </div>
             ) : null}
             {filteredOptions.length === 0 ? (
-              <p role="status" className="px-2 py-3 text-xs text-fg-muted">
+              <p role="status" className="px-2 py-2.5 text-xs text-fg-muted">
                 {activeQuery.trim() ? t('common.form.noMatches') : resolvedEmpty}
               </p>
             ) : (
-              <BaseCombobox.List className="flex min-h-0 flex-col gap-0.5 overflow-y-auto overscroll-contain">
+              <BaseCombobox.List className="flex min-h-0 flex-col gap-0.5 overflow-y-auto overscroll-contain p-1">
                 {filteredOptions.map((opt) => {
                   const hasDescription = Boolean(opt.description);
                   return (
@@ -522,8 +522,8 @@ function ComboSelect<T extends string>(props: SelectProps<T>) {
                       value={opt.value}
                       disabled={opt.disabled}
                       className={cn(
-                        'flex min-h-9 w-full shrink-0 cursor-pointer gap-2 rounded px-2 py-1.5 text-left text-[13px] text-fg outline-none select-none data-disabled:cursor-not-allowed data-disabled:opacity-45 data-highlighted:bg-subtle data-selected:bg-accent/10 data-selected:text-accent data-selected:data-highlighted:bg-accent/15',
-                        hasDescription ? 'items-start' : 'items-center',
+                        'flex min-h-7 w-full shrink-0 cursor-pointer gap-2 rounded px-2 text-left text-[13px] text-fg transition-colors outline-none select-none data-disabled:cursor-not-allowed data-disabled:opacity-45 data-highlighted:bg-subtle data-selected:text-accent',
+                        hasDescription ? 'items-start py-1.5' : 'items-center py-1',
                       )}
                     >
                       {opt.icon ? (
@@ -566,7 +566,7 @@ function ComboSelect<T extends string>(props: SelectProps<T>) {
               </BaseCombobox.List>
             )}
             {footer ? (
-              <div className="mt-1 w-0 min-w-full shrink-0 border-t border-border px-2 pt-2 text-xs whitespace-normal text-fg-muted">
+              <div className="w-0 min-w-full shrink-0 border-t border-border px-2.5 py-2 text-xs whitespace-normal text-fg-muted">
                 {footer}
               </div>
             ) : null}

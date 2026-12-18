@@ -488,7 +488,6 @@ describe('Routing UI surfaces', () => {
           onToggle={() => {}}
           onMove={() => {}}
           onEdit={() => {}}
-          onDelete={() => {}}
         />
       </MgUiProvider>,
     );
@@ -501,6 +500,7 @@ describe('Routing UI surfaces', () => {
     expect(html).toContain('命中后停止');
     // Disabled move-up is reflected in the first card's ordering controls.
     expect(html).toContain('aria-label="上移"');
+    expect(html).not.toContain('aria-label="删除"');
     expect(html).not.toMatch(/<select[\s>]/i);
     for (const label of ['哪些消息', '如何处理', '发到哪里', '发送内容']) {
       expect(html).not.toContain(label);

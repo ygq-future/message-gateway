@@ -18,7 +18,7 @@ import {
   useToast,
 } from '@mg/ui';
 import { type ChannelAliasSummary } from '@mg/shared/contracts';
-import { ChevronDown, Plus, RefreshCw, Route, Sparkles } from 'lucide-react';
+import { Plus, RefreshCw, Route, Sparkles } from 'lucide-react';
 import {
   hubApi,
   type AdminSource,
@@ -63,7 +63,7 @@ function clearRoutingDeepLinkFromUrl(): void {
 export function RoutingPage() {
   const { t } = useI18n();
   const toast = useToast();
-  const { ready: aiReady, readiness } = useAiReadiness();
+  const { status: aiStatus, ready: aiReady, readiness } = useAiReadiness();
   const [rules, setRules] = useState<RoutingRule[]>([]);
   const [channels, setChannels] = useState<ChannelAliasSummary[]>([]);
   const [mailboxes, setMailboxes] = useState<InternalMailbox[]>([]);
@@ -316,12 +316,33 @@ export function RoutingPage() {
         sticky
       />
 
-      {rules.length > 0 ? (
-        <p className="flex items-center gap-1.5 text-xs text-fg-muted">
-          <Route className="size-3.5 shrink-0" aria-hidden="true" />
-          {t('hub.routing.subtitle')}
-        </p>
-      ) : null}
+      <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+        {rules.length > 0 ? (
+          <p className="flex min-w-0 items-center gap-1.5 text-xs leading-snug text-fg-muted">
+            <Route className="size-3.5 shrink-0" aria-hidden="true" />
+            <span>{t('hub.routing.subtitle')}</span>
+          </p>
+        ) : (
+          <span className="hidden sm:block" />
+        )}
+        <div
+          className="flex shrink-0 items-center justify-between gap-2 rounded-md border border-border/70 bg-surface px-2.5 py-1.5 sm:justify-end sm:border-0 sm:bg-transparent sm:p-0"
+          title={t('hub.routing.pushLocale.hint')}
+        >
+          <span className="text-xs whitespace-nowrap text-fg-muted">
+            {t('hub.routing.pushLocale.label')}
+          </span>
+          <Select
+            value={pushLocale}
+            options={PUSH_LOCALE_OPTIONS}
+            onValueChange={(value) => {
+              void changePushLocale(value);
+            }}
+            aria-label={t('hub.routing.pushLocale.label')}
+            className="w-28"
+          />
+        </div>
+      </div>
 
       {channelNotice.retry ? (
         <div
@@ -388,7 +409,6 @@ export function RoutingPage() {
                     onEdit={() => {
                       setDrawer({ kind: 'rule', ruleId: rule.id });
                     }}
-                    onDelete={() => setDeleting(rule)}
                   />
                 ))}
               </ul>
@@ -397,30 +417,10 @@ export function RoutingPage() {
         </div>
       )}
 
-      <details className="group rounded-md border border-border bg-subtle/40">
-        <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-3 py-2 text-xs font-medium text-fg select-none [&::-webkit-details-marker]:hidden">
-          {t('hub.routing.pushLocale.title')}
-          <ChevronDown
-            className="size-3.5 text-fg-muted transition-transform group-open:rotate-180 motion-reduce:transition-none"
-            aria-hidden="true"
-          />
-        </summary>
-        <div className="flex flex-col gap-1.5 border-t border-border p-3">
-          <span className="text-xs font-medium text-fg">{t('hub.routing.pushLocale.label')}</span>
-          <Select
-            value={pushLocale}
-            options={PUSH_LOCALE_OPTIONS}
-            onValueChange={(value) => {
-              void changePushLocale(value);
-            }}
-            aria-label={t('hub.routing.pushLocale.label')}
-            className="w-40"
-          />
-          <p className="text-[11px] text-fg-muted">{t('hub.routing.pushLocale.hint')}</p>
-        </div>
-      </details>
-
-      {!drawerOpen && !aiReady && (readiness?.affectedRuleCount ?? 0) > 0 ? (
+      {!drawerOpen &&
+      aiStatus !== 'loading' &&
+      !aiReady &&
+      (readiness?.affectedRuleCount ?? 0) > 0 ? (
         <AiDisabledNotice hint={t('hub.ai.affectedRulesDesc')} />
       ) : null}
 
@@ -439,6 +439,15 @@ export function RoutingPage() {
           onOpenChange={(open) => {
             if (!open) closeDrawer();
           }}
+          onDelete={
+            editing
+              ? () => {
+                  const target = editing;
+                  closeDrawer();
+                  setDeleting(target);
+                }
+              : undefined
+          }
           onSaved={(saved) => {
             setRules((prev) => {
               const index = prev.findIndex((row) => row.id === saved.id);

@@ -65,6 +65,7 @@ export interface RoutingRuleDrawerProps {
   onDestinationCreated?: (created: ChannelAliasSummary) => void;
   onOpenChange: (open: boolean) => void;
   onSaved: (rule: RoutingRule) => void;
+  onDelete?: () => void;
 }
 
 export function RoutingRuleDrawer({
@@ -77,6 +78,7 @@ export function RoutingRuleDrawer({
   onDestinationCreated,
   onOpenChange,
   onSaved,
+  onDelete,
 }: RoutingRuleDrawerProps) {
   const { t, locale } = useI18n();
   const toast = useToast();
@@ -336,6 +338,7 @@ export function RoutingRuleDrawer({
           void handleSave(event);
         }}
         onClose={close}
+        onDelete={rule ? onDelete : undefined}
       />
     </Drawer>
   );

@@ -353,7 +353,7 @@ export function AiPage() {
               setDrawerOpen(true);
             }}
           >
-            <Pencil className="size-3.5" />
+            <Pencil className="size-3.5 text-accent" />
           </Button>
           <Button
             size="icon"
@@ -361,7 +361,7 @@ export function AiPage() {
             aria-label={t('common.action.delete')}
             onClick={() => setDeleting(provider)}
           >
-            <Trash2 className="size-3.5" />
+            <Trash2 className="size-3.5 text-danger" />
           </Button>
         </div>
       ),

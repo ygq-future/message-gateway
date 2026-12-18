@@ -106,11 +106,13 @@ export function RoutingAiControls({ draft, patch, locked }: RoutingAiControlsPro
   const expanded = open && !locked;
 
   return (
-    <div className="flex flex-col gap-2 rounded-md border border-border bg-subtle/40 p-2.5">
-      <div className="flex items-start justify-between gap-2">
-        <div className="min-w-0 flex-1">
-          <span className="text-xs font-medium text-fg">{t('hub.routing.ai.conditions')}</span>
-          <p className="mt-0.5 text-[11px] text-fg-muted">{summary}</p>
+    <div className="flex flex-col gap-2 rounded-md border border-border bg-canvas/50 p-2.5">
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <p className="text-xs leading-snug font-medium text-fg">
+            {t('hub.routing.ai.conditions')}
+          </p>
+          <p className="text-[11px] leading-snug text-fg-muted">{summary}</p>
         </div>
         <Button
           type="button"

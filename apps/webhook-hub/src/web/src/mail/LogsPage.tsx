@@ -525,7 +525,7 @@ export function LogsPage({ embedded = false }: { embedded?: boolean } = {}) {
           disabled={!entry.purgeable}
           onClick={() => setPurgeIds([entry.id])}
         >
-          <Trash2 className="size-3.5" aria-hidden="true" />
+          <Trash2 className="size-3.5 text-danger" aria-hidden="true" />
         </Button>
       </div>
     );

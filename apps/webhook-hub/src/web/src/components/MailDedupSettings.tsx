@@ -454,7 +454,7 @@ export function MailDedupSettings() {
                         disabled={saving || clearing}
                         onClick={() => removeGroup(groupIndex)}
                       >
-                        <Trash2 className="size-3.5" />
+                        <Trash2 className="size-3.5 text-danger" />
                       </Button>
                     </div>
 

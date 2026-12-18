@@ -375,15 +375,17 @@ export function Checkbox({
     <label
       htmlFor={controlId}
       className={cn(
-        'inline-flex min-h-8 cursor-pointer items-center gap-2 select-none',
+        'inline-flex min-h-6 cursor-pointer items-center gap-2 select-none',
         disabled && 'cursor-not-allowed opacity-60',
         className,
       )}
     >
       {box}
       <span className="min-w-0">
-        <span className="block text-sm font-medium text-fg md:text-[13px]">{label}</span>
-        {description ? <span className="block text-xs text-fg-muted">{description}</span> : null}
+        <span className="block text-xs leading-snug text-fg">{label}</span>
+        {description ? (
+          <span className="block text-[11px] text-fg-muted">{description}</span>
+        ) : null}
       </span>
     </label>
   );
