@@ -34,6 +34,7 @@ import {
   type WebhookHubRuntime,
 } from '@mg/webhook-hub';
 import { prepareDatabase } from './database';
+import { listMessageDeliveries } from './message-deliveries';
 
 export interface LauncherOptions {
   showVersion: boolean;
@@ -262,6 +263,8 @@ function composeRuntimes(options: {
   });
 
   const adminApp = createWebhookHubAdminApp(runtime, {
+    listMessageDeliveries: (query) =>
+      Response.json(listMessageDeliveries(mailRuntime, chatRuntime, query)),
     onProxyChanged: () => mailRuntime.scheduler.refresh(),
     ...(options.distRoot ? { distRoot: options.distRoot } : {}),
     ...(options.cookieSecure !== undefined ? { cookieSecure: options.cookieSecure } : {}),

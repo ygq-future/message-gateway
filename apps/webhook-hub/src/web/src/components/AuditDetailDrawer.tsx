@@ -10,29 +10,19 @@ import {
   type TranslationKey,
 } from '@mg/ui';
 import { ChevronDown, RefreshCw } from 'lucide-react';
+import { AuditEventJson } from './AuditRedaction';
+import { maskAiOutput, maskedEnvelope } from './audit-masking';
+import { AuditDedupSummary, AuditEnvelopeSection } from './AuditEnvelope';
 import { categoryLabel, PROVIDER_TYPE_KEYS, suppressionLabel } from './routing/model';
 import {
   formatTimestamp,
   hubApi,
   type AiPipelineStatus,
-  type AuditDedupMailbox,
-  type AuditDedupReference,
   type AuditRecord,
   type GatewayDeliveryStatusItem,
-  type MailDedupMatch,
   type MessageDeliveryOutcomeSummary,
 } from '../api';
-import {
-  OUTCOME_TONE,
-  aiTokenTotal,
-  auditDedupMailboxLabel,
-  auditDedupReferenceSender,
-  auditDedupReferenceSubject,
-  auditMessageDisplay,
-  auditSourceDetail,
-  formatTokenCount,
-  type AuditMessageDisplayInput,
-} from '../presentation';
+import { aiTokenTotal, auditStatusBadge, formatTokenCount } from '../presentation';
 
 const OUTCOME_REASON_KEYS = {
   source_notifications_paused: 'hub.audits.reason.source_notifications_paused',
@@ -64,181 +54,6 @@ const AI_STATUS_TONE: Record<AiPipelineStatus, 'success' | 'warning' | 'neutral'
   provider_error: 'danger',
   corrupted_placeholder: 'danger',
 };
-
-export function AiRequestRedaction({
-  requested,
-  redaction,
-}: {
-  requested: boolean;
-  redaction: AuditRecord['redaction'];
-}) {
-  const { t } = useI18n();
-  if (!requested) return null;
-  return (
-    <section className="flex flex-col gap-2 rounded-lg border border-border bg-surface p-3">
-      <div className="flex items-center justify-between gap-2">
-        <h3 className="text-sm font-semibold text-fg">{t('hub.dryRun.stage.redaction')}</h3>
-        <Badge tone={redaction.totalHits > 0 ? 'warning' : 'neutral'} mono>
-          {t('hub.dryRun.redaction.totalHits', { count: redaction.totalHits })}
-        </Badge>
-      </div>
-      {redaction.hits.length > 0 ? (
-        <ul className="flex flex-col gap-1 text-xs">
-          {redaction.hits.map((hit, index) => (
-            <li
-              key={`${hit.ruleKey}-${index}`}
-              className="flex items-center justify-between gap-2 rounded border border-border/70 bg-canvas/40 px-2 py-1"
-            >
-              <span className="truncate text-fg-muted">{hit.field}</span>
-              <Badge tone="warning" mono>
-                {hit.placeholder}
-              </Badge>
-            </li>
-          ))}
-        </ul>
-      ) : (
-        <p className="text-xs text-fg-muted">{t('hub.dryRun.redaction.noHits')}</p>
-      )}
-    </section>
-  );
-}
-export function AuditDedupSummary({
-  match,
-  reference,
-  mailbox,
-}: {
-  match: MailDedupMatch;
-  reference?: AuditDedupReference;
-  mailbox?: AuditDedupMailbox;
-}) {
-  const { t } = useI18n();
-  const referenceSubject = auditDedupReferenceSubject(reference);
-  const referenceSender = auditDedupReferenceSender(reference);
-  const collectingMailbox = auditDedupMailboxLabel(mailbox);
-  const collectingValue =
-    collectingMailbox && collectingMailbox !== match.accountId
-      ? `${collectingMailbox} (${match.accountId})`
-      : match.accountId;
-  return (
-    <section className="flex flex-col gap-1.5 rounded-lg border border-border bg-surface p-3">
-      <div className="flex items-center justify-between gap-2">
-        <h3 className="text-sm font-semibold text-fg">{t('hub.audits.dedup.title')}</h3>
-        <Badge tone="neutral" dot>
-          {t('hub.audits.status.deduplicated')}
-        </Badge>
-      </div>
-      <p className="text-xs text-fg-muted">{t('hub.audits.dedup.description')}</p>
-      <dl className="grid grid-cols-2 gap-x-3 gap-y-1 text-xs">
-        <dt className="text-fg-muted">{t('hub.audits.dedup.originalEventId')}</dt>
-        <dd className="truncate text-right font-mono text-fg">{match.firstEventId}</dd>
-        {reference ? (
-          reference.available ? (
-            <>
-              <dt className="text-fg-muted">{t('hub.audits.dedup.referenceSubject')}</dt>
-              <dd className="min-w-0 truncate text-right text-fg" title={referenceSubject}>
-                {referenceSubject || t('hub.audits.noSubject')}
-              </dd>
-              <dt className="text-fg-muted">{t('hub.audits.dedup.referenceSender')}</dt>
-              <dd className="min-w-0 truncate text-right text-fg" title={referenceSender}>
-                {referenceSender || t('hub.audits.unknownSender')}
-              </dd>
-            </>
-          ) : (
-            <>
-              <dt className="text-fg-muted">{t('hub.audits.dedup.referenceTitle')}</dt>
-              <dd className="text-right text-fg-muted">
-                {t('hub.audits.dedup.referenceUnavailable')}
-              </dd>
-            </>
-          )
-        ) : null}
-        <dt className="text-fg-muted">{t('hub.audits.dedup.firstAccount')}</dt>
-        <dd className="truncate text-right text-fg" title={match.firstAccountId}>
-          {auditDedupMailboxLabel(reference?.mailbox) || match.firstAccountId}
-        </dd>
-        <dt className="text-fg-muted">{t('hub.audits.dedup.account')}</dt>
-        <dd className="min-w-0 truncate text-right font-mono text-fg" title={collectingValue}>
-          {collectingValue}
-        </dd>
-        {match.groupName ? (
-          <>
-            <dt className="text-fg-muted">{t('hub.audits.dedup.group')}</dt>
-            <dd className="truncate text-right text-fg">{match.groupName}</dd>
-          </>
-        ) : null}
-        <dt className="text-fg-muted">{t('hub.audits.dedup.rule')}</dt>
-        <dd className="text-right text-fg">
-          {t('hub.audits.dedup.ruleValue', {
-            mode: t(`hub.audits.dedup.mode.${match.mode}`),
-            scope: t(`hub.audits.dedup.scope.${match.scope}`),
-            minutes: match.windowMinutes,
-          })}
-        </dd>
-        <dt className="text-fg-muted">{t('hub.audits.dedup.stripForwardHeaders')}</dt>
-        <dd className="text-right text-fg">
-          {match.stripForwardHeaders
-            ? t('hub.audits.dedup.stripForwardHeadersOn')
-            : t('hub.audits.dedup.stripForwardHeadersOff')}
-        </dd>
-      </dl>
-    </section>
-  );
-}
-
-export type AuditEnvelopeView = AuditMessageDisplayInput & { status: string };
-
-export function AuditEnvelopeSection({ audit }: { audit: AuditEnvelopeView }) {
-  const { t } = useI18n();
-  const display = auditMessageDisplay(audit);
-  const subject = display.subject
-    ? display.subjectIsReference
-      ? t('hub.audits.dedup.referenceSubjectValue', { subject: display.subject })
-      : display.subject
-    : t('hub.audits.noSubject');
-  const sender = display.sender
-    ? display.senderIsReference
-      ? t('hub.audits.dedup.referenceSenderValue', { sender: display.sender })
-      : display.sender
-    : t('hub.audits.unknownSender');
-  const recipient =
-    display.recipient || (audit.status === 'deduplicated' ? '—' : t('hub.audits.unknownRecipient'));
-  const mailbox = auditSourceDetail({ ...audit, sourceFolder: null });
-  return (
-    <section className="flex flex-col gap-2 rounded-lg border border-border bg-surface p-3">
-      <h3 className="text-sm font-semibold text-fg">{t('hub.audits.detail.envelopeTitle')}</h3>
-      <dl className="grid grid-cols-2 gap-x-3 gap-y-1 text-xs">
-        <dt className="text-fg-muted">{t('hub.audits.detail.subject')}</dt>
-        <dd className="min-w-0 truncate text-right text-fg" title={subject}>
-          {subject}
-        </dd>
-        <dt className="text-fg-muted">{t('hub.audits.detail.sender')}</dt>
-        <dd className="min-w-0 truncate text-right text-fg" title={sender}>
-          {sender}
-        </dd>
-        {(display.recipient || audit.status !== 'deduplicated') && (
-          <>
-            {' '}
-            <dt className="text-fg-muted">{t('hub.audits.detail.recipient')}</dt>
-            <dd className="min-w-0 truncate text-right text-fg" title={recipient}>
-              {recipient}
-            </dd>
-          </>
-        )}
-        <dt className="text-fg-muted">{t('hub.audits.detail.mailbox')}</dt>
-        <dd className="min-w-0 truncate text-right text-fg" title={mailbox}>
-          {mailbox || '—'}
-        </dd>
-        <dt className="text-fg-muted">{t('hub.audits.detail.folder')}</dt>
-        <dd className="min-w-0 truncate text-right font-mono text-fg">
-          {audit.sourceFolder ?? '—'}
-        </dd>
-      </dl>
-      {display.referenceMissing ? (
-        <p className="text-[11px] text-fg-muted">{t('hub.audits.dedup.referenceUnavailable')}</p>
-      ) : null}
-    </section>
-  );
-}
 
 export interface AuditDetailDrawerProps {
   open: boolean;
@@ -272,6 +87,7 @@ export function AuditDetailDrawer({
   const [retryingId, setRetryingId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [revealOriginal, setRevealOriginal] = useState(false);
 
   const loadDetail = useCallback(() => {
     setLoading(true);
@@ -346,11 +162,20 @@ export function AuditDetailDrawer({
     audit?.ai.tokenUsage !== undefined
       ? formatTokenCount(aiTokenTotal(audit.ai.tokenUsage), locale)
       : null;
+  const statusBadge = audit ? auditStatusBadge(audit.status, deliveryOutcome?.outcome, t) : null;
+  const displayAiOutput = audit
+    ? revealOriginal
+      ? audit.ai.output
+      : maskAiOutput(audit.ai.output, audit.normalized.event, audit.redaction.hits)
+    : undefined;
 
   return (
     <Drawer
       open={open}
-      onOpenChange={onOpenChange}
+      onOpenChange={(next) => {
+        if (!next) setRevealOriginal(false);
+        onOpenChange(next);
+      }}
       title={t('hub.audits.detailTitle')}
       description={audit ? audit.eventId : undefined}
       footer={
@@ -376,17 +201,11 @@ export function AuditDetailDrawer({
       {audit ? (
         <div className="flex flex-col gap-3">
           <div className="flex flex-wrap items-center gap-1.5">
-            {deliveryOutcome ? (
-              <Badge tone={OUTCOME_TONE[deliveryOutcome.outcome]} dot>
-                {audit.status === 'deduplicated'
-                  ? t('hub.audits.status.deduplicated')
-                  : t(`hub.audits.outcome.${deliveryOutcome.outcome}`)}
+            {statusBadge ? (
+              <Badge tone={statusBadge.tone} dot>
+                {statusBadge.label}
               </Badge>
-            ) : (
-              <Badge tone="neutral" dot>
-                {t(`hub.audits.status.${audit.status}`)}
-              </Badge>
-            )}
+            ) : null}
             <Badge tone={AI_STATUS_TONE[audit.aiStatus]}>
               {t(`hub.audits.aiStatus.${audit.aiStatus}`)}
             </Badge>
@@ -403,7 +222,17 @@ export function AuditDetailDrawer({
             )}
           </div>
 
-          <AuditEnvelopeSection audit={audit} />
+          <AuditEnvelopeSection
+            audit={revealOriginal || !audit.redaction.hits.length ? audit : maskedEnvelope(audit)}
+          />
+
+          <AuditEventJson
+            event={audit.normalized.event}
+            redaction={audit.redaction}
+            revealed={revealOriginal}
+            canReveal={audit.ai.externalRequestMade && audit.redaction.hits.length > 0}
+            onToggle={() => setRevealOriginal(!revealOriginal)}
+          />
 
           {deliveryOutcome?.reason ? (
             <p className="rounded-md border border-border bg-subtle/60 px-3 py-2 text-xs text-fg">
@@ -543,22 +372,6 @@ export function AuditDetailDrawer({
                 />
               </section>
 
-              <section className="flex flex-col gap-2 rounded-lg border border-border bg-surface p-3">
-                <h3 className="text-sm font-semibold text-fg">
-                  {t('hub.dryRun.stage.normalized')}
-                </h3>
-                <CodeBlock
-                  label={t('hub.dryRun.normalized.event')}
-                  code={JSON.stringify(audit.normalized.event, null, 2)}
-                  language="json"
-                />
-              </section>
-
-              <AiRequestRedaction
-                requested={audit.ai.externalRequestMade}
-                redaction={audit.redaction}
-              />
-
               <section className="flex flex-col gap-1.5 rounded-lg border border-border bg-surface p-3">
                 <div className="flex items-center justify-between gap-2">
                   <h3 className="text-sm font-semibold text-fg">{t('hub.dryRun.stage.ai')}</h3>
@@ -603,12 +416,14 @@ export function AuditDetailDrawer({
                     {audit.ai.error}
                   </p>
                 ) : null}
-                {audit.ai.output ? (
+                {displayAiOutput ? (
                   <CodeBlock
                     label={t('hub.dryRun.ai.output')}
-                    code={JSON.stringify(audit.ai.output, null, 2)}
+                    code={JSON.stringify(displayAiOutput, null, 2)}
                     language="json"
                   />
+                ) : audit.ai.output && displayAiOutput === null ? (
+                  <p className="text-xs text-fg-muted">{t('hub.audits.detail.aiOutputHidden')}</p>
                 ) : null}
               </section>
 

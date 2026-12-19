@@ -205,6 +205,27 @@ describe('Dry-Run simulator', () => {
     }
   });
 
+  it('previews the source confirmation link when the AI summary omits it', async () => {
+    const runtime = createTestRuntime({ now: () => NOW_MS });
+    try {
+      seedSourceWith(runtime);
+      seedRule(runtime, { mode: 'ai_organize', contentPreset: 'smart' });
+      const link = 'http://manager.example.org/account/confirm-email/abc:123:def/';
+      const result = await requestDryRun(createTestAdminApp(runtime), {
+        sourceKey: 'android-sms',
+        body: { text: `Confirm email address:\n${link}\nSupport: https://example.org/help` },
+        aiMode: 'mock',
+        mockPatch: { summary: 'Confirm your email' },
+      });
+      expect(result.stages.ai.rawOutput?.summary).toBe('Confirm your email');
+      expect(result.stages.ai.output?.summary).toBe(`Confirm your email\n${link}`);
+      expect(result.stages.routing.previews[0]?.content).toContain(link);
+      expect(result.stages.routing.previews[0]?.content).not.toContain('/help');
+    } finally {
+      runtime.close();
+    }
+  });
+
   it('previews no delivery for an ignored topic with a corrupted summary', async () => {
     const runtime = createTestRuntime({ now: () => NOW_MS });
     try {
@@ -556,6 +577,66 @@ describe('Dry-Run simulator', () => {
       expect(preview?.content).toContain('Your verification code is 654321');
       expect(preview?.content).not.toContain('{{OTP_');
       expect(preview?.content).toContain('Android SMS');
+    } finally {
+      runtime.close();
+    }
+  });
+
+  it('surfaces refined post-rule filter reasons in the Dry-Run routing stage', async () => {
+    const runtime = createTestRuntime({
+      now: () => NOW_MS,
+      fetchImpl: () => Promise.resolve(new Response('not found', { status: 404 })),
+    });
+    try {
+      seedSourceWith(runtime);
+      seedRule(runtime, {
+        name: 'Finance only',
+        mode: 'ai_organize',
+        conditions: { aiCategories: ['finance'] },
+      });
+      const app = createTestAdminApp(runtime);
+
+      const categoryFiltered = await requestDryRun(app, {
+        sourceKey: 'android-sms',
+        body: { text: 'Marketing blast' },
+        aiMode: 'mock',
+        mockPatch: { shouldNotify: true, urgency: 'normal', category: 'marketing' },
+      });
+      expect(categoryFiltered.stages.routing.suppressed).toBe(true);
+      expect(categoryFiltered.stages.routing.suppressionReason).toBe('ai_category_filtered');
+      expect(categoryFiltered.stages.routing.previews).toHaveLength(0);
+
+      const requiresFalse = await requestDryRun(app, {
+        sourceKey: 'android-sms',
+        body: { text: 'Marketing blast' },
+        aiMode: 'mock',
+        mockPatch: { shouldNotify: true, urgency: 'normal', category: 'finance' },
+        draftRule: {
+          name: 'Only when AI declines',
+          targetChannelAlias: 'draft-channel',
+          mode: 'ai_organize',
+          conditions: { aiShouldNotify: false },
+        },
+      });
+      expect(requiresFalse.stages.routing.suppressed).toBe(true);
+      expect(requiresFalse.stages.routing.suppressionReason).toBe('ai_condition_filtered');
+      expect(requiresFalse.stages.routing.previews).toHaveLength(0);
+
+      const unmatched = await requestDryRun(app, {
+        sourceKey: 'android-sms',
+        body: { text: 'Marketing blast' },
+        aiMode: 'mock',
+        mockPatch: { shouldNotify: true, urgency: 'normal', category: 'marketing' },
+        draftRule: {
+          name: 'Other source',
+          targetChannelAlias: 'draft-channel',
+          mode: 'direct',
+          conditions: { sourceKeys: ['other-source'] },
+        },
+      });
+      expect(unmatched.stages.routing.suppressed).toBe(false);
+      expect(unmatched.stages.routing.suppressionReason).toBeNull();
+      expect(unmatched.stages.routing.previews).toHaveLength(0);
     } finally {
       runtime.close();
     }

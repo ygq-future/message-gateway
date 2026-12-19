@@ -36,7 +36,7 @@ import {
   auditMessageDisplay,
   auditOutcome,
   auditSourceDetail,
-  OUTCOME_TONE,
+  auditStatusBadge,
   publicHookUrl,
 } from '../presentation';
 import { MailboxDrawer } from '../components/MailboxDrawer';
@@ -58,6 +58,7 @@ const rowLayout =
 export function RecentMessageRow({ message, source }: { message: AuditListItem; source: string }) {
   const { t, locale } = useI18n();
   const outcome = auditOutcome(message);
+  const statusView = auditStatusBadge(message.status, outcome, t);
   const display = auditMessageDisplay(message);
   const sender = display.sender
     ? display.senderIsReference
@@ -94,11 +95,7 @@ export function RecentMessageRow({ message, source }: { message: AuditListItem; 
           </span>
         ) : null}
       </span>
-      <Badge tone={OUTCOME_TONE[outcome]}>
-        {message.status === 'deduplicated'
-          ? t('hub.audits.status.deduplicated')
-          : t(`hub.audits.outcome.${outcome}`)}
-      </Badge>
+      <Badge tone={statusView.tone}>{statusView.label}</Badge>
     </div>
   );
 }

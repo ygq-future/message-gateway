@@ -257,7 +257,7 @@ describe('hub event processor', () => {
       seedRule(runtime, { mode: 'ai_filter' });
       seedAi(runtime);
       const result = await process(runtime, makeEvent());
-      expect(result.status).toBe('suppressed');
+      expect(result.status).toBe('ai_urgency_filtered');
       expect(harness.dispatchCalls).toHaveLength(0);
       expect(findEventAudit(runtime.db, result.auditId)?.routing.suppressionReason).toBe(
         'ai_urgency_filtered',
@@ -292,10 +292,10 @@ describe('hub event processor', () => {
 
       const result = await process(runtime, makeEvent());
 
-      expect(result.status).toBe('suppressed');
+      expect(result.status).toBe('ai_should_notify_false');
       expect(harness.dispatchCalls).toHaveLength(0);
       const audit = findEventAudit(runtime.db, result.auditId);
-      expect(audit?.status).toBe('suppressed');
+      expect(audit?.status).toBe('ai_should_notify_false');
       expect(audit?.routing.suppressed).toBe(true);
       expect(audit?.routing.suppressionReason).toBe('ai_should_notify_false');
       expect(audit?.ai.tokenUsage?.totalTokens).toBe(20);
@@ -366,7 +366,7 @@ describe('hub event processor', () => {
         { content: '新优惠券' },
       ].entries()) {
         const result = await process(runtime, makeEvent({ ...fields, eventId: `ignore-${index}` }));
-        expect(result.status).toBe('suppressed');
+        expect(result.status).toBe('ignored_topic');
         expect(findEventAudit(runtime.db, result.auditId)?.routing.suppressionReason).toBe(
           'ignored_topic',
         );
@@ -398,7 +398,7 @@ describe('hub event processor', () => {
       seedAi(runtime);
       setAiPolicy(runtime.db, { ignoreWords: '促销' }, NOW_MS);
       const event = makeEvent({ content: 'Flash sale' });
-      expect((await process(runtime, event)).status).toBe('suppressed');
+      expect((await process(runtime, event)).status).toBe('ignored_topic');
       expect(JSON.stringify(harness.aiCalls[0])).toContain('促销');
       expect(JSON.stringify(harness.aiCalls[0])).toContain('ignoredTopic');
       expect(harness.dispatchCalls).toHaveLength(0);
@@ -430,7 +430,7 @@ describe('hub event processor', () => {
       seedAi(runtime);
       setAiPolicy(runtime.db, { ignoreWords: '促销' }, NOW_MS);
       const result = await process(runtime, makeEvent({ content: 'Flash sale' }));
-      expect(result).toMatchObject({ aiStatus: 'corrupted_placeholder', status: 'suppressed' });
+      expect(result).toMatchObject({ aiStatus: 'corrupted_placeholder', status: 'ignored_topic' });
       expect(findEventAudit(runtime.db, result.auditId)?.routing.suppressionReason).toBe(
         'ignored_topic',
       );
@@ -594,6 +594,89 @@ describe('hub event processor', () => {
     }
   });
 
+  it('keeps post-rule AI filters distinct from unmatched events and lets a successful rule win', async () => {
+    const harness = createHarness({
+      aiContent: () =>
+        JSON.stringify({
+          shouldNotify: true,
+          urgency: 'high',
+          category: 'marketing',
+          summary: 'Promo',
+        }),
+    });
+    const runtime = createTestRuntime({
+      now: () => NOW_MS,
+      fetchImpl: harness.fetchImpl,
+      gateway: harness.gateway,
+    });
+    try {
+      seedSourceWith(runtime);
+      seedRule(runtime, {
+        name: 'No marketing',
+        mode: 'ai_filter',
+        conditions: { aiExcludedCategories: ['marketing'] },
+      });
+      seedRule(runtime, {
+        name: 'Direct copy',
+        mode: 'direct',
+        stopOnMatch: false,
+        conditions: { title: { mode: 'equals', value: 'Login verification', caseSensitive: true } },
+      });
+      seedAi(runtime);
+
+      // The direct rule also matches, so the delivered route wins over the filtered filter rule.
+      const delivered = await process(runtime, makeEvent({ eventId: 'multi-success' }));
+      expect(delivered.status).toBe('dispatched');
+      expect(harness.dispatchCalls).toHaveLength(1);
+
+      // With only the filter rule matching, the event entered a rule and was filtered, not unrouted.
+      const filtered = await process(
+        runtime,
+        makeEvent({ eventId: 'filtered-only', title: 'Different subject' }),
+      );
+      expect(filtered.status).toBe('ai_category_filtered');
+      const audit = findEventAudit(runtime.db, filtered.auditId);
+      expect(audit?.status).toBe('ai_category_filtered');
+      expect(audit?.routing.suppressionReason).toBe('ai_category_filtered');
+      expect(audit?.routing.matchedRules).toHaveLength(0);
+    } finally {
+      runtime.close();
+    }
+  });
+
+  it('reports an explicit shouldNotify condition mismatch without mislabeling the AI verdict', async () => {
+    const harness = createHarness({
+      aiContent: () =>
+        JSON.stringify({
+          shouldNotify: true,
+          urgency: 'normal',
+          category: 'notice',
+          summary: 'Notice',
+        }),
+    });
+    const runtime = createTestRuntime({
+      now: () => NOW_MS,
+      fetchImpl: harness.fetchImpl,
+      gateway: harness.gateway,
+    });
+    try {
+      seedSourceWith(runtime);
+      seedRule(runtime, {
+        mode: 'ai_organize',
+        conditions: { aiShouldNotify: false },
+      });
+      seedAi(runtime);
+      const result = await process(runtime, makeEvent({ eventId: 'should-notify-mismatch' }));
+      expect(result.status).toBe('ai_condition_filtered');
+      const audit = findEventAudit(runtime.db, result.auditId);
+      expect(audit?.routing.suppressionReason).toBe('ai_condition_filtered');
+      expect(audit?.routing.suppressionReason).not.toBe('ai_should_notify_false');
+      expect(harness.dispatchCalls).toHaveLength(0);
+    } finally {
+      runtime.close();
+    }
+  });
+
   it('routes mailbox conditions only for trusted internal events, not forged external metadata', async () => {
     const harness = createHarness();
     const runtime = createTestRuntime({
@@ -610,6 +693,9 @@ describe('hub event processor', () => {
       const forged = makeEvent({ metadata: { accountId: 'mailbox-work' } });
       const external = await process(runtime, forged);
       expect(external.status).toBe('unrouted');
+      expect(
+        findEventAudit(runtime.db, external.auditId)?.routing.suppressionReason,
+      ).toBeUndefined();
       expect(harness.dispatchCalls).toHaveLength(0);
 
       const internal = await runtime.processEvent(forged, {

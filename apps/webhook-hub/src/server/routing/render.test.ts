@@ -243,6 +243,32 @@ describe('routing preset renderer', () => {
     expect(ruleChinese.content).toContain('📥 来源邮箱');
   });
 
+  it('keeps a source confirmation link usable while escaping unrelated and forged URLs', () => {
+    const confirm = 'http://manager.example.org/account/confirm-email/abc:123:def/';
+    const support = 'https://support.example.org/help';
+    const event = makeEvent({
+      title: 'Confirm your email',
+      content: `Confirm email address:\n${confirm}\n\nSupport URL: ${support}`,
+    });
+    const rendered = renderRulePush(
+      makeRule(),
+      event,
+      {
+        ...patch,
+        summary: `Please confirm your email address.\n${confirm}\n${support}\n${confirm}extra`,
+        keyPoints: [`Open ${confirm}`],
+      },
+      renderOptions,
+    );
+    expect(rendered.content).toContain(confirm);
+    expect(rendered.content).not.toContain(`${confirm}extra`);
+    expect(rendered.content).not.toContain(support);
+    expect(rendered.content).toContain('https:\u200B//support.example.org/help');
+    expect(rendered.content).toContain(
+      'http:\u200B//manager.example.org/account/confirm-email/abc:123:def/extra',
+    );
+  });
+
   it('escapes untrusted AI and sender text so no deceptive link can be forged', () => {
     const rendered = renderRulePush(
       makeRule(),

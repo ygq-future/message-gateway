@@ -284,6 +284,72 @@ describe('bypass AI pipeline', () => {
     }
   });
 
+  it('restores a redacted confirmation link omitted by the model without leaking it outbound', async () => {
+    const confirmUrl = 'http://manager.example.org/account/confirm-email/abc:123:def/';
+    const supportUrl = 'https://support.example.org/help';
+    const requests: string[] = [];
+    const fetchImpl: FetchLike = (_input, init) => {
+      requests.push(typeof init?.body === 'string' ? init.body : '');
+      return Promise.resolve(
+        chatResponse(
+          JSON.stringify({
+            shouldNotify: true,
+            urgency: 'high',
+            category: 'verification',
+            title: 'Confirm your email',
+            summary: 'Please confirm your email address.',
+            keyPoints: [],
+            actions: [],
+            reason: 'confirmation requested',
+            tags: ['email'],
+          }),
+        ),
+      );
+    };
+    const runtime = createTestRuntime({ now: () => NOW_MS, fetchImpl });
+    try {
+      setAiMasterSwitch(runtime.db, true, NOW_MS);
+      seedProvider(runtime);
+      const event = makeEvent(
+        `Confirm email address:\n${confirmUrl}\n\nSupport URL: ${supportUrl}`,
+      );
+      const detector = {
+        id: 'test-url-detector',
+        detect: (text: string) => {
+          const start = text.indexOf(confirmUrl);
+          if (start < 0) return [];
+          return [
+            {
+              start,
+              end: start + confirmUrl.length,
+              type: 'URL' as const,
+              value: confirmUrl,
+              ruleId: 'test-url',
+              ruleKey: 'test-url',
+              sortOrder: 0,
+            },
+          ];
+        },
+      };
+
+      const result = await runtime.analyzeEvent(event, { detector });
+
+      expect(result.status).toBe('ok');
+      expect(result.patch?.summary).toContain(confirmUrl);
+      expect(result.patch?.summary).not.toContain(supportUrl);
+      expect(result.patch?.summary).not.toContain('{{URL_');
+      expect(requests).toHaveLength(1);
+      expect(requests[0]).not.toContain(confirmUrl);
+      expect(requests[0]).not.toContain('abc:123:def');
+      expect(requests[0]).toContain('{{URL_');
+      expect(
+        result.reports?.some((report) => report.spans.some((span) => span.type === 'URL')),
+      ).toBe(true);
+    } finally {
+      runtime.close();
+    }
+  });
+
   it('degrades without dropping the message on timeout, 5xx, invalid JSON and corruption', async () => {
     const runtime = createTestRuntime({ now: () => NOW_MS });
     try {

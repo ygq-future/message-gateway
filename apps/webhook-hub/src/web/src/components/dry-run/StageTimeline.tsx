@@ -1,13 +1,14 @@
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { ChevronDown } from 'lucide-react';
-import { Badge, CodeBlock, DiffHighlight, useI18n } from '@mg/ui';
-import type { AiSafeEventPayload, DryRunResult, FieldRedactionReport } from '../../api';
+import { Badge, CodeBlock, DiffHighlight, Tabs, useI18n } from '@mg/ui';
+import type { DryRunResult } from '../../api';
 import {
   aiTokenTotal,
   formatTokenCount,
   placeholderSegments,
   restorationSegments,
 } from '../../presentation';
+import { AuditEventJson } from '../AuditRedaction';
 import { categoryLabel, suppressionLabel } from '../routing/model';
 
 const AI_STATUS_TONE: Record<
@@ -25,22 +26,90 @@ const AI_STATUS_TONE: Record<
   provider_error: 'danger',
   corrupted_placeholder: 'danger',
 };
-
-function fieldValue(payload: AiSafeEventPayload, report: FieldRedactionReport): string {
-  switch (report.field) {
-    case 'title':
-      return payload.title;
-    case 'content':
-      return payload.content;
-    case 'sender.name':
-      return payload.sender.name ?? '';
-    case 'sender.address':
-      return payload.sender.address ?? '';
-    case 'sender.platformId':
-      return payload.sender.platformId ?? '';
-  }
+function RoutingResult({ result }: StageTimelineProps) {
+  const { t } = useI18n();
+  const { routing, ai } = result.stages;
+  const planned = routing.previews.filter((preview) => preview.wouldDispatch).length;
+  const otherRules = routing.matchedRules.filter(
+    (rule) => !routing.previews.some((preview) => preview.id === rule.id),
+  );
+  return (
+    <section className="flex min-w-0 flex-col gap-2 rounded-lg border border-border bg-surface p-3.5">
+      <div className="flex flex-wrap items-center gap-2">
+        <h2 className="grow text-sm font-semibold text-fg">{t('hub.dryRun.routing.result')}</h2>
+        <Badge tone="neutral">{t(`hub.dryRun.mode.${result.aiMode}`)}</Badge>
+        {!routing.suppressed && routing.matchedRules.length > 0 && (
+          <Badge tone="accent">
+            {t('hub.dryRun.routing.matched', { count: routing.matchedRules.length })}
+          </Badge>
+        )}
+        <Badge tone={planned ? 'success' : 'warning'} dot>
+          {planned
+            ? t('hub.dryRun.routing.planned', { count: planned })
+            : t('hub.dryRun.routing.wouldNotDispatch')}
+        </Badge>
+      </div>
+      {routing.suppressed ? (
+        <p className="text-xs text-warning">{suppressionLabel(routing.suppressionReason, t)}</p>
+      ) : routing.matchedRules.length === 0 ? (
+        <p className="text-xs text-fg-muted">{t('hub.dryRun.routing.noPreview')}</p>
+      ) : null}
+      {ai.error && (
+        <p role="alert" className="text-xs text-danger">
+          {ai.error}
+        </p>
+      )}
+      {ai.output?.reason && (
+        <p className="text-xs text-fg-muted">
+          <span className="font-semibold">{t('hub.dryRun.ai.reason')} </span>
+          {ai.output.reason}
+        </p>
+      )}
+      {routing.previews.map((preview) => (
+        <article
+          key={preview.id}
+          className="flex min-w-0 flex-col gap-2 border-t border-border pt-2"
+        >
+          <div className="flex flex-wrap items-center gap-1.5 text-xs">
+            <h3 className="font-semibold text-fg">{preview.name}</h3>
+            {(preview.channelAliases?.length ? preview.channelAliases : [preview.channelAlias]).map(
+              (alias) => (
+                <Badge key={alias} tone="accent" mono>
+                  {alias}
+                </Badge>
+              ),
+            )}
+            <Badge tone={preview.wouldDispatch ? 'success' : 'warning'}>
+              {preview.wouldDispatch
+                ? t('hub.dryRun.routing.wouldDispatch')
+                : t('hub.dryRun.routing.wouldNotDispatch')}
+            </Badge>
+            {preview.urgency && <Badge tone="neutral">{preview.urgency}</Badge>}
+            {preview.fallbackApplied && (
+              <Badge tone="warning">{t('hub.routing.preview.fallback')}</Badge>
+            )}
+          </div>
+          {preview.reason && (
+            <p className="text-xs text-warning">{suppressionLabel(preview.reason, t)}</p>
+          )}
+          {preview.content && (
+            <CodeBlock
+              label={t('hub.dryRun.routing.preview')}
+              code={preview.content}
+              className="[&_pre]:max-h-80 [&_pre]:overflow-y-auto"
+            />
+          )}
+          <code className="text-[11px] text-fg-subtle">{preview.dispatchId}</code>
+        </article>
+      ))}
+      {otherRules.map((rule) => (
+        <p key={rule.id} className="text-xs text-fg-muted">
+          {rule.name} · {rule.channelAlias} · {t('hub.dryRun.routing.sharedTarget')}
+        </p>
+      ))}
+    </section>
+  );
 }
-
 interface StageCardProps {
   index: number;
   title: string;
@@ -51,11 +120,11 @@ interface StageCardProps {
 function StageCard({ index, title, badge, children }: StageCardProps) {
   return (
     <section
-      className="mg-enter rounded-lg border border-border bg-surface p-3.5"
+      className="mg-enter min-w-0 rounded-lg border border-border bg-surface p-3.5"
       style={{ animationDelay: `${(index - 1) * 12}ms` }}
     >
-      <details open className="group/stage">
-        <summary className="flex cursor-pointer list-none flex-wrap items-center gap-2 rounded-md hover:bg-subtle">
+      <details className="group/stage">
+        <summary className="flex cursor-pointer list-none flex-wrap items-center gap-2 rounded-md hover:bg-subtle focus-visible:ring-2 focus-visible:ring-primary">
           <h2 className="flex grow items-center gap-2 text-sm font-semibold text-fg">
             <span className="inline-flex size-6 shrink-0 items-center justify-center rounded-full bg-primary font-mono text-[11px] font-semibold text-primary-fg tabular-nums">
               {index}
@@ -85,9 +154,28 @@ export function StageTimeline({ result }: StageTimelineProps) {
   const aiTokens = stages.ai.tokenUsage
     ? formatTokenCount(aiTokenTotal(stages.ai.tokenUsage), locale)
     : null;
-
+  const [revealed, setRevealed] = useState(false);
+  const hits = stages.redaction.reports.flatMap((report) =>
+    report.spans.map((span) => ({ ...span, field: report.field })),
+  );
+  const rules = new Map(hits.map((hit) => [hit.ruleId, hit]));
+  const outputs = [
+    { value: 'raw', label: t('hub.dryRun.ai.rawOutput'), patch: stages.ai.rawOutput },
+    { value: 'restored', label: t('hub.dryRun.ai.output'), patch: stages.ai.output },
+  ].flatMap(({ value, label, patch }) =>
+    patch
+      ? [
+          {
+            value,
+            label,
+            content: <CodeBlock language="json" code={JSON.stringify(patch, null, 2)} />,
+          },
+        ]
+      : [],
+  );
   return (
-    <div className="flex flex-col gap-2.5">
+    <div className="flex min-w-0 flex-col gap-2.5 wrap-anywhere">
+      <RoutingResult result={result} />
       {result.warnings.length > 0 ? (
         <section className="flex flex-col gap-1 rounded-lg border border-warning/30 bg-warning-soft p-3">
           <h2 className="text-xs font-semibold text-warning">{t('hub.dryRun.warnings')}</h2>
@@ -142,10 +230,12 @@ export function StageTimeline({ result }: StageTimelineProps) {
           </Badge>
         }
       >
-        <CodeBlock
-          label={t('hub.dryRun.normalized.event')}
-          code={JSON.stringify(stages.normalized.event, null, 2)}
-          language="json"
+        <AuditEventJson
+          event={stages.normalized.event}
+          redaction={{ totalHits: hits.length, hits }}
+          canReveal={hits.length > 0}
+          revealed={revealed}
+          onToggle={() => setRevealed(!revealed)}
         />
       </StageCard>
 
@@ -159,38 +249,13 @@ export function StageTimeline({ result }: StageTimelineProps) {
             </Badge>
           }
         >
-          {stages.redaction.reports.length > 0 ? (
-            <div className="flex flex-col gap-2">
-              {stages.redaction.reports.map((report) => (
-                <div key={report.field} className="flex flex-col gap-1">
-                  <span className="font-mono text-[11px] text-fg-muted">{report.field}</span>
-                  <DiffHighlight segments={placeholderSegments(fieldValue(safePayload, report))} />
-                </div>
-              ))}
-              <ul className="flex flex-col divide-y divide-border/70 overflow-hidden rounded-lg border border-border">
-                {stages.redaction.reports.flatMap((report) =>
-                  report.spans.map((span, index) => (
-                    <li
-                      key={`${report.field}-${span.ruleKey}-${index}`}
-                      className="flex items-center justify-between gap-2 px-2.5 py-1.5 text-xs"
-                    >
-                      <span className="truncate font-mono text-fg-muted">
-                        {report.field} · {span.ruleKey}
-                      </span>
-                      <div className="flex shrink-0 items-center gap-1.5">
-                        <Badge tone="warning" mono>
-                          {t(`hub.redaction.placeholder.${span.type}`)}
-                        </Badge>
-                        <code className="text-fg">{span.placeholder}</code>
-                      </div>
-                    </li>
-                  )),
-                )}
-              </ul>
-            </div>
-          ) : (
-            <p className="text-xs text-fg-muted">{t('hub.dryRun.redaction.noHits')}</p>
-          )}
+          <div className="flex flex-wrap gap-1.5">
+            {Array.from(rules.values(), (hit) => (
+              <Badge key={hit.ruleId} tone="warning" title={hit.ruleKey}>
+                {t(`hub.redaction.placeholder.${hit.type}`)} · {hit.ruleKey}
+              </Badge>
+            ))}
+          </div>
           <CodeBlock
             label={t('hub.dryRun.redaction.aiSafe')}
             code={JSON.stringify(safePayload, null, 2)}
@@ -241,139 +306,52 @@ export function StageTimeline({ result }: StageTimelineProps) {
             <Badge tone="neutral">{categoryLabel(stages.ai.output.category, t)}</Badge>
           </div>
         ) : null}
-        {stages.ai.error ? (
-          <p className="rounded border border-danger/30 bg-danger-soft px-2 py-1 text-xs text-danger">
-            {stages.ai.error}
-          </p>
-        ) : null}
-        {stages.ai.rawOutput ? (
-          <CodeBlock
-            label={t('hub.dryRun.ai.rawOutput')}
-            code={JSON.stringify(stages.ai.rawOutput, null, 2)}
-            language="json"
-          />
-        ) : null}
-        {stages.ai.output ? (
-          <CodeBlock
-            label={t('hub.dryRun.ai.output')}
-            code={JSON.stringify(stages.ai.output, null, 2)}
-            language="json"
-          />
-        ) : null}
-      </StageCard>
-
-      <StageCard
-        index={safePayload ? 5 : 4}
-        title={t('hub.dryRun.stage.routing')}
-        badge={
-          <Badge tone={stages.routing.suppressed ? 'warning' : 'neutral'} mono>
-            {t('hub.dryRun.routing.matched', { count: stages.routing.matchedRules.length })}
-          </Badge>
-        }
-      >
-        {stages.routing.suppressed ? (
-          <p className="rounded border border-warning/30 bg-warning-soft px-2 py-1 text-xs text-warning">
-            {suppressionLabel(stages.routing.suppressionReason, t)}
-          </p>
-        ) : null}
-        {stages.routing.matchedRules.length > 0 ? (
-          <ul className="flex flex-col gap-1">
-            {stages.routing.matchedRules.map((rule) => (
-              <li
-                key={rule.id}
-                className="flex items-center justify-between gap-2 rounded border border-border/70 bg-canvas/40 px-2 py-1 text-xs"
-              >
-                <span className="truncate text-fg">{rule.name}</span>
-                <Badge tone="accent" mono>
-                  {rule.channelAlias}
-                </Badge>
-              </li>
-            ))}
-          </ul>
-        ) : null}
-        {stages.routing.previews.length > 0 ? (
-          <div className="flex flex-col gap-2">
-            {stages.routing.previews.map((preview) => (
-              <div
-                key={preview.dispatchId}
-                className="flex flex-col gap-1.5 rounded-md border border-border bg-canvas/40 p-2.5"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-                    <Badge tone={preview.wouldDispatch ? 'success' : 'neutral'} dot>
-                      {preview.wouldDispatch
-                        ? t('hub.dryRun.routing.wouldDispatch')
-                        : t('hub.dryRun.routing.wouldNotDispatch')}
-                    </Badge>
-                    <Badge tone="accent" mono>
-                      {preview.channelAlias}
-                    </Badge>
-                    {preview.urgency ? (
-                      <Badge tone="neutral" mono>
-                        {preview.urgency}
-                      </Badge>
-                    ) : null}
-                  </div>
-                  <code className="truncate font-mono text-[11px] text-fg-muted">
-                    {preview.dispatchId}
-                  </code>
-                </div>
-                {preview.reason ? <p className="text-xs text-fg-muted">{preview.reason}</p> : null}
-                {preview.content ? (
-                  <pre className="max-h-52 overflow-auto rounded border border-border bg-surface p-2 font-mono text-xs whitespace-pre-wrap text-fg">
-                    {preview.content}
-                  </pre>
-                ) : null}
+        {outputs.length > 0 && <Tabs items={outputs} />}
+        {stages.ai.rawOutput &&
+        stages.ai.output &&
+        result.restoration.summary &&
+        result.restoration.summary.spans.length > 0 ? (
+          <section className="flex flex-col gap-2 rounded-lg border border-border bg-surface p-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-sm font-semibold text-fg">
+                  {t('hub.dryRun.restoration.title')}
+                </h2>
+                <p className="mt-0.5 text-xs text-fg-muted">{t('hub.dryRun.restoration.hint')}</p>
               </div>
-            ))}
-          </div>
-        ) : (
-          <p className="text-xs text-fg-muted">{t('hub.dryRun.routing.noPreview')}</p>
-        )}
-      </StageCard>
-
-      {stages.ai.rawOutput &&
-      stages.ai.output &&
-      result.restoration.summary &&
-      result.restoration.summary.spans.length > 0 ? (
-        <section className="flex flex-col gap-2 rounded-lg border border-border bg-surface p-3.5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h2 className="text-sm font-semibold text-fg">{t('hub.dryRun.restoration.title')}</h2>
-              <p className="mt-0.5 text-xs text-fg-muted">{t('hub.dryRun.restoration.hint')}</p>
+              <Badge tone="success" mono>
+                {t('hub.dryRun.restoration.count', {
+                  count: result.restoration.summary.restoredCount,
+                })}
+              </Badge>
             </div>
-            <Badge tone="success" mono>
-              {t('hub.dryRun.restoration.count', {
-                count: result.restoration.summary.restoredCount,
-              })}
-            </Badge>
-          </div>
-          <div className="flex flex-col gap-1">
-            <span className="text-[11px] text-fg-muted">
-              {t('hub.dryRun.restoration.rawSummary')}
-            </span>
-            <DiffHighlight segments={placeholderSegments(stages.ai.rawOutput.summary)} />
-          </div>
-          <div className="flex flex-col gap-1">
-            <span className="text-[11px] text-fg-muted">
-              {t('hub.dryRun.restoration.restoredSummary')}
-            </span>
-            <DiffHighlight
-              segments={restorationSegments(
-                stages.ai.output.summary,
-                result.restoration.summary.spans,
-              )}
-            />
-          </div>
-          {result.restoration.summary.corrupted.length > 0 ? (
-            <p className="rounded border border-danger/30 bg-danger-soft px-2 py-1 text-xs text-danger">
-              {t('hub.dryRun.restoration.corrupted', {
-                tokens: result.restoration.summary.corrupted.join(', '),
-              })}
-            </p>
-          ) : null}
-        </section>
-      ) : null}
+            <div className="flex flex-col gap-1">
+              <span className="text-[11px] text-fg-muted">
+                {t('hub.dryRun.restoration.rawSummary')}
+              </span>
+              <DiffHighlight segments={placeholderSegments(stages.ai.rawOutput.summary)} />
+            </div>
+            <div className="flex flex-col gap-1">
+              <span className="text-[11px] text-fg-muted">
+                {t('hub.dryRun.restoration.restoredSummary')}
+              </span>
+              <DiffHighlight
+                segments={restorationSegments(
+                  stages.ai.output.summary,
+                  result.restoration.summary.spans,
+                )}
+              />
+            </div>
+            {result.restoration.summary.corrupted.length > 0 ? (
+              <p className="rounded border border-danger/30 bg-danger-soft px-2 py-1 text-xs text-danger">
+                {t('hub.dryRun.restoration.corrupted', {
+                  tokens: result.restoration.summary.corrupted.join(', '),
+                })}
+              </p>
+            ) : null}
+          </section>
+        ) : null}
+      </StageCard>
     </div>
   );
 }

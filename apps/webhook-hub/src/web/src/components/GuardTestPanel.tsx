@@ -98,7 +98,7 @@ export function GuardTestPanelView({
               {t('hub.redaction.guard.test.matches', { count: result.spans.length })}
             </Badge>
           </div>
-          <pre className="max-h-40 overflow-auto rounded-md border border-border bg-surface px-2.5 py-2 font-mono text-xs break-words whitespace-pre-wrap text-fg">
+          <pre className="max-h-40 overflow-y-auto rounded-md border border-border bg-surface px-2.5 py-2 font-mono text-xs wrap-anywhere whitespace-pre-wrap text-fg">
             {result.text}
           </pre>
           {result.spans.length > 0 ? (

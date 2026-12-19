@@ -3,6 +3,8 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { loadRuntimeSecrets } from '@mg/shared';
+import { deliveryJobs } from '@mg/chat-gateway';
+import { pushOutbox } from '@mg/mail-collector';
 import { parseLauncherArgs, startDevBackend, type DevBackendHandle } from './index';
 
 const handles: DevBackendHandle[] = [];
@@ -28,6 +30,114 @@ describe('launcher CLI argument parser', () => {
 });
 
 describe('single-process application composition', () => {
+  it('pages mail and fan-out deliveries together behind the console login', async () => {
+    const dataDir = mkdtempSync(path.join(tmpdir(), 'mg-message-history-'));
+    tempDirs.push(dataDir);
+    const backend = await startDevBackend({
+      secrets: loadRuntimeSecrets({ localMode: true, dataDir, env: {} }),
+      publicPort: 0,
+      adminPort: 0,
+      disableWorkers: true,
+    });
+    handles.push(backend);
+    const url = 'http://admin.test/api/message-deliveries';
+    expect((await backend.fetch(new Request(url))).status).toBe(401);
+    const setup = await backend.fetch(
+      new Request('http://admin.test/api/auth/setup', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ password: crypto.randomUUID() }),
+      }),
+    );
+    expect(setup.status).toBe(200);
+    const cookie = setup.headers.get('set-cookie')?.split(';')[0] ?? '';
+    const request = (query: string) =>
+      backend.fetch(new Request(url + query, { headers: { cookie } }));
+    const list = async (query = '') => {
+      const result = await request(query);
+      expect(result.status).toBe(200);
+      const payload: unknown = await result.json();
+      return payload;
+    };
+    expect(await list()).toMatchObject({ items: [], total: 0, summary: { all: 0, deadLetter: 0 } });
+    for (const query of ['?limit=0', '?offset=-1', '?status=unknown', '?mailStatus=retrying']) {
+      expect((await request(query)).status).toBe(400);
+    }
+    const createdAt = '2026-01-01T00:00:00.000Z';
+    const latest = '2026-01-02T00:00:00.000Z';
+    for (const id of ['mail', 'waiting']) {
+      backend.mailRuntime.db.db
+        .insert(pushOutbox)
+        .values({
+          id,
+          eventId: id,
+          idempotencyKey: id,
+          sourceKey: 'mail-collector',
+          payloadJson: '{}',
+          status: id === 'mail' ? 'delivered' : 'pending',
+          createdAt,
+          updatedAt: createdAt,
+          nextAttemptAt: 0,
+        })
+        .run();
+    }
+    const addJob = (id: string, eventId: string | null, status: string, channelAlias: string) => {
+      backend.chatRuntime.db.db
+        .insert(deliveryJobs)
+        .values({
+          id,
+          eventId,
+          dispatchId: eventId ?? id,
+          bindingId: id,
+          channelAlias,
+          channelAliasId: channelAlias,
+          providerAccountId: 'provider',
+          providerType: 'telegram',
+          targetType: 'chat',
+          targetId: id,
+          status,
+          content: 'Test',
+          nextAttemptAt: 0,
+          createdAt: eventId === 'mail' ? latest : createdAt,
+          updatedAt: latest,
+        })
+        .run();
+    };
+    addJob('one', 'mail', 'delivered', 'desk');
+    addJob('two', 'mail', 'dead_letter', 'phone');
+    addJob('three', 'mail', 'dead_letter', 'desk');
+    addJob('four', 'webhook', 'retrying', 'desk');
+    addJob('five', null, 'pending', 'desk');
+    addJob('six', null, 'pending', 'desk');
+    expect(await list('?limit=1')).toMatchObject({
+      total: 5,
+      summary: { all: 5, deadLetter: 1, delivered: 1, retrying: 1, pending: 2 },
+      items: [
+        {
+          eventId: 'mail',
+          mail: { id: 'mail' },
+          deliveries: [{ id: 'two' }, { id: 'three' }, { id: 'one' }],
+        },
+      ],
+    });
+    expect(await list('?limit=1&offset=1')).toMatchObject({
+      items: [{ eventId: 'webhook', mail: null }],
+    });
+    expect(await list('?status=dead_letter&channelAlias=desk')).toMatchObject({
+      total: 1,
+      items: [{ mail: { id: 'mail' }, deliveries: [{ id: 'three' }, { id: 'one' }] }],
+    });
+    expect(await list('?mailStatus=pending')).toMatchObject({
+      total: 1,
+      items: [{ mail: { id: 'waiting', retryable: true }, deliveries: [] }],
+    });
+    expect(await list('?mailStatus=pending&channelAlias=desk')).toMatchObject({
+      total: 0,
+      items: [],
+    });
+    expect(await list('?offset=10')).toMatchObject({ total: 5, items: [] });
+  });
+
   it('serves the single admin app with one login and keeps /internal off both listeners', async () => {
     const dataDir = mkdtempSync(path.join(tmpdir(), 'mg-launcher-test-'));
     tempDirs.push(dataDir);

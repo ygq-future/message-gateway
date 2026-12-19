@@ -1,5 +1,5 @@
 import type { GatewayDeliveryStatusItem } from '@mg/shared';
-import type { AuditRoutingStage, AuditStatus } from './types';
+import { isAuditFilterStatus, type AuditRoutingStage, type AuditStatus } from './types';
 
 export const MESSAGE_OUTCOMES = [
   'collected_only',
@@ -70,6 +70,9 @@ export function deriveMessageOutcome(
 
   if (auditStatus === 'unrouted') {
     return zeroSummary('collected_only');
+  }
+  if (isAuditFilterStatus(auditStatus)) {
+    return zeroSummary('ignored', routing.suppressionReason ?? auditStatus);
   }
   if (auditStatus === 'suppressed') {
     return zeroSummary('ignored', routing.suppressionReason ?? 'suppressed');

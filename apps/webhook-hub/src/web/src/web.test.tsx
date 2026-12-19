@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'bun:test';
-import { MgUiProvider } from '@mg/ui';
+import { createTranslator, MgUiProvider } from '@mg/ui';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { GUARD_FAST_POLL_MS, GUARD_IDLE_POLL_MS, GUARD_TEST_LIMIT } from '../../defaults';
 import type { GuardInstallation, GuardStatus, GuardTestResult } from '../../guard';
 import type { AiFailureItem, AuditListItem, DryRunResult, MailDedupMatch } from './api';
 import { App } from './App';
-import { AuditDedupSummary, AuditEnvelopeSection } from './components/AuditDetailDrawer';
+import { AuditDedupSummary, AuditEnvelopeSection } from './components/AuditEnvelope';
 import {
   AiFailureHistoryList,
   type AiFailureHistoryViewProps,
@@ -50,6 +50,7 @@ import {
   auditRecipientLabel,
   auditSenderLabel,
   auditSourceDetail,
+  auditStatusBadge,
   formatCounter,
   formatTokenCount,
   placeholderSegments,
@@ -448,8 +449,8 @@ describe('Webhook Hub Slice 08 Web UI contracts', () => {
         <AuditsPage onImportAudit={() => {}} />
       </MgUiProvider>,
     );
-    expect(html).toContain('轮询与补推');
-    expect(html).toContain('投递队列与死信箱');
+    expect(html).toContain('邮箱同步');
+    expect(html).toContain('投递与死信');
   });
 
   it('renders every console page with bilingual headers', () => {
@@ -488,11 +489,44 @@ describe('Webhook Hub Slice 08 Web UI contracts', () => {
     for (const title of ['入站', '标准化', '脱敏', 'AI', '路由', '本地可逆还原']) {
       expect(html).toContain(title);
     }
-    expect(html.match(/<details\b[^>]*\bopen\b[^>]*><summary\b/g)).toHaveLength(5);
+    expect(html).toContain('Alert route');
+    expect(html.indexOf('推送正文')).toBeLessThan(html.indexOf('标准化事件'));
+    expect(html).toContain('模型原始回复');
+    expect(html).toContain('本地还原输出');
+    expect(html).not.toMatch(/<details\b[^>]*\bopen\b/);
+    expect(html).not.toContain('overflow-x-auto p-3 font-mono');
     expect(html).toContain('将派发');
     expect(html).toContain('Code 654321');
     expect(html).toContain('8');
     expect(html).toContain('{{OTP_abc123}}');
+  });
+
+  it('reports a dry-run filter decision separately from an unmatched event', () => {
+    const render = (suppressionReason: string | null) => {
+      const result: DryRunResult = {
+        ...SAMPLE_RESULT,
+        stages: {
+          ...SAMPLE_RESULT.stages,
+          routing: {
+            suppressed: !!suppressionReason,
+            suppressionReason,
+            matchedRules: [],
+            previews: [],
+          },
+        },
+      };
+      return renderToStaticMarkup(
+        <MgUiProvider defaultLocale="zh-CN" defaultTheme="light">
+          <StageTimeline result={result} />
+        </MgUiProvider>,
+      );
+    };
+    expect(render(null)).toContain('没有匹配的通知规则');
+    expect(render('ai_should_notify_false')).toContain('AI 建议不通知');
+    const filtered = render('ai_urgency_filtered');
+    expect(filtered).toContain('紧急度不符合推送条件');
+    expect(filtered).not.toContain('没有匹配的通知规则');
+    expect(filtered).not.toContain('命中 0 条规则');
   });
 
   it('projects per-node counters and their success rate for the AI node table', () => {
@@ -590,6 +624,33 @@ describe('Webhook Hub Slice 08 Web UI contracts', () => {
     expect(restored.map((segment) => segment.kind)).toEqual(['plain', 'restored', 'plain']);
     expect(restored[1]?.text).toBe('654321');
     expect(restored[2]?.text).toBe(' now');
+  });
+
+  it('distinguishes post-rule filter statuses from unmatched events in badges and filters', () => {
+    const tZh = createTranslator('zh-CN');
+    const tEn = createTranslator('en-US');
+    expect(auditStatusBadge('unrouted', 'collected_only', tZh)).toMatchObject({
+      label: '未匹配规则',
+      outcome: false,
+    });
+    expect(auditStatusBadge('ai_should_notify_false', 'ignored', tZh).label).toBe(
+      'AI 判定无需通知',
+    );
+    expect(auditStatusBadge('ai_urgency_filtered', 'ignored', tZh).label).toBe('紧急度不足');
+    expect(auditStatusBadge('ai_category_filtered', 'ignored', tZh).label).toBe('分类被过滤');
+    expect(auditStatusBadge('ai_condition_filtered', 'ignored', tZh).label).toBe('AI 条件不匹配');
+    expect(auditStatusBadge('ignored_topic', 'ignored', tZh).label).toBe('命中忽略主题');
+    expect(auditStatusBadge('dispatch_failed', 'failed', tZh)).toMatchObject({
+      label: '派发失败',
+      outcome: false,
+    });
+    expect(auditStatusBadge('dispatched', 'delivered', tZh)).toMatchObject({
+      label: '已送达',
+      outcome: true,
+    });
+    expect(auditStatusBadge('ai_should_notify_false', 'ignored', tEn).label).toBe(
+      'AI: no notification',
+    );
   });
 
   it('renders deduplicated audit status, origins and rule in both locales', () => {

@@ -68,6 +68,27 @@ describe('deriveMessageOutcome 8-state unification', () => {
       ),
     ).toMatchObject({ outcome: 'ignored', reason: 'source_notifications_paused' });
 
+    for (const refined of [
+      'ignored_topic',
+      'ai_should_notify_false',
+      'ai_urgency_filtered',
+      'ai_category_filtered',
+      'ai_condition_filtered',
+    ] as const) {
+      expect(
+        deriveMessageOutcome(
+          refined,
+          {
+            suppressed: true,
+            suppressionReason: refined,
+            matchedRules: [],
+            routes: [],
+          },
+          { ok: true, deliveries: [] },
+        ),
+      ).toMatchObject({ outcome: 'ignored', reason: refined });
+    }
+
     expect(
       deriveMessageOutcome(
         'deduplicated',

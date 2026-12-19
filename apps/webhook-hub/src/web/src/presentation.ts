@@ -1,11 +1,12 @@
 import { DEFAULT_LISTEN_HOST, DEFAULT_PORTS } from '@mg/shared/defaults';
-import type { DiffSegment } from '@mg/ui';
+import type { DiffSegment, TranslateFn } from '@mg/ui';
 import {
   hubApi,
   type AiProviderStats,
   type AuditDedupMailbox,
   type AuditDedupReference,
   type AuditListItem,
+  type AuditStatus,
   type MessageOutcome,
   type RestoredSpan,
 } from './api';
@@ -30,6 +31,55 @@ export const OUTCOME_TONE: Record<
   failed: 'danger',
   result_unavailable: 'warning',
 };
+
+const AUDIT_STATUS_TONE: Record<
+  AuditStatus,
+  'success' | 'warning' | 'neutral' | 'danger' | 'info'
+> = {
+  dispatched: 'info',
+  dispatch_failed: 'danger',
+  deduplicated: 'neutral',
+  unrouted: 'neutral',
+  dropped: 'warning',
+  suppressed: 'warning',
+  ignored_topic: 'warning',
+  ai_should_notify_false: 'warning',
+  ai_urgency_filtered: 'warning',
+  ai_category_filtered: 'warning',
+  ai_condition_filtered: 'warning',
+};
+
+export interface AuditStatusBadgeView {
+  label: string;
+  tone: 'success' | 'warning' | 'neutral' | 'danger' | 'info';
+  /** True when the label reflects Chat Gateway delivery rather than Hub processing. */
+  outcome: boolean;
+}
+
+/**
+ * Picks the badge for one audit row: dispatched events show their live delivery outcome, while
+ * filtered/dropped/unmatched events show the refined Hub processing status so post-rule filters
+ * stay distinct from "no rule matched".
+ */
+export function auditStatusBadge(
+  status: AuditStatus,
+  outcome: MessageOutcome | undefined,
+  t: TranslateFn,
+): AuditStatusBadgeView {
+  if (status === 'dispatched') {
+    const resolved = outcome ?? 'dispatched';
+    return {
+      label: t(`hub.audits.outcome.${resolved}`),
+      tone: OUTCOME_TONE[resolved],
+      outcome: true,
+    };
+  }
+  return {
+    label: t(`hub.audits.status.${status}`),
+    tone: AUDIT_STATUS_TONE[status],
+    outcome: false,
+  };
+}
 
 const PLACEHOLDER_RE = /\{\{[A-Z_]+_[0-9a-f]+\}\}/g;
 const FALLBACK_PUBLIC_ORIGIN = `http://${DEFAULT_LISTEN_HOST}:${DEFAULT_PORTS.webhookHubPublic}`;

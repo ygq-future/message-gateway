@@ -17,6 +17,7 @@ import {
   ROUTING_CONTENT_PRESETS,
   ROUTING_PRESET_HINT_KEYS,
   ROUTING_PRESET_KEYS,
+  suppressionLabel,
   summarizeAdvancedSettings,
 } from './model';
 import type { RoutingRuleFormProps } from '../RoutingRuleForm';
@@ -267,14 +268,14 @@ export function RoutingOptions({
                 {preview.fallbackApplied ? (
                   <Badge tone="warning">{t('hub.routing.preview.fallback')}</Badge>
                 ) : null}
-                {preview.reason === 'ai_unavailable_paused' ? (
+                {preview.reason ? (
                   <span className="text-[11px] text-warning">
-                    {t('hub.routing.preview.pausedFallback')}
+                    {suppressionLabel(preview.reason, t)}
                   </span>
                 ) : null}
               </div>
               {preview.content ? (
-                <pre className="font-mono text-[11px] whitespace-pre-wrap text-fg">
+                <pre className="font-mono text-[11px] wrap-anywhere whitespace-pre-wrap text-fg">
                   {preview.content}
                 </pre>
               ) : null}

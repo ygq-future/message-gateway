@@ -24,7 +24,7 @@ import {
   recordAiNodeUsage,
   resolveQualifiedAiProviders,
 } from './providers';
-import { includeVerificationCode, restoreAiPatch } from './restore';
+import { includeVerificationDetails, restoreAiPatch } from './restore';
 import { triageModule } from './triage';
 import {
   classifyAiError,
@@ -296,7 +296,7 @@ export async function runAiPipeline(
         continue;
       }
 
-      const forDelivery = includeVerificationCode(patch, built.reports);
+      const forDelivery = includeVerificationDetails(patch, built.reports, options.event);
       const restored = restoreAiPatch(activeVault, forDelivery);
       const latencyMs = now() - startedAt;
       try {

@@ -425,6 +425,24 @@ const HUB_REASON_KEYS = {
   ai_category_filtered: 'collector.logs.outbox.reason.aiCategoryFiltered',
   ai_should_notify_false: 'collector.logs.outbox.reason.aiShouldNotifyFalse',
   ignored_topic: 'collector.logs.outbox.reason.ignoredTopic',
+  source_notifications_paused: 'collector.logs.outbox.reason.sourceNotificationsPaused',
+  ai_unavailable_paused: 'collector.logs.outbox.reason.aiUnavailablePaused',
+  ai_failure_fallback_drop: 'collector.logs.outbox.reason.aiFailureFallbackDrop',
+  dropped_by_rule: 'collector.logs.outbox.reason.droppedByRule',
+  no_routing_rule_matched: 'collector.logs.outbox.reason.noRoutingRuleMatched',
+  ai_condition_filtered: 'collector.logs.outbox.reason.aiConditionFiltered',
+} as const satisfies Record<string, TranslationKey>;
+
+const HUB_REASON_LABEL_KEYS = {
+  ai_urgency_filtered: 'collector.logs.outbox.hubDetail.aiUrgencyFiltered',
+  ai_category_filtered: 'collector.logs.outbox.hubDetail.aiCategoryFiltered',
+  ai_should_notify_false: 'collector.logs.outbox.hubDetail.aiShouldNotifyFalse',
+  ignored_topic: 'collector.logs.outbox.hubDetail.ignoredTopic',
+  source_notifications_paused: 'collector.logs.outbox.hubDetail.sourcePaused',
+  ai_unavailable_paused: 'collector.logs.outbox.hubDetail.aiUnavailablePaused',
+  ai_failure_fallback_drop: 'collector.logs.outbox.hubDetail.aiFailureFallbackDrop',
+  dropped_by_rule: 'collector.logs.outbox.hubDetail.droppedByRule',
+  ai_condition_filtered: 'collector.logs.outbox.hubDetail.aiConditionFiltered',
 } as const satisfies Record<string, TranslationKey>;
 
 export function hubStatusReasonText(
@@ -434,6 +452,21 @@ export function hubStatusReasonText(
   if (!reason) return null;
   if (!Object.hasOwn(HUB_REASON_KEYS, reason)) return reason;
   return t(HUB_REASON_KEYS[reason as keyof typeof HUB_REASON_KEYS]);
+}
+
+/**
+ * Badge label for the Hub receipt. A suppressed callback carries the precise filter reason, so
+ * the collector row shows that distinction instead of collapsing every filter into "Ignored".
+ */
+export function hubStatusLabel(
+  t: TranslateFn,
+  status: OutboxHubStatus | null | undefined,
+  reason?: string | null,
+): string {
+  if (status === 'suppressed' && reason && Object.hasOwn(HUB_REASON_LABEL_KEYS, reason)) {
+    return t(HUB_REASON_LABEL_KEYS[reason as keyof typeof HUB_REASON_LABEL_KEYS]);
+  }
+  return t(`collector.logs.outbox.hub.${status ?? 'notSent'}`);
 }
 
 export function hubStatusTone(

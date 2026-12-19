@@ -3,6 +3,7 @@ import type { Hono } from 'hono';
 import { z } from 'zod';
 import { DEFAULT_OVERVIEW_HOURS, MAX_OVERVIEW_HOURS } from '../../defaults';
 import { getAiMasterSwitch } from '../ai/providers';
+import { AUDIT_FILTER_STATUSES } from '../audit/types';
 import { getAiReadiness } from '../ai/readiness';
 import { aiProviders, eventAudits, redactionRules, routingRules, sources } from '../db/schema';
 import type { WebhookHubRuntime } from '../runtime';
@@ -39,6 +40,10 @@ export function registerAdminOverviewRoutes(app: Hono, runtime: WebhookHubRuntim
       byStatus[row.status] = Number(row.value);
     }
 
+    const suppressedCount =
+      (byStatus.suppressed ?? 0) +
+      AUDIT_FILTER_STATUSES.reduce((total, status) => total + (byStatus[status] ?? 0), 0);
+
     const sourcesRow = runtime.db.db.select({ value: count() }).from(sources).get();
     const enabledSourcesRow = runtime.db.db
       .select({ value: count() })
@@ -55,10 +60,10 @@ export function registerAdminOverviewRoutes(app: Hono, runtime: WebhookHubRuntim
       since,
       audits: {
         ingress: statusRows.reduce((total, row) => total + Number(row.value), 0),
-        filtered: (byStatus.suppressed ?? 0) + (byStatus.dropped ?? 0),
+        filtered: suppressedCount + (byStatus.dropped ?? 0),
         degraded: byStatus.dispatch_failed ?? 0,
         dispatched: byStatus.dispatched ?? 0,
-        suppressed: byStatus.suppressed ?? 0,
+        suppressed: suppressedCount,
         dropped: byStatus.dropped ?? 0,
         dispatchFailed: byStatus.dispatch_failed ?? 0,
         unrouted: byStatus.unrouted ?? 0,

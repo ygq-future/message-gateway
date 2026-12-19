@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import type { CanonicalEvent } from '@mg/shared';
 import { INTERNAL_MAIL_SOURCE_KEY } from '@mg/shared/contracts';
 import { knownAiCategory } from '../../ai-policy';
-import { FILTER_URGENCIES } from '../../defaults';
+import { FILTER_URGENCIES, type AuditFilterStatus as RoutingFilterReason } from '../../defaults';
 import type { AiPatch } from '../ai/types';
 import { ruleUsesAi } from '../ai/readiness';
 import { compileSafePattern, RedactionRuleError } from '../redaction/regex-safety';
@@ -90,22 +90,37 @@ function categoryMatches(entry: string, patchCategory: string): boolean {
   return entry.trim().toLowerCase() === patchCategory.trim().toLowerCase();
 }
 
+/**
+ * Explicit AI condition mismatches. `ai_should_notify_false` is reserved for the model judging
+ * the event unworthy, so a rule requiring `shouldNotify: false` while the model says `true` is
+ * reported as a generic condition mismatch instead of mislabeling the AI verdict.
+ */
+function aiConditionFilterReason(
+  conditions: RoutingConditions,
+  patch: AiPatch,
+): RoutingFilterReason | undefined {
+  const { aiShouldNotify, aiUrgencies, aiCategories, aiExcludedCategories } = conditions;
+  if (
+    aiCategories?.length &&
+    !aiCategories.some((entry) => categoryMatches(entry, patch.category))
+  ) {
+    return 'ai_category_filtered';
+  }
+  if (
+    aiExcludedCategories?.length &&
+    aiExcludedCategories.some((entry) => categoryMatches(entry, patch.category))
+  ) {
+    return 'ai_category_filtered';
+  }
+  if (aiUrgencies && !aiUrgencies.includes(patch.urgency)) return 'ai_urgency_filtered';
+  if (aiShouldNotify !== undefined && aiShouldNotify !== patch.shouldNotify) {
+    return patch.shouldNotify ? 'ai_condition_filtered' : 'ai_should_notify_false';
+  }
+  return undefined;
+}
+
 export function matchesAiConditions(conditions: RoutingConditions, patch: AiPatch): boolean {
-  if (conditions.aiCategories) {
-    if (!conditions.aiCategories.some((entry) => categoryMatches(entry, patch.category))) {
-      return false;
-    }
-  }
-  if (conditions.aiExcludedCategories?.length) {
-    if (conditions.aiExcludedCategories.some((entry) => categoryMatches(entry, patch.category))) {
-      return false;
-    }
-  }
-  if (conditions.aiUrgencies && !conditions.aiUrgencies.includes(patch.urgency)) return false;
-  if (conditions.aiShouldNotify !== undefined && conditions.aiShouldNotify !== patch.shouldNotify) {
-    return false;
-  }
-  return true;
+  return aiConditionFilterReason(conditions, patch) === undefined;
 }
 
 /**
@@ -130,20 +145,29 @@ export function resolveRoutingAiPolicy(candidates: readonly RoutingRule[]): Rout
   return 'inherit';
 }
 
-function filterReason(rule: RoutingRule, patch: AiPatch): string | undefined {
-  if (rule.mode !== 'ai_filter') return;
-  const { aiShouldNotify, aiUrgencies, aiExcludedCategories } = rule.conditions;
-  if (!patch.shouldNotify && aiShouldNotify !== false) return 'ai_should_notify_false';
-  const allowed = aiUrgencies ?? (aiShouldNotify === false ? undefined : FILTER_URGENCIES);
-  if (allowed && !allowed.some((value) => value === patch.urgency)) {
-    return 'ai_urgency_filtered';
-  }
-  if (aiExcludedCategories?.length) {
-    if (aiExcludedCategories.some((entry) => categoryMatches(entry, patch.category))) {
-      return 'ai_category_filtered';
+/**
+ * Why a statically matched rule did not deliver for this AI patch. Covers both the implicit
+ * `ai_filter` policy and explicit AI conditions on any rule mode, so a rule that was entered and
+ * filtered stays distinguishable from an event that matched no rule at all.
+ */
+function ruleFilterReason(rule: RoutingRule, patch: AiPatch): RoutingFilterReason | undefined {
+  const { conditions } = rule;
+  if (rule.mode === 'ai_filter') {
+    if (!patch.shouldNotify && conditions.aiShouldNotify !== false) return 'ai_should_notify_false';
+    const allowed =
+      conditions.aiUrgencies ??
+      (conditions.aiShouldNotify === false ? undefined : FILTER_URGENCIES);
+    if (allowed && !allowed.some((value) => value === patch.urgency)) {
+      return 'ai_urgency_filtered';
     }
   }
-  return undefined;
+  return aiConditionFilterReason(conditions, patch);
+}
+
+export interface RoutingMatchResult {
+  matchedRules: RoutingRule[];
+  /** First enabled, statically matching rule that an AI condition or filter excluded. */
+  filterReason?: RoutingFilterReason;
 }
 
 /**
@@ -151,26 +175,44 @@ function filterReason(rule: RoutingRule, patch: AiPatch): string | undefined {
  * against a successful patch; when AI is unavailable the caller uses the fallback matcher. An
  * `ai_filter` rule that the model judged not worth notifying is skipped without stopping the scan,
  * so a lower-priority organizing rule can still deliver the message.
+ *
+ * Single-pass: static conditions run first, then the unified AI filter reason. The first filter
+ * reason is retained so callers can distinguish "entered a rule and was filtered" from "no rule
+ * matched at all".
  */
+export function matchRoutingRulesDetailed(
+  rules: readonly RoutingRule[],
+  event: CanonicalEvent,
+  patch: AiPatch | undefined,
+  options?: StaticMatchOptions,
+): RoutingMatchResult {
+  const matchedRules: RoutingRule[] = [];
+  let filterReason: RoutingFilterReason | undefined;
+  for (const rule of rules) {
+    if (!rule.enabled) continue;
+    if (!matchesStaticConditions(event, rule.conditions, options)) continue;
+    if (patch) {
+      const reason = ruleFilterReason(rule, patch);
+      if (reason) {
+        filterReason ??= reason;
+        continue;
+      }
+    } else if (hasAiConditions(rule.conditions)) {
+      continue;
+    }
+    matchedRules.push(rule);
+    if (rule.stopOnMatch) break;
+  }
+  return filterReason ? { matchedRules, filterReason } : { matchedRules };
+}
+
 export function matchRoutingRules(
   rules: readonly RoutingRule[],
   event: CanonicalEvent,
   patch: AiPatch | undefined,
   options?: StaticMatchOptions,
 ): RoutingRule[] {
-  const matched: RoutingRule[] = [];
-  for (const rule of rules) {
-    if (!rule.enabled) continue;
-    if (patch && filterReason(rule, patch)) continue;
-    if (!matchesStaticConditions(event, rule.conditions, options)) continue;
-    if (hasAiConditions(rule.conditions)) {
-      if (!patch) continue;
-      if (!matchesAiConditions(rule.conditions, patch)) continue;
-    }
-    matched.push(rule);
-    if (rule.stopOnMatch) break;
-  }
-  return matched;
+  return matchRoutingRulesDetailed(rules, event, patch, options).matchedRules;
 }
 
 /**
@@ -233,15 +275,14 @@ export function selectRoutes(
     return { suppressed: false, matchedRules: matchRoutingRulesOnAiFailure(candidates) };
   }
   const analysis = aiStatus === 'ok' ? patch : undefined;
-  const matchedRules = matchRoutingRules(candidates, event, analysis, options);
-  if (analysis && matchedRules.length === 0 && candidates.length > 0) {
-    let suppressionReason: string | undefined;
-    for (const rule of candidates) {
-      const reason = filterReason(rule, analysis);
-      if (!reason) return { suppressed: false, matchedRules };
-      suppressionReason ??= reason;
-    }
-    return { suppressed: true, suppressionReason, matchedRules };
+  const { matchedRules, filterReason } = matchRoutingRulesDetailed(
+    candidates,
+    event,
+    analysis,
+    options,
+  );
+  if (analysis && matchedRules.length === 0 && filterReason) {
+    return { suppressed: true, suppressionReason: filterReason, matchedRules };
   }
   return { suppressed: false, matchedRules };
 }

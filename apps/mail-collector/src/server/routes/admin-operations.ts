@@ -1,5 +1,5 @@
 import { canonicalEventSchema } from '@mg/shared';
-import { and, desc, eq, gte, sql } from 'drizzle-orm';
+import { and, desc, eq, gte, inArray, sql } from 'drizzle-orm';
 import type { Context, Hono } from 'hono';
 import { z } from 'zod';
 import { MAIL_CONSOLE_DEFAULTS } from '@mg/shared/defaults';
@@ -108,6 +108,16 @@ function serializeOutboxRow(row: PushOutboxRow, attemptLimit: number) {
     purgeable: isPurgeable(row),
     ...summary,
   };
+}
+
+export function readOutboxEntries(runtime: MailCollectorRuntime, ids: string[]) {
+  if (!ids.length) return [];
+  return runtime.db.db
+    .select()
+    .from(pushOutbox)
+    .where(inArray(pushOutbox.id, ids))
+    .all()
+    .map((row) => serializeOutboxRow(row, runtime.outbox.maxAttemptCount));
 }
 
 export function registerAdminOperationRoutes(app: Hono, runtime: MailCollectorRuntime): void {

@@ -39,6 +39,26 @@ export const MAX_OVERVIEW_HOURS = 720;
 
 /* ---------------------------------------------------------------- settings */
 
+export const AUDIT_FILTER_STATUSES = [
+  'ignored_topic',
+  'ai_should_notify_false',
+  'ai_urgency_filtered',
+  'ai_category_filtered',
+  'ai_condition_filtered',
+] as const;
+export type AuditFilterStatus = (typeof AUDIT_FILTER_STATUSES)[number];
+
+export const AUDIT_STATUSES = [
+  'dispatched',
+  'suppressed',
+  'dropped',
+  'dispatch_failed',
+  'unrouted',
+  'deduplicated',
+  ...AUDIT_FILTER_STATUSES,
+] as const;
+export type AuditStatus = (typeof AUDIT_STATUSES)[number];
+
 export const DEFAULT_AUDIT_RETENTION_DAYS = 30;
 export const AUDIT_RETENTION_OPTIONS = [7, 30, 90] as const;
 export const DEFAULT_INTERNAL_MAIL_RETENTION_DAYS = 7;

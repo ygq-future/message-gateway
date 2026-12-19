@@ -5,7 +5,7 @@ import {
   DEFAULT_MAIL_QUEUE_BATCH_SIZE,
   DEFAULT_MAIL_QUEUE_POLL_INTERVAL_MS,
 } from '../../defaults';
-import type { AuditStatus } from '../audit/types';
+import { isAuditFilterStatus, type AuditStatus } from '../audit/types';
 import type { WebhookHubDbHandle } from '../db';
 import type { MailJobRow } from '../db/mail-jobs-schema';
 import { describeError } from '../errors';
@@ -64,10 +64,16 @@ export function resolveHubStatus(
   suppressionReason = 'ai_should_notify_false',
 ): { status: MailHubFinalStatus; reason: string | null } {
   if (auditStatus === 'suppressed') return { status: 'suppressed', reason: suppressionReason };
+  if (isAuditFilterStatus(auditStatus)) return { status: 'suppressed', reason: auditStatus };
   if (auditStatus === 'deduplicated')
     return { status: 'deduplicated', reason: 'duplicate_mail_body' };
   if (auditStatus === 'unrouted') return { status: 'unrouted', reason: 'no_routing_rule_matched' };
-  if (auditStatus === 'dropped') return { status: 'suppressed', reason: 'dropped_by_rule' };
+  if (auditStatus === 'dropped') {
+    const reason =
+      routes.find((route) => route.status === 'dropped' && route.reason)?.reason ??
+      'dropped_by_rule';
+    return { status: 'suppressed', reason };
+  }
 
   const failed = routes.filter((route) => route.status === 'failed');
   const accepted = routes.filter(

@@ -8,7 +8,7 @@ import { getAiMasterSwitch, getAiPolicy, resolveQualifiedAiProviders } from '../
 import { ruleUsesAi } from '../ai/readiness';
 import { ignoreTerms, type AiPolicy } from '../../ai-policy';
 import { triageModule } from '../ai/triage';
-import { includeVerificationCode } from '../ai/restore';
+import { includeVerificationDetails } from '../ai/restore';
 import {
   aiPatchSchema,
   classifyAiError,
@@ -402,6 +402,7 @@ function planAiSimulation(deps: DryRunDeps, mode: DryRunRequest['aiMode']): AiSi
 
 /** The model only runs when the AI stage will actually consume an AI-bound payload. */
 interface SimulateAiInput {
+  event: CanonicalEvent;
   promptPolicy: AiPolicy;
   plan: Extract<AiSimulationPlan, { kind: 'mock' | 'live' }>;
   aiSafeEvent: AiSafeEvent;
@@ -425,7 +426,7 @@ async function runAiSimulation(
         deps.detector ?? new RegexDetector(listEnabledRedactionRules(deps.db)),
         vault,
       );
-      const ai = await simulateAi(deps, { plan, promptPolicy, ...built, vault, mockPatch });
+      const ai = await simulateAi(deps, { event, plan, promptPolicy, ...built, vault, mockPatch });
       return { ai, built };
     } finally {
       vault.destroy();
@@ -484,7 +485,10 @@ async function simulateAi(deps: DryRunDeps, input: SimulateAiInput): Promise<AiS
       tags: [],
       ...input.mockPatch,
     });
-    const restored = restorePatch(input.vault, includeVerificationCode(rawPatch, input.reports));
+    const restored = restorePatch(
+      input.vault,
+      includeVerificationDetails(rawPatch, input.reports, input.event),
+    );
     return finalizeSimulation(rawPatch, restored, {
       status: 'ok',
       policy: 'inherit',
@@ -513,7 +517,10 @@ async function simulateAi(deps: DryRunDeps, input: SimulateAiInput): Promise<AiS
         tokenUsage = usage;
       },
     });
-    const restoration = restorePatch(input.vault, includeVerificationCode(rawPatch, input.reports));
+    const restoration = restorePatch(
+      input.vault,
+      includeVerificationDetails(rawPatch, input.reports, input.event),
+    );
     return finalizeSimulation(rawPatch, restoration, {
       status: 'ok',
       policy: 'inherit',

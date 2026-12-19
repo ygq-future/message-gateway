@@ -2,6 +2,7 @@ import {
   MAIL_DISPATCH_GENERATION_HEADER,
   createSilentLogger,
   eventIngestAcceptedResponseSchema,
+  mailOutboxStatusSchema,
   type ServiceLogger,
 } from '@mg/shared';
 import { and, asc, eq, inArray, lte } from 'drizzle-orm';
@@ -18,7 +19,7 @@ import {
   type OutboxRetryMode,
 } from './status';
 
-export const OUTBOX_STATUSES = ['pending', 'processing', 'delivered', 'failed'] as const;
+export const OUTBOX_STATUSES = mailOutboxStatusSchema.options;
 export type OutboxStatus = (typeof OUTBOX_STATUSES)[number];
 
 export interface HubDeliveryInput {

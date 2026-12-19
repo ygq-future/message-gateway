@@ -48,4 +48,5 @@ export * from './diagnostics';
 export * from './dispatch';
 export * from './providers';
 export * from './worker/delivery-worker';
+export { readDeliveryJobs } from './routes/admin-operations';
 export * from './runtime';

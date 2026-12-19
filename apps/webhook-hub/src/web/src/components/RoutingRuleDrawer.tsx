@@ -218,7 +218,11 @@ export function RoutingRuleDrawer({
               fallbackApplied: first.fallbackApplied ?? false,
               reason: first.reason,
             }
-          : { wouldDispatch: false, fallbackApplied: false },
+          : {
+              wouldDispatch: false,
+              fallbackApplied: false,
+              reason: result.stages.routing.suppressionReason ?? 'unrouted',
+            },
       );
     } catch (err) {
       if (revision !== previewRevision.current) return;

@@ -314,6 +314,44 @@ describe('route selection', () => {
     ).toEqual([filter]);
   });
 
+  it('reports post-rule AI condition mismatches instead of treating them as unmatched', () => {
+    const organize = makeRule({
+      id: 'organize-finance',
+      mode: 'ai_organize',
+      conditions: { aiCategories: ['finance'] },
+    });
+    expect(selectRoutes([organize], makeEvent(), 'ok', aiPatch)).toEqual({
+      suppressed: true,
+      suppressionReason: 'ai_category_filtered',
+      matchedRules: [],
+    });
+    const urgent = makeRule({
+      id: 'urgent-only',
+      mode: 'ai_organize',
+      conditions: { aiUrgencies: ['critical'] },
+    });
+    expect(selectRoutes([urgent], makeEvent(), 'ok', aiPatch)).toEqual({
+      suppressed: true,
+      suppressionReason: 'ai_urgency_filtered',
+      matchedRules: [],
+    });
+
+    const requiresFalse = makeRule({
+      id: 'requires-false',
+      mode: 'ai_organize',
+      conditions: { aiShouldNotify: false },
+    });
+    expect(selectRoutes([requiresFalse], makeEvent(), 'ok', aiPatch)).toEqual({
+      suppressed: true,
+      suppressionReason: 'ai_condition_filtered',
+      matchedRules: [],
+    });
+    // The model agreeing with the explicit condition still matches.
+    expect(selectRoutes([requiresFalse], makeEvent(), 'ok', notNoteworthy).matchedRules).toEqual([
+      requiresFalse,
+    ]);
+  });
+
   it('still delivers through a lower-priority organizing rule when the filter declines', () => {
     const filter = makeRule({
       id: 'filter',
@@ -325,6 +363,33 @@ describe('route selection', () => {
 
     const selected = selectRoutes([filter, organize], makeEvent(), 'ok', notNoteworthy);
     expect(selected.matchedRules.map((rule) => rule.id)).toEqual(['organize']);
+    expect(selected.suppressed).toBe(false);
+  });
+
+  it('returns the first post-rule filter reason only when no rule delivers', () => {
+    const first = makeRule({
+      id: 'first-filter',
+      priority: 10,
+      mode: 'ai_filter',
+      conditions: { aiExcludedCategories: ['otp'] },
+    });
+    const second = makeRule({
+      id: 'second-filter',
+      priority: 20,
+      mode: 'ai_organize',
+      conditions: { aiUrgencies: ['critical'] },
+    });
+    const selected = selectRoutes([first, second], makeEvent(), 'ok', aiPatch);
+    expect(selected).toEqual({
+      suppressed: true,
+      suppressionReason: 'ai_category_filtered',
+      matchedRules: [],
+    });
+
+    const direct = makeRule({ id: 'direct', mode: 'direct' });
+    const mixed = selectRoutes([first, direct], makeEvent(), 'ok', aiPatch);
+    expect(mixed.suppressed).toBe(false);
+    expect(mixed.matchedRules.map((rule) => rule.id)).toEqual(['direct']);
   });
 
   it('falls back to every static candidate when AI failed, and honors shouldNotify: true', () => {

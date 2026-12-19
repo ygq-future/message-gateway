@@ -10,6 +10,7 @@ import type {
   PushUrgency,
 } from '@mg/shared/contracts';
 import type { AiPolicy } from '../../ai-policy';
+import type { AuditStatus } from '../../defaults';
 import type { GuardInstallation, GuardSettings, GuardStatus, GuardTestResult } from '../../guard';
 import type {
   AiFailureDetail,
@@ -88,8 +89,7 @@ export type RoutingContentPreset = 'smart' | 'summary_original' | 'original' | '
 export type RoutingPushLocale = 'zh-CN' | 'en-US';
 /** Per-rule push-body language; `inherit` follows the global persisted language. */
 export type RoutingRulePushLocale = 'inherit' | RoutingPushLocale;
-export type AuditStatus =
-  'dispatched' | 'suppressed' | 'dropped' | 'dispatch_failed' | 'unrouted' | 'deduplicated';
+export type { AuditStatus };
 export type AiMode = 'live' | 'mock' | 'skip';
 
 export interface AuthStatus {

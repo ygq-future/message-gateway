@@ -1,4 +1,4 @@
-import { DEFAULT_PAGE_SIZE } from '../../../defaults';
+import { AUDIT_STATUSES, DEFAULT_PAGE_SIZE } from '../../../defaults';
 import { useEffect, useState } from 'react';
 import {
   DrawerPresence,
@@ -20,16 +20,17 @@ import {
   hubApi,
   type AiPipelineStatus,
   type AuditListItem,
+  type AuditStatus,
   type MessageOutcome,
 } from '../api';
 import { AuditDetailDrawer } from '../components/AuditDetailDrawer';
 import { LogsPage } from '../mail/LogsPage';
 import { DeliveriesPage } from '../chat/DeliveriesPage';
 import {
-  OUTCOME_TONE,
   auditMessageDisplay,
   auditOutcome,
   auditSourceDetail,
+  auditStatusBadge,
 } from '../presentation';
 
 const OUTCOMES: ReadonlyArray<MessageOutcome> = [
@@ -137,6 +138,7 @@ function MessageHistory({ onImportAudit }: AuditsPageProps) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [sourceFilter, setSourceFilter] = useState('');
+  const [statusFilter, setStatusFilter] = useState('');
   const [outcomeFilter, setOutcomeFilter] = useState('');
   const [aiFilter, setAiFilter] = useState('');
   const [offset, setOffset] = useState(0);
@@ -148,6 +150,7 @@ function MessageHistory({ onImportAudit }: AuditsPageProps) {
     hubApi
       .listAudits({
         ...(sourceFilter ? { sourceKey: sourceFilter } : {}),
+        ...(statusFilter ? { status: statusFilter as AuditStatus } : {}),
         ...(outcomeFilter ? { outcome: outcomeFilter as MessageOutcome } : {}),
         ...(aiFilter ? { aiStatus: aiFilter as AiPipelineStatus } : {}),
         limit: PAGE_SIZE,
@@ -175,7 +178,7 @@ function MessageHistory({ onImportAudit }: AuditsPageProps) {
     return () => {
       active = false;
     };
-  }, [sourceFilter, outcomeFilter, aiFilter, offset, reloadToken, t]);
+  }, [sourceFilter, statusFilter, outcomeFilter, aiFilter, offset, reloadToken, t]);
 
   const columns: TableColumn<AuditListItem>[] = [
     {
@@ -220,11 +223,11 @@ function MessageHistory({ onImportAudit }: AuditsPageProps) {
       cellClassName: 'w-[7.25rem] whitespace-nowrap',
       cell: (item) => {
         const summary = item.deliveryOutcome;
-        const outcome = auditOutcome(item);
-        const targetSummary = summary && summary.totalTargets > 1 ? summary : null;
+        const view = auditStatusBadge(item.status, auditOutcome(item), t);
+        const targetSummary = view.outcome && summary && summary.totalTargets > 1 ? summary : null;
         return (
           <Badge
-            tone={OUTCOME_TONE[outcome]}
+            tone={view.tone}
             dot
             title={
               targetSummary
@@ -235,11 +238,7 @@ function MessageHistory({ onImportAudit }: AuditsPageProps) {
                 : undefined
             }
           >
-            <span>
-              {item.status === 'deduplicated'
-                ? t('hub.audits.status.deduplicated')
-                : t(`hub.audits.outcome.${outcome}`)}
-            </span>
+            <span>{view.label}</span>
             {targetSummary ? (
               <span className="font-mono tabular-nums opacity-85">
                 {targetSummary.deliveredCount}/{targetSummary.totalTargets}
@@ -336,9 +335,29 @@ function MessageHistory({ onImportAudit }: AuditsPageProps) {
             aria-label={t('hub.audits.filters.source')}
           />
         </div>
-        <div className="flex min-w-0 flex-col gap-1 sm:w-44">
+        <div className="flex min-w-0 flex-col gap-1 sm:w-48">
           <span className="text-[11px] font-medium text-fg-muted">
             {t('hub.audits.filters.status')}
+          </span>
+          <Select
+            value={statusFilter || 'all'}
+            options={[
+              { value: 'all', label: t('hub.audits.filters.all') },
+              ...AUDIT_STATUSES.map((status) => ({
+                value: status,
+                label: t(`hub.audits.status.${status}`),
+              })),
+            ]}
+            onValueChange={(value) => {
+              setStatusFilter(value === 'all' ? '' : value);
+              setOffset(0);
+            }}
+            aria-label={t('hub.audits.filters.status')}
+          />
+        </div>
+        <div className="flex min-w-0 flex-col gap-1 sm:w-44">
+          <span className="text-[11px] font-medium text-fg-muted">
+            {t('hub.audits.filters.outcome')}
           </span>
           <Select
             value={outcomeFilter || 'all'}
@@ -353,7 +372,7 @@ function MessageHistory({ onImportAudit }: AuditsPageProps) {
               setOutcomeFilter(value === 'all' ? '' : value);
               setOffset(0);
             }}
-            aria-label={t('hub.audits.filters.status')}
+            aria-label={t('hub.audits.filters.outcome')}
           />
         </div>
         <div className="flex min-w-0 flex-col gap-1 sm:w-48">
@@ -382,6 +401,7 @@ function MessageHistory({ onImportAudit }: AuditsPageProps) {
           className="col-span-2 sm:col-span-1"
           onClick={() => {
             setSourceFilter('');
+            setStatusFilter('');
             setOutcomeFilter('');
             setAiFilter('');
             setOffset(0);
@@ -398,7 +418,7 @@ function MessageHistory({ onImportAudit }: AuditsPageProps) {
       ) : null}
 
       <ResponsiveTable
-        key={`${sourceFilter}|${outcomeFilter}|${aiFilter}|${offset}`}
+        key={`${sourceFilter}|${statusFilter}|${outcomeFilter}|${aiFilter}|${offset}`}
         fill
         tableClassName="md:table-fixed"
         columns={columns}

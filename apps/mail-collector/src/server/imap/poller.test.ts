@@ -249,11 +249,17 @@ describe('MailPoller UID cursor and outbox seam', () => {
       await first.close();
       runtimes.pop();
 
+      const backlog = Array.from({ length: 32 }, (_, i) =>
+        mailSource(4 + i, `Offline ${i}`, `Message ${i}`),
+      );
+      folders.get('INBOX')?.messages.push(...backlog);
       const restarted = createTestRuntime({ dbPath, imapFactory, now: () => NOW_MS });
       runtimes.push(restarted);
-      const afterRestart = await makePoller(restarted).pollAccount(accountId);
-      expect(afterRestart.emittedCount).toBe(0);
-      expect(restarted.db.db.select().from(pushOutbox).all()).toHaveLength(1);
+      const resumed = makePoller(restarted);
+      const afterRestart = await resumed.pollAccount(accountId);
+      expect(afterRestart.emittedCount).toBe(backlog.length);
+      expect((await resumed.pollAccount(accountId)).emittedCount).toBe(0);
+      expect(restarted.db.db.select().from(pushOutbox).all()).toHaveLength(1 + backlog.length);
     } finally {
       while (runtimes.length > 0) {
         await runtimes.pop()?.close();

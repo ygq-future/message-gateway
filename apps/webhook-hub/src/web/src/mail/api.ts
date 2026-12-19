@@ -197,14 +197,6 @@ export interface OutboxEntry {
   occurredAt?: string;
 }
 
-export interface OutboxListResponse {
-  ok: true;
-  entries: OutboxEntry[];
-  total: number;
-  limit: number;
-  offset: number;
-}
-
 export interface CollectorOverview {
   accounts: { total: number; enabled: number };
   outbox: {
@@ -326,8 +318,6 @@ export const collectorApi = {
     limit?: number;
     offset?: number;
   }) => requestJson<PollLogListResponse>(`/api/poll-logs${queryString(params)}`),
-  listOutbox: (params: { status?: OutboxStatus; limit?: number; offset?: number }) =>
-    requestJson<OutboxListResponse>(`/api/outbox${queryString(params)}`),
   retryOutbox: (payload: { ids?: string[]; status?: OutboxStatus }) =>
     requestJson<RetryBatchResult>('/api/outbox/retry', {
       method: 'POST',

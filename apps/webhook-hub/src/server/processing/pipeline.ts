@@ -11,7 +11,12 @@ import type { AiPipelineResult } from '../ai/pipeline';
 import { ignoreTerms, type AiPolicy } from '../../ai-policy';
 import { getAiPolicy } from '../ai/providers';
 import type { AnalyzeEventOptions } from '../runtime';
-import type { AuditAiStage, AuditRouteOutcome, AuditStatus } from '../audit/types';
+import {
+  auditStatusForSuppressionReason,
+  type AuditAiStage,
+  type AuditRouteOutcome,
+  type AuditStatus,
+} from '../audit/types';
 import { auditSnapshot, sanitizeAuditHeaders, summarizeRedactionHits } from '../audit/privacy';
 import { auditRawPayloadAad, insertEventAudit } from '../audit/store';
 import { linkRedactionMappings } from '../audit/redaction-mappings';
@@ -113,15 +118,24 @@ function buildAiStage(result: AiPipelineResult, aiFailure: boolean): AuditAiStag
   };
 }
 
+/**
+ * Resolves the final audit status. Any delivered route wins over filtered, dropped or failed
+ * routes; a specific filter reason keeps its own status, and `unrouted` is reserved for events
+ * that matched no rule at all (selectRoutes marks every post-rule filter as suppressed).
+ */
 function resolveAuditStatus(
   suppressed: boolean,
+  suppressionReason: string | undefined,
   outcomes: readonly AuditRouteOutcome[],
 ): AuditStatus {
-  if (suppressed) return 'suppressed';
-  if (outcomes.some((outcome) => outcome.status === 'dispatched')) return 'dispatched';
-  if (outcomes.some((outcome) => outcome.status === 'deduplicated')) return 'dispatched';
+  if (
+    outcomes.some((outcome) => outcome.status === 'dispatched' || outcome.status === 'deduplicated')
+  ) {
+    return 'dispatched';
+  }
   if (outcomes.some((outcome) => outcome.status === 'failed')) return 'dispatch_failed';
-  if (outcomes.length > 0) return 'dropped';
+  if (outcomes.some((outcome) => outcome.status === 'dropped')) return 'dropped';
+  if (suppressed) return auditStatusForSuppressionReason(suppressionReason);
   return 'unrouted';
 }
 
@@ -340,7 +354,7 @@ export async function processEvent(
     }
   }
 
-  const status = resolveAuditStatus(suppressed, outcomes);
+  const status = resolveAuditStatus(suppressed, suppressionReason, outcomes);
 
   insertEventAudit(deps.db, {
     id: auditId,

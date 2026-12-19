@@ -1,6 +1,6 @@
-import { pushProviderTypeSchema } from '@mg/shared';
+import { deliveryJobStatusSchema, pushProviderTypeSchema } from '@mg/shared';
 import { PAGINATION_DEFAULTS, QUOTA_DEFAULTS } from '../../defaults';
-import { and, asc, desc, eq, gte, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gte, inArray, sql } from 'drizzle-orm';
 import type { Hono } from 'hono';
 import { z } from 'zod';
 import {
@@ -24,13 +24,18 @@ const batchRedriveSchema = z.object({
   limit: z.number().int().min(1).max(PAGINATION_DEFAULTS.redriveMaxLimit).optional(),
 });
 
-const deliveryStatusFilterSchema = z.enum([
-  'pending',
-  'processing',
-  'delivered',
-  'retrying',
-  'dead_letter',
-]);
+export function readDeliveryJobs(runtime: ChatGatewayRuntime, ids: string[]) {
+  if (!ids.length) return [];
+  return (
+    runtime.db.db
+      .select()
+      .from(deliveryJobs)
+      // A single event may fan out to many bindings. Keep the parameter count independent of fan-out.
+      .where(inArray(deliveryJobs.id, sql`(SELECT value FROM json_each(${JSON.stringify(ids)}))`))
+      .orderBy(desc(deliveryJobs.createdAt), desc(deliveryJobs.id))
+      .all()
+  );
+}
 
 const quotaDateSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'date must be YYYY-MM-DD');
 
@@ -245,7 +250,7 @@ export function registerAdminOperationRoutes(app: Hono, runtime: ChatGatewayRunt
 
     const conditions = [];
     if (statusParam) {
-      const parsedStatus = deliveryStatusFilterSchema.safeParse(statusParam);
+      const parsedStatus = deliveryJobStatusSchema.safeParse(statusParam);
       if (!parsedStatus.success) {
         return c.json({ ok: false, error: `Invalid delivery status "${statusParam}"` }, 400);
       }

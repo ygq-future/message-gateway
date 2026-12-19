@@ -3,6 +3,8 @@ import {
   createHealthPayload,
   createRequestLoggerMiddleware,
   createSessionAuthMiddleware,
+  messageDeliveryQuerySchema,
+  type MessageDeliveryQuery,
   registerAdminAuthRoutes,
   resolveDistRoot,
   serveSpaAsset,
@@ -50,6 +52,7 @@ export interface MountedModuleApp {
 }
 
 export interface CreateWebhookHubAdminAppOptions {
+  listMessageDeliveries?: (query: MessageDeliveryQuery) => Response;
   onProxyChanged?: () => void;
   distRoot?: string;
   cookieSecure?: boolean;
@@ -87,6 +90,16 @@ export function createWebhookHubAdminApp(
     now: runtime.now,
   });
   app.use('/api/*', requireSession);
+
+  const listDeliveries = options?.listMessageDeliveries;
+  if (listDeliveries) {
+    app.get('/api/message-deliveries', (c) => {
+      const query = messageDeliveryQuerySchema.safeParse(c.req.query());
+      if (!query.success)
+        return c.json({ ok: false, error: 'Invalid message delivery query' }, 400);
+      return listDeliveries(query.data);
+    });
+  }
 
   registerAdminSourceNotificationRoutes(app, runtime);
   registerAdminSourceRoutes(app, runtime);

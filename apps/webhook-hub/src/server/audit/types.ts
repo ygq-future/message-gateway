@@ -4,15 +4,23 @@ import type { AiPipelinePolicy, AiPipelineStatus } from '../ai/pipeline';
 import type { PlaceholderType } from '../redaction/types';
 import type { MatchedRuleSummary } from '../routing/engine';
 
-export const AUDIT_STATUSES = [
-  'dispatched',
-  'suppressed',
-  'dropped',
-  'dispatch_failed',
-  'unrouted',
-  'deduplicated',
-] as const;
-export type AuditStatus = (typeof AUDIT_STATUSES)[number];
+import { AUDIT_FILTER_STATUSES, type AuditFilterStatus, type AuditStatus } from '../../defaults';
+export { AUDIT_FILTER_STATUSES, AUDIT_STATUSES, type AuditStatus } from '../../defaults';
+
+export function isAuditFilterStatus(
+  status: string | null | undefined,
+): status is AuditFilterStatus {
+  return (
+    status !== null &&
+    status !== undefined &&
+    (AUDIT_FILTER_STATUSES as readonly string[]).includes(status)
+  );
+}
+
+/** Refined audit status for a suppressed event; unknown or legacy reasons stay generic. */
+export function auditStatusForSuppressionReason(reason: string | null | undefined): AuditStatus {
+  return isAuditFilterStatus(reason) ? reason : 'suppressed';
+}
 
 export interface AuditIngressStage {
   origin: 'hook' | 'internal';

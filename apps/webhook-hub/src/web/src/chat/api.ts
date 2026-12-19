@@ -1,5 +1,6 @@
 import type { PushFormat, PushProviderType } from '@mg/shared/contracts';
 import { HubApiError, requestJson as hubRequestJson } from '../api';
+import type { OutboxEntry, OutboxStatus } from '../mail/api';
 
 export { HubApiError as GatewayApiError };
 
@@ -8,6 +9,13 @@ const BINDING_DEFAULTS = { ttlMs: 120_000 } as const;
 export type ProviderProxyMode = 'inherit' | 'direct' | 'custom';
 export type ProviderTargetType = 'c2c' | 'group' | 'chat';
 export type DeliveryJobStatus = 'pending' | 'processing' | 'delivered' | 'retrying' | 'dead_letter';
+export const DELIVERY_STATUS_ORDER: ReadonlyArray<DeliveryJobStatus> = [
+  'pending',
+  'processing',
+  'retrying',
+  'delivered',
+  'dead_letter',
+];
 export type BindingSessionStatus =
   'starting' | 'listening' | 'matched' | 'expired' | 'cancelled' | 'failed';
 
@@ -119,9 +127,16 @@ export interface DeliveryJob {
   deliveredAt: string | null;
 }
 
-export interface DeliveryListResponse {
+export interface MessageDeliveryGroup {
+  key: string;
+  eventId: string | null;
+  mail: OutboxEntry | null;
+  deliveries: DeliveryJob[];
+}
+
+export interface MessageDeliveryListResponse {
   ok: true;
-  items: DeliveryJob[];
+  items: MessageDeliveryGroup[];
   total: number;
   limit: number;
   offset: number;
@@ -131,6 +146,7 @@ export interface DeliveryListResponse {
     retrying: number;
     delivered: number;
     deadLetter: number;
+    all: number;
   };
 }
 
@@ -436,20 +452,24 @@ export const gatewayApi = {
       method: 'DELETE',
     }),
 
-  // Deliveries & DLQ
-  listDeliveries: (params?: {
-    status?: DeliveryJobStatus;
-    channelAlias?: string;
+  // Unified message deliveries (mail outbox + target deliveries)
+  listMessageDeliveries: (params?: {
     limit?: number;
     offset?: number;
+    channelAlias?: string;
+    status?: DeliveryJobStatus;
+    mailStatus?: OutboxStatus;
   }) => {
     const query = new URLSearchParams();
-    if (params?.status) query.set('status', params.status);
-    if (params?.channelAlias) query.set('channelAlias', params.channelAlias);
     if (params?.limit !== undefined) query.set('limit', String(params.limit));
     if (params?.offset !== undefined) query.set('offset', String(params.offset));
+    if (params?.channelAlias) query.set('channelAlias', params.channelAlias);
+    if (params?.status) query.set('status', params.status);
+    if (params?.mailStatus) query.set('mailStatus', params.mailStatus);
     const qs = query.toString();
-    return requestJson<DeliveryListResponse>(`/api/deliveries${qs ? `?${qs}` : ''}`);
+    return hubRequestJson<MessageDeliveryListResponse>(
+      `/api/message-deliveries${qs ? `?${qs}` : ''}`,
+    );
   },
   getDeliveryDetail: (id: string) =>
     requestJson<DeliveryDetailResponse>(`/api/deliveries/${encodeURIComponent(id)}`),
@@ -497,6 +517,27 @@ export function deliveryChannelNames(channels: readonly ChannelIdentity[]) {
 export function formatDeliveryChannelOption({ alias, displayName }: ChannelIdentity) {
   const name = displayName.trim();
   return name && name !== alias ? `${name} (${alias})` : alias;
+}
+
+export function deliveryStatusTone(
+  status: DeliveryJobStatus,
+): 'success' | 'warning' | 'danger' | 'info' | 'neutral' {
+  switch (status) {
+    case 'delivered':
+      return 'success';
+    case 'retrying':
+      return 'warning';
+    case 'dead_letter':
+      return 'danger';
+    case 'processing':
+      return 'info';
+    default:
+      return 'neutral';
+  }
+}
+
+export function isRedrivableDelivery(status: DeliveryJobStatus): boolean {
+  return status === 'dead_letter' || status === 'retrying';
 }
 
 export function formatShortTimestamp(iso: string | null | undefined, locale: string): string {

@@ -350,6 +350,18 @@ describe('hub status resolution', () => {
       status: 'suppressed',
       reason: 'ai_urgency_filtered',
     });
+    for (const refined of [
+      'ignored_topic',
+      'ai_should_notify_false',
+      'ai_urgency_filtered',
+      'ai_category_filtered',
+      'ai_condition_filtered',
+    ] as const) {
+      expect(resolveHubStatus(refined, [])).toEqual({
+        status: 'suppressed',
+        reason: refined,
+      });
+    }
     expect(resolveHubStatus('deduplicated', [])).toEqual({
       status: 'deduplicated',
       reason: 'duplicate_mail_body',
@@ -361,6 +373,19 @@ describe('hub status resolution', () => {
     expect(resolveHubStatus('dropped', [])).toEqual({
       status: 'suppressed',
       reason: 'dropped_by_rule',
+    });
+    expect(
+      resolveHubStatus('dropped', [
+        {
+          channelAlias: 'alerts',
+          status: 'dropped',
+          acceptedCount: 0,
+          reason: 'ai_unavailable_paused',
+        },
+      ]),
+    ).toEqual({
+      status: 'suppressed',
+      reason: 'ai_unavailable_paused',
     });
     expect(resolveHubStatus('dispatch_failed', [])).toEqual({
       status: 'failed',

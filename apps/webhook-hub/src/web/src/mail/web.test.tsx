@@ -18,6 +18,7 @@ import {
   buildCreatePayload,
   buildUpdatePayload,
   emptyAccountForm,
+  hubStatusLabel,
   hubStatusReasonText,
   hubStatusTone,
   imapFailureText,
@@ -201,14 +202,14 @@ describe('Mail management', () => {
     }
   });
 
-  it('renders the polling and outbox tools', () => {
-    expect(
-      renderToStaticMarkup(
-        <MgUiProvider defaultLocale="zh-CN" defaultTheme="light">
-          <LogsPage />
-        </MgUiProvider>,
-      ),
-    ).toContain('轮询与补推');
+  it('scopes mailbox sync to poll history', () => {
+    const html = renderToStaticMarkup(
+      <MgUiProvider defaultLocale="zh-CN" defaultTheme="light">
+        <LogsPage />
+      </MgUiProvider>,
+    );
+    expect(html).toContain('邮箱同步');
+    expect(html).not.toContain('邮件入队');
   });
 
   it('auto-fills IMAP connection defaults from a provider preset', () => {
@@ -519,5 +520,25 @@ describe('Mail management', () => {
     );
     expect(hubStatusReasonText(tZh, 'gateway down')).toBe('gateway down');
     expect(hubStatusReasonText(tZh, null)).toBeNull();
+    expect(hubStatusReasonText(tZh, 'source_notifications_paused')).toBe(
+      '该来源已暂停通知（仅保留采集）',
+    );
+    expect(hubStatusReasonText(tZh, 'no_routing_rule_matched')).toBe('没有任何通知规则命中');
+    expect(hubStatusReasonText(tZh, 'ai_condition_filtered')).toBe('AI 结果不符合规则条件');
+  });
+
+  it('labels Hub receipts with the refined filter reason instead of a generic ignored badge', () => {
+    const tZh = createTranslator('zh-CN');
+    const tEn = createTranslator('en-US');
+    expect(hubStatusLabel(tZh, 'suppressed', 'ai_should_notify_false')).toBe('AI 判定无需通知');
+    expect(hubStatusLabel(tZh, 'suppressed', 'ai_urgency_filtered')).toBe('紧急度不足');
+    expect(hubStatusLabel(tZh, 'suppressed', 'ai_category_filtered')).toBe('分类被过滤');
+    expect(hubStatusLabel(tZh, 'suppressed', 'ai_condition_filtered')).toBe('AI 条件不匹配');
+    expect(hubStatusLabel(tZh, 'suppressed', 'ignored_topic')).toBe('命中忽略主题');
+    expect(hubStatusLabel(tZh, 'suppressed', 'source_notifications_paused')).toBe('来源已暂停');
+    expect(hubStatusLabel(tEn, 'suppressed', 'ai_should_notify_false')).toBe('AI: no notify');
+    expect(hubStatusLabel(tZh, 'suppressed', 'gateway down')).toBe('已忽略');
+    expect(hubStatusLabel(tZh, 'dispatched', null)).toBe('已派发');
+    expect(hubStatusLabel(tZh, null, null)).toBe('未接收');
   });
 });

@@ -500,9 +500,18 @@ export interface CodeBlockProps {
   language?: string;
   copyable?: boolean;
   className?: string;
+  /** Optional highlighted rendering of `code`; copying still uses the raw `code` string. */
+  children?: ReactNode;
 }
 
-export function CodeBlock({ code, label, language, copyable = true, className }: CodeBlockProps) {
+export function CodeBlock({
+  code,
+  label,
+  language,
+  copyable = true,
+  className,
+  children,
+}: CodeBlockProps) {
   const { t } = useI18n();
   const [copied, setCopied] = useState(false);
 
@@ -551,8 +560,8 @@ export function CodeBlock({ code, label, language, copyable = true, className }:
           ) : null}
         </div>
       ) : null}
-      <pre className="max-w-full overflow-x-auto p-3 font-mono text-xs leading-relaxed text-fg tabular-nums">
-        <code>{code}</code>
+      <pre className="max-w-full min-w-0 p-3 font-mono text-xs leading-relaxed [overflow-wrap:anywhere] whitespace-pre-wrap text-fg tabular-nums">
+        <code>{children ?? code}</code>
       </pre>
     </div>
   );
@@ -585,7 +594,7 @@ export function DiffHighlight({ segments, className }: DiffHighlightProps) {
   return (
     <div
       className={cn(
-        'max-w-full overflow-x-auto rounded-lg border border-border bg-surface p-3 font-mono text-xs leading-relaxed break-words whitespace-pre-wrap tabular-nums',
+        'max-w-full min-w-0 rounded-lg border border-border bg-surface p-3 font-mono text-xs leading-relaxed [overflow-wrap:anywhere] whitespace-pre-wrap tabular-nums',
         className,
       )}
     >

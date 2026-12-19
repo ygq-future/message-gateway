@@ -6,6 +6,7 @@ import {
   PUSH_LOCALES,
   type PushLocale,
 } from '../../defaults';
+import { confirmationUrlsInText, messageUrls } from '../ai/restore';
 import type { AiPatch, AiUrgency } from '../ai/types';
 import type { RoutingRule } from './types';
 
@@ -71,15 +72,39 @@ export function escapeMarkdown(value: string): string {
     .replace(AUTOLINK_WWW, 'www.\u200B');
 }
 
+/**
+ * Escapes untrusted text like `escapeMarkdown`, except for exact confirmation links that were
+ * verified in the original event. Those keep their literal URL (still safe as plain text because
+ * surrounding Markdown syntax is escaped) so recipients can actually open the confirmation link.
+ */
+function escapeMarkdownKeepingUrls(value: string, allowedUrls: ReadonlySet<string>): string {
+  if (allowedUrls.size === 0) return escapeMarkdown(value);
+  let output = '';
+  let cursor = 0;
+  for (const { url, start, end } of messageUrls(value)) {
+    if (!allowedUrls.has(url)) continue;
+    output += escapeMarkdown(value.slice(cursor, start)) + url;
+    cursor = end;
+  }
+  output += escapeMarkdown(value.slice(cursor));
+  return output;
+}
+
 /** Single-line untrusted value (title, sender, key point, mailbox label). */
-function inlineText(value: string): string {
+function inlineText(value: string, allowedUrls?: ReadonlySet<string>): string {
   const collapsed = value.replace(/\s+/g, ' ').trim();
-  return collapsed.length > 0 ? escapeMarkdown(collapsed) : '';
+  if (collapsed.length === 0) return '';
+  return allowedUrls
+    ? escapeMarkdownKeepingUrls(collapsed, allowedUrls)
+    : escapeMarkdown(collapsed);
 }
 
 /** Multi-line untrusted value (AI summary, actions). */
-function blockText(value: string): string {
-  return escapeMarkdown(value.replace(/\r\n?/g, '\n').trim());
+function blockText(value: string, allowedUrls?: ReadonlySet<string>): string {
+  const normalized = value.replace(/\r\n?/g, '\n').trim();
+  return allowedUrls
+    ? escapeMarkdownKeepingUrls(normalized, allowedUrls)
+    : escapeMarkdown(normalized);
 }
 
 function readMetadataString(event: CanonicalEvent, key: string): string | undefined {
@@ -196,10 +221,18 @@ function smartBlock(
   context: PushRenderContext,
 ): string | undefined {
   const strings = stringsFor(context.locale);
-  const summary = blockText(patch.summary);
-  const keyPoints = patch.keyPoints.map(inlineText).filter((entry) => entry.length > 0);
-  const actions = patch.actions.map(inlineText).filter((entry) => entry.length > 0);
-  const title = inlineText(patch.title ?? '') || inlineText(event.title);
+  const allowedUrls = new Set([
+    ...confirmationUrlsInText(event.content),
+    ...confirmationUrlsInText(event.title),
+  ]);
+  const summary = blockText(patch.summary, allowedUrls);
+  const keyPoints = patch.keyPoints
+    .map((entry) => inlineText(entry, allowedUrls))
+    .filter((entry) => entry.length > 0);
+  const actions = patch.actions
+    .map((entry) => inlineText(entry, allowedUrls))
+    .filter((entry) => entry.length > 0);
+  const title = inlineText(patch.title ?? '', allowedUrls) || inlineText(event.title, allowedUrls);
   const identifier = knownAiCategory(patch.category);
   const category =
     identifier === 'other'

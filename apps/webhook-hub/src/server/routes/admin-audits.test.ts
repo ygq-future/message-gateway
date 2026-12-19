@@ -276,7 +276,7 @@ describe('audit admin API', () => {
         receivedAt: '2026-12-11T01:00:01.000Z',
       });
       expect(dispatched.status).toBe('dispatched');
-      expect(suppressed.status).toBe('suppressed');
+      expect(suppressed.status).toBe('ai_should_notify_false');
 
       const app = createTestAdminApp(runtime);
       const bySource = await app.request('/api/audits?sourceKey=sms-fast', { headers: headers() });
@@ -284,7 +284,9 @@ describe('audit admin API', () => {
       expect(sourceList.total).toBe(1);
       expect(sourceList.items[0]?.status).toBe('dispatched');
 
-      const byStatus = await app.request('/api/audits?status=suppressed', { headers: headers() });
+      const byStatus = await app.request('/api/audits?status=ai_should_notify_false', {
+        headers: headers(),
+      });
       const statusList = (await byStatus.json()) as AuditListEnvelope;
       expect(statusList.total).toBe(1);
       expect(statusList.items[0]?.sourceKey).toBe('sms-ai');

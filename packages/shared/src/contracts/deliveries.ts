@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { MAIL_CONSOLE_DEFAULTS } from '../defaults';
 
 export const pushProviderTypeSchema = z.enum(['qq_official', 'telegram', 'onebot_v11']);
 export type PushProviderType = z.infer<typeof pushProviderTypeSchema>;
@@ -15,6 +16,22 @@ export const deliveryJobStatusSchema = z.enum([
   'dead_letter',
 ]);
 export type DeliveryJobStatus = z.infer<typeof deliveryJobStatusSchema>;
+
+export const mailOutboxStatusSchema = z.enum(['pending', 'processing', 'delivered', 'failed']);
+
+export const messageDeliveryQuerySchema = z.object({
+  status: deliveryJobStatusSchema.optional(),
+  mailStatus: mailOutboxStatusSchema.optional(),
+  channelAlias: z.string().trim().min(1).optional(),
+  limit: z.coerce
+    .number()
+    .int()
+    .min(1)
+    .max(MAIL_CONSOLE_DEFAULTS.outboxLimitMax)
+    .default(MAIL_CONSOLE_DEFAULTS.outboxLimit),
+  offset: z.coerce.number().int().nonnegative().default(0),
+});
+export type MessageDeliveryQuery = z.infer<typeof messageDeliveryQuerySchema>;
 
 export const gatewayDeliveryStatusItemSchema = z.object({
   id: z.string().min(1),

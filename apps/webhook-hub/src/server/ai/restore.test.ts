@@ -1,7 +1,15 @@
 import { describe, expect, it } from 'bun:test';
 import { PlaceholderVault } from '../redaction/placeholder-vault';
-import { includeVerificationCode, restoreAiPatch } from './restore';
+import {
+  confirmationUrlsInText,
+  includeConfirmationLinks,
+  includeVerificationCode,
+  restoreAiPatch,
+} from './restore';
 import { aiPatchSchema, type AiPatch } from './types';
+
+const CONFIRM_URL = 'http://manager.example.org/account/confirm-email/abc:123:def/';
+const SUPPORT_URL = 'https://support.example.org/help';
 
 function basePatch(overrides: Partial<AiPatch> = {}): AiPatch {
   return aiPatchSchema.parse({ shouldNotify: true, summary: 'ok', ...overrides });
@@ -69,6 +77,123 @@ describe('restoreAiPatch', () => {
       expect(restored.patch.tags).toEqual(['tag-482913']);
       // The placeholder-safe copy stays untouched for audit persistence.
       expect(raw.summary).toContain('{{OTP_');
+    } finally {
+      vault.destroy();
+    }
+  });
+
+  it('keeps a confirmation link when the model omits it and ignores unrelated support links', () => {
+    const content = `Confirm email address:\n${CONFIRM_URL}\n\nSupport URL: ${SUPPORT_URL}`;
+    const patch = basePatch({ summary: 'Please confirm your email address.' });
+    const linked = includeConfirmationLinks(patch, [], { title: '', content });
+    expect(linked.summary).toBe(`Please confirm your email address.\n${CONFIRM_URL}`);
+    expect(linked.summary).not.toContain(SUPPORT_URL);
+    expect(confirmationUrlsInText(content)).toEqual([CONFIRM_URL]);
+    for (const label of ['URL:', 'Link:', '1.']) {
+      const opaque = 'https://example.org/c/abc';
+      expect(confirmationUrlsInText(`Confirm your email:\n${label} ${opaque}`)).toEqual([opaque]);
+    }
+
+    const extended = includeConfirmationLinks(basePatch({ summary: `${CONFIRM_URL}extra` }), [], {
+      title: '',
+      content: `\n${CONFIRM_URL}`,
+    });
+    expect(extended.summary.split('\n')).toEqual([`${CONFIRM_URL}extra`, CONFIRM_URL]);
+
+    const alreadyInSummary = includeConfirmationLinks(
+      basePatch({ summary: `Please confirm: ${CONFIRM_URL}` }),
+      [],
+      { title: '', content },
+    );
+    expect(alreadyInSummary.summary.match(/confirm-email/g)).toHaveLength(1);
+
+    const alreadyInKeyPoints = includeConfirmationLinks(
+      basePatch({ summary: 'Please confirm.', keyPoints: [CONFIRM_URL] }),
+      [],
+      { title: '', content },
+    );
+    expect(alreadyInKeyPoints.summary).toBe('Please confirm.');
+
+    const repeated = includeConfirmationLinks(basePatch({ summary: 'Please confirm.' }), [], {
+      title: '',
+      content: `${CONFIRM_URL}\nConfirm again:\n${CONFIRM_URL}`,
+    });
+    expect(repeated.summary).toBe(`Please confirm.\n${CONFIRM_URL}`);
+
+    const supportOnly = includeConfirmationLinks(basePatch({ summary: 'Please confirm.' }), [], {
+      title: '',
+      content: `Support URL: ${SUPPORT_URL}`,
+    });
+    expect(supportOnly.summary).toBe('Please confirm.');
+
+    const adjacentUnrelated = includeConfirmationLinks(
+      basePatch({ summary: 'Please confirm.' }),
+      [],
+      { title: '', content: `Confirm email address:\n${CONFIRM_URL}\nhttps://example.org/other` },
+    );
+    expect(adjacentUnrelated.summary).toBe(`Please confirm.\n${CONFIRM_URL}`);
+  });
+
+  it('appends a redacted confirmation link as a placeholder and restores it locally', () => {
+    const vault = new PlaceholderVault();
+    try {
+      const content = `Confirm email address:\n${CONFIRM_URL}\n\nSupport URL: ${SUPPORT_URL}`;
+      const start = content.indexOf(CONFIRM_URL);
+      const protectedContent = vault.protect(content, [
+        {
+          start,
+          end: start + CONFIRM_URL.length,
+          type: 'URL',
+          value: CONFIRM_URL,
+          ruleId: 'test-url',
+          ruleKey: 'test-url',
+          sortOrder: 0,
+        },
+      ]);
+      const placeholder = protectedContent.spans[0]?.placeholder;
+      if (!placeholder) throw new Error('Expected a URL placeholder');
+
+      const linked = includeConfirmationLinks(
+        basePatch({ summary: 'Please confirm.' }),
+        [{ field: 'content', spans: protectedContent.spans }],
+        { title: '', content },
+      );
+      expect(linked.summary).toBe(`Please confirm.\n${placeholder}`);
+      expect(linked.summary).not.toContain(CONFIRM_URL);
+
+      const restored = restoreAiPatch(vault, linked);
+      expect(restored.corrupted).toEqual([]);
+      expect(restored.patch.summary).toBe(`Please confirm.\n${CONFIRM_URL}`);
+    } finally {
+      vault.destroy();
+    }
+  });
+
+  it('restores a confirmation URL that carries a redacted query parameter', () => {
+    const vault = new PlaceholderVault();
+    try {
+      const url = 'https://example.org/confirm?token=abc123';
+      const content = `Confirm your email:\n${url}`;
+      const start = content.indexOf('abc123');
+      const protectedContent = vault.protect(content, [
+        {
+          start,
+          end: start + 'abc123'.length,
+          type: 'SECRET',
+          value: 'abc123',
+          ruleId: 'test-secret',
+          ruleKey: 'test-secret',
+          sortOrder: 0,
+        },
+      ]);
+      const linked = includeConfirmationLinks(
+        basePatch({ summary: 'Confirm now.' }),
+        [{ field: 'content', spans: protectedContent.spans }],
+        { title: '', content },
+      );
+      expect(linked.summary).toContain('{{SECRET_');
+      expect(linked.summary).not.toContain('abc123');
+      expect(restoreAiPatch(vault, linked).patch.summary).toBe(`Confirm now.\n${url}`);
     } finally {
       vault.destroy();
     }

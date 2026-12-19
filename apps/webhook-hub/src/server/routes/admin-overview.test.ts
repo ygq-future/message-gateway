@@ -76,6 +76,7 @@ describe('admin overview aggregation', () => {
       });
       seedAudit(runtime, 'audit-dispatched', 'dispatched', NOW_MS - 1000);
       seedAudit(runtime, 'audit-suppressed', 'suppressed', NOW_MS - 2000);
+      seedAudit(runtime, 'audit-ai-filtered', 'ai_should_notify_false', NOW_MS - 2500);
       seedAudit(runtime, 'audit-failed', 'dispatch_failed', NOW_MS - 3000);
       // Outside the default 24h window.
       seedAudit(runtime, 'audit-stale', 'dispatched', NOW_MS - 48 * 60 * 60 * 1000);
@@ -104,8 +105,9 @@ describe('admin overview aggregation', () => {
       expect(payload.ok).toBe(true);
       expect(payload.hours).toBe(24);
       expect(payload.audits).toMatchObject({
-        ingress: 3,
-        filtered: 1,
+        ingress: 4,
+        filtered: 2,
+        suppressed: 2,
         degraded: 1,
         dispatched: 1,
       });

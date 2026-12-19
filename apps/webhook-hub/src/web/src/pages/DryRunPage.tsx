@@ -134,6 +134,7 @@ export function DryRunPage({ seed }: DryRunPageProps) {
       return;
     }
     setRunning(true);
+    setResult(null);
     setError(null);
     try {
       const response = await hubApi.runDryRun({
@@ -314,7 +315,9 @@ export function DryRunPage({ seed }: DryRunPageProps) {
               <Skeleton className="h-40 w-full" />
             </div>
           ) : null}
-          {result && !running ? <StageTimeline result={result} /> : null}
+          {result && !running ? (
+            <StageTimeline key={result.stages.normalized.event.eventId} result={result} />
+          ) : null}
           {!result && !running ? (
             <EmptyState
               icon={<FlaskConical className="size-4" />}
