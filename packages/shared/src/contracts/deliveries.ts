@@ -22,6 +22,14 @@ export const mailOutboxStatusSchema = z.enum(['pending', 'processing', 'delivere
 export const messageDeliveryQuerySchema = z.object({
   status: deliveryJobStatusSchema.optional(),
   mailStatus: mailOutboxStatusSchema.optional(),
+  q: z.string().trim().max(500).optional(),
+  bucket: z.enum(['delivered', 'skipped', 'processing', 'error']).optional(),
+  sourceKey: z.string().trim().min(1).max(128).optional(),
+  auditStatus: z.string().optional(),
+  aiStatus: z.string().optional(),
+  outcome: z.string().optional(),
+  from: z.coerce.number().int().nonnegative().optional(),
+  to: z.coerce.number().int().nonnegative().optional(),
   channelAlias: z.string().trim().min(1).optional(),
   limit: z.coerce
     .number()

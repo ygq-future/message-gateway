@@ -40,13 +40,13 @@ const AUDIT_STATUS_TONE: Record<
   dispatch_failed: 'danger',
   deduplicated: 'neutral',
   unrouted: 'neutral',
-  dropped: 'warning',
-  suppressed: 'warning',
-  ignored_topic: 'warning',
-  ai_should_notify_false: 'warning',
-  ai_urgency_filtered: 'warning',
-  ai_category_filtered: 'warning',
-  ai_condition_filtered: 'warning',
+  dropped: 'neutral',
+  suppressed: 'neutral',
+  ignored_topic: 'neutral',
+  ai_should_notify_false: 'neutral',
+  ai_urgency_filtered: 'neutral',
+  ai_category_filtered: 'neutral',
+  ai_condition_filtered: 'neutral',
 };
 
 export interface AuditStatusBadgeView {

@@ -3,7 +3,6 @@ import {
   createHealthPayload,
   createRequestLoggerMiddleware,
   createSessionAuthMiddleware,
-  messageDeliveryQuerySchema,
   type MessageDeliveryQuery,
   registerAdminAuthRoutes,
   resolveDistRoot,
@@ -12,7 +11,9 @@ import {
 import { Hono } from 'hono';
 import { createWebhookHookHandler } from './ingress/hooks';
 import { registerAdminAiRoutes } from './routes/admin-ai';
-import { registerAdminAuditRoutes } from './routes/admin-audits';
+import { registerAdminAuditRoutes, historyQuerySchema } from './routes/admin-audits';
+export { readHistoryAudits } from './routes/admin-audits';
+export { auditStatusForSuppressionReason } from './audit/types';
 import { registerAdminDestinationRoutes } from './routes/admin-destinations';
 import { registerAdminDiscoveryRoutes } from './routes/admin-discovery';
 import { registerAdminDryRunRoutes } from './routes/admin-dry-run';
@@ -52,7 +53,7 @@ export interface MountedModuleApp {
 }
 
 export interface CreateWebhookHubAdminAppOptions {
-  listMessageDeliveries?: (query: MessageDeliveryQuery) => Response;
+  listMessageDeliveries?: (query: MessageDeliveryQuery) => Promise<Response>;
   onProxyChanged?: () => void;
   distRoot?: string;
   cookieSecure?: boolean;
@@ -93,8 +94,8 @@ export function createWebhookHubAdminApp(
 
   const listDeliveries = options?.listMessageDeliveries;
   if (listDeliveries) {
-    app.get('/api/message-deliveries', (c) => {
-      const query = messageDeliveryQuerySchema.safeParse(c.req.query());
+    app.get('/api/message-deliveries', async (c) => {
+      const query = historyQuerySchema.safeParse(c.req.query());
       if (!query.success)
         return c.json({ ok: false, error: 'Invalid message delivery query' }, 400);
       return listDeliveries(query.data);

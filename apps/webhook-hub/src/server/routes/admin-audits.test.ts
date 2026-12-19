@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'bun:test';
 import { canonicalEventSchema, type CanonicalEvent, type MailDedupMatch } from '@mg/shared';
 import type { FetchLike } from '../ai/types';
-import { recordMailDuplicate, sanitizeAuditPreviewText } from '../audit/store';
+import { sanitizeAuditPreviewText } from '../audit/preview';
+import { recordMailDuplicate } from '../audit/store';
 import type { AuditDedupMailbox, AuditDedupReference } from '../audit/types';
 import { eventAudits } from '../db';
 import type { ChatGatewayPort } from '../gateway/client';

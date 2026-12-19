@@ -50,6 +50,50 @@ export function AnimatedNotice({ children }: { children: ReactNode }) {
   );
 }
 
+export function SlidingHighlight({ id }: { id: string }) {
+  const reduced = useReducedMotion();
+  return (
+    <m.span
+      aria-hidden="true"
+      layoutId={reduced ? undefined : id}
+      className="pointer-events-none absolute inset-0 -z-10 rounded-md bg-surface shadow-sm"
+      transition={{ duration: 0.19, ease: 'easeOut' }}
+    />
+  );
+}
+
+function SwapPanel({ children }: { children: ReactNode }) {
+  const present = useIsPresent();
+  return (
+    <m.div
+      inert={!present}
+      className={present ? undefined : 'absolute inset-x-0 top-0'}
+      initial={enter}
+      animate={visible}
+      exit={exit}
+      transition={transition}
+    >
+      {children}
+    </m.div>
+  );
+}
+
+/** Only the incoming panel contributes to the measured height during a crossfade. */
+export function AnimatedSwap({ view, children }: { view: string; children: ReactNode }) {
+  const reduced = useReducedMotion();
+  return (
+    <AutoHeight className="relative flow-root">
+      {reduced ? (
+        children
+      ) : (
+        <AnimatePresence initial={false}>
+          <SwapPanel key={view}>{children}</SwapPanel>
+        </AnimatePresence>
+      )}
+    </AutoHeight>
+  );
+}
+
 export function ListPresence({ children }: { children: ReactNode }) {
   const reduced = useReducedMotion();
   return (

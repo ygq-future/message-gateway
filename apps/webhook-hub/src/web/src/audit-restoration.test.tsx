@@ -97,18 +97,20 @@ describe('audit normalized event JSON', () => {
     expect(html).toContain('已显示原文');
   });
 
-  it('wraps long JSON lines instead of scrolling horizontally', () => {
+  it('keeps long JSON lines scrollable with an accessible wrap toggle by default', () => {
     const html = render(false);
-    expect(html).toContain('whitespace-pre-wrap');
-    expect(html).toContain('[overflow-wrap:anywhere]');
-    expect(html).not.toContain('overflow-x-auto');
+    expect(html).toContain('overflow-x-auto whitespace-pre');
+    expect(html).not.toContain('whitespace-pre-wrap');
+    expect(html).toContain('自动换行');
+    expect(html).toContain('aria-pressed="false"');
   });
 
   it('keeps the original toggle hidden when the event was not sent externally', () => {
     const html = render(false, false);
     expect(html).toContain('2 处命中');
     expect(html).toContain('{{OTP_abc123}}');
-    expect(html).not.toContain('aria-pressed');
+    expect(html).not.toContain('显示原文');
+    expect(html).toContain('自动换行');
   });
 
   it('shows zero hits and no reveal control when nothing was redacted', () => {
@@ -125,7 +127,8 @@ describe('audit normalized event JSON', () => {
     );
     expect(html).toContain('0 处命中');
     expect(html).toContain('Verify 482913 now');
-    expect(html).not.toContain('aria-pressed');
+    expect(html).not.toContain('显示原文');
+    expect(html).toContain('自动换行');
   });
 
   it('localizes the JSON header, hit count and reveal warning in English', () => {
@@ -315,16 +318,38 @@ describe('audit detail masked payloads', () => {
 });
 
 describe('shared code block wrapping', () => {
-  it('wraps long JSON lines by default', () => {
+  function codeBlockHtml(language: string, locale: 'zh-CN' | 'en-US' = 'zh-CN') {
     const long = JSON.stringify({ payload: 'x'.repeat(200) }, null, 2);
-    const html = renderToStaticMarkup(
-      <MgUiProvider defaultLocale="zh-CN" defaultTheme="light">
-        <CodeBlock code={long} language="json" />
+    return renderToStaticMarkup(
+      <MgUiProvider defaultLocale={locale} defaultTheme="light">
+        <CodeBlock code={long} language={language} />
       </MgUiProvider>,
     );
+  }
+
+  it('keeps JSON scrollable with an accessible wrap toggle off by default', () => {
+    const html = codeBlockHtml('json');
+    expect(html).toContain('overflow-x-auto whitespace-pre');
+    expect(html).not.toContain('whitespace-pre-wrap');
+    expect(html).toContain('自动换行');
+    expect(html).toContain('aria-pressed="false"');
+    expect(html).toContain('aria-label="复制"');
+  });
+
+  it('preserves automatic wrapping for non-JSON previews without a wrap toggle', () => {
+    const html = codeBlockHtml('text');
     expect(html).toContain('whitespace-pre-wrap');
     expect(html).toContain('[overflow-wrap:anywhere]');
     expect(html).not.toContain('overflow-x-auto');
+    expect(html).not.toContain('自动换行');
+    expect(html).not.toContain('aria-pressed');
+  });
+
+  it('matches JSON case-insensitively and localizes the toggle', () => {
+    const html = codeBlockHtml('JSON', 'en-US');
+    expect(html).toContain('Wrap lines');
+    expect(html).toContain('aria-pressed="false"');
+    expect(html).toContain('overflow-x-auto whitespace-pre');
   });
 });
 

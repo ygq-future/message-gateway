@@ -1,5 +1,12 @@
 import type { PushFormat, PushProviderType } from '@mg/shared/contracts';
-import { HubApiError, requestJson as hubRequestJson } from '../api';
+import {
+  HubApiError,
+  requestJson as hubRequestJson,
+  type AiPipelineStatus,
+  type AuditListItem,
+  type AuditStatus,
+  type MessageOutcome,
+} from '../api';
 import type { OutboxEntry, OutboxStatus } from '../mail/api';
 
 export { HubApiError as GatewayApiError };
@@ -127,11 +134,39 @@ export interface DeliveryJob {
   deliveredAt: string | null;
 }
 
+export type MessageDeliveryBucket = 'delivered' | 'skipped' | 'processing' | 'error';
+
+export type MessageDeliveryResult =
+  | AuditStatus
+  | 'pending'
+  | 'processing'
+  | 'retrying'
+  | 'delivered'
+  | 'partial'
+  | 'dead_letter'
+  | 'mail_failed'
+  | 'unknown';
+
 export interface MessageDeliveryGroup {
   key: string;
   eventId: string | null;
   mail: OutboxEntry | null;
   deliveries: DeliveryJob[];
+  audit: AuditListItem | null;
+  receivedAt: string;
+  sourceKey: string;
+  jobStatus: string | null;
+  result: MessageDeliveryResult;
+  bucket: MessageDeliveryBucket;
+  duplicates: MessageDeliveryGroup[];
+}
+
+export interface MessageDeliverySummary {
+  all: number;
+  delivered: number;
+  skipped: number;
+  processing: number;
+  error: number;
 }
 
 export interface MessageDeliveryListResponse {
@@ -140,14 +175,23 @@ export interface MessageDeliveryListResponse {
   total: number;
   limit: number;
   offset: number;
-  summary: {
-    pending: number;
-    processing: number;
-    retrying: number;
-    delivered: number;
-    deadLetter: number;
-    all: number;
-  };
+  summary: MessageDeliverySummary;
+}
+
+export interface MessageDeliveryListParams {
+  limit?: number;
+  offset?: number;
+  status?: DeliveryJobStatus;
+  channelAlias?: string;
+  mailStatus?: OutboxStatus;
+  sourceKey?: string;
+  aiStatus?: AiPipelineStatus;
+  auditStatus?: AuditStatus;
+  from?: number;
+  to?: number;
+  q?: string;
+  bucket?: MessageDeliveryBucket;
+  outcome?: MessageOutcome;
 }
 
 export interface DeliveryDetailResponse {
@@ -452,20 +496,22 @@ export const gatewayApi = {
       method: 'DELETE',
     }),
 
-  // Unified message deliveries (mail outbox + target deliveries)
-  listMessageDeliveries: (params?: {
-    limit?: number;
-    offset?: number;
-    channelAlias?: string;
-    status?: DeliveryJobStatus;
-    mailStatus?: OutboxStatus;
-  }) => {
+  // Unified message deliveries (audit history + mail outbox + target deliveries)
+  listMessageDeliveries: (params?: MessageDeliveryListParams) => {
     const query = new URLSearchParams();
     if (params?.limit !== undefined) query.set('limit', String(params.limit));
     if (params?.offset !== undefined) query.set('offset', String(params.offset));
-    if (params?.channelAlias) query.set('channelAlias', params.channelAlias);
     if (params?.status) query.set('status', params.status);
+    if (params?.channelAlias?.trim()) query.set('channelAlias', params.channelAlias.trim());
     if (params?.mailStatus) query.set('mailStatus', params.mailStatus);
+    if (params?.sourceKey?.trim()) query.set('sourceKey', params.sourceKey.trim());
+    if (params?.aiStatus) query.set('aiStatus', params.aiStatus);
+    if (params?.auditStatus) query.set('auditStatus', params.auditStatus);
+    if (params?.from !== undefined) query.set('from', String(params.from));
+    if (params?.to !== undefined) query.set('to', String(params.to));
+    if (params?.q?.trim()) query.set('q', params.q.trim());
+    if (params?.bucket) query.set('bucket', params.bucket);
+    if (params?.outcome) query.set('outcome', params.outcome);
     const qs = query.toString();
     return hubRequestJson<MessageDeliveryListResponse>(
       `/api/message-deliveries${qs ? `?${qs}` : ''}`,

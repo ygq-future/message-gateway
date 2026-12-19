@@ -263,8 +263,8 @@ function composeRuntimes(options: {
   });
 
   const adminApp = createWebhookHubAdminApp(runtime, {
-    listMessageDeliveries: (query) =>
-      Response.json(listMessageDeliveries(mailRuntime, chatRuntime, query)),
+    listMessageDeliveries: async (query) =>
+      Response.json(await listMessageDeliveries(runtime, mailRuntime, chatRuntime, query)),
     onProxyChanged: () => mailRuntime.scheduler.refresh(),
     ...(options.distRoot ? { distRoot: options.distRoot } : {}),
     ...(options.cookieSecure !== undefined ? { cookieSecure: options.cookieSecure } : {}),

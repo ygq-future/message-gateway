@@ -2,6 +2,13 @@ import { randomUUID } from 'node:crypto';
 import { decryptSecret, type CanonicalEvent, type MailDedupMatch } from '@mg/shared';
 import { and, asc, count, desc, eq, gte, inArray, lt, lte, sql, type SQL } from 'drizzle-orm';
 import { AUDIT_PREVIEW_LIMITS } from '../../defaults';
+import {
+  auditPreviewFromEvent,
+  nullablePreviewText,
+  previewFromRaw,
+  sanitizeAuditPreviewText,
+  type AuditListPreview,
+} from './preview';
 import type { WebhookHubDbHandle } from '../db';
 import { eventAudits, type EventAuditRow } from '../db/schema';
 import {
@@ -58,98 +65,6 @@ function parseJsonColumn<T>(raw: string, column: string): T {
   } catch (err) {
     throw new Error(`Invalid JSON in event_audits.${column}`, { cause: err });
   }
-}
-
-/**
- * Collapses control characters and whitespace, then truncates untrusted display text so audit
- * list metadata stays single-line and bounded regardless of the original payload.
- */
-export function sanitizeAuditPreviewText(value: unknown, maxChars: number): string {
-  if (typeof value !== 'string') return '';
-  let cleaned = '';
-  for (const char of value) {
-    const code = char.codePointAt(0) ?? 0;
-    cleaned += code < 0x20 || code === 0x7f ? ' ' : char;
-  }
-  const normalized = cleaned.replace(/\s+/g, ' ').trim();
-  const chars = Array.from(normalized);
-  if (chars.length <= maxChars) return normalized;
-  return `${chars
-    .slice(0, maxChars - 1)
-    .join('')
-    .trimEnd()}…`;
-}
-
-function nullablePreviewText(value: unknown, maxChars: number): string | null {
-  const text = sanitizeAuditPreviewText(value, maxChars);
-  return text.length > 0 ? text : null;
-}
-
-export interface AuditListPreview {
-  subject: string;
-  senderName: string | null;
-  senderAddress: string | null;
-  recipientName: string | null;
-  recipientAddress: string | null;
-  sourceMailbox: string | null;
-  sourceMailboxAddress: string | null;
-  sourceFolder: string | null;
-  sourceAccountId: string | null;
-}
-
-function previewFromRaw(raw: {
-  subject: string | null;
-  senderName: string | null;
-  senderAddress: string | null;
-  recipientName: string | null;
-  recipientAddress: string | null;
-  sourceMailbox: string | null;
-  sourceMailboxAddress: string | null;
-  sourceFolder: string | null;
-  sourceAccountId: string | null;
-}): AuditListPreview {
-  return {
-    subject: sanitizeAuditPreviewText(raw.subject, AUDIT_PREVIEW_LIMITS.subjectChars),
-    senderName: nullablePreviewText(raw.senderName, AUDIT_PREVIEW_LIMITS.senderNameChars),
-    senderAddress: nullablePreviewText(raw.senderAddress, AUDIT_PREVIEW_LIMITS.senderAddressChars),
-    recipientName: nullablePreviewText(raw.recipientName, AUDIT_PREVIEW_LIMITS.recipientNameChars),
-    recipientAddress: nullablePreviewText(
-      raw.recipientAddress,
-      AUDIT_PREVIEW_LIMITS.recipientAddressChars,
-    ),
-    sourceMailbox: nullablePreviewText(raw.sourceMailbox, AUDIT_PREVIEW_LIMITS.sourceMailboxChars),
-    sourceMailboxAddress: nullablePreviewText(
-      raw.sourceMailboxAddress,
-      AUDIT_PREVIEW_LIMITS.sourceMailboxAddressChars,
-    ),
-    sourceFolder: nullablePreviewText(raw.sourceFolder, AUDIT_PREVIEW_LIMITS.sourceFolderChars),
-    sourceAccountId: nullablePreviewText(
-      raw.sourceAccountId,
-      AUDIT_PREVIEW_LIMITS.sourceMailboxChars,
-    ),
-  };
-}
-
-function metadataString(metadata: Record<string, unknown> | undefined, key: string): string | null {
-  const value = metadata?.[key];
-  return typeof value === 'string' ? value : null;
-}
-
-export function auditPreviewFromEvent(
-  event: Partial<AuditEventSnapshot> | undefined,
-): AuditListPreview {
-  const metadata = event?.metadata;
-  return previewFromRaw({
-    subject: event?.title ?? null,
-    senderName: event?.sender?.name ?? null,
-    senderAddress: event?.sender?.address ?? null,
-    recipientName: metadataString(metadata, 'recipientName'),
-    recipientAddress: metadataString(metadata, 'recipientAddress'),
-    sourceMailbox: metadataString(metadata, 'accountName'),
-    sourceMailboxAddress: metadataString(metadata, 'accountAddress'),
-    sourceFolder: metadataString(metadata, 'folder'),
-    sourceAccountId: metadataString(metadata, 'accountId'),
-  });
 }
 
 function rowToListItem(row: EventAuditRow): Omit<EventAuditListItem, keyof AuditListPreview> {
@@ -415,6 +330,25 @@ const previewColumns = {
   >`json_extract(${eventAudits.stageNormalizedJson}, '$.event.metadata.accountId')`,
 };
 
+export function readAuditPageByIds(handle: WebhookHubDbHandle, ids: string[]) {
+  if (!ids.length) return [];
+  return handle.db
+    .select({ ...previewColumns, stageRoutingJson: eventAudits.stageRoutingJson })
+    .from(eventAudits)
+    .where(inArray(eventAudits.id, sql`(SELECT value FROM json_each(${JSON.stringify(ids)}))`))
+    .all()
+    .map(mapRoutingPreview);
+}
+
+function mapRoutingPreview(
+  row: Parameters<typeof mapAuditListRow>[0] & { stageRoutingJson: string },
+) {
+  return {
+    ...mapAuditListRow(row),
+    routing: parseJsonColumn<AuditRoutingStage>(row.stageRoutingJson, 'stage_routing_json'),
+  };
+}
+
 export function listEventAuditsWithRouting(
   handle: WebhookHubDbHandle,
   filter: AuditListFilter,
@@ -428,10 +362,7 @@ export function listEventAuditsWithRouting(
     .limit(filter.limit)
     .offset(filter.offset)
     .all()
-    .map((row) => ({
-      ...mapAuditListRow(row),
-      routing: parseJsonColumn<AuditRoutingStage>(row.stageRoutingJson, 'stage_routing_json'),
-    }));
+    .map(mapRoutingPreview);
 
   const totalRow = handle.db.select({ value: count() }).from(eventAudits).where(where).get();
   return { items, total: Number(totalRow?.value ?? 0) };
@@ -484,7 +415,7 @@ export function findAuditReferencesByEventIds(
     .from(eventAudits)
     .where(
       and(
-        inArray(eventAudits.eventId, ids),
+        inArray(eventAudits.eventId, sql`(SELECT value FROM json_each(${JSON.stringify(ids)}))`),
         eq(eventAudits.origin, 'internal'),
         eq(eventAudits.sourceType, 'email'),
         sql`${eventAudits.status} <> 'deduplicated'`,

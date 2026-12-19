@@ -13,10 +13,14 @@ export function AuditDedupSummary({
   match,
   reference,
   mailbox,
+  compact = false,
+  hideStatus = false,
 }: {
   match: MailDedupMatch;
   reference?: AuditDedupReference;
   mailbox?: AuditDedupMailbox;
+  compact?: boolean;
+  hideStatus?: boolean;
 }) {
   const { t } = useI18n();
   const referenceSubject = auditDedupReferenceSubject(reference);
@@ -27,12 +31,26 @@ export function AuditDedupSummary({
       ? `${collectingMailbox} (${match.accountId})`
       : match.accountId;
   return (
-    <section className="flex flex-col gap-1.5 rounded-lg border border-border bg-surface p-3">
+    <section
+      className={
+        compact
+          ? 'flex flex-col gap-1.5 rounded-md border border-border/70 bg-canvas/40 p-2.5'
+          : 'flex flex-col gap-1.5 rounded-lg border border-border bg-surface p-3'
+      }
+    >
       <div className="flex items-center justify-between gap-2">
-        <h3 className="text-sm font-semibold text-fg">{t('hub.audits.dedup.title')}</h3>
-        <Badge tone="neutral" dot>
-          {t('hub.audits.status.deduplicated')}
-        </Badge>
+        <h3
+          className={
+            compact ? 'text-xs font-semibold text-fg-muted' : 'text-sm font-semibold text-fg'
+          }
+        >
+          {t('hub.audits.dedup.title')}
+        </h3>
+        {hideStatus ? null : (
+          <Badge tone="neutral" dot>
+            {t('hub.audits.status.deduplicated')}
+          </Badge>
+        )}
       </div>
       <p className="text-xs text-fg-muted">{t('hub.audits.dedup.description')}</p>
       <dl className="grid grid-cols-2 gap-x-3 gap-y-1 text-xs">
@@ -94,7 +112,17 @@ export function AuditDedupSummary({
 
 export type AuditEnvelopeView = AuditMessageDisplayInput & { status: string };
 
-export function AuditEnvelopeSection({ audit }: { audit: AuditEnvelopeView }) {
+export function AuditEnvelopeSection({
+  audit,
+  compact = false,
+  hideHeading = false,
+  hideSubject = false,
+}: {
+  audit: AuditEnvelopeView;
+  compact?: boolean;
+  hideHeading?: boolean;
+  hideSubject?: boolean;
+}) {
   const { t } = useI18n();
   const display = auditMessageDisplay(audit);
   const subject = display.subject
@@ -107,38 +135,66 @@ export function AuditEnvelopeSection({ audit }: { audit: AuditEnvelopeView }) {
       ? t('hub.audits.dedup.referenceSenderValue', { sender: display.sender })
       : display.sender
     : t('hub.audits.unknownSender');
-  const recipient =
-    display.recipient || (audit.status === 'deduplicated' ? '—' : t('hub.audits.unknownRecipient'));
   const mailbox = auditSourceDetail({ ...audit, sourceFolder: null });
+  const address = audit.recipientAddress?.trim().toLowerCase();
+  const sameMailbox =
+    address &&
+    [audit.sourceMailboxAddress, audit.sourceMailbox, audit.dedupMailbox?.address].some(
+      (value) => value?.trim().toLowerCase() === address,
+    );
+  const recipient = sameMailbox ? '' : display.recipient;
   return (
-    <section className="flex flex-col gap-2 rounded-lg border border-border bg-surface p-3">
-      <h3 className="text-sm font-semibold text-fg">{t('hub.audits.detail.envelopeTitle')}</h3>
+    <section
+      className={
+        compact
+          ? 'flex flex-col gap-1.5'
+          : 'flex flex-col gap-2 rounded-lg border border-border bg-surface p-3'
+      }
+    >
+      {hideHeading ? null : (
+        <h3
+          className={
+            compact ? 'text-xs font-semibold text-fg-muted' : 'text-sm font-semibold text-fg'
+          }
+        >
+          {t('hub.audits.detail.envelopeTitle')}
+        </h3>
+      )}
       <dl className="grid grid-cols-2 gap-x-3 gap-y-1 text-xs">
-        <dt className="text-fg-muted">{t('hub.audits.detail.subject')}</dt>
-        <dd className="min-w-0 truncate text-right text-fg" title={subject}>
-          {subject}
-        </dd>
+        {hideSubject ? null : (
+          <>
+            <dt className="text-fg-muted">{t('hub.audits.detail.subject')}</dt>
+            <dd className="min-w-0 truncate text-right text-fg" title={subject}>
+              {subject}
+            </dd>
+          </>
+        )}
         <dt className="text-fg-muted">{t('hub.audits.detail.sender')}</dt>
         <dd className="min-w-0 truncate text-right text-fg" title={sender}>
           {sender}
         </dd>
-        {(display.recipient || audit.status !== 'deduplicated') && (
+        {recipient && (
           <>
-            {' '}
             <dt className="text-fg-muted">{t('hub.audits.detail.recipient')}</dt>
             <dd className="min-w-0 truncate text-right text-fg" title={recipient}>
               {recipient}
             </dd>
           </>
         )}
-        <dt className="text-fg-muted">{t('hub.audits.detail.mailbox')}</dt>
-        <dd className="min-w-0 truncate text-right text-fg" title={mailbox}>
-          {mailbox || '—'}
-        </dd>
-        <dt className="text-fg-muted">{t('hub.audits.detail.folder')}</dt>
-        <dd className="min-w-0 truncate text-right font-mono text-fg">
-          {audit.sourceFolder ?? '—'}
-        </dd>
+        {mailbox && (
+          <>
+            <dt className="text-fg-muted">{t('hub.audits.detail.mailbox')}</dt>
+            <dd className="min-w-0 truncate text-right text-fg" title={mailbox}>
+              {mailbox}
+            </dd>
+          </>
+        )}
+        {audit.sourceFolder && (
+          <>
+            <dt className="text-fg-muted">{t('hub.audits.detail.folder')}</dt>
+            <dd className="min-w-0 truncate text-right font-mono text-fg">{audit.sourceFolder}</dd>
+          </>
+        )}
       </dl>
       {display.referenceMissing ? (
         <p className="text-[11px] text-fg-muted">{t('hub.audits.dedup.referenceUnavailable')}</p>

@@ -1,18 +1,22 @@
 import { describe, expect, it } from 'bun:test';
 import { MgUiProvider } from '@mg/ui';
+import type { ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import type { AuditListItem } from '../api';
+import type { OutboxEntry } from '../mail/api';
 import {
   deliveryChannelNames,
   formatDeliveryChannelOption,
   gatewayApi,
   type DeliveryJob,
+  type MessageDeliveryGroup,
   type PushErrorDiagnostic,
 } from './api';
 import { ProvidersPanel } from './ProvidersPage';
-import { DeliveriesPage } from './DeliveriesPage';
+import { MessageHistory } from './MessageHistory';
 import { DiagnosticBanner } from './components/DiagnosticBanner';
-import { MessageDeliveryList } from './MessageDeliveryList';
-import type { OutboxEntry } from '../mail/api';
+import { MessageDeliveryList, MessageResultBadge } from './MessageDeliveryList';
+import { AuditsPage } from '../pages/AuditsPage';
 
 const SAMPLE_DIAGNOSTIC: PushErrorDiagnostic = {
   code: 'QQ_API_304036',
@@ -27,6 +31,124 @@ const SAMPLE_DIAGNOSTIC: PushErrorDiagnostic = {
   hintEn: 'Switch format to Plain Text or verify Markdown permissions.',
   category: 'format',
 };
+
+const noop = () => {};
+
+function makeAudit(overrides: Partial<AuditListItem> = {}): AuditListItem {
+  return {
+    id: 'audit-1',
+    eventId: 'evt-1',
+    sourceKey: 'mail-inbox',
+    sourceType: 'email',
+    origin: 'internal',
+    status: 'dispatched',
+    aiStatus: 'ok',
+    occurredAt: '2026-12-19T07:00:00.000Z',
+    receivedAt: '2026-12-19T07:00:01.000Z',
+    createdAt: Date.UTC(2026, 11, 19, 7, 0, 1),
+    hasRawPayload: true,
+    subject: 'Message subject',
+    senderName: 'Alice',
+    senderAddress: 'alice@example.com',
+    recipientName: 'Bob',
+    recipientAddress: 'bob@example.com',
+    sourceMailbox: 'Collecting Mailbox',
+    sourceMailboxAddress: 'collect@example.com',
+    sourceFolder: 'INBOX',
+    ...overrides,
+  };
+}
+
+function makeMail(overrides: Partial<OutboxEntry> = {}): OutboxEntry {
+  return {
+    id: 'mail-1',
+    eventId: 'evt-mail',
+    idempotencyKey: 'idem-1',
+    sourceKey: 'mail-inbox',
+    status: 'failed',
+    attemptCount: 2,
+    maxAttemptCount: 3,
+    nextAttemptAt: Date.UTC(2026, 11, 19, 8, 0, 0),
+    lastError: 'smtp boom',
+    lastStatusCode: 550,
+    createdAt: '2026-12-19T07:00:00.000Z',
+    updatedAt: '2026-12-19T07:05:00.000Z',
+    deliveredAt: null,
+    hubStatus: 'failed',
+    hubStatusReason: null,
+    hubUpdatedAt: null,
+    hubAttempt: 1,
+    retryable: true,
+    retryMode: 'replay',
+    pendingPhase: null,
+    purgeable: true,
+    title: 'Mail subject',
+    senderAddress: 'sender@example.com',
+    occurredAt: '2026-12-19T07:00:00.000Z',
+    ...overrides,
+  };
+}
+
+function makeJob(overrides: Partial<DeliveryJob> = {}): DeliveryJob {
+  return {
+    id: 'job-1',
+    dispatchId: 'dispatch-1',
+    eventId: 'evt-webhook',
+    requestId: null,
+    channelAliasId: 'alias-1',
+    channelAlias: 'dest-tg-abc',
+    bindingId: 'binding-1',
+    providerAccountId: 'provider-1',
+    providerType: 'telegram',
+    targetType: 'chat',
+    targetId: '12345',
+    title: 'Webhook event title',
+    content: 'payload',
+    format: 'text',
+    urgency: 'normal',
+    metadataJson: '{}',
+    status: 'dead_letter',
+    attemptCount: 1,
+    maxAttempts: 3,
+    nextAttemptAt: Date.UTC(2026, 11, 19, 8, 0, 0),
+    lastError: 'telegram rejected',
+    lastErrorCode: null,
+    providerMessageId: null,
+    usedFallbackFormat: false,
+    chunkCount: 1,
+    quotaWarning: false,
+    createdAt: '2026-12-19T07:00:00.000Z',
+    updatedAt: '2026-12-19T07:05:00.000Z',
+    deliveredAt: null,
+    ...overrides,
+  };
+}
+
+function makeGroup(
+  overrides: Partial<MessageDeliveryGroup> & { key: string },
+): MessageDeliveryGroup {
+  return {
+    eventId: overrides.eventId ?? `evt-${overrides.key}`,
+    mail: null,
+    deliveries: [],
+    audit: null,
+    receivedAt: '2026-12-19T07:00:01.000Z',
+    sourceKey: 'mail-inbox',
+    jobStatus: null,
+    result: 'delivered',
+    bucket: 'delivered',
+    duplicates: [],
+    ...overrides,
+  };
+}
+
+function renderZh(node: ReactNode) {
+  return renderToStaticMarkup(
+    <MgUiProvider defaultLocale="zh-CN" defaultTheme="light">
+      {node}
+    </MgUiProvider>,
+  );
+}
 
 describe('Chat Gateway Slice 04 Web UI contracts', () => {
   it('names direct and grouped deliveries while keeping deleted destinations identifiable', () => {
@@ -43,12 +165,9 @@ describe('Chat Gateway Slice 04 Web UI contracts', () => {
     expect(name({ channelAliasId: 'empty', channelAlias: 'dest-blank' })).toBe('dest-blank');
     expect(formatDeliveryChannelOption(group)).toBe('值班群 (grp-team-123)');
   });
+
   it('renders bilingual DiagnosticBanner with alert role and actionable zh-CN / en-US copy', () => {
-    const zhHtml = renderToStaticMarkup(
-      <MgUiProvider defaultLocale="zh-CN" defaultTheme="light">
-        <DiagnosticBanner diagnostic={SAMPLE_DIAGNOSTIC} />
-      </MgUiProvider>,
-    );
+    const zhHtml = renderZh(<DiagnosticBanner diagnostic={SAMPLE_DIAGNOSTIC} />);
     expect(zhHtml).toContain('role="alert"');
     expect(zhHtml).toContain('QQ_API_304036');
     expect(zhHtml).toContain('QQ Bot 未开通原生 Markdown 权限或格式受限');
@@ -63,20 +182,7 @@ describe('Chat Gateway Slice 04 Web UI contracts', () => {
     expect(enHtml).toContain('Switch format to Plain Text');
   });
 
-  it('renders the unified delivery console with combined filters and no outbox tab', () => {
-    const html = renderToStaticMarkup(
-      <MgUiProvider defaultLocale="zh-CN" defaultTheme="light">
-        <DeliveriesPage embedded />
-      </MgUiProvider>,
-    );
-    expect(html).toContain('全部接收位置');
-    expect(html).toContain('全部目标状态');
-    expect(html).toContain('全部邮件状态');
-    expect(html).not.toContain('全部目标投递');
-    expect(html).not.toContain('邮件入队');
-  });
-
-  it('requests unified message deliveries with combined filters on the hub route', async () => {
+  it('serializes every optional unified message delivery filter on the hub route', async () => {
     const originalFetch = globalThis.fetch;
     const calls: Array<{ input: RequestInfo | URL; init?: RequestInit }> = [];
     globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
@@ -89,14 +195,7 @@ describe('Chat Gateway Slice 04 Web UI contracts', () => {
             total: 0,
             limit: 20,
             offset: 40,
-            summary: {
-              pending: 0,
-              processing: 0,
-              retrying: 0,
-              delivered: 0,
-              deadLetter: 0,
-              all: 0,
-            },
+            summary: { all: 5, delivered: 2, skipped: 1, processing: 1, error: 1 },
           }),
           { status: 200, headers: { 'Content-Type': 'application/json' } },
         ),
@@ -106,123 +205,264 @@ describe('Chat Gateway Slice 04 Web UI contracts', () => {
       const response = await gatewayApi.listMessageDeliveries({
         limit: 20,
         offset: 40,
-        channelAlias: 'dest-tg-abc',
         status: 'dead_letter',
+        channelAlias: 'dest-tg-abc',
         mailStatus: 'failed',
+        sourceKey: 'mail-inbox',
+        aiStatus: 'timeout',
+        auditStatus: 'dispatch_failed',
+        from: 1_700_000_000_000,
+        to: 1_700_000_100_000,
+        q: 'otp',
+        bucket: 'error',
+        outcome: 'failed',
       });
-      expect(response.ok).toBe(true);
+      expect(response.summary).toEqual({
+        all: 5,
+        delivered: 2,
+        skipped: 1,
+        processing: 1,
+        error: 1,
+      });
       const input = calls[0]?.input;
       if (typeof input !== 'string') throw new Error('expected string request URL');
       const url = new URL(input, 'http://localhost');
       expect(url.pathname).toBe('/api/message-deliveries');
       expect(url.searchParams.get('limit')).toBe('20');
       expect(url.searchParams.get('offset')).toBe('40');
-      expect(url.searchParams.get('channelAlias')).toBe('dest-tg-abc');
       expect(url.searchParams.get('status')).toBe('dead_letter');
+      expect(url.searchParams.get('channelAlias')).toBe('dest-tg-abc');
       expect(url.searchParams.get('mailStatus')).toBe('failed');
+      expect(url.searchParams.get('sourceKey')).toBe('mail-inbox');
+      expect(url.searchParams.get('aiStatus')).toBe('timeout');
+      expect(url.searchParams.get('auditStatus')).toBe('dispatch_failed');
+      expect(url.searchParams.get('from')).toBe('1700000000000');
+      expect(url.searchParams.get('to')).toBe('1700000100000');
+      expect(url.searchParams.get('q')).toBe('otp');
+      expect(url.searchParams.get('bucket')).toBe('error');
+      expect(url.searchParams.get('outcome')).toBe('failed');
     } finally {
       globalThis.fetch = originalFetch;
     }
   });
 
-  it('renders mail-only and webhook-only groups with expanded mail and target details', () => {
-    const mail: OutboxEntry = {
-      id: 'mail-1',
-      eventId: 'evt-mail',
-      idempotencyKey: 'idem-1',
-      sourceKey: 'src',
-      status: 'failed',
-      attemptCount: 2,
-      maxAttemptCount: 3,
-      nextAttemptAt: Date.UTC(2026, 11, 19, 8, 0, 0),
-      lastError: 'smtp boom',
-      lastStatusCode: 550,
-      createdAt: '2026-12-19T07:00:00.000Z',
-      updatedAt: '2026-12-19T07:05:00.000Z',
-      deliveredAt: null,
-      hubStatus: 'failed',
-      hubStatusReason: null,
-      hubUpdatedAt: null,
-      hubAttempt: 1,
-      retryable: true,
-      retryMode: 'replay',
-      pendingPhase: null,
-      purgeable: true,
-      title: 'Mail subject',
-      senderAddress: 'sender@example.com',
-      occurredAt: '2026-12-19T07:00:00.000Z',
+  it('renders search, counted quick filters and only message history plus mail sync tabs', () => {
+    const consoleHtml = renderZh(<MessageHistory />);
+    for (const text of [
+      '搜索标题、发件人、事件或来源',
+      '全部',
+      '已送达',
+      '未通知',
+      '处理中',
+      '异常',
+      '更多筛选',
+      '批量操作',
+    ]) {
+      expect(consoleHtml).toContain(text);
+    }
+    expect(consoleHtml).not.toContain('投递与死信');
+    expect(consoleHtml).not.toContain('全部处理状态');
+    expect(consoleHtml).not.toContain('选择邮件');
+
+    const auditsHtml = renderZh(<AuditsPage onImportAudit={noop} />);
+    expect(auditsHtml).toContain('消息记录');
+    expect(auditsHtml).toContain('邮箱同步');
+    expect(auditsHtml).not.toContain('投递与死信');
+    expect(auditsHtml).not.toContain('审计日志');
+  });
+
+  it('renders compact rows with one result badge, abnormal AI hints only and no recipient', () => {
+    const html = renderZh(
+      <MessageDeliveryList
+        items={[
+          makeGroup({
+            key: 'evt-main',
+            sourceKey: 'mail-inbox',
+            audit: makeAudit({
+              id: 'audit-main',
+              eventId: 'evt-main',
+              subject: 'OTP code',
+              senderName: 'Alice',
+              senderAddress: 'alice@example.com',
+              aiStatus: 'timeout',
+              deliveryOutcome: {
+                outcome: 'partial_delivered',
+                deliveredCount: 1,
+                failedCount: 1,
+                retryingCount: 0,
+                pendingCount: 0,
+                totalTargets: 2,
+              },
+            }),
+            deliveries: [makeJob({ id: 'job-failed', eventId: 'evt-main' })],
+            result: 'partial',
+            bucket: 'error',
+          }),
+          makeGroup({
+            key: 'evt-ok',
+            sourceKey: 'webhook-src',
+            audit: makeAudit({
+              id: 'audit-ok',
+              eventId: 'evt-ok',
+              sourceKey: 'webhook-src',
+              subject: 'Newsletter',
+              senderName: 'News',
+              senderAddress: 'news@example.com',
+              aiStatus: 'ok',
+            }),
+            result: 'delivered',
+            bucket: 'delivered',
+          }),
+          makeGroup({
+            key: 'evt-mail',
+            sourceKey: 'mail-collector',
+            mail: makeMail({ id: 'mail-only', title: 'Mail only', senderAddress: 'x@y' }),
+            result: 'mail_failed',
+            bucket: 'error',
+          }),
+          makeGroup({
+            key: 'evt-processing',
+            sourceKey: 'processing-source',
+            result: 'processing',
+            bucket: 'processing',
+          }),
+        ]}
+        loading={false}
+        expandedKeys={new Set()}
+        batchMode={false}
+        selectedMailIds={new Set()}
+        selectedTargetIds={new Set()}
+        busyGroupKey={null}
+        busyTargetId={null}
+        channelName={(job) => job.channelAlias}
+        onToggleExpand={noop}
+        onToggleMail={noop}
+        onToggleTarget={noop}
+        onOpenDetail={noop}
+        onRetryGroup={noop}
+        onRedriveTarget={noop}
+      />,
+    );
+    expect(html).toContain('OTP code');
+    const cards = html.match(/<article\b[^>]*>[\s\S]*?<\/article>/g) ?? [];
+    expect(cards).toHaveLength(4);
+    expect(cards[0]).toContain('aria-label="详情: OTP code"');
+    expect(cards[0]).toContain('重试');
+    expect(cards[1]).toContain('aria-label="详情: Newsletter"');
+    expect(cards[1]).not.toContain('>详情<');
+    expect(html).toContain('Alice &lt;alice@example.com&gt;');
+    expect(html).toContain('Newsletter');
+    expect(html).toContain('Mail only');
+    expect(html).toContain('部分送达');
+    expect(html).toContain('1/2');
+    expect(html).toContain('已送达');
+    expect(html).toContain('邮件失败');
+    expect(html).toContain('处理中');
+    expect(html).toContain('超时');
+    expect(html).toContain('collect@example.com');
+    expect(html).not.toContain('INBOX');
+    expect(html).not.toContain('mail-inbox');
+    expect(html).not.toContain('收件人');
+    expect(html).not.toContain('Bob');
+    expect(html).not.toContain('bob@example.com');
+    expect(html).not.toContain('未知发件人');
+    expect(html).not.toContain('正常');
+    expect(html).not.toContain('选择邮件');
+    expect(html).not.toContain('选择目标');
+  });
+
+  it('expands linked duplicates and limits failed-target selection to batch mode', () => {
+    const child = makeGroup({
+      key: 'evt-dup',
+      audit: makeAudit({
+        id: 'audit-dup',
+        eventId: 'evt-dup',
+        subject: 'Duplicate subject',
+        senderName: 'Dup Sender',
+        senderAddress: 'dup@example.com',
+        status: 'deduplicated',
+      }),
+      result: 'deduplicated',
+      bucket: 'skipped',
+    });
+    const group = makeGroup({
+      key: 'evt-main',
+      audit: makeAudit({ id: 'audit-main', eventId: 'evt-main', subject: 'Main subject' }),
+      mail: makeMail({ id: 'mail-main' }),
+      deliveries: [
+        makeJob({ id: 'job-dead', targetId: 'failed-target', status: 'dead_letter' }),
+        makeJob({ id: 'job-ok', targetId: 'ok-target', status: 'delivered' }),
+      ],
+      duplicates: [child],
+      result: 'dead_letter',
+      bucket: 'error',
+    });
+    const baseProps = {
+      items: [group],
+      loading: false,
+      selectedMailIds: new Set<string>(),
+      selectedTargetIds: new Set<string>(),
+      busyGroupKey: null,
+      busyTargetId: null,
+      channelName: (job: DeliveryJob) => job.channelAlias,
+      onToggleExpand: noop,
+      onToggleMail: noop,
+      onToggleTarget: noop,
+      onOpenDetail: noop,
+      onRetryGroup: noop,
+      onRedriveTarget: noop,
     };
-    const job: DeliveryJob = {
-      id: 'job-1',
-      dispatchId: 'dispatch-1',
-      eventId: 'evt-webhook',
-      requestId: null,
-      channelAliasId: 'alias-1',
-      channelAlias: 'dest-tg-abc',
-      bindingId: 'binding-1',
-      providerAccountId: 'provider-1',
-      providerType: 'telegram',
-      targetType: 'chat',
-      targetId: '12345',
-      title: 'Webhook event title',
-      content: 'payload',
-      format: 'text',
-      urgency: 'normal',
-      metadataJson: '{}',
-      status: 'dead_letter',
-      attemptCount: 1,
-      maxAttempts: 3,
-      nextAttemptAt: Date.UTC(2026, 11, 19, 8, 0, 0),
-      lastError: 'telegram rejected',
-      lastErrorCode: null,
-      providerMessageId: null,
-      usedFallbackFormat: false,
-      chunkCount: 1,
-      quotaWarning: false,
-      createdAt: '2026-12-19T07:00:00.000Z',
-      updatedAt: '2026-12-19T07:05:00.000Z',
-      deliveredAt: null,
-    };
-    const noop = () => {};
-    const html = renderToStaticMarkup(
-      <MgUiProvider defaultLocale="zh-CN" defaultTheme="light">
-        <MessageDeliveryList
-          items={[
-            { key: 'evt-mail', eventId: 'evt-mail', mail, deliveries: [] },
-            { key: 'evt-webhook', eventId: 'evt-webhook', mail: null, deliveries: [job] },
-          ]}
-          loading={false}
-          expandedKeys={new Set(['evt-mail', 'evt-webhook'])}
-          selectedMailIds={new Set()}
-          selectedTargetIds={new Set()}
-          redrivingId={null}
-          retryingMailId={null}
-          channelName={(item) => item.channelAlias}
-          onToggleExpand={noop}
-          onToggleMail={noop}
-          onToggleTarget={noop}
-          onRetryMail={noop}
-          onPurgeMail={noop}
-          onInspect={noop}
-          onRedriveTarget={noop}
-        />
+
+    const batchHtml = renderZh(
+      <MessageDeliveryList {...baseProps} batchMode expandedKeys={new Set(['evt-main'])} />,
+    );
+    expect(batchHtml).toContain('关联重复 (1)');
+    expect(batchHtml).toContain('Duplicate subject');
+    expect(batchHtml).toContain('失败目标 (1)');
+    expect(batchHtml).toContain('failed-target');
+    expect(batchHtml).not.toContain('ok-target');
+    expect(batchHtml).toContain('选择邮件');
+    expect(batchHtml).toContain('选择目标');
+    expect(batchHtml).toContain('aria-expanded="true"');
+
+    const viewHtml = renderZh(
+      <MessageDeliveryList {...baseProps} batchMode={false} expandedKeys={new Set(['evt-main'])} />,
+    );
+    expect(viewHtml).toContain('关联重复 (1)');
+    expect(viewHtml).toContain('Duplicate subject');
+    expect(viewHtml).not.toContain('失败目标');
+    expect(viewHtml).not.toContain('选择邮件');
+    expect(viewHtml).not.toContain('选择目标');
+  });
+
+  it('maps every primary result state to a single localized badge', () => {
+    const cases: Array<[MessageDeliveryGroup['result'], string]> = [
+      ['delivered', '已送达'],
+      ['partial', '部分送达'],
+      ['dead_letter', '死信'],
+      ['mail_failed', '邮件失败'],
+      ['dispatch_failed', '派发失败'],
+      ['deduplicated', '已去重'],
+      ['processing', '处理中'],
+      ['unknown', '未知'],
+    ];
+    for (const [result, label] of cases) {
+      const html = renderZh(
+        <MessageResultBadge group={makeGroup({ key: `evt-${result}`, result })} />,
+      );
+      expect(html).toContain(label);
+    }
+    const enHtml = renderToStaticMarkup(
+      <MgUiProvider defaultLocale="en-US" defaultTheme="dark">
+        <MessageResultBadge group={makeGroup({ key: 'evt-en', result: 'mail_failed' })} />
       </MgUiProvider>,
     );
-    expect(html).toContain('Mail subject');
-    expect(html).toContain('该邮件尚未产生目标投递记录');
-    expect(html).toContain('smtp boom');
-    expect(html).toContain('Webhook event title');
-    expect(html).toContain('该事件没有邮件入队记录');
-    expect(html).toContain('telegram rejected');
+    expect(enHtml).toContain('Mail failed');
   });
 
   it('shows delivery and bot controls using shared form primitives', () => {
-    for (const page of [<ProvidersPanel key="providers" />, <DeliveriesPage key="deliveries" />]) {
-      const html = renderToStaticMarkup(
-        <MgUiProvider defaultLocale="zh-CN" defaultTheme="light">
-          {page}
-        </MgUiProvider>,
-      );
+    for (const page of [<ProvidersPanel key="providers" />, <MessageHistory key="deliveries" />]) {
+      const html = renderZh(page);
       expect(html).toContain('<button');
       expect(html).not.toMatch(/<(select|input[^>]+type="number")/i);
     }

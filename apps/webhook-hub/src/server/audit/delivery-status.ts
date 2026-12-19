@@ -23,9 +23,13 @@ export interface MessageDeliveryOutcomeSummary {
   totalTargets: number;
 }
 
-export type GatewayDeliveryLookupOutcome =
-  | { ok: true; deliveries: GatewayDeliveryStatusItem[] }
-  | { ok: false; offline: boolean; error: string };
+export type OutcomeTarget = Pick<
+  GatewayDeliveryStatusItem,
+  'dispatchId' | 'eventId' | 'status' | 'lastErrorCode'
+>;
+
+export type GatewayDeliveryLookupOutcome<T extends OutcomeTarget = GatewayDeliveryStatusItem> =
+  { ok: true; deliveries: T[] } | { ok: false; offline: boolean; error: string };
 
 /**
  * Extracts all Gateway dispatch IDs recorded by routed outcomes. Deduped to keep batch lookup
@@ -52,7 +56,7 @@ export function extractDispatchIds(routing: AuditRoutingStage): string[] {
 export function deriveMessageOutcome(
   auditStatus: AuditStatus,
   routing: AuditRoutingStage,
-  gatewayResult: GatewayDeliveryLookupOutcome,
+  gatewayResult: GatewayDeliveryLookupOutcome<OutcomeTarget>,
   eventId?: string,
 ): MessageDeliveryOutcomeSummary {
   const zeroSummary = (

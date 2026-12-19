@@ -33,7 +33,8 @@ import {
   type GuardBusy,
 } from './guard-model';
 import { AiPage } from './pages/AiPage';
-import { AuditMessageCell, AuditsPage } from './pages/AuditsPage';
+import { AuditMessageCell } from './chat/MessageDeliveryList';
+import { AuditsPage } from './pages/AuditsPage';
 import { DryRunPage } from './pages/DryRunPage';
 import { RedactionPage } from './pages/RedactionPage';
 import { RoutingPage } from './pages/RoutingPage';
@@ -443,14 +444,16 @@ describe('Webhook Hub Slice 08 Web UI contracts', () => {
     }
   });
 
-  it('offers mail polling and delivery queues alongside message history', () => {
+  it('keeps mail polling alongside one message history', () => {
     const html = renderToStaticMarkup(
       <MgUiProvider defaultLocale="zh-CN" defaultTheme="dark">
         <AuditsPage onImportAudit={() => {}} />
       </MgUiProvider>,
     );
     expect(html).toContain('邮箱同步');
-    expect(html).toContain('投递与死信');
+    expect(html).toContain('消息记录');
+    expect(html).not.toContain('投递与死信');
+    expect(html).not.toContain('审计日志');
   });
 
   it('renders every console page with bilingual headers', () => {
@@ -460,7 +463,7 @@ describe('Webhook Hub Slice 08 Web UI contracts', () => {
       'AI 节点',
       '通知规则',
       'Dry-Run 模拟台',
-      '审计日志',
+      '消息记录',
       '系统设置',
     ];
     SURFACES.slice(1).forEach((surface, index) => {
@@ -494,7 +497,8 @@ describe('Webhook Hub Slice 08 Web UI contracts', () => {
     expect(html).toContain('模型原始回复');
     expect(html).toContain('本地还原输出');
     expect(html).not.toMatch(/<details\b[^>]*\bopen\b/);
-    expect(html).not.toContain('overflow-x-auto p-3 font-mono');
+    expect(html).toContain('自动换行');
+    expect(html).toContain('overflow-x-auto whitespace-pre');
     expect(html).toContain('将派发');
     expect(html).toContain('Code 654321');
     expect(html).toContain('8');
@@ -777,6 +781,22 @@ describe('Webhook Hub Slice 08 Web UI contracts', () => {
       recipient: 'Own Recipient <{{EMAIL_recipient}}>',
       mailbox: 'Collecting Mailbox <{{EMAIL_collect}}>',
     });
+
+    const sameMailbox = {
+      ...owned,
+      recipientName: null,
+      recipientAddress: 'inbox@example.org',
+      sourceMailboxAddress: 'inbox@example.org',
+    };
+    const rows = renderToStaticMarkup(
+      <MgUiProvider defaultLocale="zh-CN" defaultTheme="light">
+        <AuditMessageCell item={sameMailbox} />
+        <RecentMessageRow message={sameMailbox} source="inbox@example.org" />
+      </MgUiProvider>,
+    );
+    expect(rows.replace(/<[^>]*>/g, '').match(/inbox@example\.org/g)).toHaveLength(1);
+    expect(rows).not.toContain('收件人');
+    expect(rows).toContain('Own Sender');
 
     const zhList = renderToStaticMarkup(
       <MgUiProvider defaultLocale="zh-CN" defaultTheme="light">

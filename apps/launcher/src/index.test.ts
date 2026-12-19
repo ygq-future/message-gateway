@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'bun:test';
+import { afterAll, afterEach, describe, expect, it } from 'bun:test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -15,10 +15,11 @@ afterEach(async () => {
     const handle = handles.pop();
     if (handle) await handle.stop();
   }
-  while (tempDirs.length > 0) {
-    const dir = tempDirs.pop();
-    if (dir) rmSync(dir, { recursive: true, force: true });
-  }
+});
+
+afterAll(() => {
+  if (process.platform === 'win32') Bun.gc(true);
+  for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
 describe('launcher CLI argument parser', () => {
@@ -59,8 +60,18 @@ describe('single-process application composition', () => {
       const payload: unknown = await result.json();
       return payload;
     };
-    expect(await list()).toMatchObject({ items: [], total: 0, summary: { all: 0, deadLetter: 0 } });
-    for (const query of ['?limit=0', '?offset=-1', '?status=unknown', '?mailStatus=retrying']) {
+    expect(await list()).toMatchObject({ items: [], total: 0, summary: { all: 0, error: 0 } });
+    for (const query of [
+      '?limit=0',
+      '?offset=-1',
+      '?status=unknown',
+      '?mailStatus=retrying',
+      '?bucket=invalid',
+      '?from=9&to=1',
+      '?auditStatus=invalid',
+      '?outcome=missing',
+      '?aiStatus=no',
+    ]) {
       expect((await request(query)).status).toBe(400);
     }
     const createdAt = '2026-01-01T00:00:00.000Z';
@@ -75,7 +86,7 @@ describe('single-process application composition', () => {
           sourceKey: 'mail-collector',
           payloadJson: '{}',
           status: id === 'mail' ? 'delivered' : 'pending',
-          createdAt,
+          createdAt: id === 'mail' ? latest : createdAt,
           updatedAt: createdAt,
           nextAttemptAt: 0,
         })
@@ -111,10 +122,13 @@ describe('single-process application composition', () => {
     addJob('six', null, 'pending', 'desk');
     expect(await list('?limit=1')).toMatchObject({
       total: 5,
-      summary: { all: 5, deadLetter: 1, delivered: 1, retrying: 1, pending: 2 },
+      summary: { all: 5, error: 1, delivered: 0, skipped: 0, processing: 4 },
       items: [
         {
           eventId: 'mail',
+          result: 'partial',
+          bucket: 'error',
+          audit: null,
           mail: { id: 'mail' },
           deliveries: [{ id: 'two' }, { id: 'three' }, { id: 'one' }],
         },
@@ -136,6 +150,139 @@ describe('single-process application composition', () => {
       items: [],
     });
     expect(await list('?offset=10')).toMatchObject({ total: 5, items: [] });
+    expect(await list('?bucket=error')).toMatchObject({ total: 1, items: [{ result: 'partial' }] });
+    expect(await list('?outcome=retrying')).toMatchObject({
+      total: 1,
+      items: [{ eventId: 'webhook' }],
+    });
+    expect(await list('?q=Test&mailStatus=delivered')).toMatchObject({
+      total: 1,
+      items: [{ eventId: 'mail' }],
+    });
+    const db = backend.mailRuntime.db.client;
+    db.run(
+      `INSERT INTO mail_jobs(id,event_id,idempotency_key,source_key,received_at,created_at,updated_at,next_attempt_at)
+      VALUES ('orphan','orphan','orphan','isolated',?,0,0,0)`,
+      [createdAt],
+    );
+    expect(await list('?sourceKey=isolated')).toMatchObject({
+      total: 1,
+      items: [
+        { eventId: 'orphan', jobStatus: 'queued', result: 'processing', mail: null, audit: null },
+      ],
+    });
+    db.run(
+      `UPDATE mail_jobs SET status='done',hub_status='suppressed',hub_status_reason='ai_urgency_filtered' WHERE id='orphan'`,
+    );
+    expect(await list('?sourceKey=isolated&bucket=skipped')).toMatchObject({
+      total: 1,
+      items: [{ eventId: 'orphan', audit: null, result: 'ai_urgency_filtered' }],
+    });
+    db.run(`UPDATE push_outbox SET status='failed' WHERE id='waiting'`);
+    expect(await list('?mailStatus=failed&bucket=error')).toMatchObject({
+      total: 1,
+      items: [{ eventId: 'waiting', result: 'mail_failed' }],
+    });
+    const audit = (
+      eventId: string,
+      status: string,
+      firstEventId?: string,
+      id = eventId,
+      time = 1,
+    ) => {
+      db.run(
+        `INSERT INTO event_audits(id,event_id,source_key,source_type,origin,status,ai_status,occurred_at,received_at,
+        stage_ingress_json,stage_normalized_json,stage_redaction_json,stage_ai_json,stage_routing_json,created_at)
+        VALUES (?,?, 'mail-collector','email','internal',?,'skipped',?,?,'{}',?,'{}','{}',?,?)`,
+        [
+          id,
+          eventId,
+          status,
+          latest,
+          latest,
+          JSON.stringify({
+            event: {
+              title: 'Equal subject',
+              sender: { address: 'sender@example.test' },
+              content: `Payload ${eventId}`,
+            },
+          }),
+          JSON.stringify({
+            routes: [],
+            dedup: firstEventId ? { firstEventId, accountId: 'mailbox' } : undefined,
+          }),
+          time,
+        ],
+      );
+    };
+    audit('primary', 'unrouted');
+    audit('primary', 'ai_urgency_filtered', undefined, 'replay', 2);
+    audit('duplicate', 'deduplicated', 'primary');
+    audit('missing', 'deduplicated', 'pruned');
+    audit('another', 'ai_should_notify_false');
+    expect(await list('?q=EQUAL')).toMatchObject({
+      total: 3,
+      summary: { all: 3, skipped: 3 },
+      items: [
+        {
+          eventId: 'primary',
+          audit: { id: 'replay' },
+          result: 'ai_urgency_filtered',
+          duplicates: [{ eventId: 'duplicate', audit: { dedupReference: { eventId: 'primary' } } }],
+        },
+        { eventId: 'missing', result: 'deduplicated', duplicates: [] },
+        { eventId: 'another', result: 'ai_should_notify_false' },
+      ],
+    });
+    expect(await list('?q=payload%20duplicate')).toMatchObject({
+      total: 1,
+      items: [{ eventId: 'duplicate' }],
+    });
+    expect(await list('?auditStatus=deduplicated')).toMatchObject({ total: 2 });
+    expect(
+      await list(`?aiStatus=skipped&from=${Date.parse(latest)}&to=${Date.parse(latest)}&limit=1`),
+    ).toMatchObject({
+      total: 3,
+      items: [{ eventId: 'primary', duplicates: [{ eventId: 'duplicate' }] }],
+    });
+    expect(await list('?q=sender&bucket=error')).toMatchObject({
+      total: 0,
+      summary: { all: 3, skipped: 3 },
+    });
+    audit('mixed', 'dispatched');
+    addJob('sent', 'mixed', 'delivered', 'desk');
+    db.run(`UPDATE event_audits SET stage_routing_json=? WHERE id='mixed'`, [
+      JSON.stringify({
+        routes: [
+          { status: 'dispatched', channelAlias: 'desk', dispatchId: 'mixed', acceptedCount: 1 },
+          { status: 'failed', channelAlias: 'phone', reason: 'unavailable' },
+        ],
+      }),
+    ]);
+    expect(await list('?channelAlias=desk&outcome=delivered&auditStatus=dispatched')).toMatchObject(
+      {
+        total: 1,
+        summary: { delivered: 1, error: 0 },
+        items: [
+          {
+            eventId: 'mixed',
+            result: 'delivered',
+            audit: { deliveryOutcome: { deliveredCount: 1, totalTargets: 1, failedCount: 0 } },
+          },
+        ],
+      },
+    );
+    expect(await list('?outcome=partial_delivered&auditStatus=dispatched')).toMatchObject({
+      total: 1,
+      items: [
+        {
+          eventId: 'mixed',
+          result: 'partial',
+          bucket: 'error',
+          audit: { deliveryOutcome: { deliveredCount: 1, totalTargets: 2, failedCount: 1 } },
+        },
+      ],
+    });
   });
 
   it('serves the single admin app with one login and keeps /internal off both listeners', async () => {

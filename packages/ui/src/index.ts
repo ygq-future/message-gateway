@@ -1,5 +1,12 @@
 export { cn, type ClassValue } from './cn';
-export { AnimatedNotice, AutoHeight, ListItem, ListPresence } from './components/motion';
+export {
+  AnimatedNotice,
+  AnimatedSwap,
+  SlidingHighlight,
+  AutoHeight,
+  ListItem,
+  ListPresence,
+} from './components/motion';
 
 export {
   THEME_ANTI_FOUC_SCRIPT,
@@ -139,8 +146,6 @@ export {
 
 export {
   Badge,
-  CodeBlock,
-  DiffHighlight,
   EmptyState,
   ResponsiveTable,
   ScrollArea,
@@ -148,10 +153,6 @@ export {
   StatCard,
   type BadgeProps,
   type BadgeTone,
-  type CodeBlockProps,
-  type DiffHighlightProps,
-  type DiffSegment,
-  type DiffSegmentKind,
   type EmptyStateProps,
   type ResponsiveTableProps,
   type ScrollAreaProps,
@@ -159,6 +160,14 @@ export {
   type StatCardProps,
   type TableColumn,
 } from './components/data-display';
+export {
+  CodeBlock,
+  DiffHighlight,
+  type CodeBlockProps,
+  type DiffHighlightProps,
+  type DiffSegment,
+  type DiffSegmentKind,
+} from './components/code-preview';
 
 export {
   AppShell,

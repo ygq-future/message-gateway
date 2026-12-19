@@ -31,27 +31,37 @@ export function AuditEventJson({
   revealed,
   canReveal,
   onToggle,
+  hideTitle = false,
 }: {
   event: AuditRecord['normalized']['event'];
   redaction: Pick<AuditRecord['redaction'], 'hits' | 'totalHits'>;
   revealed: boolean;
   canReveal: boolean;
   onToggle: () => void;
+  hideTitle?: boolean;
 }) {
   const { t } = useI18n();
   const json = auditEventJson(event, redaction.hits, revealed);
   return (
-    <section className="flex flex-col gap-2 rounded-lg border border-border bg-surface p-3">
+    <section className="flex max-w-full min-w-0 flex-col gap-2">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="text-sm font-semibold text-fg">{t('hub.dryRun.normalized.event')}</h3>
-        <div className="flex flex-wrap items-center gap-1.5">
-          <Badge tone={redaction.totalHits > 0 ? 'warning' : 'neutral'} mono>
+        {hideTitle ? (
+          <span className="text-xs text-fg-muted">
             {t('hub.dryRun.redaction.totalHits', { count: redaction.totalHits })}
-          </Badge>
+          </span>
+        ) : (
+          <h3 className="text-sm font-semibold text-fg">{t('hub.dryRun.normalized.event')}</h3>
+        )}
+        <div className="flex flex-wrap items-center gap-1.5">
+          {hideTitle ? null : (
+            <Badge tone={redaction.totalHits > 0 ? 'warning' : 'neutral'} mono>
+              {t('hub.dryRun.redaction.totalHits', { count: redaction.totalHits })}
+            </Badge>
+          )}
           {canReveal ? <AuditOriginalToggle revealed={revealed} onToggle={onToggle} /> : null}
         </div>
       </div>
-      {redaction.hits.length > 0 ? (
+      {canReveal && redaction.hits.length > 0 ? (
         <p className="text-[11px] text-fg-muted">
           {t(revealed ? 'hub.audits.detail.originalWarning' : 'hub.audits.detail.redactionHint')}
         </p>

@@ -1,4 +1,4 @@
-import type { GatewayDeliveryStatusItem } from '@mg/shared';
+import { messageDeliveryQuerySchema, type GatewayDeliveryStatusItem } from '@mg/shared';
 import type { Hono } from 'hono';
 import { z } from 'zod';
 import { DEFAULT_PAGE_SIZE, MAX_PAGE_OFFSET, MAX_PAGE_SIZE } from '../../defaults';
@@ -8,15 +8,17 @@ import {
   extractDispatchIds,
   MESSAGE_OUTCOMES,
   type GatewayDeliveryLookupOutcome,
+  type OutcomeTarget,
 } from '../audit/delivery-status';
 import {
   applyAuditDedupDisplay,
   findAuditReferencesByEventIds,
   findEventAudit,
   listEventAuditsWithRouting,
+  readAuditPageByIds,
   type AuditMailboxDirectoryEntry,
 } from '../audit/store';
-import { AUDIT_STATUSES, type AuditRoutingStage } from '../audit/types';
+import { AUDIT_STATUSES, type AuditRoutingStage, type EventAuditListItem } from '../audit/types';
 import { findMailJobByEventId } from '../mail-queue/store';
 import type { WebhookHubRuntime } from '../runtime';
 import { formatZodIssues } from './validation';
@@ -32,6 +34,64 @@ const auditQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(MAX_PAGE_SIZE).default(DEFAULT_PAGE_SIZE),
   offset: z.coerce.number().int().min(0).max(MAX_PAGE_OFFSET).default(0),
 });
+
+export const historyQuerySchema = messageDeliveryQuerySchema
+  .extend({
+    auditStatus: auditQuerySchema.shape.status,
+    aiStatus: auditQuerySchema.shape.aiStatus,
+    outcome: auditQuerySchema.shape.outcome,
+    offset: auditQuerySchema.shape.offset,
+  })
+  .refine(({ from, to }) => from === undefined || to === undefined || from <= to);
+
+export async function readHistoryAudits(
+  runtime: WebhookHubRuntime,
+  ids: string[],
+  targets: (eventId: string) => OutcomeTarget[],
+  channel?: string,
+) {
+  const rows = readAuditPageByIds(runtime.db, ids);
+  const previews = await projectAuditRows(runtime, rows);
+  return new Map(
+    previews.map(({ item, routing }) => [
+      item.id,
+      {
+        ...item,
+        deliveryOutcome: deriveMessageOutcome(
+          item.status,
+          channel
+            ? {
+                ...routing,
+                routes: routing.routes.filter(
+                  (route) =>
+                    route.channelAlias === channel || route.channelAliases?.includes(channel),
+                ),
+              }
+            : routing,
+          { ok: true, deliveries: targets(item.eventId) },
+          item.eventId,
+        ),
+      },
+    ]),
+  );
+}
+
+async function projectAuditRows(
+  runtime: WebhookHubRuntime,
+  rows: Array<EventAuditListItem & { routing: AuditRoutingStage }>,
+) {
+  const originals = rows.flatMap((row) =>
+    row.routing.dedup ? [row.routing.dedup.firstEventId] : [],
+  );
+  const references = findAuditReferencesByEventIds(runtime.db, originals);
+  const directory = originals.length
+    ? await loadAuditMailboxDirectory(runtime)
+    : new Map<string, AuditMailboxDirectoryEntry>();
+  return rows.map((row) => {
+    const { routing, ...item } = applyAuditDedupDisplay(row, references, directory);
+    return { routing, item };
+  });
+}
 
 const OUTCOME_SCAN_CAP = 500;
 const GATEWAY_LOOKUP_BATCH_SIZE = 100;
@@ -107,21 +167,11 @@ export function registerAdminAuditRoutes(app: Hono, runtime: WebhookHubRuntime):
       queryWindow,
     );
 
-    const firstEventIds: string[] = [];
-    for (const row of rawItems) {
-      const dedup = row.routing.dedup;
-      if (dedup) firstEventIds.push(dedup.firstEventId);
-    }
-    const references = findAuditReferencesByEventIds(runtime.db, firstEventIds);
-    const [gwLookup, mailboxes] = await Promise.all([
+    const [gwLookup, previews] = await Promise.all([
       batchLookupDeliveries(runtime, rawItems),
-      firstEventIds.length > 0
-        ? loadAuditMailboxDirectory(runtime)
-        : Promise.resolve(new Map<string, AuditMailboxDirectoryEntry>()),
+      projectAuditRows(runtime, rawItems),
     ]);
-    const enriched = rawItems.map((row) => {
-      const display = applyAuditDedupDisplay(row, references, mailboxes);
-      const { routing, ...item } = display;
+    const enriched = previews.map(({ routing, item }) => {
       return {
         ...item,
         deliveryOutcome: deriveMessageOutcome(item.status, routing, gwLookup, item.eventId),

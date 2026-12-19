@@ -65,7 +65,6 @@ export function RecentMessageRow({ message, source }: { message: AuditListItem; 
       ? t('hub.audits.dedup.referenceSenderValue', { sender: display.sender })
       : display.sender
     : '';
-  const parties = [sender, display.recipient].filter(Boolean).join(' → ');
   const subject = display.subject
     ? display.subjectIsReference
       ? t('hub.audits.dedup.referenceSubjectValue', { subject: display.subject })
@@ -84,9 +83,9 @@ export function RecentMessageRow({ message, source }: { message: AuditListItem; 
       </span>
       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
         <span className="truncate">{subject}</span>
-        {parties && (
-          <span title={parties} className="truncate text-[11px] text-fg-muted">
-            {parties}
+        {sender && (
+          <span title={sender} className="truncate text-[11px] text-fg-muted">
+            {sender}
           </span>
         )}
         {display.referenceMissing ? (

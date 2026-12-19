@@ -1,0 +1,172 @@
+import type { TranslateFn } from '@mg/ui';
+import type { GatewayDeliveryStatusItem, AuditRecord, MessageDeliveryOutcomeSummary } from '../api';
+import type { DeliveryJob, DeliveryJobStatus, MessageDeliveryGroup } from '../chat/api';
+import { auditMessageDisplay } from '../presentation';
+
+export interface AuditMailCallback {
+  mailJobStatus: string;
+  callbackStatus: string;
+  callbackAttempts: number;
+  callbackError: string | null;
+  mailCollectorOnline: boolean;
+  outboxStatus: string | null;
+  outboxError: string | null;
+}
+
+export interface AuditDetailResponse {
+  ok: true;
+  audit: AuditRecord;
+  deliveryOutcome?: MessageDeliveryOutcomeSummary;
+  deliveries?: GatewayDeliveryStatusItem[];
+  gatewayState?: { online: boolean; error?: string };
+  mailCallback?: AuditMailCallback;
+}
+
+export function messageDetailTitle(group: MessageDeliveryGroup, t: TranslateFn): string {
+  if (group.audit) {
+    const display = auditMessageDisplay(group.audit);
+    if (!display.subject) return t('hub.audits.noSubject');
+    return display.subjectIsReference
+      ? t('hub.audits.dedup.referenceSubjectValue', { subject: display.subject })
+      : display.subject;
+  }
+  const subject =
+    group.mail?.title?.trim() ||
+    group.deliveries[0]?.title?.trim() ||
+    group.eventId ||
+    t('gateway.deliveries.eventFallback');
+  return subject;
+}
+
+export interface DetailTarget {
+  id: string;
+  source: 'job' | 'gateway';
+  channelAlias: string;
+  providerType: DeliveryJob['providerType'];
+  targetType: string;
+  targetId: string;
+  targetLabel: string | null;
+  providerAccountName: string | null;
+  status: DeliveryJobStatus;
+  attemptCount: number;
+  maxAttempts: number;
+  lastError: string | null;
+  lastErrorCode: string | null;
+  nextAttemptAt: number | null;
+  createdAt: string | null;
+  updatedAt: string | null;
+  deliveredAt: string | null;
+  dispatchId: string | null;
+  providerMessageId: string | null;
+  format: string | null;
+  chunkCount: number | null;
+  usedFallbackFormat: boolean;
+  quotaWarning: boolean;
+}
+
+function fromJob(job: DeliveryJob): DetailTarget {
+  return {
+    id: job.id,
+    source: 'job',
+    channelAlias: job.channelAlias,
+    providerType: job.providerType,
+    targetType: job.targetType,
+    targetId: job.targetId,
+    targetLabel: null,
+    providerAccountName: null,
+    status: job.status,
+    attemptCount: job.attemptCount,
+    maxAttempts: job.maxAttempts,
+    lastError: job.lastError,
+    lastErrorCode: job.lastErrorCode,
+    nextAttemptAt: job.nextAttemptAt > 0 ? job.nextAttemptAt : null,
+    createdAt: job.createdAt,
+    updatedAt: job.updatedAt,
+    deliveredAt: job.deliveredAt,
+    dispatchId: job.dispatchId,
+    providerMessageId: job.providerMessageId,
+    format: job.format,
+    chunkCount: job.chunkCount,
+    usedFallbackFormat: job.usedFallbackFormat,
+    quotaWarning: job.quotaWarning,
+  };
+}
+
+/** Merges full gateway jobs with audit lookups so target rows keep payload and receipt fields. */
+export function buildDetailTargets(
+  group: MessageDeliveryGroup,
+  gatewayDeliveries: ReadonlyArray<GatewayDeliveryStatusItem>,
+): DetailTarget[] {
+  const byId = new Map<string, DetailTarget>();
+  for (const job of group.deliveries) byId.set(job.id, fromJob(job));
+  for (const item of gatewayDeliveries) {
+    const existing = byId.get(item.id);
+    if (existing) {
+      existing.targetLabel ??= item.targetLabel ?? null;
+      existing.providerAccountName ??= item.providerAccountName ?? null;
+      existing.dispatchId ??= item.dispatchId;
+      existing.status = item.status;
+      existing.attemptCount = item.attemptCount;
+      existing.nextAttemptAt = item.nextAttemptAt;
+      existing.updatedAt = item.updatedAt;
+      existing.deliveredAt = item.deliveredAt;
+      existing.lastError = item.lastError;
+      existing.lastErrorCode = item.lastErrorCode;
+      continue;
+    }
+    byId.set(item.id, {
+      id: item.id,
+      source: 'gateway',
+      channelAlias: item.channelAlias,
+      providerType: item.providerType,
+      targetType: item.targetType,
+      targetId: item.targetId,
+      targetLabel: item.targetLabel ?? null,
+      providerAccountName: item.providerAccountName ?? null,
+      status: item.status,
+      attemptCount: item.attemptCount,
+      maxAttempts: item.maxAttempts,
+      lastError: item.lastError,
+      lastErrorCode: item.lastErrorCode,
+      nextAttemptAt: item.nextAttemptAt > 0 ? item.nextAttemptAt : null,
+      createdAt: item.createdAt,
+      updatedAt: item.updatedAt,
+      deliveredAt: item.deliveredAt,
+      dispatchId: item.dispatchId,
+      providerMessageId: null,
+      format: null,
+      chunkCount: null,
+      usedFallbackFormat: false,
+      quotaWarning: false,
+    });
+  }
+  return Array.from(byId.values());
+}
+
+export interface DetailPayload {
+  key: string;
+  title: string | null;
+  content: string;
+}
+
+/** Unique actual push bodies; titles equal to the message subject are not repeated. */
+export function detailPayloads(group: MessageDeliveryGroup, subject: string): DetailPayload[] {
+  const byContent = new Map<string, DetailPayload>();
+  const trimmedSubject = subject.trim();
+  for (const job of group.deliveries) {
+    const content = job.content;
+    if (!content.trim()) continue;
+    const title = job.title?.trim();
+    const existing = byContent.get(content);
+    if (existing) {
+      if (!existing.title && title && title !== trimmedSubject) existing.title = title;
+      continue;
+    }
+    byContent.set(content, {
+      key: content,
+      title: title && title !== trimmedSubject ? title : null,
+      content,
+    });
+  }
+  return Array.from(byContent.values());
+}

@@ -115,7 +115,7 @@ export function readOutboxEntries(runtime: MailCollectorRuntime, ids: string[]) 
   return runtime.db.db
     .select()
     .from(pushOutbox)
-    .where(inArray(pushOutbox.id, ids))
+    .where(inArray(pushOutbox.id, sql`(SELECT value FROM json_each(${JSON.stringify(ids)}))`))
     .all()
     .map((row) => serializeOutboxRow(row, runtime.outbox.maxAttemptCount));
 }
