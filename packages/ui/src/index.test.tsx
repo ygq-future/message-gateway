@@ -60,6 +60,15 @@ describe('@mg/ui exports and SSR/accessibility contracts', () => {
       expect(typeof UI[name]).not.toBe('undefined');
     }
   });
+  test('session loading announces progress once and keeps the spinner decorative', () => {
+    const html = renderToStaticMarkup(
+      <UI.MgUiProvider defaultLocale="zh-CN">
+        <UI.SessionLoader load={() => Promise.resolve(true)} onLoaded={() => {}} />
+      </UI.MgUiProvider>,
+    );
+    expect(html.match(/role="status"/g)).toHaveLength(1);
+    expect(html).toMatch(/role="status"[^>]*><svg[^>]*aria-hidden="true".*加载中…<\/span>/);
+  });
   test('empty, loading and unavailable selections have visible localized feedback', () => {
     const html = renderToStaticMarkup(
       <UI.MgUiProvider defaultLocale="zh-CN" defaultTheme="light">
@@ -101,6 +110,9 @@ describe('@mg/ui exports and SSR/accessibility contracts', () => {
     expect(html).toContain('data-invalid="true"');
     expect(html).not.toContain('hover:border-border-strong');
     expect(html).toContain('role="radiogroup"');
+    expect(
+      html.match(/role="radio"[^>]*aria-checked="true"|aria-checked="true"[^>]*role="radio"/g),
+    ).toHaveLength(1);
     expect(html).toContain('type="radio"');
     expect(html).toContain('role="combobox"');
     expect(html).toContain('使用已有账号');

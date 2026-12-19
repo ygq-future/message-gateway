@@ -1,6 +1,7 @@
 import { DEFAULT_DRY_RUN_AI_MODE } from '../../../defaults';
 import { useEffect, useRef, useState } from 'react';
 import {
+  AutoHeight,
   Badge,
   Button,
   EmptyState,
@@ -305,9 +306,9 @@ export function DryRunPage({ seed }: DryRunPageProps) {
           </section>
         </div>
 
-        <div className="min-w-0">
-          {running && !result ? (
-            <div className="flex flex-col gap-2">
+        <AutoHeight>
+          {running ? (
+            <div className="mg-fade flex flex-col gap-2" aria-busy="true">
               <Skeleton className="h-28 w-full" />
               <Skeleton className="h-28 w-full" />
               <Skeleton className="h-40 w-full" />
@@ -321,7 +322,7 @@ export function DryRunPage({ seed }: DryRunPageProps) {
               description={t('hub.dryRun.emptyDesc')}
             />
           ) : null}
-        </div>
+        </AutoHeight>
       </div>
     </div>
   );

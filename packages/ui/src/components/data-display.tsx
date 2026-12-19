@@ -3,6 +3,7 @@ import { ScrollArea as BaseScrollArea } from '@base-ui/react/scroll-area';
 import { Check, Copy, Inbox } from 'lucide-react';
 import { cn } from '../cn';
 import { useI18n } from '../i18n';
+import { AutoHeight, ListItem, ListPresence } from './motion';
 import { Button } from './forms';
 
 export interface ScrollAreaProps {
@@ -270,30 +271,40 @@ export function ResponsiveTable<T>({
 }: ResponsiveTableProps<T>) {
   const { t } = useI18n();
 
+  const wrapBody = (body: ReactNode) =>
+    fill ? (
+      <div className={cn('flex min-h-0 w-full min-w-0 flex-initial flex-col', className)}>
+        {body}
+      </div>
+    ) : (
+      <div className={cn('w-full min-w-0', className)}>
+        <AutoHeight>{body}</AutoHeight>
+      </div>
+    );
+
   if (loading) {
-    return (
+    return wrapBody(
       <div
         className={cn(
-          'flex flex-col gap-2 rounded-lg border border-border bg-surface p-3',
+          'mg-fade flex flex-col gap-2 rounded-lg border border-border bg-surface p-3',
           fill && 'min-h-0 flex-initial overflow-y-auto',
-          className,
         )}
       >
         {Array.from({ length: skeletonRows }, (_, idx) => (
           <Skeleton key={idx} className="h-9 w-full" />
         ))}
-      </div>
+      </div>,
     );
   }
 
   if (rows.length === 0) {
-    return (
+    return wrapBody(
       <EmptyState
         title={emptyTitle ?? t('common.table.empty')}
         description={emptyDescription}
         action={emptyAction}
-        className={className}
-      />
+        className="mg-enter"
+      />,
     );
   }
 
@@ -340,34 +351,37 @@ export function ResponsiveTable<T>({
         </tr>
       </thead>
       <tbody className="divide-y divide-border/80">
-        {rows.map((row, idx) => (
-          <tr
-            key={getRowKey(row, idx)}
-            onClick={onRowClick ? () => onRowClick(row) : undefined}
-            className={cn('transition-colors hover:bg-subtle/50', onRowClick && 'cursor-pointer')}
-          >
-            {columns.map((col) => (
-              <td
-                key={col.key}
-                className={cn(
-                  'px-3 py-2 align-middle text-fg',
-                  isFixedTable && 'min-w-0 overflow-hidden',
-                  (col.align === 'right' || col.isAction) && 'text-right',
-                  col.mono && 'font-mono text-xs tabular-nums',
-                  col.cellClassName,
-                )}
-              >
-                {col.cell(row)}
-              </td>
-            ))}
-          </tr>
-        ))}
+        <ListPresence>
+          {rows.map((row, idx) => (
+            <ListItem
+              as="tr"
+              key={getRowKey(row, idx)}
+              onClick={onRowClick ? () => onRowClick(row) : undefined}
+              className={cn('transition-colors hover:bg-subtle/50', onRowClick && 'cursor-pointer')}
+            >
+              {columns.map((col) => (
+                <td
+                  key={col.key}
+                  className={cn(
+                    'px-3 py-2 align-middle text-fg',
+                    isFixedTable && 'min-w-0 overflow-hidden',
+                    (col.align === 'right' || col.isAction) && 'text-right',
+                    col.mono && 'font-mono text-xs tabular-nums',
+                    col.cellClassName,
+                  )}
+                >
+                  {col.cell(row)}
+                </td>
+              ))}
+            </ListItem>
+          ))}
+        </ListPresence>
       </tbody>
     </table>
   );
 
-  return (
-    <div className={cn('w-full min-w-0', fill && 'flex min-h-0 flex-initial flex-col', className)}>
+  return wrapBody(
+    <div className={cn('mg-enter w-full min-w-0', fill && 'flex min-h-0 flex-initial flex-col')}>
       {/* Desktop & tablet dense table */}
       {fill ? (
         <ScrollArea
@@ -400,78 +414,83 @@ export function ResponsiveTable<T>({
         role="list"
         aria-label={caption}
       >
-        {rows.map((row, idx) => {
-          const key = getRowKey(row, idx);
-          if (renderMobileCard) {
+        <ListPresence>
+          {rows.map((row, idx) => {
+            const key = getRowKey(row, idx);
+            if (renderMobileCard) {
+              return (
+                <ListItem as="div" key={key} role="listitem" className="shrink-0">
+                  {renderMobileCard(row, idx)}
+                </ListItem>
+              );
+            }
+
             return (
-              <div key={key} role="listitem" className="shrink-0">
-                {renderMobileCard(row, idx)}
-              </div>
-            );
-          }
-
-          return (
-            <article
-              key={key}
-              role="listitem"
-              onClick={onRowClick ? () => onRowClick(row) : undefined}
-              className={cn(
-                'flex shrink-0 flex-col overflow-hidden rounded-lg border border-border bg-surface',
-                onRowClick && 'cursor-pointer active:bg-subtle/60',
-              )}
-            >
-              <div className={cn('flex flex-col gap-2 p-2.5', (statusCol || actionCol) && 'pb-0')}>
-                <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0 flex-1 text-sm font-medium text-fg">
-                    {primaryCol ? primaryCol.cell(row) : null}
+              <ListItem
+                as="article"
+                key={key}
+                role="listitem"
+                onClick={onRowClick ? () => onRowClick(row) : undefined}
+                className={cn(
+                  'flex shrink-0 flex-col overflow-hidden rounded-lg border border-border bg-surface',
+                  onRowClick && 'cursor-pointer active:bg-subtle/60',
+                )}
+              >
+                <div
+                  className={cn('flex flex-col gap-2 p-2.5', (statusCol || actionCol) && 'pb-0')}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0 flex-1 text-sm font-medium text-fg">
+                      {primaryCol ? primaryCol.cell(row) : null}
+                    </div>
+                    {badgeCol ? <div className="shrink-0">{badgeCol.cell(row)}</div> : null}
                   </div>
-                  {badgeCol ? <div className="shrink-0">{badgeCol.cell(row)}</div> : null}
-                </div>
 
-                {detailCols.length > 0 ? (
-                  <dl className="grid grid-cols-1 gap-0.5 border-t border-border/60 pt-1.5 text-xs">
-                    {detailCols.map((col) => (
-                      <div
-                        key={col.key}
-                        className="flex min-h-6 items-center justify-between gap-3"
-                      >
-                        <dt className="shrink-0 text-fg-muted">{col.header}</dt>
-                        <dd
-                          className={cn(
-                            'min-w-0 truncate text-right text-fg',
-                            col.mono && 'font-mono tabular-nums',
-                          )}
+                  {detailCols.length > 0 ? (
+                    <dl className="grid grid-cols-1 gap-0.5 border-t border-border/60 pt-1.5 text-xs">
+                      {detailCols.map((col) => (
+                        <div
+                          key={col.key}
+                          className="flex min-h-6 items-center justify-between gap-3"
                         >
-                          {col.cell(row)}
-                        </dd>
-                      </div>
-                    ))}
-                  </dl>
-                ) : null}
-              </div>
-
-              {statusCol || actionCol ? (
-                <div className="mt-2 flex min-h-8 items-center justify-between gap-2 border-t border-border/60 px-2.5 py-1.5">
-                  {statusCol ? (
-                    <div className="flex items-center gap-2 text-xs text-fg-muted">
-                      <span>{statusCol.header}</span>
-                      {statusCol.cell(row)}
-                    </div>
-                  ) : (
-                    <span />
-                  )}
-                  {actionCol ? (
-                    <div className="flex items-center justify-end gap-1 [&_button]:min-h-6 [&_button]:min-w-6">
-                      {actionCol.cell(row)}
-                    </div>
+                          <dt className="shrink-0 text-fg-muted">{col.header}</dt>
+                          <dd
+                            className={cn(
+                              'min-w-0 truncate text-right text-fg',
+                              col.mono && 'font-mono tabular-nums',
+                            )}
+                          >
+                            {col.cell(row)}
+                          </dd>
+                        </div>
+                      ))}
+                    </dl>
                   ) : null}
                 </div>
-              ) : null}
-            </article>
-          );
-        })}
+
+                {statusCol || actionCol ? (
+                  <div className="mt-2 flex min-h-8 items-center justify-between gap-2 border-t border-border/60 px-2.5 py-1.5">
+                    {statusCol ? (
+                      <div className="flex items-center gap-2 text-xs text-fg-muted">
+                        <span>{statusCol.header}</span>
+                        {statusCol.cell(row)}
+                      </div>
+                    ) : (
+                      <span />
+                    )}
+                    {actionCol ? (
+                      <div className="flex items-center justify-end gap-1 [&_button]:min-h-6 [&_button]:min-w-6">
+                        {actionCol.cell(row)}
+                      </div>
+                    ) : null}
+                  </div>
+                ) : null}
+              </ListItem>
+            );
+          })}
+        </ListPresence>
       </div>
-    </div>
+    </div>,
   );
 }
 

@@ -69,6 +69,7 @@ export interface AppShellProps {
   version: string;
   navItems: ReadonlyArray<NavItem>;
   activeNavId: string;
+  pageKey?: string;
   onSelectNav: (id: string) => void;
   headerExtra?: ReactNode;
   onLogout?: () => void;
@@ -81,6 +82,7 @@ export function AppShell({
   version,
   navItems,
   activeNavId,
+  pageKey = activeNavId,
   onSelectNav,
   headerExtra,
   onLogout,
@@ -126,7 +128,7 @@ export function AppShell({
               ) : null}
               <span
                 className={cn(
-                  'relative z-10 inline-flex shrink-0 items-center justify-center',
+                  'relative z-10 inline-flex shrink-0 items-center justify-center transition-colors',
                   active ? 'text-accent' : 'text-fg-subtle',
                 )}
                 aria-hidden="true"
@@ -137,7 +139,7 @@ export function AppShell({
                 <>
                   <span
                     className={cn(
-                      'relative z-10 min-w-0 flex-1 truncate',
+                      'mg-fade relative z-10 min-w-0 flex-1 truncate',
                       !isMobile && 'hidden lg:inline',
                     )}
                   >
@@ -348,7 +350,9 @@ export function AppShell({
         </header>
 
         <main id="main-content" className="min-w-0 flex-1 px-4 py-4 md:px-6 md:py-5">
-          <div className="mx-auto w-full max-w-6xl min-w-0">{children}</div>
+          <div key={pageKey} className="mg-enter mx-auto w-full max-w-6xl min-w-0">
+            {children}
+          </div>
         </main>
       </div>
     </div>

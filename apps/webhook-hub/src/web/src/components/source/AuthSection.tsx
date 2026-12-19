@@ -74,11 +74,11 @@ export function AuthSection({ draft, isEdit, patch, patchHmac }: AuthSectionProp
       ) : null}
 
       {draft.authType === 'hmac' ? (
-        <details className="group rounded-md border border-border bg-subtle/40">
+        <details className="group/hmac rounded-md border border-border bg-subtle/40">
           <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-2.5 py-1.5 text-xs font-medium text-fg select-none [&::-webkit-details-marker]:hidden">
             <span>{t('hub.sources.auth.hmacAdvanced')}</span>
             <ChevronDown
-              className="size-3.5 shrink-0 text-fg-muted transition-transform group-open:rotate-180 motion-reduce:transition-none"
+              className="size-3.5 shrink-0 text-fg-muted transition-transform group-open/hmac:rotate-180 motion-reduce:transition-none"
               aria-hidden="true"
             />
           </summary>

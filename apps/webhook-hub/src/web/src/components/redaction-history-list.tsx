@@ -1,6 +1,7 @@
 import { DEFAULT_PAGE_SIZE } from '../../../defaults';
 import { Badge, Button, Checkbox, ScrollArea, Skeleton, useI18n } from '@mg/ui';
 import { Eye, EyeOff, Link2, Trash2 } from 'lucide-react';
+import { ListPresence, ListItem } from '@mg/ui';
 import {
   formatTimestamp,
   type AiPipelineStatus,
@@ -79,7 +80,7 @@ function MappingRow({
   const compare = props.compare?.mappingId === item.id ? props.compare : null;
 
   return (
-    <li className="flex flex-col gap-2 px-3 py-2.5">
+    <ListItem className="flex flex-col gap-2 px-3 py-2.5">
       <div className="flex flex-wrap items-center gap-1.5">
         <Checkbox
           checked={props.selected.has(item.id)}
@@ -250,7 +251,7 @@ function MappingRow({
           )}
         </section>
       ) : null}
-    </li>
+    </ListItem>
   );
 }
 
@@ -307,22 +308,27 @@ export function RedactionHistoryList(props: RedactionHistoryViewProps) {
       </div>
 
       {loading && items.length === 0 ? (
-        <div className="min-h-0 flex-initial overflow-y-auto">
+        <div className="mg-fade min-h-0 flex-initial overflow-y-auto">
           <Skeleton className="h-40 w-full" />
         </div>
       ) : (
-        <ScrollArea className="rounded-lg border border-border bg-surface">
+        <ScrollArea className="mg-enter rounded-lg border border-border bg-surface">
           <ul className="flex flex-col divide-y divide-border/70">
-            {items.length === 0 ? (
-              <li className="flex flex-col gap-1 px-3 py-6 text-center text-xs text-fg-muted">
-                <span className="font-medium text-fg">
-                  {t('hub.redaction.history.emptyFiltered')}
-                </span>
-                <span>{t('hub.redaction.history.emptyDesc')}</span>
-              </li>
-            ) : (
-              items.map((item) => <MappingRow key={item.id} item={item} props={props} />)
-            )}
+            <ListPresence>
+              {items.length === 0 ? (
+                <ListItem
+                  key="empty"
+                  className="flex flex-col gap-1 px-3 py-6 text-center text-xs text-fg-muted"
+                >
+                  <span className="font-medium text-fg">
+                    {t('hub.redaction.history.emptyFiltered')}
+                  </span>
+                  <span>{t('hub.redaction.history.emptyDesc')}</span>
+                </ListItem>
+              ) : (
+                items.map((item) => <MappingRow key={item.id} item={item} props={props} />)
+              )}
+            </ListPresence>
           </ul>
         </ScrollArea>
       )}

@@ -1,15 +1,25 @@
 import { describe, expect, it } from 'bun:test';
 import { MgUiProvider } from '@mg/ui';
+import type { ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { RoutingRule } from './api';
+import { SourceIdentityFields } from './components/SourceDrawer';
+import { AdapterSection } from './components/source/AdapterSection';
+import { WebhookSettings } from './components/source/WebhookSettings';
 import {
   detectMailboxPresetId,
   createSourceDraft,
   generateSourceKey,
   sourceAuthInfo,
   sourceKeyIsValid,
+  type SourceDraft,
 } from './components/source/model';
-import { linkedRulesForSource, makeSourceRef, toggleRuleSource } from './components/source/rules';
+import {
+  SourceRuleContext,
+  linkedRulesForSource,
+  makeSourceRef,
+  toggleRuleSource,
+} from './components/source/rules';
 import { SourceRuleLinks } from './components/source/SourceRuleLinks';
 import { buildSourcePayload } from './components/source/model';
 
@@ -108,7 +118,7 @@ describe('Personal source setup', () => {
     expect(toggleRuleSource(baseRule, source, undefined)).toBeNull();
     expect(
       toggleRuleSource({ ...baseRule, conditions: { sourceKeys: ['repo'] } }, source, undefined),
-    ).toBeNull();
+    ).toEqual({ sourceKeys: ['repo'], mailboxIds: ['second'], sourceMatch: 'any' });
   });
   it('preserves webhook type restrictions and refuses implicit all-source edits', () => {
     const source = { kind: 'webhook' as const, key: 'build', ref: 'webhook:build' };
@@ -121,10 +131,58 @@ describe('Personal source setup', () => {
       sourceTypes: ['webhook'],
     });
     expect(toggleRuleSource(rule, source, 'sms')).toBeNull();
+    const mailRule = { ...baseRule, conditions: { mailboxIds: ['first'] } };
+    const conditions = toggleRuleSource(mailRule, source, 'webhook');
+    if (!conditions) throw Error('Missing shared conditions');
+    const shared = { ...baseRule, conditions };
+    for (const ref of ['mailbox:first', 'webhook:build']) {
+      expect(linkedRulesForSource([shared], ref, new Map([['build', 'webhook']]))[0]?.shared).toBe(
+        true,
+      );
+    }
+    expect(toggleRuleSource(shared, source, 'webhook')).toEqual(mailRule.conditions);
     expect(
-      toggleRuleSource({ ...baseRule, conditions: { mailboxIds: ['first'] } }, source, 'webhook'),
-    ).toBeNull();
+      toggleRuleSource(shared, { kind: 'mailbox', id: 'first', ref: 'mailbox:first' }, undefined),
+    ).toEqual({ sourceKeys: ['build'] });
   });
+  for (const ref of ['mailbox:first', 'webhook:repo']) {
+    it(`offers existing rules and creation until ${ref} has a rule`, () => {
+      const sourceTypes = new Map([['repo', 'webhook']]);
+      const render = (rules: RoutingRule[]) =>
+        renderZh(
+          <SourceRuleContext
+            value={{ rules, sourceTypes, destinations: new Map(), busy: false, save: () => {} }}
+          >
+            <SourceRuleLinks
+              sourceRef={ref}
+              linkedRules={linkedRulesForSource(rules, ref, sourceTypes)}
+            />
+          </SourceRuleContext>,
+        );
+      const empty = render([]);
+      expect(empty).toContain('新建通知规则');
+      expect(empty).not.toContain('role="combobox"');
+      const unlinked = render([
+        {
+          ...baseRule,
+          conditions: ref.startsWith('mailbox')
+            ? { sourceKeys: ['repo'] }
+            : { mailboxIds: ['first'] },
+        },
+      ]);
+      expect(unlinked).toContain('role="combobox"');
+      expect(unlinked).toContain('新建通知规则');
+      const linked = render([
+        {
+          ...baseRule,
+          conditions: { mailboxIds: ['first'], sourceKeys: ['repo'], sourceMatch: 'any' },
+        },
+      ]);
+      expect(linked).toContain('role="combobox"');
+      expect(linked).toContain('Repo alerts');
+      expect(linked).not.toContain('新建通知规则');
+    });
+  }
   it('shows the linked rule editor as the action for configured sources', () => {
     const html = renderToStaticMarkup(
       <MgUiProvider defaultLocale="en-US" defaultTheme="light">
@@ -153,7 +211,131 @@ describe('Personal source setup', () => {
       </MgUiProvider>,
     );
     expect(html).toContain('/routing?sourceRef=mailbox%3Ambx-1');
-    expect(html).toContain('暂无关联通知规则');
+    expect(html).not.toContain('role="combobox"');
     expect(html).toContain('新建通知规则');
+  });
+});
+
+function renderZh(node: ReactNode) {
+  return renderToStaticMarkup(
+    <MgUiProvider defaultLocale="zh-CN" defaultTheme="light">
+      {node}
+    </MgUiProvider>,
+  );
+}
+
+function renderWebhookSettings(draft: SourceDraft) {
+  return renderZh(
+    <WebhookSettings
+      draft={draft}
+      patch={() => {}}
+      source={null}
+      hookUrl="https://hooks.example.test/demo"
+      setKeyTouched={() => {}}
+      regenerateKey={() => {}}
+      setQrOpen={() => {}}
+    />,
+  );
+}
+
+function splitAdvanced(html: string) {
+  const index = html.indexOf('<details');
+  expect(index).toBeGreaterThan(-1);
+  return { basic: html.slice(0, index), advanced: html.slice(index) };
+}
+
+describe('Source drawer configuration layout', () => {
+  it('places the enabled switch beside the name input outside advanced settings', () => {
+    const html = renderZh(
+      <SourceIdentityFields
+        name="Android relay"
+        enabled
+        adapterType="generic_json"
+        onNameChange={() => {}}
+        onEnabledChange={() => {}}
+        onAdapterTypeChange={() => {}}
+      />,
+    );
+    expect(html).toContain('id="source-name"');
+    expect(html).toContain('id="source-enabled"');
+    expect(html).toContain('启用此接入源');
+    expect(html.indexOf('id="source-name"')).toBeLessThan(html.indexOf('id="source-enabled"'));
+    expect(html.indexOf('id="source-enabled"')).toBeLessThan(html.indexOf('接收格式'));
+    expect(html).not.toContain('<details');
+  });
+
+  it('keeps required format mapping and common settings in the basic area', () => {
+    const replyDraft = {
+      ...createSourceDraft(),
+      adapterType: 'generic_form',
+      mode: 'reply',
+    } as const;
+    const html = renderWebhookSettings(replyDraft);
+    const { basic, advanced } = splitAdvanced(html);
+
+    for (const content of [
+      '字段映射',
+      'id="source-mapping-content"',
+      '事件类型',
+      '处理模式',
+      '同步应答',
+      'id="source-reply-status"',
+      'id="source-reply-body"',
+      '公网接入地址',
+    ]) {
+      expect(basic).toContain(content);
+    }
+    for (const content of ['id="source-key"', '鉴权', '限流', '去重', '原始报文']) {
+      expect(advanced).toContain(content);
+    }
+    expect(advanced).not.toContain('source-mapping-content');
+    expect(advanced).not.toContain('source-reply-status');
+    expect(advanced).not.toContain('source-reply-body');
+    expect(html).not.toContain('启用此接入源');
+  });
+
+  it('shows format-specific mapping or guides without hiding them in advanced settings', () => {
+    const mapping = renderZh(
+      <AdapterSection
+        draft={{ ...createSourceDraft(), adapterType: 'generic_json' }}
+        patch={() => {}}
+        patchMapping={() => {}}
+        hookUrl="https://hooks.example.test/demo"
+      />,
+    );
+    expect(mapping).toContain('id="source-mapping-content"');
+    expect(mapping).not.toContain('App 配置指引');
+
+    const guide = renderZh(
+      <AdapterSection
+        draft={{ ...createSourceDraft(), adapterType: 'android_income_sms_gateway_webhook' }}
+        patch={() => {}}
+        patchMapping={() => {}}
+        hookUrl="https://hooks.example.test/demo"
+      />,
+    );
+    expect(guide).toContain('App 配置指引');
+    expect(guide).not.toContain('source-mapping-content');
+
+    const plain = renderZh(
+      <AdapterSection
+        draft={{ ...createSourceDraft(), adapterType: 'generic_text' }}
+        patch={() => {}}
+        patchMapping={() => {}}
+        hookUrl="https://hooks.example.test/demo"
+      />,
+    );
+    expect(plain).not.toContain('source-mapping-content');
+    expect(plain).not.toContain('App 配置指引');
+  });
+
+  it('keeps signature parameters in a separate disclosure inside advanced settings', () => {
+    const html = renderWebhookSettings({ ...createSourceDraft(), authType: 'hmac' });
+    const { advanced } = splitAdvanced(html);
+    expect(advanced).toMatch(
+      /<details[^>]*><summary[^>]*>.*高级设置.*<details[^>]*><summary[^>]*>.*签名参数/s,
+    );
+    expect(advanced).not.toMatch(/<details[^>]*\bopen[ =>]/);
+    expect(advanced).toContain('source-hmac-tolerance');
   });
 });

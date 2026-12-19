@@ -252,6 +252,15 @@ describe('Routing drawer draft handling', () => {
     expect(previewAiMode({ ...organize, contentPreset: 'summary_original' }, true)).toBe('live');
   });
 
+  it('round-trips explicit mixed sources and preserves stored conjunctive filters', () => {
+    const both = { sourceKeys: ['repo'], mailboxIds: ['work'] };
+    const draft = toRoutingDraft({ ...BASE_RULE, conditions: both });
+    expect(buildConditions(draft)).toEqual(both);
+    const mixed = toRoutingDraft({ ...BASE_RULE, conditions: { ...both, sourceMatch: 'any' } });
+    expect(buildConditions(mixed)).toEqual({ ...both, sourceMatch: 'any' });
+    expect(buildConditions({ ...mixed, sourceKeys: '' })).toEqual({ mailboxIds: ['work'] });
+  });
+
   it('drops empty filters instead of persisting blank conditions', () => {
     const draft = {
       ...toRoutingDraft(BASE_RULE),
@@ -763,6 +772,12 @@ describe('Routing form simplification', () => {
     expect(html).toContain('2. 通知方式');
     expect(html).toContain('3. 发送到');
     expect(html).toContain('所有来源');
+    const filtersId =
+      /aria-expanded="false" aria-controls="([^"]+)"[^>]*><span[^>]*><span>更多筛选/.exec(
+        html,
+      )?.[1];
+    expect(filtersId).toBeDefined();
+    expect(html).toMatch(new RegExp(`<div id="${filtersId}"[^>]* inert=""`));
     expect(html).toContain('选择邮箱或 Webhook');
     expect(html).toContain('aria-label="邮箱或 Webhook 来源"');
     expect(html).not.toContain('work@example.com');
@@ -850,6 +865,10 @@ describe('Routing form simplification', () => {
       draft: toRoutingDraft({ ...BASE_RULE, conditions: { sourceTypes: ['email'] } }),
     });
     expect(html).toContain('同时按事件类型匹配：邮件');
+    expect(html).toContain('规则效果预览');
+    const empty = renderForm({ draft: toRoutingDraft(null), isNewRule: true });
+    expect(empty).not.toContain('同时按事件类型匹配');
+    expect(empty).not.toContain('规则效果预览');
   });
 
   it('shows one AI condition area with a single edit toggle and a combined summary', () => {

@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
 import {
+  DrawerPresence,
+  AutoHeight,
   Badge,
   Button,
   ConfirmDialog,
@@ -13,6 +15,7 @@ import {
   useToast,
 } from '@mg/ui';
 import { Plus, RefreshCw } from 'lucide-react';
+import { ListPresence, ListItem } from '@mg/ui';
 import {
   hubApi,
   type RedactionCategory,
@@ -159,67 +162,76 @@ export function RedactionPage() {
             </Button>
           ) : null}
         </div>
-        {groupRules.length === 0 ? (
-          <p className="rounded-lg border border-border/80 bg-surface px-3 py-4 text-center text-xs text-fg-muted">
-            {category === 'custom' ? t('hub.redaction.emptyCustom') : t('common.table.empty')}
-          </p>
-        ) : (
-          <ul className="flex max-h-96 flex-col divide-y divide-border/70 overflow-y-auto overscroll-contain rounded-lg border border-border bg-surface">
-            {groupRules.map((rule) => (
-              <li key={rule.id} className="flex items-start justify-between gap-3 px-3 py-2.5">
-                <div className="flex min-w-0 flex-col gap-1">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="text-[13px] font-medium text-fg">{rule.name}</span>
-                    <Badge tone="neutral" mono>
-                      {t(`hub.redaction.placeholder.${rule.placeholderType}`)}
-                    </Badge>
-                    <Badge tone={rule.builtIn ? 'info' : 'accent'}>
-                      {rule.builtIn ? t('hub.redaction.builtIn') : t('hub.redaction.custom')}
-                    </Badge>
-                    {rule.validator !== 'none' ? (
-                      <Badge tone="neutral">{t(`hub.redaction.validator.${rule.validator}`)}</Badge>
-                    ) : null}
-                  </div>
-                  <code className="truncate font-mono text-[11px] text-fg-muted">
-                    {rule.pattern}
-                  </code>
-                </div>
-                <div className="flex shrink-0 items-center gap-1">
-                  <Switch
-                    checked={rule.enabled}
-                    disabled={busyId === rule.id}
-                    onCheckedChange={(checked) => {
-                      void toggleRule(rule, checked);
-                    }}
-                    aria-label={`${rule.name} ${t('hub.redaction.field.enabled')}`}
-                  />
-                  {!rule.builtIn ? (
-                    <>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        onClick={() => {
-                          setEditing(rule);
-                          setDrawerOpen(true);
-                        }}
-                      >
-                        {t('common.action.edit')}
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="ghost"
+        <AutoHeight>
+          {groupRules.length === 0 ? (
+            <p className="mg-fade rounded-lg border border-border/80 bg-surface px-3 py-4 text-center text-xs text-fg-muted">
+              {category === 'custom' ? t('hub.redaction.emptyCustom') : t('common.table.empty')}
+            </p>
+          ) : (
+            <ul className="mg-enter flex max-h-96 flex-col divide-y divide-border/70 overflow-y-auto overscroll-contain rounded-lg border border-border bg-surface">
+              <ListPresence>
+                {groupRules.map((rule) => (
+                  <ListItem
+                    key={rule.id}
+                    className="flex items-start justify-between gap-3 px-3 py-2.5"
+                  >
+                    <div className="flex min-w-0 flex-col gap-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-[13px] font-medium text-fg">{rule.name}</span>
+                        <Badge tone="neutral" mono>
+                          {t(`hub.redaction.placeholder.${rule.placeholderType}`)}
+                        </Badge>
+                        <Badge tone={rule.builtIn ? 'info' : 'accent'}>
+                          {rule.builtIn ? t('hub.redaction.builtIn') : t('hub.redaction.custom')}
+                        </Badge>
+                        {rule.validator !== 'none' ? (
+                          <Badge tone="neutral">
+                            {t(`hub.redaction.validator.${rule.validator}`)}
+                          </Badge>
+                        ) : null}
+                      </div>
+                      <code className="truncate font-mono text-[11px] text-fg-muted">
+                        {rule.pattern}
+                      </code>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-1">
+                      <Switch
+                        checked={rule.enabled}
                         disabled={busyId === rule.id}
-                        onClick={() => setDeleting(rule)}
-                      >
-                        {t('common.action.delete')}
-                      </Button>
-                    </>
-                  ) : null}
-                </div>
-              </li>
-            ))}
-          </ul>
-        )}
+                        onCheckedChange={(checked) => {
+                          void toggleRule(rule, checked);
+                        }}
+                        aria-label={`${rule.name} ${t('hub.redaction.field.enabled')}`}
+                      />
+                      {!rule.builtIn ? (
+                        <>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => {
+                              setEditing(rule);
+                              setDrawerOpen(true);
+                            }}
+                          >
+                            {t('common.action.edit')}
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            disabled={busyId === rule.id}
+                            onClick={() => setDeleting(rule)}
+                          >
+                            {t('common.action.delete')}
+                          </Button>
+                        </>
+                      ) : null}
+                    </div>
+                  </ListItem>
+                ))}
+              </ListPresence>
+            </ul>
+          )}
+        </AutoHeight>
       </div>
     );
   };
@@ -287,7 +299,7 @@ export function RedactionPage() {
             label: groupTitle[category],
             badge: rules.filter((rule) => rule.category === category).length,
             content: loading ? (
-              <div className="flex flex-col gap-2">
+              <div className="mg-fade flex flex-col gap-2">
                 <Skeleton className="h-40 w-full" />
                 <Skeleton className="h-40 w-full" />
               </div>
@@ -337,27 +349,31 @@ export function RedactionPage() {
               </p>
             ) : null}
             {testResult && testedSample === sample && testResult.matchCount > 0 ? (
-              <div className="flex flex-col gap-2">
+              <div className="mg-enter flex flex-col gap-2">
                 <span className="text-xs font-medium text-fg">
                   {t('hub.redaction.tester.highlight')}
                 </span>
                 <DiffHighlight segments={placeholderSegments(testResult.text)} />
-                <ul className="flex flex-col divide-y divide-border/70 overflow-hidden rounded-lg border border-border">
-                  {testResult.spans.map((span, index) => (
-                    <li
-                      key={`${span.ruleKey}-${index}`}
-                      className="flex items-center justify-between gap-2 px-2.5 py-1.5 text-xs"
-                    >
-                      <span className="truncate font-mono text-fg-muted">{span.ruleKey}</span>
-                      <div className="flex shrink-0 items-center gap-1.5">
-                        <Badge tone="neutral" mono>
-                          {t(`hub.redaction.placeholder.${span.type}`)}
-                        </Badge>
-                        <code className="text-fg">{span.placeholder}</code>
-                      </div>
-                    </li>
-                  ))}
-                </ul>
+                <AutoHeight>
+                  <ul className="flex flex-col divide-y divide-border/70 overflow-hidden rounded-lg border border-border">
+                    <ListPresence>
+                      {testResult.spans.map((span, index) => (
+                        <ListItem
+                          key={`${span.ruleKey}-${index}`}
+                          className="flex items-center justify-between gap-2 px-2.5 py-1.5 text-xs"
+                        >
+                          <span className="truncate font-mono text-fg-muted">{span.ruleKey}</span>
+                          <div className="flex shrink-0 items-center gap-1.5">
+                            <Badge tone="neutral" mono>
+                              {t(`hub.redaction.placeholder.${span.type}`)}
+                            </Badge>
+                            <code className="text-fg">{span.placeholder}</code>
+                          </div>
+                        </ListItem>
+                      ))}
+                    </ListPresence>
+                  </ul>
+                </AutoHeight>
               </div>
             ) : null}
             {testResult && testedSample === sample && testResult.matchCount === 0 ? (
@@ -369,22 +385,24 @@ export function RedactionPage() {
         </>
       )}
 
-      {drawerOpen ? (
-        <RedactionRuleDrawer
-          key={editing?.id ?? 'new'}
-          open={drawerOpen}
-          rule={editing}
-          onOpenChange={setDrawerOpen}
-          onSaved={(saved) => {
-            setRules((prev) => {
-              const index = prev.findIndex((row) => row.id === saved.id);
-              if (index === -1) return [...prev, saved];
-              return prev.map((row) => (row.id === saved.id ? saved : row));
-            });
-            setDrawerOpen(false);
-          }}
-        />
-      ) : null}
+      <DrawerPresence>
+        {drawerOpen ? (
+          <RedactionRuleDrawer
+            key={editing?.id ?? 'new'}
+            open={drawerOpen}
+            rule={editing}
+            onOpenChange={setDrawerOpen}
+            onSaved={(saved) => {
+              setRules((prev) => {
+                const index = prev.findIndex((row) => row.id === saved.id);
+                if (index === -1) return [...prev, saved];
+                return prev.map((row) => (row.id === saved.id ? saved : row));
+              });
+              setDrawerOpen(false);
+            }}
+          />
+        ) : null}
+      </DrawerPresence>
 
       <ConfirmDialog
         open={deleting !== null}

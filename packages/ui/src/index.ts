@@ -1,4 +1,5 @@
 export { cn, type ClassValue } from './cn';
+export { AnimatedNotice, AutoHeight, ListItem, ListPresence } from './components/motion';
 
 export {
   THEME_ANTI_FOUC_SCRIPT,
@@ -83,6 +84,7 @@ export {
   ConfirmDialog,
   Dialog,
   Drawer,
+  DrawerPresence,
   Popover,
   Tooltip,
   TooltipProvider,

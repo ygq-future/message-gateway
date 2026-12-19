@@ -157,7 +157,7 @@ export function RoutingTargetPicker({
       ) : null}
 
       {wizardOpen ? (
-        <div className="rounded-md border border-border bg-surface p-2.5">
+        <div className="mg-enter rounded-md border border-border bg-surface p-2.5">
           <DestinationQuickForm onCancel={() => setWizardOpen(false)} onCompleted={handleCreated} />
         </div>
       ) : destinations.length === 0 ? (

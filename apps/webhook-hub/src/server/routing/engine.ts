@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { CanonicalEvent } from '@mg/shared';
+import { INTERNAL_MAIL_SOURCE_KEY } from '@mg/shared/contracts';
 import { knownAiCategory } from '../../ai-policy';
 import { FILTER_URGENCIES } from '../../defaults';
 import type { AiPatch } from '../ai/types';
@@ -56,12 +57,18 @@ export function matchesStaticConditions(
   conditions: RoutingConditions,
   options?: StaticMatchOptions,
 ): boolean {
-  if (conditions.sourceKeys && !conditions.sourceKeys.includes(event.sourceKey)) return false;
-  if (conditions.mailboxIds) {
-    if (options?.internal !== true) return false;
+  const { sourceKeys, mailboxIds, sourceMatch } = conditions;
+  const matchesKey = sourceKeys?.includes(event.sourceKey);
+  if (mailboxIds) {
     const mailboxId = event.metadata.accountId;
-    if (typeof mailboxId !== 'string' || !conditions.mailboxIds.includes(mailboxId)) return false;
-  }
+    const matchesMailbox =
+      options?.internal === true && typeof mailboxId === 'string' && mailboxIds.includes(mailboxId);
+    if (sourceMatch === 'any' && sourceKeys) {
+      const matchesWebhook =
+        !options?.internal && event.sourceKey !== INTERNAL_MAIL_SOURCE_KEY && matchesKey;
+      if (!matchesMailbox && !matchesWebhook) return false;
+    } else if (!matchesMailbox || (sourceKeys && !matchesKey)) return false;
+  } else if (sourceKeys && !matchesKey) return false;
   if (conditions.sourceTypes && !conditions.sourceTypes.includes(event.sourceType)) {
     return false;
   }

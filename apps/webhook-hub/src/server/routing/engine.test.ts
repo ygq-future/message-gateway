@@ -114,6 +114,43 @@ describe('routing condition matcher', () => {
     ).toBe(false);
   });
 
+  it('matches either selected source while enforcing mailbox trust and remaining filters', () => {
+    const mail = makeEvent({
+      sourceType: 'email',
+      sourceKey: 'mail-collector',
+      metadata: { accountId: 'work' },
+    });
+    const hook = makeEvent({ sourceKey: 'repo' });
+    const existing = { sourceKeys: ['repo'], mailboxIds: ['work'] };
+    expect(matchesStaticConditions(hook, existing)).toBe(false);
+    expect(matchesStaticConditions(mail, existing, { internal: true })).toBe(false);
+    const selected: RoutingConditions = { ...existing, sourceMatch: 'any' };
+    expect(matchesStaticConditions(hook, selected)).toBe(true);
+    expect(matchesStaticConditions(mail, selected, { internal: true })).toBe(true);
+    expect(matchesStaticConditions(mail, selected)).toBe(false);
+    expect(
+      matchesStaticConditions(
+        makeEvent({ sourceKey: 'other', metadata: { accountId: 'work' } }),
+        selected,
+      ),
+    ).toBe(false);
+    expect(
+      matchesStaticConditions(
+        mail,
+        { ...selected, sourceKeys: ['mail-collector', 'repo'], mailboxIds: ['other'] },
+        { internal: true },
+      ),
+    ).toBe(false);
+    expect(matchesStaticConditions(hook, { ...selected, sourceTypes: ['email'] })).toBe(false);
+    expect(
+      matchesStaticConditions(
+        mail,
+        { ...selected, title: { mode: 'equals', value: 'different', caseSensitive: true } },
+        { internal: true },
+      ),
+    ).toBe(false);
+  });
+
   it('evaluates AI conditions against the triage patch', () => {
     const event = makeEvent();
     const rule = makeRule({

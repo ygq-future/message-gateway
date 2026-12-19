@@ -1,6 +1,7 @@
 import { MIN_ADMIN_PASSWORD_LENGTH } from '@mg/shared/defaults';
 import { useEffect, useRef, useState, type ReactNode, type SubmitEvent } from 'react';
-import { ShieldCheck } from 'lucide-react';
+import { Loader2, ShieldCheck } from 'lucide-react';
+import { AutoHeight } from './motion';
 import { cn } from '../cn';
 import { LocaleToggle, useI18n } from '../i18n';
 import { ThemeToggle } from '../theme';
@@ -36,7 +37,8 @@ export function SessionLoader<T>({
   }, [attempt, load, onLoaded]);
   return (
     <main className="flex min-h-dvh items-center justify-center gap-3 bg-canvas p-6 text-sm text-fg-muted">
-      <span role="status">
+      <span role="status" className="mg-fade inline-flex items-center gap-2">
+        <Loader2 aria-hidden="true" className="mg-motion-spin size-4" />
         {t(failed ? 'common.status.reconnecting' : 'common.status.loading')}
       </span>
       {failed && (
@@ -88,7 +90,7 @@ function AuthShell({
       <main className="flex flex-1 items-center justify-center px-4 py-8">
         <section
           className={cn(
-            'w-full max-w-sm rounded-lg border border-border bg-surface p-5',
+            'mg-enter w-full max-w-sm rounded-lg border border-border bg-surface p-5',
             className,
           )}
         >
@@ -107,7 +109,7 @@ function AuthShell({
           {subtitle ? (
             <p className="mb-4 text-xs leading-relaxed text-fg-muted">{subtitle}</p>
           ) : null}
-          {children}
+          <AutoHeight>{children}</AutoHeight>
         </section>
       </main>
     </div>

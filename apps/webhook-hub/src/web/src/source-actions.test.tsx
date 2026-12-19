@@ -5,16 +5,57 @@ import type { AdminSource } from './api';
 import type { MailAccount } from './mail/api';
 import { mailboxListIdentity } from './components/routing/selection';
 import { SourceActions } from './components/source/SourceActions';
-import {
-  ACTION_MENU_TIERS,
-  inlineActionItems,
-  inlineActionsForTier,
-  nextEnabledMenuIndex,
-  overflowMenuItems,
-  type ActionMenuEntry,
-} from './components/source/action-menu-model';
+import { SourcesPage } from './pages/SourcesPage';
+import { nextEnabledMenuIndex, type ActionMenuEntry } from './components/source/action-menu-model';
 
-describe('Source action menus', () => {
+const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+function renderActions({
+  row,
+  mailAvailable = true,
+}: {
+  row: { mail: MailAccount; hook: null } | { mail: null; hook: AdminSource };
+  mailAvailable?: boolean;
+}) {
+  return renderToStaticMarkup(
+    <MgUiProvider defaultLocale="en-US" defaultTheme="light">
+      <div className="@container/sources">
+        <SourceActions
+          row={row}
+          mailAvailable={mailAvailable}
+          onQr={() => {}}
+          onUpdate={() => {}}
+          onPoll={async () => {}}
+          onReset={() => {}}
+        />
+      </div>
+    </MgUiProvider>,
+  );
+}
+
+function buttonMarkup(html: string, label: string) {
+  return (
+    html.match(
+      new RegExp(`<button[^>]*aria-label="${escapeRegExp(label)}"[^>]*>[\\s\\S]*?<\\/button>`),
+    )?.[0] ?? ''
+  );
+}
+
+function ariaLabelCount(html: string, label: string) {
+  return html.split(`aria-label="${label}"`).length - 1;
+}
+
+function expectResponsiveActionButton(html: string, label: string) {
+  expect(ariaLabelCount(html, label)).toBe(1);
+  const button = buttonMarkup(html, label);
+  expect(button).toContain(`title="${label}"`);
+  expect(button).toContain(`>${label}</span>`);
+  expect(button).toContain('hidden');
+  expect(button).toContain('@min-[64rem]/sources:inline');
+  return button;
+}
+
+describe('Source actions', () => {
   it('leads mail rows with the address and hides a non-distinct account name', () => {
     expect(mailboxListIdentity({ name: 'Work Mail', emailAddress: 'work@example.com' })).toEqual({
       primary: 'work@example.com',
@@ -50,147 +91,84 @@ describe('Source action menus', () => {
     ).toBe(-1);
   });
 
-  it('promotes mail actions by container tier without duplicating visible actions', () => {
-    const items: ActionMenuEntry[] = [
-      { id: 'edit', label: 'Edit', inlineFrom: 'sm', onSelect: () => {} },
-      { type: 'separator', id: 'edit-divider' },
-      { id: 'poll', label: 'Poll', inlineFrom: 'md', onSelect: () => {}, disabled: true },
-      { id: 'reset-cursors', label: 'Reset', inlineFrom: 'lg', onSelect: () => {} },
-      { type: 'separator', id: 'delete-divider' },
-      { id: 'delete', label: 'Delete', destructive: true, onSelect: () => {} },
-    ];
-    const ids = (entries: ReadonlyArray<ActionMenuEntry>) =>
-      entries.map((entry) => ('type' in entry ? '|' : entry.id));
-
-    expect(inlineActionItems(items).map((entry) => entry.id)).toEqual([
-      'edit',
-      'poll',
-      'reset-cursors',
-    ]);
-    expect(inlineActionsForTier(items, 'base')).toEqual([]);
-    expect(inlineActionsForTier(items, 'sm').map((entry) => entry.id)).toEqual(['edit']);
-    expect(inlineActionsForTier(items, 'md').map((entry) => entry.id)).toEqual(['edit', 'poll']);
-    expect(inlineActionsForTier(items, 'lg').map((entry) => entry.id)).toEqual([
-      'edit',
-      'poll',
-      'reset-cursors',
-    ]);
-
-    const expectedOverflow: Record<(typeof ACTION_MENU_TIERS)[number], string[]> = {
-      base: ['edit', '|', 'poll', 'reset-cursors', '|', 'delete'],
-      sm: ['poll', 'reset-cursors', '|', 'delete'],
-      md: ['reset-cursors', '|', 'delete'],
-      lg: ['delete'],
-    };
-    for (const tier of ACTION_MENU_TIERS) {
-      const overflow = overflowMenuItems(items, tier);
-      expect(ids(overflow)).toEqual(expectedOverflow[tier]);
-      const visible = new Set(inlineActionsForTier(items, tier).map((entry) => entry.id));
-      const menu = new Set(ids(overflow));
-      expect([...menu].filter((id) => visible.has(id))).toEqual([]);
-    }
-    expect(overflowMenuItems(items, 'base').find((entry) => entry.id === 'poll')).toMatchObject({
-      disabled: true,
-    });
-  });
-
-  it('promotes webhook edit and copy by container tier', () => {
-    const items: ActionMenuEntry[] = [
-      { id: 'edit', label: 'Edit', inlineFrom: 'sm', onSelect: () => {} },
-      { type: 'separator', id: 'edit-divider' },
-      { id: 'copy-url', label: 'Copy URL', inlineFrom: 'md', onSelect: () => {} },
-      { id: 'qr', label: 'QR', onSelect: () => {} },
-      { id: 'toggle', label: 'Disable', onSelect: () => {} },
-      { type: 'separator', id: 'delete-divider' },
-      { id: 'delete', label: 'Delete', onSelect: () => {} },
-    ];
-    const ids = (entries: ReadonlyArray<ActionMenuEntry>) =>
-      entries.map((entry) => ('type' in entry ? '|' : entry.id));
-
-    expect(inlineActionsForTier(items, 'sm').map((entry) => entry.id)).toEqual(['edit']);
-    expect(inlineActionsForTier(items, 'md').map((entry) => entry.id)).toEqual([
-      'edit',
-      'copy-url',
-    ]);
-    expect(inlineActionsForTier(items, 'lg').map((entry) => entry.id)).toEqual([
-      'edit',
-      'copy-url',
-    ]);
-    expect(ids(overflowMenuItems(items, 'base'))).toEqual([
-      'edit',
-      '|',
-      'copy-url',
-      'qr',
-      'toggle',
-      '|',
-      'delete',
-    ]);
-    expect(ids(overflowMenuItems(items, 'sm'))).toEqual([
-      'copy-url',
-      'qr',
-      'toggle',
-      '|',
-      'delete',
-    ]);
-    expect(ids(overflowMenuItems(items, 'md'))).toEqual(['qr', 'toggle', '|', 'delete']);
-    expect(ids(overflowMenuItems(items, 'lg'))).toEqual(['qr', 'toggle', '|', 'delete']);
-  });
-
-  it('renders mailbox actions inline without overflow menu at lg tier', () => {
+  it('renders every mailbox action inline without an overflow trigger', () => {
     const mail = { id: 'acc-1', name: 'Work Mail', enabled: true } as unknown as MailAccount;
-    const html = renderToStaticMarkup(
-      <MgUiProvider defaultLocale="en-US" defaultTheme="light">
-        <div className="@container/sources">
-          <SourceActions
-            tier="lg"
-            row={{ mail, hook: null }}
-            mailAvailable={false}
-            onQr={() => {}}
-            onUpdate={() => {}}
-            onPoll={async () => {}}
-            onReset={() => {}}
-          />
-        </div>
-      </MgUiProvider>,
-    );
-    const pollButton = html.match(/<button[^>]*aria-label="Poll now"[^>]*>/)?.[0] ?? '';
-    const resetButton = html.match(/<button[^>]*aria-label="Reset sync progress"[^>]*>/)?.[0] ?? '';
+    const html = renderActions({ row: { mail, hook: null }, mailAvailable: false });
 
-    expect(html).toContain('Reset sync progress');
-    expect(html).not.toContain('aria-haspopup="menu"');
-    expect(html).not.toContain('aria-label="Edit"');
-    expect(html).not.toContain('aria-label="Delete"');
+    expect(html).not.toContain('aria-haspopup');
+    expect(html).not.toContain('role="menu"');
+    expect(html.toLowerCase()).not.toContain('ellipsis');
+    expect(html).not.toContain('Actions for Work Mail');
+    expect(html.match(/<button\b/g)).toHaveLength(2);
+
+    const pollButton = expectResponsiveActionButton(html, 'Poll now');
     expect(pollButton).toContain('disabled=""');
+    const resetButton = expectResponsiveActionButton(html, 'Reset sync progress');
     expect(resetButton).not.toContain('disabled=""');
+    expect(html.indexOf('aria-label="Poll now"')).toBeLessThan(
+      html.indexOf('aria-label="Reset sync progress"'),
+    );
   });
 
-  it('renders webhook copy inline and hides edit/delete from row actions', () => {
+  it('enables mailbox polling when the mailbox service is available', () => {
+    const mail = { id: 'acc-1', name: 'Work Mail', enabled: true } as unknown as MailAccount;
+    const html = renderActions({ row: { mail, hook: null }, mailAvailable: true });
+
+    expect(buttonMarkup(html, 'Poll now')).not.toContain('disabled=""');
+  });
+
+  it('renders every webhook action inline without duplicating or hiding actions', () => {
     const hook = {
       id: 'src-1',
       key: 'repo',
       name: 'Repo alerts',
       enabled: true,
     } as unknown as AdminSource;
-    const html = renderToStaticMarkup(
-      <MgUiProvider defaultLocale="en-US" defaultTheme="light">
-        <div className="@container/sources">
-          <SourceActions
-            tier="md"
-            row={{ mail: null, hook }}
-            mailAvailable
-            onQr={() => {}}
-            onUpdate={() => {}}
-            onPoll={async () => {}}
-            onReset={() => {}}
-          />
-        </div>
-      </MgUiProvider>,
-    );
+    const html = renderActions({ row: { mail: null, hook } });
+
+    expect(html).not.toContain('aria-haspopup');
+    expect(html).not.toContain('role="menu"');
+    expect(html.toLowerCase()).not.toContain('ellipsis');
+    expect(html).not.toContain('Actions for Repo alerts');
+    expect(html.match(/<button\b/g)).toHaveLength(3);
+
+    expectResponsiveActionButton(html, 'Copy URL');
+    expectResponsiveActionButton(html, 'QR code');
+    expectResponsiveActionButton(html, 'Disable source');
 
     expect(html).not.toContain('Reset sync progress');
     expect(html).not.toContain('aria-label="Edit"');
     expect(html).not.toContain('aria-label="Delete"');
-    expect(html).toMatch(/<button[^>]*aria-label="Copy URL"[^>]*title="Copy URL"/);
+    expect(html.indexOf('aria-label="Copy URL"')).toBeLessThan(
+      html.indexOf('aria-label="QR code"'),
+    );
+    expect(html.indexOf('aria-label="QR code"')).toBeLessThan(
+      html.indexOf('aria-label="Disable source"'),
+    );
+  });
+
+  it('keeps the top add-source menu available', () => {
+    const html = renderToStaticMarkup(
+      <MgUiProvider defaultLocale="en-US" defaultTheme="light">
+        <SourcesPage />
+      </MgUiProvider>,
+    );
+
+    expect(html).toContain('Add source');
     expect(html).toContain('aria-haspopup="menu"');
+  });
+
+  it('labels the webhook toggle by its current enabled state', () => {
+    const hook = {
+      id: 'src-2',
+      key: 'paused',
+      name: 'Paused source',
+      enabled: false,
+    } as unknown as AdminSource;
+    const html = renderActions({ row: { mail: null, hook } });
+
+    expectResponsiveActionButton(html, 'Enable source');
+    expect(ariaLabelCount(html, 'Disable source')).toBe(0);
+    expect(html.match(/<button\b/g)).toHaveLength(3);
   });
 });

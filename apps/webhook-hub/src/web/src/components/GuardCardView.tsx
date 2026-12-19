@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { useId } from 'react';
-import { Badge, Button, ConfirmDialog, Switch, cn, useI18n } from '@mg/ui';
+import { AutoHeight, Badge, Button, ConfirmDialog, Switch, cn, useI18n } from '@mg/ui';
 import { FlaskConical, RefreshCw, ShieldCheck, Trash2 } from 'lucide-react';
 import type { GuardInstallation, GuardStatus } from '../../../guard';
 import {
@@ -80,169 +80,172 @@ export function GuardCardView({
   return (
     <section
       aria-labelledby={headingId}
-      className="flex flex-col gap-3 rounded-lg border border-border bg-surface p-3.5"
+      className="mg-fade rounded-lg border border-border bg-surface p-3.5"
     >
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="flex min-w-0 items-start gap-3">
-          <span className="inline-flex size-9 shrink-0 items-center justify-center rounded-md border border-border bg-subtle text-fg-muted">
-            <ShieldCheck className="size-4" aria-hidden="true" />
-          </span>
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-2">
-              <h2 id={headingId} className="text-sm font-semibold text-fg">
-                {t('hub.redaction.guard.title')}
-              </h2>
-              <span aria-live="polite" className="inline-flex">
-                <Badge tone={GUARD_STATE_TONES[displayState]} dot>
-                  {t(GUARD_STATE_LABELS[displayState])}
-                </Badge>
-              </span>
-              <Badge tone="neutral" mono>
-                {t('hub.redaction.guard.size')}
-              </Badge>
-            </div>
-            <p className="mt-1 text-xs text-fg-muted">{t('hub.redaction.guard.desc')}</p>
-          </div>
-        </div>
-        <Button
-          size="sm"
-          variant="outline"
-          leadingIcon={<RefreshCw className="size-3.5" />}
-          loading={refreshing}
-          disabled={actionsDisabled}
-          onClick={handlers.refresh}
-        >
-          {t('common.action.refresh')}
-        </Button>
-      </div>
-
-      <Switch
-        checked={status.settings.enabled}
-        disabled={actionsDisabled || switchLocked}
-        onCheckedChange={handlers.toggleEnabled}
-        label={t('hub.redaction.guard.enabled')}
-        description={t(
-          status.installed ? 'hub.redaction.guard.enabledHint' : 'hub.redaction.guard.missingHint',
-        )}
-      />
-
-      {loadError ? (
-        <p role="alert" className="text-xs text-danger">
-          {loadError}
-        </p>
-      ) : null}
-
-      {downloading ? (
-        <div className="flex flex-col gap-1.5">
-          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-fg-muted">
-            <span>{t('hub.redaction.guard.state.downloading')}</span>
-            <span className="font-mono tabular-nums">
-              {t('hub.redaction.guard.downloadProgress', {
-                received: formatBytes(status.receivedBytes),
-                total: totalLabel,
-              })}
+      <AutoHeight className="flex flex-col gap-3">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="flex min-w-0 items-start gap-3">
+            <span className="inline-flex size-9 shrink-0 items-center justify-center rounded-md border border-border bg-subtle text-fg-muted">
+              <ShieldCheck className="size-4" aria-hidden="true" />
             </span>
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 id={headingId} className="text-sm font-semibold text-fg">
+                  {t('hub.redaction.guard.title')}
+                </h2>
+                <span aria-live="polite" className="inline-flex">
+                  <Badge tone={GUARD_STATE_TONES[displayState]} dot>
+                    {t(GUARD_STATE_LABELS[displayState])}
+                  </Badge>
+                </span>
+                <Badge tone="neutral" mono>
+                  {t('hub.redaction.guard.size')}
+                </Badge>
+              </div>
+              <p className="mt-1 text-xs text-fg-muted">{t('hub.redaction.guard.desc')}</p>
+            </div>
           </div>
-          <div
-            role="progressbar"
-            aria-label={t('hub.redaction.guard.progressLabel')}
-            aria-valuemin={0}
-            aria-valuemax={100}
-            aria-valuenow={progress ?? undefined}
-            className="h-1.5 w-full overflow-hidden rounded-full bg-subtle"
+          <Button
+            size="sm"
+            variant="outline"
+            leadingIcon={<RefreshCw className="size-3.5" />}
+            loading={refreshing}
+            disabled={actionsDisabled}
+            onClick={handlers.refresh}
           >
-            <div
-              className={cn(
-                'h-full rounded-full bg-accent transition-[width] duration-200 motion-reduce:transition-none',
-                progress === null && 'w-1/3 animate-pulse',
-              )}
-              style={progress === null ? undefined : { width: `${progress}%` }}
-            />
-          </div>
+            {t('common.action.refresh')}
+          </Button>
         </div>
-      ) : null}
 
-      {showInstallOptions ? (
-        <GuardInstallationPanel
-          installation={installation}
-          installationError={installationError}
-          busy={busy}
-          onDownload={handlers.download}
-          onInstall={handlers.install}
-          onCopyDirectory={handlers.copyDirectory}
+        <Switch
+          checked={status.settings.enabled}
+          disabled={actionsDisabled || switchLocked}
+          onCheckedChange={handlers.toggleEnabled}
+          label={t('hub.redaction.guard.enabled')}
+          description={t(
+            status.installed
+              ? 'hub.redaction.guard.enabledHint'
+              : 'hub.redaction.guard.missingHint',
+          )}
         />
-      ) : null}
 
-      {status.error ? (
-        <div className="flex flex-wrap items-center gap-2">
+        {loadError ? (
           <p role="alert" className="text-xs text-danger">
-            {t(`hub.redaction.guard.error.${status.error}`)}
+            {loadError}
           </p>
-          {status.error === 'delete' ? (
-            <Button
-              size="sm"
-              variant="outline"
-              loading={busy === 'delete'}
-              disabled={actionsDisabled}
-              onClick={handlers.retryDelete}
+        ) : null}
+
+        {downloading ? (
+          <div className="flex flex-col gap-1.5">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-fg-muted">
+              <span>{t('hub.redaction.guard.state.downloading')}</span>
+              <span className="font-mono tabular-nums">
+                {t('hub.redaction.guard.downloadProgress', {
+                  received: formatBytes(status.receivedBytes),
+                  total: totalLabel,
+                })}
+              </span>
+            </div>
+            <div
+              role="progressbar"
+              aria-label={t('hub.redaction.guard.progressLabel')}
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={progress ?? undefined}
+              className="h-1.5 w-full overflow-hidden rounded-full bg-subtle"
             >
-              {t('hub.redaction.guard.deleteRetry')}
-            </Button>
-          ) : guardRetryAvailable(status) ? (
-            <Button
-              size="sm"
-              variant="outline"
-              leadingIcon={<RefreshCw className="size-3.5" />}
-              loading={busy === 'retry'}
-              disabled={actionsDisabled}
-              onClick={handlers.retry}
-            >
-              {t('hub.redaction.guard.retry')}
-            </Button>
-          ) : null}
-        </div>
-      ) : null}
+              <div
+                className={cn(
+                  'h-full rounded-full bg-accent transition-[width] duration-200 motion-reduce:transition-none',
+                  progress === null && 'w-1/3 animate-pulse',
+                )}
+                style={progress === null ? undefined : { width: `${progress}%` }}
+              />
+            </div>
+          </div>
+        ) : null}
 
-      <p className="text-xs text-fg-muted">{t('hub.redaction.guard.fallback')}</p>
+        {showInstallOptions ? (
+          <GuardInstallationPanel
+            installation={installation}
+            installationError={installationError}
+            busy={busy}
+            onDownload={handlers.download}
+            onInstall={handlers.install}
+            onCopyDirectory={handlers.copyDirectory}
+          />
+        ) : null}
 
-      {canTest || status.installed ? (
-        <div className="flex flex-wrap items-center gap-2">
-          {canTest ? (
-            <Button
-              size="sm"
-              variant="outline"
-              leadingIcon={<FlaskConical className="size-3.5" />}
-              aria-expanded={testOpen}
-              disabled={actionsDisabled}
-              onClick={() => handlers.setTestOpen(!testOpen)}
-            >
-              {t(testOpen ? 'hub.redaction.guard.test.close' : 'hub.redaction.guard.test.title')}
-            </Button>
-          ) : null}
-          {status.installed ? (
-            <Button
-              size="sm"
-              variant="ghost"
-              leadingIcon={<Trash2 className="size-3.5" />}
-              disabled={actionsDisabled}
-              onClick={handlers.requestDelete}
-            >
-              {t('hub.redaction.guard.delete')}
-            </Button>
-          ) : null}
-        </div>
-      ) : null}
+        {status.error ? (
+          <div className="flex flex-wrap items-center gap-2">
+            <p role="alert" className="text-xs text-danger">
+              {t(`hub.redaction.guard.error.${status.error}`)}
+            </p>
+            {status.error === 'delete' ? (
+              <Button
+                size="sm"
+                variant="outline"
+                loading={busy === 'delete'}
+                disabled={actionsDisabled}
+                onClick={handlers.retryDelete}
+              >
+                {t('hub.redaction.guard.deleteRetry')}
+              </Button>
+            ) : guardRetryAvailable(status) ? (
+              <Button
+                size="sm"
+                variant="outline"
+                leadingIcon={<RefreshCw className="size-3.5" />}
+                loading={busy === 'retry'}
+                disabled={actionsDisabled}
+                onClick={handlers.retry}
+              >
+                {t('hub.redaction.guard.retry')}
+              </Button>
+            ) : null}
+          </div>
+        ) : null}
 
-      {canTest && testOpen ? testPanel : null}
+        <p className="text-xs text-fg-muted">{t('hub.redaction.guard.fallback')}</p>
 
-      <GuardAdvancedSettings
-        draft={draft}
-        busy={busy}
-        error={draftError}
-        onChange={handlers.changeDraft}
-        onSave={handlers.save}
-      />
+        {canTest || status.installed ? (
+          <div className="flex flex-wrap items-center gap-2">
+            {canTest ? (
+              <Button
+                size="sm"
+                variant="outline"
+                leadingIcon={<FlaskConical className="size-3.5" />}
+                aria-expanded={testOpen}
+                disabled={actionsDisabled}
+                onClick={() => handlers.setTestOpen(!testOpen)}
+              >
+                {t(testOpen ? 'hub.redaction.guard.test.close' : 'hub.redaction.guard.test.title')}
+              </Button>
+            ) : null}
+            {status.installed ? (
+              <Button
+                size="sm"
+                variant="ghost"
+                leadingIcon={<Trash2 className="size-3.5" />}
+                disabled={actionsDisabled}
+                onClick={handlers.requestDelete}
+              >
+                {t('hub.redaction.guard.delete')}
+              </Button>
+            ) : null}
+          </div>
+        ) : null}
 
+        {canTest && testOpen ? testPanel : null}
+
+        <GuardAdvancedSettings
+          draft={draft}
+          busy={busy}
+          error={draftError}
+          onChange={handlers.changeDraft}
+          onSave={handlers.save}
+        />
+      </AutoHeight>
       <ConfirmDialog
         open={deleting}
         onOpenChange={(open) => {

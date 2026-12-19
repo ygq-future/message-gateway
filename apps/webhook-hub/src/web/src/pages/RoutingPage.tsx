@@ -7,6 +7,8 @@ import {
 import { RuleCard } from '../components/routing/RuleCard';
 import { useEffect, useState } from 'react';
 import {
+  DrawerPresence,
+  AutoHeight,
   Badge,
   Button,
   ConfirmDialog,
@@ -19,6 +21,7 @@ import {
 } from '@mg/ui';
 import { type ChannelAliasSummary } from '@mg/shared/contracts';
 import { Plus, RefreshCw, Route, Sparkles } from 'lucide-react';
+import { ListPresence } from '@mg/ui';
 import {
   hubApi,
   type AdminSource,
@@ -370,52 +373,57 @@ export function RoutingPage() {
         </p>
       ) : null}
 
-      {loading ? (
-        <div className="flex flex-col gap-2">
-          {[0, 1, 2].map((index) => (
-            <Skeleton key={index} className="h-24 w-full rounded-lg" />
-          ))}
-        </div>
-      ) : rules.length === 0 ? (
-        <EmptyState
-          icon={<Route className="size-4" aria-hidden="true" />}
-          title={t('hub.routing.emptyTitle')}
-          description={t('hub.routing.emptyDesc')}
-        />
-      ) : (
-        <div className="flex flex-col gap-3" aria-label={t('hub.routing.title')}>
-          {groups.map((group) => (
-            <section key={group.key} className="flex flex-col gap-2">
-              <header className="flex items-center gap-2 px-0.5">
-                <h2 className="truncate text-xs font-semibold text-fg">{group.label}</h2>
-                <Badge tone="neutral">{group.rules.length}</Badge>
-              </header>
-              <ul className="flex flex-col gap-2" aria-label={group.label}>
-                {group.rules.map(({ rule, index }) => (
-                  <RuleCard
-                    key={rule.id}
-                    rule={rule}
-                    index={index}
-                    total={rules.length}
-                    channels={channels}
-                    mailboxes={mailboxes}
-                    busy={busyId === rule.id}
-                    onToggle={(enabled) => {
-                      void toggleRule(rule, enabled);
-                    }}
-                    onMove={(direction) => {
-                      void moveRule(index, direction);
-                    }}
-                    onEdit={() => {
-                      setDrawer({ kind: 'rule', ruleId: rule.id });
-                    }}
-                  />
-                ))}
-              </ul>
-            </section>
-          ))}
-        </div>
-      )}
+      <AutoHeight>
+        {loading ? (
+          <div className="mg-fade flex flex-col gap-2">
+            {[0, 1, 2].map((index) => (
+              <Skeleton key={index} className="h-24 w-full rounded-lg" />
+            ))}
+          </div>
+        ) : rules.length === 0 ? (
+          <EmptyState
+            icon={<Route className="size-4" aria-hidden="true" />}
+            title={t('hub.routing.emptyTitle')}
+            description={t('hub.routing.emptyDesc')}
+            className="mg-enter"
+          />
+        ) : (
+          <div className="mg-enter flex flex-col gap-3" aria-label={t('hub.routing.title')}>
+            {groups.map((group) => (
+              <section key={group.key} className="flex flex-col gap-2">
+                <header className="flex items-center gap-2 px-0.5">
+                  <h2 className="truncate text-xs font-semibold text-fg">{group.label}</h2>
+                  <Badge tone="neutral">{group.rules.length}</Badge>
+                </header>
+                <ul className="flex flex-col gap-2" aria-label={group.label}>
+                  <ListPresence>
+                    {group.rules.map(({ rule, index }) => (
+                      <RuleCard
+                        key={rule.id}
+                        rule={rule}
+                        index={index}
+                        total={rules.length}
+                        channels={channels}
+                        mailboxes={mailboxes}
+                        busy={busyId === rule.id}
+                        onToggle={(enabled) => {
+                          void toggleRule(rule, enabled);
+                        }}
+                        onMove={(direction) => {
+                          void moveRule(index, direction);
+                        }}
+                        onEdit={() => {
+                          setDrawer({ kind: 'rule', ruleId: rule.id });
+                        }}
+                      />
+                    ))}
+                  </ListPresence>
+                </ul>
+              </section>
+            ))}
+          </div>
+        )}
+      </AutoHeight>
 
       {!drawerOpen &&
       aiStatus !== 'loading' &&
@@ -424,40 +432,42 @@ export function RoutingPage() {
         <AiDisabledNotice hint={t('hub.ai.affectedRulesDesc')} />
       ) : null}
 
-      {drawerOpen ? (
-        <RoutingRuleDrawer
-          key={editing ? `rule:${editing.id}` : `new:${prefillSourceRef ?? 'blank'}`}
-          open={drawerOpen}
-          rule={editing}
-          initialSourceRef={editing ? null : prefillSourceRef}
-          channels={channels}
-          mailboxes={mailboxes}
-          sources={sources}
-          onDestinationCreated={(created) => {
-            setChannels((prev) => [...prev.filter((c) => c.id !== created.id), created]);
-          }}
-          onOpenChange={(open) => {
-            if (!open) closeDrawer();
-          }}
-          onDelete={
-            editing
-              ? () => {
-                  const target = editing;
-                  closeDrawer();
-                  setDeleting(target);
-                }
-              : undefined
-          }
-          onSaved={(saved) => {
-            setRules((prev) => {
-              const index = prev.findIndex((row) => row.id === saved.id);
-              if (index === -1) return [...prev, saved];
-              return prev.map((row) => (row.id === saved.id ? saved : row));
-            });
-            closeDrawer();
-          }}
-        />
-      ) : null}
+      <DrawerPresence>
+        {drawerOpen ? (
+          <RoutingRuleDrawer
+            key={editing ? `rule:${editing.id}` : `new:${prefillSourceRef ?? 'blank'}`}
+            open={drawerOpen}
+            rule={editing}
+            initialSourceRef={editing ? null : prefillSourceRef}
+            channels={channels}
+            mailboxes={mailboxes}
+            sources={sources}
+            onDestinationCreated={(created) => {
+              setChannels((prev) => [...prev.filter((c) => c.id !== created.id), created]);
+            }}
+            onOpenChange={(open) => {
+              if (!open) closeDrawer();
+            }}
+            onDelete={
+              editing
+                ? () => {
+                    const target = editing;
+                    closeDrawer();
+                    setDeleting(target);
+                  }
+                : undefined
+            }
+            onSaved={(saved) => {
+              setRules((prev) => {
+                const index = prev.findIndex((row) => row.id === saved.id);
+                if (index === -1) return [...prev, saved];
+                return prev.map((row) => (row.id === saved.id ? saved : row));
+              });
+              closeDrawer();
+            }}
+          />
+        ) : null}
+      </DrawerPresence>
 
       <ConfirmDialog
         open={deleting !== null}

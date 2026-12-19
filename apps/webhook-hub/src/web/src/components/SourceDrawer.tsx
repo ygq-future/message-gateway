@@ -7,6 +7,7 @@ import {
   FormField,
   Input,
   StickyFormActions,
+  Switch,
   focusDrawerField,
   focusFirstInvalid,
   useDrawerCloseGuard,
@@ -15,7 +16,14 @@ import {
   useToast,
 } from '@mg/ui';
 import { CheckCircle2, Trash2 } from 'lucide-react';
-import { hubApi, HubApiError, type AdminSource, type RoutingRule, type SourceInput } from '../api';
+import {
+  hubApi,
+  HubApiError,
+  type AdminSource,
+  type RoutingRule,
+  type SourceAdapterType,
+  type SourceInput,
+} from '../api';
 import { publicHookUrl } from '../presentation';
 import { IngressQrDialog } from './network/IngressQr';
 import { SourceRuleLinks } from './source/SourceRuleLinks';
@@ -42,19 +50,57 @@ export interface SourceDrawerProps {
   onDelete?: () => void;
 }
 
-/** Fields rendered inside the collapsed technical panel. */
-const ADVANCED_FIELD_IDS: Record<string, true> = {
-  'source-key': true,
-  'source-mapping-content': true,
-  'source-rate-limit': true,
-  'source-rate-window': true,
-  'source-dedup-window': true,
-  'source-reply-status': true,
-  'source-reply-body': true,
-  'source-retention-days': true,
-  'source-hmac-tolerance': true,
-  'source-secret': true,
-};
+interface SourceIdentityFieldsProps {
+  name: string;
+  enabled: boolean;
+  adapterType: SourceAdapterType;
+  onNameChange: (value: string) => void;
+  onEnabledChange: (enabled: boolean) => void;
+  onAdapterTypeChange: (adapterType: SourceAdapterType) => void;
+}
+
+/** Primary identity row: enabled state sits inline with the name input. */
+export function SourceIdentityFields({
+  name,
+  enabled,
+  adapterType,
+  onNameChange,
+  onEnabledChange,
+  onAdapterTypeChange,
+}: SourceIdentityFieldsProps) {
+  const { t } = useI18n();
+  return (
+    <section className="flex flex-col gap-3">
+      <div className="flex items-end gap-3">
+        <FormField
+          className="min-w-0 flex-1"
+          label={t('hub.sources.field.name')}
+          htmlFor="source-name"
+          required
+        >
+          {({ id }) => (
+            <Input
+              id={id}
+              value={name}
+              onChange={(event) => onNameChange(event.target.value)}
+              placeholder={t('hub.sources.field.namePlaceholder')}
+            />
+          )}
+        </FormField>
+        <Switch
+          id="source-enabled"
+          checked={enabled}
+          onCheckedChange={onEnabledChange}
+          label={t('hub.sources.field.enabled')}
+          className="min-h-8 shrink-0"
+        />
+      </div>
+      <FormField label={t('hub.sources.field.format')}>
+        {() => <AdapterPicker value={adapterType} onChange={onAdapterTypeChange} />}
+      </FormField>
+    </section>
+  );
+}
 
 export function SourceDrawer({
   open,
@@ -77,7 +123,6 @@ export function SourceDrawer({
   const [draft, setDraft] = useState<SourceDraft>(() =>
     source ? draftFromSource(source) : newBaseline,
   );
-  const [advancedOpen, setAdvancedOpen] = useState(false);
   const [keyTouched, setKeyTouched] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -125,7 +170,6 @@ export function SourceDrawer({
     setCreated(null);
     setDraft(formDraft.restoredValue ?? formDraft.baselineValue);
     setError(null);
-    setAdvancedOpen(false);
     setKeyTouched(false);
   }, [open, draftKey, formDraft.baselineValue, formDraft.restoredValue, source]);
 
@@ -145,9 +189,17 @@ export function SourceDrawer({
 
   const fail = (message: string, fieldId: string) => {
     setError(message);
-    if (ADVANCED_FIELD_IDS[fieldId]) setAdvancedOpen(true);
     globalThis.setTimeout(() => {
-      if (!focusDrawerField(formRef.current, fieldId)) focusFirstInvalid(formRef.current);
+      const container = formRef.current;
+      const target = container?.querySelector<HTMLElement>(`[id="${fieldId}"]`);
+      for (
+        let node = target?.parentElement;
+        node && node !== container;
+        node = node.parentElement
+      ) {
+        if (node instanceof HTMLDetailsElement) node.open = true;
+      }
+      if (!focusDrawerField(container, fieldId)) focusFirstInvalid(container);
     }, 0);
   };
 
@@ -276,10 +328,11 @@ export function SourceDrawer({
           </section>
           <SourceRuleLinks
             sourceRef={makeSourceRef('webhook', created.source.key)}
+            webhookType={created.source.sourceType}
             linkedRules={linkedRulesForSource(
               rules,
               makeSourceRef('webhook', created.source.key),
-              linkContext,
+              new Map([[created.source.key, created.source.sourceType]]),
             )}
           />
           <StickyFormActions>
@@ -296,26 +349,14 @@ export function SourceDrawer({
             void handleSave(event);
           }}
         >
-          <section className="flex flex-col gap-3">
-            <FormField label={t('hub.sources.field.name')} htmlFor="source-name" required>
-              {({ id }) => (
-                <Input
-                  id={id}
-                  value={draft.name}
-                  onChange={(event) => handleNameChange(event.target.value)}
-                  placeholder={t('hub.sources.field.namePlaceholder')}
-                />
-              )}
-            </FormField>
-            <FormField label={t('hub.sources.field.format')}>
-              {() => (
-                <AdapterPicker
-                  value={draft.adapterType}
-                  onChange={(value) => patch({ adapterType: value })}
-                />
-              )}
-            </FormField>
-          </section>
+          <SourceIdentityFields
+            name={draft.name}
+            enabled={draft.enabled}
+            adapterType={draft.adapterType}
+            onNameChange={handleNameChange}
+            onEnabledChange={(enabled) => patch({ enabled })}
+            onAdapterTypeChange={(adapterType) => patch({ adapterType })}
+          />
 
           <SourceRuleLinks
             sourceRef={source ? makeSourceRef('webhook', source.key) : null}
@@ -329,8 +370,6 @@ export function SourceDrawer({
           <WebhookSettings
             draft={draft}
             patch={patch}
-            advancedOpen={advancedOpen}
-            setAdvancedOpen={setAdvancedOpen}
             source={source}
             hookUrl={hookUrl}
             setKeyTouched={setKeyTouched}

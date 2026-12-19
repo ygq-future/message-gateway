@@ -1,6 +1,6 @@
 export const hubNotificationsZhCn = {
   'sources.advanced': '高级设置',
-  'sources.advancedHint': '适配器映射、鉴权、限流、去重与原始报文。',
+  'sources.advancedHint': '自动 Key、鉴权签名、限流、去重与原始报文。',
   'sources.field.format': '接收格式',
   'sources.format.android': '短信转发',
   'sources.format.json': 'JSON',
@@ -241,7 +241,6 @@ export const hubNotificationsZhCn = {
   'sources.rules.choose': '选择已有通知规则',
   'sources.rules.locked': '请在规则中修改来源范围',
   'sources.rules.failed': '关联更新失败：{message}',
-  'sources.rules.none': '暂无关联通知规则',
   'sources.rules.shared': '共享',
   'sources.rules.allSources': '全部来源',
   'sources.rules.saveFirst': '保存来源后可查看和关联通知规则。',
@@ -342,7 +341,7 @@ export const hubNotificationsZhCn = {
 
 export const hubNotificationsEnUs = {
   'sources.advanced': 'Advanced settings',
-  'sources.advancedHint': 'Adapter mapping, auth, rate limits, dedup and raw payload.',
+  'sources.advancedHint': 'Auto key, auth/signature, rate limits, dedup and raw payload.',
   'sources.field.format': 'Payload format',
   'sources.format.android': 'SMS relay',
   'sources.format.json': 'JSON',
@@ -604,7 +603,6 @@ export const hubNotificationsEnUs = {
   'sources.rules.choose': 'Select existing rules',
   'sources.rules.locked': 'Edit the rule to change its source scope',
   'sources.rules.failed': 'Unable to update rule: {message}',
-  'sources.rules.none': 'No linked notification rules',
   'sources.rules.shared': 'Shared',
   'sources.rules.allSources': 'All sources',
   'sources.rules.saveFirst': 'Save this source to view and link notification rules.',

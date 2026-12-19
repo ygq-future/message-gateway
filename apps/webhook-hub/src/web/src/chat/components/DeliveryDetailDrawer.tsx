@@ -7,6 +7,7 @@ export interface DeliveryDetailDrawerProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   detail: DeliveryDetailResponse | null;
+  channelName: string | undefined;
   loading: boolean;
   redriving: boolean;
   statusTone: (status: DeliveryJobStatus) => BadgeTone;
@@ -18,6 +19,7 @@ export function DeliveryDetailDrawer({
   open,
   onOpenChange,
   detail,
+  channelName,
   loading,
   redriving,
   statusTone,
@@ -31,9 +33,7 @@ export function DeliveryDetailDrawer({
       open={open}
       onOpenChange={onOpenChange}
       title={t('gateway.deliveries.drawerTitle')}
-      description={
-        detail ? `${detail.delivery.channelAlias} · ${detail.delivery.targetId}` : undefined
-      }
+      description={channelName}
       footer={
         detail && canRedrive(detail.delivery.status) ? (
           <>
@@ -87,6 +87,14 @@ export function DeliveryDetailDrawer({
           ) : null}
 
           <dl className="grid grid-cols-1 gap-2 rounded-lg border border-border bg-canvas/50 p-3 text-xs sm:grid-cols-2">
+            <div>
+              <dt className="text-fg-subtle">{t('gateway.deliveries.field.channelAlias')}</dt>
+              <dd className="font-mono break-all text-fg">{detail.delivery.channelAlias}</dd>
+            </div>
+            <div>
+              <dt className="text-fg-subtle">{t('gateway.deliveries.field.targetId')}</dt>
+              <dd className="font-mono break-all text-fg">{detail.delivery.targetId}</dd>
+            </div>
             <div>
               <dt className="text-fg-subtle">{t('gateway.deliveries.field.dispatchId')}</dt>
               <dd className="font-mono break-all text-fg">{detail.delivery.dispatchId}</dd>

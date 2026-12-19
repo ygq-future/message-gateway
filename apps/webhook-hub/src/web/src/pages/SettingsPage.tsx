@@ -223,28 +223,31 @@ export function SettingsPage({
             label: t('hub.settings.tab.privacy'),
             content: (
               <div className="flex flex-col gap-4">
-                <section className="flex flex-col gap-3 rounded-lg border border-border bg-surface p-4">
-                  <div className="flex items-center gap-2">
-                    <ShieldCheck className="size-4 text-fg-muted" aria-hidden="true" />
-                    <h2 className="text-sm font-semibold text-fg">
-                      {t('hub.settings.retentionTitle')}
-                    </h2>
+                <section className="flex flex-wrap items-start gap-x-8 gap-y-3 rounded-lg border border-border bg-surface p-4">
+                  <div className="flex min-w-0 flex-col gap-2">
+                    <div className="flex items-center gap-2">
+                      <ShieldCheck className="size-4 text-fg-muted" aria-hidden="true" />
+                      <h2 className="text-sm font-semibold text-fg">
+                        {t('hub.settings.retentionTitle')}
+                      </h2>
+                    </div>
+                    <RadioGroup
+                      value={String(settings?.auditRetentionDays ?? DEFAULT_AUDIT_RETENTION_DAYS)}
+                      options={AUDIT_RETENTION_OPTIONS.map((days) => ({
+                        value: String(days),
+                        label: t('hub.settings.retentionDays', { days }),
+                      }))}
+                      onValueChange={(value) => {
+                        void changeRetention({ auditRetentionDays: Number(value) });
+                      }}
+                      aria-label={t('hub.settings.retentionTitle')}
+                      className={retentionSaving ? 'pointer-events-none opacity-60' : undefined}
+                    />
+                    <p className="text-xs text-fg-muted">{t('hub.settings.retentionDesc')}</p>
                   </div>
-                  <p className="text-xs text-fg-muted">{t('hub.settings.retentionDesc')}</p>
-                  <RadioGroup
-                    value={String(settings?.auditRetentionDays ?? DEFAULT_AUDIT_RETENTION_DAYS)}
-                    options={AUDIT_RETENTION_OPTIONS.map((days) => ({
-                      value: String(days),
-                      label: t('hub.settings.retentionDays', { days }),
-                    }))}
-                    onValueChange={(value) => {
-                      void changeRetention({ auditRetentionDays: Number(value) });
-                    }}
-                    aria-label={t('hub.settings.retentionTitle')}
-                    className={retentionSaving ? 'pointer-events-none opacity-60' : undefined}
-                  />
                   {settings && (
                     <FormField
+                      className="max-w-full min-w-0 flex-1 basis-72 gap-2 [&>div:first-child]:min-h-5 [&>div:first-child]:items-center"
                       label={t('hub.settings.mailRetention')}
                       hint={t('hub.settings.mailRetentionHint')}
                     >
@@ -252,6 +255,7 @@ export function SettingsPage({
                         <Select
                           id={id}
                           aria-describedby={describedBy}
+                          className="my-0.5 w-full max-w-64"
                           disabled={retentionSaving}
                           value={
                             settings.internalMailRetention.sourceSpecific

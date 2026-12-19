@@ -2,7 +2,8 @@ import { useEffect, useId, useMemo, useRef, type ReactNode } from 'react';
 import { Tabs as BaseTabs } from '@base-ui/react/tabs';
 import { Toast as BaseToast } from '@base-ui/react/toast';
 import { AlertCircle, Check, CheckCircle2, Info, TriangleAlert, X } from 'lucide-react';
-import { AnimatePresence, LazyMotion, MotionConfig, domMax, m } from 'motion/react';
+import { LazyMotion, MotionConfig, domMax, m } from 'motion/react';
+import { AutoHeight } from './motion';
 import { cn } from '../cn';
 import { useI18n } from '../i18n';
 import { Button, StickyFormActions } from './forms';
@@ -164,6 +165,18 @@ export function Tabs({
   const fallback = defaultValue ?? items[0]?.value ?? '';
   const indicatorId = useId();
   const activeValue = value ?? fallback;
+  const panels = items.map((item) => (
+    <BaseTabs.Panel
+      key={item.value}
+      value={item.value}
+      className={cn(
+        'mg-enter outline-none',
+        fill && 'flex min-h-0 flex-1 flex-col [&[hidden]]:hidden',
+      )}
+    >
+      {item.content}
+    </BaseTabs.Panel>
+  ));
 
   return (
     <BaseTabs.Root
@@ -207,15 +220,7 @@ export function Tabs({
         ) : null}
       </BaseTabs.List>
 
-      {items.map((item) => (
-        <BaseTabs.Panel
-          key={item.value}
-          value={item.value}
-          className={cn('outline-none', fill && 'flex min-h-0 flex-1 flex-col [&[hidden]]:hidden')}
-        >
-          {item.content}
-        </BaseTabs.Panel>
-      ))}
+      {fill ? panels : <AutoHeight>{panels}</AutoHeight>}
     </BaseTabs.Root>
   );
 }
@@ -325,15 +330,8 @@ export function StepWizard({
       </nav>
 
       <div className="min-h-0">
-        <AnimatePresence mode="wait" initial={false}>
-          <m.div
-            key={activeStep.id}
-            initial={{ opacity: 0, y: 6 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -6 }}
-            transition={{ duration: 0.16, ease: 'easeOut' }}
-            className="flex flex-col gap-3"
-          >
+        <AutoHeight>
+          <div key={activeStep.id} className="mg-enter flex flex-col gap-3">
             <div>
               <h2
                 ref={headingRef}
@@ -347,8 +345,8 @@ export function StepWizard({
               ) : null}
             </div>
             <div>{activeStep.content}</div>
-          </m.div>
-        </AnimatePresence>
+          </div>
+        </AutoHeight>
       </div>
 
       <StickyFormActions>

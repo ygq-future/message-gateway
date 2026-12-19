@@ -33,7 +33,7 @@ export interface AdapterSectionProps {
   hookUrl: string;
 }
 
-/** Adapter-specific guide and field mapping, shown inside the technical panel. */
+/** Adapter-specific guide and field mapping, shown in the basic configuration area. */
 export function AdapterSection({ draft, patchMapping, hookUrl }: AdapterSectionProps) {
   const { t } = useI18n();
   const showMapping = draft.adapterType === 'generic_json' || draft.adapterType === 'generic_form';

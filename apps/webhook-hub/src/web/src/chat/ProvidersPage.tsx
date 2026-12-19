@@ -297,6 +297,7 @@ export function ProvidersPanel({ onBindProvider, onChanged }: ProvidersPanelProp
           icon={<Bot className="size-4" />}
           title={t('gateway.providers.emptyTitle')}
           description={t('gateway.providers.emptyDesc')}
+          className="mg-enter"
         />
       ) : (
         <ResponsiveTable

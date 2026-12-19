@@ -12,6 +12,7 @@ import { Radio as BaseRadio } from '@base-ui/react/radio';
 import { RadioGroup as BaseRadioGroup } from '@base-ui/react/radio-group';
 import { Switch as BaseSwitch } from '@base-ui/react/switch';
 import { Check, Eye, EyeOff, Loader2, Minus } from 'lucide-react';
+import { m } from 'motion/react';
 import { cn } from '../cn';
 import { useI18n } from '../i18n';
 
@@ -67,7 +68,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
       disabled={disabled || loading}
       aria-busy={loading || undefined}
       className={cn(
-        'inline-flex shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-md border font-medium whitespace-nowrap transition-colors select-none disabled:cursor-not-allowed',
+        'inline-flex shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-md border font-medium whitespace-nowrap transition-[color,background-color,border-color,opacity,box-shadow,scale] duration-150 ease-out select-none active:scale-[0.98] disabled:cursor-not-allowed disabled:active:scale-100',
         BUTTON_VARIANTS[variant],
         BUTTON_SIZES[size],
         className,
@@ -146,7 +147,7 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(function Input(
     <div
       data-invalid={invalid || undefined}
       className={cn(
-        'mg-field flex min-h-8 w-full items-center gap-2 rounded-md border bg-surface px-2.5 text-[13px] text-fg transition-colors',
+        'mg-field flex min-h-8 w-full items-center gap-2 rounded-md border bg-surface px-2.5 text-[13px] text-fg transition-[border-color,box-shadow,background-color,color] duration-150 ease-out',
         rest.disabled && 'cursor-not-allowed bg-subtle opacity-60',
         className,
       )}
@@ -209,7 +210,7 @@ export const SecretInput = forwardRef<HTMLInputElement, SecretInputProps>(functi
           onClick={() => setVisible((prev) => !prev)}
           aria-pressed={visible}
           aria-label={visible ? t('common.action.hideSecret') : t('common.action.showSecret')}
-          className="inline-flex size-7 items-center justify-center rounded text-fg-muted transition-colors hover:bg-subtle hover:text-fg"
+          className="inline-flex size-7 items-center justify-center rounded text-fg-muted transition-[color,background-color,scale] duration-150 ease-out hover:bg-subtle hover:text-fg active:scale-95"
         >
           {visible ? (
             <EyeOff className="size-3.5" aria-hidden="true" />
@@ -239,7 +240,7 @@ export const Textarea = forwardRef<HTMLTextAreaElement, TextareaProps>(function 
       aria-invalid={invalid || undefined}
       data-invalid={invalid || undefined}
       className={cn(
-        'mg-field w-full min-w-0 resize-y rounded-md border bg-surface px-2.5 py-2 text-[13px] text-fg transition-colors placeholder:text-fg-subtle disabled:cursor-not-allowed disabled:bg-subtle disabled:opacity-60',
+        'mg-field w-full min-w-0 resize-y rounded-md border bg-surface px-2.5 py-2 text-[13px] text-fg transition-[border-color,box-shadow,background-color,color] duration-150 ease-out placeholder:text-fg-subtle disabled:cursor-not-allowed disabled:bg-subtle disabled:opacity-60',
         mono && 'font-mono tabular-nums',
         className,
       )}
@@ -286,7 +287,7 @@ export function Switch({
       aria-label={!label ? ariaLabel : undefined}
       onCheckedChange={(next) => onCheckedChange?.(next)}
       className={cn(
-        'relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full bg-switch-track p-0.5 transition-colors disabled:cursor-not-allowed disabled:opacity-50 data-checked:bg-switch-checked',
+        'relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full bg-switch-track p-0.5 transition-colors duration-150 ease-out focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-50 data-checked:bg-switch-checked',
         !label && className,
       )}
     >
@@ -355,11 +356,11 @@ export function Checkbox({
       aria-label={!label ? ariaLabel : undefined}
       onCheckedChange={(next) => onCheckedChange?.(next)}
       className={cn(
-        'inline-flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-[4px] border border-border-strong bg-surface text-primary-fg transition-colors disabled:cursor-not-allowed disabled:opacity-50 data-checked:border-primary data-checked:bg-primary data-indeterminate:border-primary data-indeterminate:bg-primary',
+        'inline-flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-[4px] border border-border-strong bg-surface text-primary-fg transition-colors duration-150 ease-out focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-50 data-checked:border-primary data-checked:bg-primary data-indeterminate:border-primary data-indeterminate:bg-primary',
         !label && className,
       )}
     >
-      <BaseCheckbox.Indicator className="flex items-center justify-center">
+      <BaseCheckbox.Indicator className="mg-fade flex items-center justify-center">
         {indeterminate ? (
           <Minus className="size-3 stroke-[2.5]" aria-hidden="true" />
         ) : (
@@ -419,6 +420,7 @@ export function RadioGroup<T extends string = string>({
   'aria-labelledby': ariaLabelledBy,
   className,
 }: RadioGroupProps<T>) {
+  const highlightId = useId();
   return (
     <BaseRadioGroup<T>
       value={value}
@@ -430,7 +432,7 @@ export function RadioGroup<T extends string = string>({
         onValueChange?.(next);
       }}
       className={cn(
-        'inline-flex w-fit max-w-full shrink-0 flex-wrap items-center gap-1 self-start rounded-md border border-border bg-canvas/60 p-0.5',
+        'inline-flex w-fit max-w-full shrink-0 flex-wrap items-center gap-1 self-start rounded-md border border-border bg-canvas/60 p-0.5 transition-colors duration-150 ease-out',
         className,
       )}
     >
@@ -440,22 +442,29 @@ export function RadioGroup<T extends string = string>({
           value={option.value}
           disabled={option.disabled}
           className={cn(
-            'inline-flex min-h-8 max-w-full min-w-0 cursor-pointer items-center gap-1.5 rounded px-2.5 text-left text-[13px] font-medium text-fg-muted transition-colors hover:bg-subtle hover:text-fg has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-accent has-[:focus-visible]:ring-offset-1 has-[:focus-visible]:ring-offset-surface data-checked:bg-surface data-checked:text-fg data-checked:shadow-2xs data-disabled:cursor-not-allowed data-disabled:opacity-45',
+            'relative inline-flex min-h-8 max-w-full min-w-0 cursor-pointer items-center gap-1.5 rounded px-2.5 text-left text-[13px] font-medium text-fg-muted transition-colors duration-150 ease-out hover:text-fg focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-1 focus-visible:ring-offset-surface data-checked:text-fg data-disabled:cursor-not-allowed data-disabled:opacity-45 data-unchecked:hover:bg-subtle',
             option.description && 'items-start py-1.5',
           )}
         >
+          <BaseRadio.Indicator aria-hidden="true" className="pointer-events-none absolute inset-0">
+            <m.span
+              layoutId={highlightId}
+              className="absolute inset-0 rounded border border-accent/70 bg-accent/20 dark:bg-accent/25"
+              transition={{ duration: 0.19, ease: 'easeOut' }}
+            />
+          </BaseRadio.Indicator>
           <span
             aria-hidden="true"
             className={cn(
-              'inline-flex size-3.5 shrink-0 items-center justify-center rounded-full border border-border-strong',
+              'relative inline-flex size-3.5 shrink-0 items-center justify-center rounded-full border border-border-strong transition-colors duration-150',
               option.description && 'mt-0.5',
             )}
           >
             <BaseRadio.Indicator className="flex items-center justify-center">
-              <span className="size-1.5 rounded-full bg-accent" />
+              <span className="mg-fade size-1.5 rounded-full bg-accent" />
             </BaseRadio.Indicator>
           </span>
-          <span className="min-w-0 flex-1">
+          <span className="relative min-w-0 flex-1">
             <span className="block break-words whitespace-normal">{option.label}</span>
             {option.description ? (
               <span className="mt-0.5 block text-[11px] leading-snug font-normal break-words whitespace-normal text-fg-muted">
@@ -515,12 +524,12 @@ export function FormField({
       </div>
       {typeof children === 'function' ? children({ id, describedBy, invalid }) : children}
       {hint ? (
-        <p id={hintId} className="text-[11px] leading-snug text-fg-muted">
+        <p id={hintId} className="mg-enter text-[11px] leading-snug text-fg-muted">
           {hint}
         </p>
       ) : null}
       {error ? (
-        <p id={errorId} role="alert" className="text-xs text-danger">
+        <p id={errorId} role="alert" className="mg-enter text-xs text-danger">
           {error}
         </p>
       ) : null}

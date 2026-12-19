@@ -477,6 +477,28 @@ export const gatewayApi = {
     }),
 };
 
+type ChannelIdentity = Pick<ChannelAlias, 'id' | 'alias' | 'displayName'>;
+
+export function deliveryChannelNames(channels: readonly ChannelIdentity[]) {
+  const byId = new Map<string, string>();
+  const byAlias = new Map<string, string>();
+  for (const channel of channels) {
+    const name = channel.displayName.trim();
+    if (name) {
+      byId.set(channel.id, name);
+      byAlias.set(channel.alias, name);
+    }
+  }
+  return ({ channelAliasId, channelAlias }: Pick<DeliveryJob, 'channelAliasId' | 'channelAlias'>) =>
+    // A deleted destination's alias may have been reassigned.
+    (channelAliasId ? byId.get(channelAliasId) : byAlias.get(channelAlias)) ?? channelAlias;
+}
+
+export function formatDeliveryChannelOption({ alias, displayName }: ChannelIdentity) {
+  const name = displayName.trim();
+  return name && name !== alias ? `${name} (${alias})` : alias;
+}
+
 export function formatShortTimestamp(iso: string | null | undefined, locale: string): string {
   if (!iso) return '—';
   const date = new Date(iso);

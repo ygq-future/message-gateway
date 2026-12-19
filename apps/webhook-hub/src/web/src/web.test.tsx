@@ -488,6 +488,7 @@ describe('Webhook Hub Slice 08 Web UI contracts', () => {
     for (const title of ['入站', '标准化', '脱敏', 'AI', '路由', '本地可逆还原']) {
       expect(html).toContain(title);
     }
+    expect(html.match(/<details\b[^>]*\bopen\b[^>]*><summary\b/g)).toHaveLength(5);
     expect(html).toContain('将派发');
     expect(html).toContain('Code 654321');
     expect(html).toContain('8');

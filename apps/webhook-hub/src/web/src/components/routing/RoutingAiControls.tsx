@@ -127,7 +127,7 @@ export function RoutingAiControls({ draft, patch, locked }: RoutingAiControlsPro
       </div>
 
       {expanded ? (
-        <div className="flex flex-col gap-3 border-t border-border pt-2">
+        <div className="mg-enter flex flex-col gap-3 border-t border-border pt-2">
           {/* Categories */}
           <div className="flex flex-col gap-2">
             <span className="text-[11px] font-medium text-fg-muted">

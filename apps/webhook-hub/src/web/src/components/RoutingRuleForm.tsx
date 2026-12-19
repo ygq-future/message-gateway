@@ -1,6 +1,7 @@
-import { useState, type RefObject, type SubmitEvent } from 'react';
+import { useId, useState, type RefObject, type SubmitEvent } from 'react';
 import type { ChannelAliasSummary } from '@mg/shared/contracts';
 import {
+  AnimatedNotice,
   Badge,
   Button,
   Checkbox,
@@ -68,41 +69,39 @@ function TextConditionEditor({
   caseLabel,
 }: TextConditionEditorProps) {
   return (
-    <div
-      className={`flex flex-col gap-2 rounded-md border border-border bg-surface px-2.5 ${
-        draft.enabled ? 'py-2' : 'py-1.5'
-      }`}
-    >
+    <div className="rounded-md border border-border bg-surface px-2.5 py-1.5">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <Checkbox
           checked={draft.enabled}
           onCheckedChange={(checked) => patch({ enabled: checked })}
           label={label}
         />
-        {draft.enabled ? (
+        <div inert={!draft.enabled} className="transition-opacity duration-150 inert:opacity-0">
           <Checkbox
             checked={draft.caseSensitive}
             onCheckedChange={(checked) => patch({ caseSensitive: checked })}
             label={caseLabel}
           />
-        ) : null}
-      </div>
-      {draft.enabled ? (
-        <div className="grid grid-cols-1 gap-2 sm:grid-cols-[110px_minmax(0,1fr)]">
-          <Select
-            value={draft.mode}
-            options={modeOptions}
-            onValueChange={(value) => patch({ mode: value })}
-            aria-label={`${label} ${matchModeLabel}`}
-          />
-          <Input
-            value={draft.value}
-            onChange={(event) => patch({ value: event.target.value })}
-            placeholder={placeholder}
-            aria-label={label}
-          />
         </div>
-      ) : null}
+      </div>
+      <div className="mg-disclosure" inert={!draft.enabled}>
+        <div>
+          <div className="grid grid-cols-1 gap-2 pt-2 sm:grid-cols-[110px_minmax(0,1fr)]">
+            <Select
+              value={draft.mode}
+              options={modeOptions}
+              onValueChange={(value) => patch({ mode: value })}
+              aria-label={`${label} ${matchModeLabel}`}
+            />
+            <Input
+              value={draft.value}
+              onChange={(event) => patch({ value: event.target.value })}
+              placeholder={placeholder}
+              aria-label={label}
+            />
+          </div>
+        </div>
+      </div>
     </div>
   );
 }
@@ -182,6 +181,7 @@ export function RoutingRuleForm({
       draft.content.enabled,
     ),
   );
+  const filtersId = useId();
   const filtersOpen = filtersOpenProp ?? internalFiltersOpen;
   const setFiltersOpen = (open: boolean) => {
     setInternalFiltersOpen(open);
@@ -260,6 +260,7 @@ export function RoutingRuleForm({
       next.filter((value) => value.startsWith('source:')).map((value) => value.slice(7)),
     );
     patch({
+      sourceMatch: 'any',
       mailboxIds: sourceOptions
         .filter(
           (option) => option.value.startsWith('mailbox:') && mailboxSet.has(option.value.slice(8)),
@@ -325,7 +326,7 @@ export function RoutingRuleForm({
           </div>
         </div>
 
-        <div className="flex flex-col gap-2">
+        <div>
           {mailboxes.length > 0 ||
           sources.length > 0 ||
           unknownSourceKeys.length > 0 ||
@@ -347,74 +348,82 @@ export function RoutingRuleForm({
             <p className="text-[11px] text-fg-muted">{t('hub.routing.sources.empty')}</p>
           )}
 
-          {draft.sourceTypes.length > 0 ? (
-            <p className="text-[11px] text-fg-muted">
-              {t('hub.routing.sources.legacyTypes', {
-                types: draft.sourceTypes.map((type) => t(SOURCE_TYPE_KEYS[type])).join(', '),
-              })}
-            </p>
-          ) : null}
+          <AnimatedNotice>
+            {draft.sourceTypes.length > 0 ? (
+              <p className="pt-2 text-[11px] text-fg-muted">
+                {t('hub.routing.sources.legacyTypes', {
+                  types: draft.sourceTypes.map((type) => t(SOURCE_TYPE_KEYS[type])).join(', '),
+                })}
+              </p>
+            ) : null}
+          </AnimatedNotice>
         </div>
 
-        <details
-          className="group rounded-md border border-border bg-canvas/50"
-          open={filtersOpen}
-          onToggle={(event) => setFiltersOpen((event.target as HTMLDetailsElement).open)}
-        >
-          <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-3 py-2 text-xs font-medium text-fg select-none [&::-webkit-details-marker]:hidden">
+        <div className="rounded-md border border-border bg-canvas/50">
+          <button
+            type="button"
+            aria-expanded={filtersOpen}
+            aria-controls={filtersId}
+            onClick={() => setFiltersOpen(!filtersOpen)}
+            className="group flex w-full cursor-pointer items-center justify-between gap-2 rounded-md px-3 py-2 text-xs font-medium text-fg select-none hover:bg-subtle"
+          >
             <span className="flex min-w-0 items-center gap-2">
               <span>{t('hub.routing.moreFilters')}</span>
               {activeFilterCount > 0 ? <Badge tone="neutral">{activeFilterCount}</Badge> : null}
             </span>
             <ChevronDown
-              className="size-3.5 shrink-0 text-fg-muted transition-transform group-open:rotate-180 motion-reduce:transition-none"
+              className="size-3.5 shrink-0 text-fg-muted transition-transform group-aria-expanded:rotate-180"
               aria-hidden="true"
             />
-          </summary>
-          <div className="flex flex-col gap-2 border-t border-border p-2.5">
-            <FormField label={t('hub.routing.conditions.sourceTypes')}>
-              {() => (
-                <div className="flex flex-wrap gap-x-3 gap-y-1.5">
-                  {sourceTypeItems.map((type) => (
-                    <Checkbox
-                      key={type}
-                      checked={draft.sourceTypes.includes(type)}
-                      onCheckedChange={(checked) => toggleSourceType(type, checked)}
-                      label={t(SOURCE_TYPE_KEYS[type])}
-                    />
-                  ))}
-                </div>
-              )}
-            </FormField>
-            <TextConditionEditor
-              label={t('hub.routing.conditions.sender')}
-              draft={draft.sender}
-              patch={(next) => patch({ sender: { ...draft.sender, ...next } })}
-              modeOptions={textModeOptions}
-              placeholder={t('hub.routing.conditions.value')}
-              matchModeLabel={t('hub.routing.conditions.mode')}
-              caseLabel={t('hub.routing.conditions.caseSensitive')}
-            />
-            <TextConditionEditor
-              label={t('hub.routing.conditions.titleField')}
-              draft={draft.title}
-              patch={(next) => patch({ title: { ...draft.title, ...next } })}
-              modeOptions={textModeOptions}
-              placeholder={t('hub.routing.conditions.value')}
-              matchModeLabel={t('hub.routing.conditions.mode')}
-              caseLabel={t('hub.routing.conditions.caseSensitive')}
-            />
-            <TextConditionEditor
-              label={t('hub.routing.conditions.content')}
-              draft={draft.content}
-              patch={(next) => patch({ content: { ...draft.content, ...next } })}
-              modeOptions={textModeOptions}
-              placeholder={t('hub.routing.conditions.value')}
-              matchModeLabel={t('hub.routing.conditions.mode')}
-              caseLabel={t('hub.routing.conditions.caseSensitive')}
-            />
+          </button>
+          <div id={filtersId} className="mg-disclosure" inert={!filtersOpen}>
+            <div>
+              <div className="flex flex-col gap-2 border-t border-border p-2.5">
+                <FormField label={t('hub.routing.conditions.sourceTypes')}>
+                  {() => (
+                    <div className="flex flex-wrap gap-x-3 gap-y-1.5">
+                      {sourceTypeItems.map((type) => (
+                        <Checkbox
+                          key={type}
+                          checked={draft.sourceTypes.includes(type)}
+                          onCheckedChange={(checked) => toggleSourceType(type, checked)}
+                          label={t(SOURCE_TYPE_KEYS[type])}
+                        />
+                      ))}
+                    </div>
+                  )}
+                </FormField>
+                <TextConditionEditor
+                  label={t('hub.routing.conditions.sender')}
+                  draft={draft.sender}
+                  patch={(next) => patch({ sender: { ...draft.sender, ...next } })}
+                  modeOptions={textModeOptions}
+                  placeholder={t('hub.routing.conditions.value')}
+                  matchModeLabel={t('hub.routing.conditions.mode')}
+                  caseLabel={t('hub.routing.conditions.caseSensitive')}
+                />
+                <TextConditionEditor
+                  label={t('hub.routing.conditions.titleField')}
+                  draft={draft.title}
+                  patch={(next) => patch({ title: { ...draft.title, ...next } })}
+                  modeOptions={textModeOptions}
+                  placeholder={t('hub.routing.conditions.value')}
+                  matchModeLabel={t('hub.routing.conditions.mode')}
+                  caseLabel={t('hub.routing.conditions.caseSensitive')}
+                />
+                <TextConditionEditor
+                  label={t('hub.routing.conditions.content')}
+                  draft={draft.content}
+                  patch={(next) => patch({ content: { ...draft.content, ...next } })}
+                  modeOptions={textModeOptions}
+                  placeholder={t('hub.routing.conditions.value')}
+                  matchModeLabel={t('hub.routing.conditions.mode')}
+                  caseLabel={t('hub.routing.conditions.caseSensitive')}
+                />
+              </div>
+            </div>
           </div>
-        </details>
+        </div>
       </section>
 
       {/* Section 2: Notification Mode */}
@@ -462,8 +471,8 @@ export function RoutingRuleForm({
       </section>
 
       {/* Section 3: Destinations */}
-      <section className="flex flex-col gap-2">
-        <div>
+      <section>
+        <div className="mb-2">
           <h3 className="text-xs font-semibold text-fg">{t('hub.routing.section.targets')}</h3>
         </div>
 
@@ -475,14 +484,15 @@ export function RoutingRuleForm({
           onDestinationCreated={onDestinationCreated}
           allowAutoPreselect={isNewRule}
         />
+        <AnimatedNotice>
+          {effectSummary ? (
+            <section className="mt-4 rounded-md border border-accent/25 bg-accent-soft/20 px-3 py-2 text-xs">
+              <span className="font-semibold text-fg">{t('hub.routing.effectSummaryLabel')}：</span>
+              <span className="text-fg-muted">{effectSummary}</span>
+            </section>
+          ) : null}
+        </AnimatedNotice>
       </section>
-
-      {effectSummary ? (
-        <section className="rounded-md border border-accent/25 bg-accent-soft/20 px-3 py-2 text-xs">
-          <span className="font-semibold text-fg">{t('hub.routing.effectSummaryLabel')}：</span>
-          <span className="text-fg-muted">{effectSummary}</span>
-        </section>
-      ) : null}
 
       <RoutingOptions
         draft={draft}

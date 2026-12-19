@@ -2,6 +2,7 @@ import { ProxyFields } from './ProxyFields';
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import type { ChannelAliasSummary } from '@mg/shared/contracts';
 import {
+  DrawerPresence,
   Badge,
   Button,
   Checkbox,
@@ -109,14 +110,17 @@ export function DestinationQuickWizard({
   initialProviderId,
 }: DestinationQuickWizardProps) {
   const { t } = useI18n();
-  if (!open) return null;
   return (
-    <WizardDrawerHost
-      title={t('hub.dest.wizard.title')}
-      onOpenChange={onOpenChange}
-      onCompleted={onCompleted}
-      initialProviderId={initialProviderId}
-    />
+    <DrawerPresence>
+      {open && (
+        <WizardDrawerHost
+          title={t('hub.dest.wizard.title')}
+          onOpenChange={onOpenChange}
+          onCompleted={onCompleted}
+          initialProviderId={initialProviderId}
+        />
+      )}
+    </DrawerPresence>
   );
 }
 
@@ -745,7 +749,7 @@ export function DestinationQuickForm({
         className="flex flex-col gap-2 rounded-md border border-border bg-subtle/40 p-2.5"
       >
         {target ? (
-          <div className="flex flex-col gap-2">
+          <div className="mg-enter flex flex-col gap-2">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="flex min-w-0 items-center gap-1.5 text-xs font-medium text-fg">
                 <span className="truncate">
@@ -813,7 +817,7 @@ export function DestinationQuickForm({
             />
 
             {captureMode === 'manual' ? (
-              <div className="flex flex-col gap-2">
+              <div className="mg-enter flex flex-col gap-2">
                 <p className="text-[11px] text-fg-muted">
                   {platform === 'telegram'
                     ? t('hub.dest.wizard.manualHintTelegram')
@@ -879,7 +883,7 @@ export function DestinationQuickForm({
                 </div>
               </div>
             ) : listening && session ? (
-              <div className="flex flex-col gap-2">
+              <div className="mg-enter flex flex-col gap-2">
                 <p className="text-[11px] text-fg-muted">{t('hub.dest.wizard.bindCodeHint')}</p>
                 <div className="flex items-center justify-between gap-2 rounded border border-border bg-surface px-2.5 py-1.5">
                   <code className="truncate font-mono text-sm font-semibold text-fg select-all">
@@ -898,7 +902,7 @@ export function DestinationQuickForm({
                   className="h-1.5 w-full overflow-hidden rounded-full bg-subtle"
                 >
                   <div
-                    className="h-full rounded-full bg-accent transition-[width] duration-500 ease-linear"
+                    className="h-full rounded-full bg-accent transition-[width] duration-200 ease-out"
                     style={{ width: `${countdownPercent}%` }}
                   />
                 </div>

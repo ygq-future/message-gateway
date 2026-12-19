@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import {
+  DrawerPresence,
   Badge,
   Button,
   CodeBlock,
@@ -532,7 +533,7 @@ export function AiPage() {
             content: (
               <div className="flex flex-col gap-4">
                 {loading ? (
-                  <Skeleton className="h-40 w-full" />
+                  <Skeleton className="mg-fade h-40 w-full" />
                 ) : (
                   <ResponsiveTable
                     columns={columns}
@@ -603,23 +604,25 @@ export function AiPage() {
         ]}
       />
 
-      {drawerOpen ? (
-        <AiProviderDrawer
-          key={editing?.id ?? 'new'}
-          open={drawerOpen}
-          provider={editing}
-          onOpenChange={setDrawerOpen}
-          onSaved={(saved) => {
-            setProviders((prev) => {
-              const index = prev.findIndex((row) => row.id === saved.id);
-              if (index === -1) return [...prev, saved];
-              return prev.map((row) => (row.id === saved.id ? saved : row));
-            });
-            void refreshReadiness();
-            setDrawerOpen(false);
-          }}
-        />
-      ) : null}
+      <DrawerPresence>
+        {drawerOpen ? (
+          <AiProviderDrawer
+            key={editing?.id ?? 'new'}
+            open={drawerOpen}
+            provider={editing}
+            onOpenChange={setDrawerOpen}
+            onSaved={(saved) => {
+              setProviders((prev) => {
+                const index = prev.findIndex((row) => row.id === saved.id);
+                if (index === -1) return [...prev, saved];
+                return prev.map((row) => (row.id === saved.id ? saved : row));
+              });
+              void refreshReadiness();
+              setDrawerOpen(false);
+            }}
+          />
+        ) : null}
+      </DrawerPresence>
 
       {policy && policyDefaults ? (
         <AiPolicyDrawer

@@ -34,7 +34,7 @@ export function GuardTestPanelView({
   return (
     <section
       aria-label={t('hub.redaction.guard.test.title')}
-      className="flex flex-col gap-2.5 rounded-md border border-border bg-subtle/40 p-3"
+      className="mg-enter flex flex-col gap-2.5 rounded-md border border-border bg-subtle/40 p-3"
     >
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="flex min-w-0 flex-col gap-0.5">
@@ -89,7 +89,7 @@ export function GuardTestPanelView({
       ) : null}
 
       {result ? (
-        <div className="flex flex-col gap-2">
+        <div className="mg-fade flex flex-col gap-2">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="text-xs font-medium text-fg">
               {t('hub.redaction.guard.test.result')}

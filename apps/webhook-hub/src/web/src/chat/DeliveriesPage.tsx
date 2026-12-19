@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Badge,
   Button,
@@ -18,6 +18,8 @@ import {
 import { Eye, RefreshCw, RotateCcw } from 'lucide-react';
 import {
   formatShortTimestamp,
+  deliveryChannelNames,
+  formatDeliveryChannelOption,
   gatewayApi,
   type ChannelAlias,
   type DeliveryDetailResponse,
@@ -76,6 +78,7 @@ export function DeliveriesPage({ onDeadLetterCountChange, embedded = false }: De
   const [detailOpen, setDetailOpen] = useState(false);
   const [detailLoading, setDetailLoading] = useState(false);
   const [detail, setDetail] = useState<DeliveryDetailResponse | null>(null);
+  const channelName = useMemo(() => deliveryChannelNames(channels), [channels]);
 
   useEffect(() => {
     let active = true;
@@ -84,13 +87,19 @@ export function DeliveriesPage({ onDeadLetterCountChange, embedded = false }: De
       .then((res) => {
         if (active) setChannels(res.channels);
       })
-      .catch(() => {
-        // Channel list is optional for filtering.
+      .catch((err: unknown) => {
+        if (!active) return;
+        toast.notify({
+          tone: 'error',
+          title: t('gateway.error.loadFailed', {
+            message: err instanceof Error ? err.message : String(err),
+          }),
+        });
       });
     return () => {
       active = false;
     };
-  }, []);
+  }, [refreshToken, t, toast]);
 
   useEffect(() => {
     let active = true;
@@ -249,7 +258,7 @@ export function DeliveriesPage({ onDeadLetterCountChange, embedded = false }: De
 
   const channelOptions: SelectOption[] = [
     { value: '__all__', label: t('gateway.deliveries.filterAllAliases') },
-    ...channels.map((ch) => ({ value: ch.alias, label: `${ch.displayName} (${ch.alias})` })),
+    ...channels.map((ch) => ({ value: ch.alias, label: formatDeliveryChannelOption(ch) })),
   ];
 
   const columns: TableColumn<DeliveryJob>[] = [
@@ -275,19 +284,24 @@ export function DeliveriesPage({ onDeadLetterCountChange, embedded = false }: De
       header: t('gateway.deliveries.col.channel'),
       mobilePrimary: true,
       cellClassName: 'min-w-0',
-      cell: (row) => (
-        <div className="flex min-w-0 flex-col gap-0.5">
-          <div className="flex min-w-0 items-center gap-1.5">
-            <span className="truncate font-mono font-medium text-fg">{row.channelAlias}</span>
-            <Badge tone="accent">{row.providerType === 'qq_official' ? 'QQ' : 'TG'}</Badge>
+      cell: (row) => {
+        const name = channelName(row);
+        return (
+          <div className="flex min-w-0 flex-col gap-0.5">
+            <div className="flex min-w-0 items-center gap-1.5">
+              <span className="truncate font-medium text-fg" title={row.channelAlias}>
+                {name}
+              </span>
+              <Badge tone="accent">{row.providerType === 'qq_official' ? 'QQ' : 'TG'}</Badge>
+            </div>
+            {row.title ? (
+              <span className="truncate text-xs text-fg-muted" title={row.title}>
+                {row.title}
+              </span>
+            ) : null}
           </div>
-          {row.title ? (
-            <span className="truncate text-xs text-fg-muted" title={row.title}>
-              {row.title}
-            </span>
-          ) : null}
-        </div>
-      ),
+        );
+      },
     },
     {
       key: 'status',
@@ -533,6 +547,7 @@ export function DeliveriesPage({ onDeadLetterCountChange, embedded = false }: De
         open={detailOpen}
         onOpenChange={setDetailOpen}
         detail={detail}
+        channelName={detail ? channelName(detail.delivery) : undefined}
         loading={detailLoading}
         redriving={detail !== null && redrivingId === detail.delivery.id}
         statusTone={statusBadgeTone}

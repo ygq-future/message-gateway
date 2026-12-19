@@ -44,6 +44,8 @@ const routingTextConditionSchema = z.object({
 export type RoutingTextCondition = z.infer<typeof routingTextConditionSchema>;
 
 export const routingConditionsSchema = z.object({
+  /** Mixed selections opt into union matching. Existing stored filters remain conjunctive. */
+  sourceMatch: z.literal('any').optional(),
   /** External webhook source keys. Internal mail routing should use `mailboxIds`. */
   sourceKeys: z.array(z.string().trim().min(1).max(128)).max(50).optional(),
   /** Internal Mail Collector mailbox ids (`event.metadata.accountId`). */

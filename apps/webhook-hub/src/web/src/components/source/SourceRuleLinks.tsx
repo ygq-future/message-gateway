@@ -12,12 +12,18 @@ import {
 
 export interface SourceRuleLinksProps {
   sourceRef: string | null;
+  webhookType?: string;
   linkedRules: ReadonlyArray<LinkedSourceRule>;
   className?: string;
 }
 
 /** Lists rules linked to one source, with direct links to edit or create rules in Routing. */
-export function SourceRuleLinks({ sourceRef, linkedRules, className }: SourceRuleLinksProps) {
+export function SourceRuleLinks({
+  sourceRef,
+  webhookType,
+  linkedRules,
+  className,
+}: SourceRuleLinksProps) {
   const editor = useContext(SourceRuleContext);
   const { ready } = useAiReadiness();
   const { t } = useI18n();
@@ -31,13 +37,13 @@ export function SourceRuleLinks({ sourceRef, linkedRules, className }: SourceRul
   const newHref = `${sectionPath('routing')}?sourceRef=${encodeURIComponent(sourceRef)}`;
   const source = parseRoutingSourceRef(sourceRef);
   const selected = linkedRules.map(({ rule }) => rule.id);
-  const sourceType = source?.kind === 'webhook' ? editor?.sourceTypes.get(source.key) : undefined;
+  const sourceType =
+    source?.kind === 'webhook' ? (webhookType ?? editor?.sourceTypes.get(source.key)) : undefined;
   const options =
     editor && source
-      ? editor.rules.flatMap((rule) => {
+      ? editor.rules.map((rule) => {
           const active = selected.includes(rule.id);
           const editable = canToggleRuleSource(rule, source, sourceType);
-          if (!active && !editable) return [];
           const targets = rule.targetChannelAliases.map(
             (alias) => editor.destinations.get(alias) ?? alias,
           );
@@ -49,14 +55,12 @@ export function SourceRuleLinks({ sourceRef, linkedRules, className }: SourceRul
           ]
             .filter(Boolean)
             .join(' · ');
-          return [
-            {
-              value: rule.id,
-              label: rule.name,
-              description,
-              disabled: !editable || (!active && !ready && rule.mode !== 'direct'),
-            },
-          ];
+          return {
+            value: rule.id,
+            label: rule.name,
+            description,
+            disabled: !editable || (!active && !ready && rule.mode !== 'direct'),
+          };
         })
       : [];
   function change(next: string[]) {
@@ -103,18 +107,13 @@ export function SourceRuleLinks({ sourceRef, linkedRules, className }: SourceRul
         </div>
       ))}
       {!linkedRules.length && (
-        <>
-          {!options.length ? (
-            <span className="text-xs text-fg-muted">{t('hub.sources.rules.none')}</span>
-          ) : null}
-          <a
-            href={newHref}
-            className="inline-flex w-fit items-center gap-1 text-xs text-accent hover:underline focus-visible:outline-accent"
-          >
-            <Plus className="size-3" aria-hidden="true" />
-            {t('hub.routing.add')}
-          </a>
-        </>
+        <a
+          href={newHref}
+          className="inline-flex w-fit items-center gap-1 text-xs text-accent hover:underline focus-visible:outline-accent"
+        >
+          <Plus className="size-3" aria-hidden="true" />
+          {t('hub.routing.add')}
+        </a>
       )}
     </div>
   );

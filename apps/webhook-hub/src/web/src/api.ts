@@ -456,6 +456,7 @@ export interface TextCondition {
 }
 
 export interface RoutingConditions {
+  sourceMatch?: 'any';
   sourceKeys?: string[];
   mailboxIds?: string[];
   sourceTypes?: SourceType[];

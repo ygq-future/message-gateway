@@ -1,14 +1,13 @@
-import { Button, FormField, Input, Select, Switch, Textarea, CodeBlock, useI18n } from '@mg/ui';
+import { Button, CodeBlock, FormField, Input, Select, Switch, Textarea, useI18n } from '@mg/ui';
 import { ChevronDown, QrCode } from 'lucide-react';
 import type { AdminSource, SourceType } from '../../api';
 import { AdapterSection } from './AdapterSection';
 import { AuthSection } from './AuthSection';
 import type { SourceDraft } from './model';
+
 export function WebhookSettings({
   draft,
   patch,
-  advancedOpen,
-  setAdvancedOpen,
   source,
   hookUrl,
   setKeyTouched,
@@ -17,8 +16,6 @@ export function WebhookSettings({
 }: {
   draft: SourceDraft;
   patch: (data: Partial<SourceDraft>) => void;
-  advancedOpen: boolean;
-  setAdvancedOpen: (open: boolean) => void;
   source: AdminSource | null;
   hookUrl: string;
   setKeyTouched: (value: boolean) => void;
@@ -37,160 +34,35 @@ export function WebhookSettings({
     { value: 'custom', label: t('hub.sources.type.custom') },
   ];
   return (
-    <details
-      className="group rounded-lg border border-border bg-subtle/40"
-      open={advancedOpen}
-      onToggle={(event) => setAdvancedOpen((event.target as HTMLDetailsElement).open)}
-    >
-      <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-3 py-2 text-xs font-medium text-fg select-none [&::-webkit-details-marker]:hidden">
-        <span className="min-w-0">
-          <span>{t('hub.sources.advanced')}</span>
-          <span className="ml-2 font-normal text-fg-muted">{t('hub.sources.advancedHint')}</span>
-        </span>
-        <ChevronDown
-          className="size-3.5 shrink-0 text-fg-muted transition-transform group-open:rotate-180 motion-reduce:transition-none"
-          aria-hidden="true"
-        />
-      </summary>
-      <div className="flex flex-col gap-4 border-t border-border p-3">
-        <section className="flex flex-col gap-3">
-          <FormField
-            label={t('hub.sources.field.key')}
-            htmlFor="source-key"
-            hint={source ? undefined : t('hub.sources.field.keyAuto')}
-            required={!source}
-          >
-            {({ id }) => (
-              <div className="flex items-center gap-2">
-                <Input
-                  id={id}
-                  value={draft.key}
-                  disabled={Boolean(source)}
-                  mono
-                  onChange={(event) => {
-                    setKeyTouched(true);
-                    patch({ key: event.target.value });
-                  }}
-                  placeholder={t('hub.sources.field.keyPlaceholder')}
-                />
-                {!source ? (
-                  <Button type="button" size="sm" variant="outline" onClick={regenerateKey}>
-                    {t('hub.sources.field.regenerateKey')}
-                  </Button>
-                ) : null}
-              </div>
-            )}
-          </FormField>
-          <div className="flex flex-wrap items-center gap-3">
-            <CodeBlock
-              label={t('hub.sources.guide.urlLabel')}
-              code={hookUrl}
-              language="url"
-              className="min-w-0 flex-1"
-            />
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              leadingIcon={<QrCode className="size-3.5" />}
-              onClick={() => setQrOpen(true)}
-            >
-              {t('hub.network.qr')}
-            </Button>
-          </div>
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <FormField label={t('hub.sources.field.sourceType')}>
-              {({ id }) => (
-                <Select
-                  id={id}
-                  value={draft.sourceType}
-                  options={sourceTypeOptions}
-                  onValueChange={(value) => patch({ sourceType: value })}
-                />
-              )}
-            </FormField>
-            <FormField label={t('hub.sources.field.mode')} hint={t('hub.sources.modeHint')}>
-              {({ id }) => (
-                <Select
-                  id={id}
-                  value={draft.mode}
-                  options={[
-                    { value: 'pipeline', label: t('hub.sources.mode.pipeline') },
-                    { value: 'reply', label: t('hub.sources.mode.reply') },
-                  ]}
-                  onValueChange={(value) => patch({ mode: value })}
-                />
-              )}
-            </FormField>
-          </div>
-          <Switch
-            checked={draft.enabled}
-            onCheckedChange={(checked) => patch({ enabled: checked })}
-            label={t('hub.sources.field.enabled')}
-          />
-        </section>
-
+    <>
+      <section className="flex flex-col gap-3">
         <AdapterSection draft={draft} patch={patch} patchMapping={patchMapping} hookUrl={hookUrl} />
 
-        <AuthSection draft={draft} isEdit={Boolean(source)} patch={patch} patchHmac={patchHmac} />
-
-        <section className="flex flex-col gap-3">
-          <h3 className="text-xs font-semibold text-fg">{t('hub.sources.rate.title')}</h3>
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <FormField label={t('hub.sources.rate.limit')} htmlFor="source-rate-limit">
-              {({ id }) => (
-                <Input
-                  id={id}
-                  value={draft.rateLimit}
-                  inputMode="numeric"
-                  mono
-                  onChange={(event) => patch({ rateLimit: event.target.value })}
-                />
-              )}
-            </FormField>
-            <FormField label={t('hub.sources.rate.window')} htmlFor="source-rate-window">
-              {({ id }) => (
-                <Input
-                  id={id}
-                  value={draft.rateWindow}
-                  inputMode="numeric"
-                  mono
-                  onChange={(event) => patch({ rateWindow: event.target.value })}
-                />
-              )}
-            </FormField>
-          </div>
-        </section>
-
-        <section className="flex flex-col gap-3">
-          <h3 className="text-xs font-semibold text-fg">{t('hub.sources.dedup.title')}</h3>
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <FormField label={t('hub.sources.dedup.window')} htmlFor="source-dedup-window">
-              {({ id }) => (
-                <Input
-                  id={id}
-                  value={draft.dedupWindow}
-                  inputMode="numeric"
-                  mono
-                  onChange={(event) => patch({ dedupWindow: event.target.value })}
-                />
-              )}
-            </FormField>
-            <FormField
-              label={t('hub.sources.dedup.header')}
-              hint={t('hub.sources.dedup.headerHint')}
-            >
-              {({ id }) => (
-                <Input
-                  id={id}
-                  value={draft.dedupHeaderName}
-                  mono
-                  onChange={(event) => patch({ dedupHeaderName: event.target.value })}
-                />
-              )}
-            </FormField>
-          </div>
-        </section>
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <FormField label={t('hub.sources.field.sourceType')}>
+            {({ id }) => (
+              <Select
+                id={id}
+                value={draft.sourceType}
+                options={sourceTypeOptions}
+                onValueChange={(value) => patch({ sourceType: value })}
+              />
+            )}
+          </FormField>
+          <FormField label={t('hub.sources.field.mode')} hint={t('hub.sources.modeHint')}>
+            {({ id }) => (
+              <Select
+                id={id}
+                value={draft.mode}
+                options={[
+                  { value: 'pipeline', label: t('hub.sources.mode.pipeline') },
+                  { value: 'reply', label: t('hub.sources.mode.reply') },
+                ]}
+                onValueChange={(value) => patch({ mode: value })}
+              />
+            )}
+          </FormField>
+        </div>
 
         {draft.mode === 'reply' ? (
           <section className="flex flex-col gap-3">
@@ -239,29 +111,151 @@ export function WebhookSettings({
           </section>
         ) : null}
 
-        <section className="flex flex-col gap-3">
-          <h3 className="text-xs font-semibold text-fg">{t('hub.sources.retain.title')}</h3>
-          <Switch
-            checked={draft.retainRawPayload}
-            onCheckedChange={(checked) => patch({ retainRawPayload: checked })}
-            label={t('hub.sources.retain.enabled')}
-            description={t('hub.sources.retain.enabledHint')}
+        <div className="flex flex-wrap items-center gap-2">
+          <CodeBlock
+            label={t('hub.sources.guide.urlLabel')}
+            code={hookUrl}
+            language="url"
+            className="min-w-0 flex-1"
           />
-          {draft.retainRawPayload ? (
-            <FormField label={t('hub.sources.retain.days')} htmlFor="source-retention-days">
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            leadingIcon={<QrCode className="size-3.5" />}
+            onClick={() => setQrOpen(true)}
+          >
+            {t('hub.network.qr')}
+          </Button>
+        </div>
+      </section>
+
+      <details className="group/advanced rounded-lg border border-border bg-subtle/40">
+        <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-3 py-2 text-xs font-medium text-fg select-none [&::-webkit-details-marker]:hidden">
+          <span className="min-w-0">
+            <span>{t('hub.sources.advanced')}</span>
+            <span className="ml-2 font-normal text-fg-muted">{t('hub.sources.advancedHint')}</span>
+          </span>
+          <ChevronDown
+            className="size-3.5 shrink-0 text-fg-muted transition-transform group-open/advanced:rotate-180 motion-reduce:transition-none"
+            aria-hidden="true"
+          />
+        </summary>
+        <div className="flex flex-col gap-4 border-t border-border p-3">
+          <section className="flex flex-col gap-3">
+            <FormField
+              label={t('hub.sources.field.key')}
+              htmlFor="source-key"
+              hint={source ? undefined : t('hub.sources.field.keyAuto')}
+              required={!source}
+            >
               {({ id }) => (
-                <Input
-                  id={id}
-                  value={draft.rawRetentionDays}
-                  inputMode="numeric"
-                  mono
-                  onChange={(event) => patch({ rawRetentionDays: event.target.value })}
-                />
+                <div className="flex items-center gap-2">
+                  <Input
+                    id={id}
+                    value={draft.key}
+                    disabled={Boolean(source)}
+                    mono
+                    onChange={(event) => {
+                      setKeyTouched(true);
+                      patch({ key: event.target.value });
+                    }}
+                    placeholder={t('hub.sources.field.keyPlaceholder')}
+                  />
+                  {!source ? (
+                    <Button type="button" size="sm" variant="outline" onClick={regenerateKey}>
+                      {t('hub.sources.field.regenerateKey')}
+                    </Button>
+                  ) : null}
+                </div>
               )}
             </FormField>
-          ) : null}
-        </section>
-      </div>
-    </details>
+          </section>
+
+          <AuthSection draft={draft} isEdit={Boolean(source)} patch={patch} patchHmac={patchHmac} />
+
+          <section className="flex flex-col gap-3">
+            <h3 className="text-xs font-semibold text-fg">{t('hub.sources.rate.title')}</h3>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <FormField label={t('hub.sources.rate.limit')} htmlFor="source-rate-limit">
+                {({ id }) => (
+                  <Input
+                    id={id}
+                    value={draft.rateLimit}
+                    inputMode="numeric"
+                    mono
+                    onChange={(event) => patch({ rateLimit: event.target.value })}
+                  />
+                )}
+              </FormField>
+              <FormField label={t('hub.sources.rate.window')} htmlFor="source-rate-window">
+                {({ id }) => (
+                  <Input
+                    id={id}
+                    value={draft.rateWindow}
+                    inputMode="numeric"
+                    mono
+                    onChange={(event) => patch({ rateWindow: event.target.value })}
+                  />
+                )}
+              </FormField>
+            </div>
+          </section>
+
+          <section className="flex flex-col gap-3">
+            <h3 className="text-xs font-semibold text-fg">{t('hub.sources.dedup.title')}</h3>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <FormField label={t('hub.sources.dedup.window')} htmlFor="source-dedup-window">
+                {({ id }) => (
+                  <Input
+                    id={id}
+                    value={draft.dedupWindow}
+                    inputMode="numeric"
+                    mono
+                    onChange={(event) => patch({ dedupWindow: event.target.value })}
+                  />
+                )}
+              </FormField>
+              <FormField
+                label={t('hub.sources.dedup.header')}
+                hint={t('hub.sources.dedup.headerHint')}
+              >
+                {({ id }) => (
+                  <Input
+                    id={id}
+                    value={draft.dedupHeaderName}
+                    mono
+                    onChange={(event) => patch({ dedupHeaderName: event.target.value })}
+                  />
+                )}
+              </FormField>
+            </div>
+          </section>
+
+          <section className="flex flex-col gap-3">
+            <h3 className="text-xs font-semibold text-fg">{t('hub.sources.retain.title')}</h3>
+            <Switch
+              checked={draft.retainRawPayload}
+              onCheckedChange={(checked) => patch({ retainRawPayload: checked })}
+              label={t('hub.sources.retain.enabled')}
+              description={t('hub.sources.retain.enabledHint')}
+            />
+            {draft.retainRawPayload ? (
+              <FormField label={t('hub.sources.retain.days')} htmlFor="source-retention-days">
+                {({ id }) => (
+                  <Input
+                    id={id}
+                    value={draft.rawRetentionDays}
+                    inputMode="numeric"
+                    mono
+                    onChange={(event) => patch({ rawRetentionDays: event.target.value })}
+                  />
+                )}
+              </FormField>
+            ) : null}
+          </section>
+        </div>
+      </details>
+    </>
   );
 }

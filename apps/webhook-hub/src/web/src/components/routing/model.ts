@@ -346,6 +346,7 @@ export interface RoutingDraft {
   version?: number;
   aiPolicy: AiPipelinePolicy;
   fallback: AiFailureFallback;
+  sourceMatch?: 'any';
   sourceKeys: string;
   sourceTypes: SourceType[];
   mailboxIds: string[];
@@ -410,6 +411,7 @@ export function toRoutingDraft(rule: RoutingRule | null, aiReady = false): Routi
     ...(rule?.version !== undefined ? { version: rule.version } : {}),
     aiPolicy: rule?.aiPolicy ?? ROUTING_RULE_DEFAULTS.aiPolicy,
     fallback: rule?.aiFailureFallback ?? ROUTING_RULE_DEFAULTS.aiFailureFallback,
+    ...(conditions.sourceMatch ? { sourceMatch: conditions.sourceMatch } : {}),
     sourceKeys: conditions.sourceKeys?.join(', ') ?? '',
     sourceTypes: conditions.sourceTypes ?? [],
     mailboxIds: conditions.mailboxIds ?? [],
@@ -447,6 +449,9 @@ export function buildConditions(draft: RoutingDraft): RoutingConditions {
   const title = textCondition(draft.title);
   const content = textCondition(draft.content);
   return {
+    ...(draft.sourceMatch && sourceKeys.length && draft.mailboxIds.length
+      ? { sourceMatch: draft.sourceMatch }
+      : {}),
     ...(sourceKeys.length > 0 ? { sourceKeys } : {}),
     ...(draft.sourceTypes.length > 0 ? { sourceTypes: draft.sourceTypes } : {}),
     ...(draft.mailboxIds.length > 0 ? { mailboxIds: draft.mailboxIds } : {}),

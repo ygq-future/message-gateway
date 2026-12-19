@@ -12,7 +12,7 @@ import {
 } from 'react';
 import { Combobox as BaseCombobox } from '@base-ui/react/combobox';
 import { Tooltip as BaseTooltip } from '@base-ui/react/tooltip';
-import { Check, ChevronDown } from 'lucide-react';
+import { Check, ChevronDown, Loader2 } from 'lucide-react';
 import { cn } from '../cn';
 import { useI18n } from '../i18n';
 import {
@@ -74,7 +74,7 @@ interface MultiSelectProps<T extends string = string> extends SelectCommonProps<
 export type SelectProps<T extends string = string> = SingleSelectProps<T> | MultiSelectProps<T>;
 
 const TOOLTIP_POPUP_CLASS =
-  'max-w-[min(20rem,var(--available-width))] rounded-md border border-border bg-elevated px-2.5 py-1.5 text-xs font-medium text-fg shadow-md data-ending-style:animate-out data-ending-style:fade-out-0 data-starting-style:animate-in data-starting-style:fade-in-0';
+  'max-w-[min(20rem,var(--available-width))] origin-(--transform-origin) rounded-md border border-border bg-elevated px-2.5 py-1.5 text-xs font-medium text-fg shadow-md duration-150 ease-out data-ending-style:animate-out data-ending-style:fade-out-0 data-starting-style:animate-in data-starting-style:fade-in-0';
 
 function OverflowTooltip({
   content,
@@ -185,11 +185,16 @@ export function Select<T extends string = string>(props: SelectProps<T>) {
           aria-labelledby={ariaLabelledBy}
           aria-describedby={ariaDescribedBy}
           className={cn(
-            'mg-field flex min-h-8 flex-1 items-center rounded-md border bg-subtle px-2.5 py-1 text-left text-[13px] text-fg-muted',
+            'mg-field flex min-h-8 flex-1 items-center gap-1.5 rounded-md border bg-subtle px-2.5 py-1 text-left text-[13px] text-fg-muted',
             className,
           )}
         >
-          <span role="status">{message}</span>
+          {loading ? (
+            <Loader2 className="mg-motion-spin size-3.5 shrink-0" aria-hidden="true" />
+          ) : null}
+          <span key={message} role="status" className="mg-fade">
+            {message}
+          </span>
         </button>
         {action && (
           <button
@@ -315,7 +320,6 @@ function ComboSelect<T extends string>(props: SelectProps<T>) {
 
   const closePopup = () => {
     setOpen(false);
-    setQuery(null);
   };
   const handleOpenChange = (next: boolean, details?: { reason?: string; cancel?: () => void }) => {
     if (next) {
@@ -327,6 +331,9 @@ function ComboSelect<T extends string>(props: SelectProps<T>) {
       return;
     }
     closePopup();
+  };
+  const handleOpenChangeComplete = (nextOpen: boolean) => {
+    if (!nextOpen) setQuery(null);
   };
   const handleInputValueChange = (next: string, details?: { reason?: string }) => {
     if (!searchable || details?.reason !== 'input-change') return;
@@ -375,7 +382,7 @@ function ComboSelect<T extends string>(props: SelectProps<T>) {
       data-popup-open={open || undefined}
       data-disabled={disabled || undefined}
       className={cn(
-        'mg-field mg-select-trigger relative flex min-w-0 items-center rounded-md border transition-colors',
+        'mg-field mg-select-trigger group relative flex min-w-0 items-center rounded-md border transition-[border-color,box-shadow,background-color,color] duration-150 ease-out',
         inline
           ? 'mg-select-inline min-h-7 max-w-full overflow-hidden pl-1.5 text-xs'
           : 'min-h-8 w-full pl-2.5 text-[13px]',
@@ -419,7 +426,7 @@ function ComboSelect<T extends string>(props: SelectProps<T>) {
       </span>
       <ChevronDown
         className={cn(
-          'pointer-events-none absolute top-1/2 size-3.5 -translate-y-1/2 text-fg-muted',
+          'pointer-events-none absolute top-1/2 size-3.5 -translate-y-1/2 text-fg-muted transition-transform duration-150 ease-out group-data-[popup-open]:rotate-180',
           inline ? 'right-1.5' : 'right-2.5',
         )}
         aria-hidden="true"
@@ -462,7 +469,7 @@ function ComboSelect<T extends string>(props: SelectProps<T>) {
         <BaseCombobox.Positioner anchor={triggerRef} sideOffset={6} align="start" className="z-50">
           <BaseCombobox.Popup
             className={cn(
-              'flex max-h-[min(20rem,var(--available-height))] flex-col overflow-hidden rounded-md border border-border-strong/70 bg-elevated text-fg shadow-lg outline-none data-ending-style:animate-out data-ending-style:fade-out-0 data-ending-style:zoom-out-95 data-starting-style:animate-in data-starting-style:fade-in-0 data-starting-style:zoom-in-95',
+              'flex max-h-[min(20rem,var(--available-height))] origin-(--transform-origin) flex-col overflow-hidden rounded-md border border-border-strong/70 bg-elevated text-fg shadow-lg transition-[opacity,scale] duration-200 ease-out outline-none data-ending-style:scale-95 data-ending-style:opacity-0 data-starting-style:scale-95 data-starting-style:opacity-0 motion-reduce:transition-none',
               popupWidth === 'content'
                 ? 'w-max max-w-[min(22rem,var(--available-width))]'
                 : 'w-(--anchor-width) max-w-(--available-width)',
@@ -509,7 +516,7 @@ function ComboSelect<T extends string>(props: SelectProps<T>) {
               </div>
             ) : null}
             {filteredOptions.length === 0 ? (
-              <p role="status" className="px-2 py-2.5 text-xs text-fg-muted">
+              <p role="status" className="mg-fade px-2 py-2.5 text-xs text-fg-muted">
                 {activeQuery.trim() ? t('common.form.noMatches') : resolvedEmpty}
               </p>
             ) : (
@@ -557,7 +564,7 @@ function ComboSelect<T extends string>(props: SelectProps<T>) {
                         aria-hidden="true"
                       >
                         <BaseCombobox.ItemIndicator>
-                          <Check className="size-3.5" aria-hidden="true" />
+                          <Check className="mg-fade size-3.5" aria-hidden="true" />
                         </BaseCombobox.ItemIndicator>
                       </span>
                     </BaseCombobox.Item>
@@ -587,6 +594,7 @@ function ComboSelect<T extends string>(props: SelectProps<T>) {
         onValueChange={handleMultipleValueChange}
         open={open}
         onOpenChange={handleOpenChange}
+        onOpenChangeComplete={handleOpenChangeComplete}
         inputValue={inputState.value}
         onInputValueChange={handleInputValueChange}
         name={name}
@@ -607,6 +615,7 @@ function ComboSelect<T extends string>(props: SelectProps<T>) {
       onValueChange={handleSingleValueChange}
       open={open}
       onOpenChange={handleOpenChange}
+      onOpenChangeComplete={handleOpenChangeComplete}
       inputValue={inputState.value}
       onInputValueChange={handleInputValueChange}
       name={name}

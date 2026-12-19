@@ -5,8 +5,10 @@ import { Drawer as BaseDrawer } from '@base-ui/react/drawer';
 import { Popover as BasePopover } from '@base-ui/react/popover';
 import { Tooltip as BaseTooltip } from '@base-ui/react/tooltip';
 import { X } from 'lucide-react';
+import { AnimatePresence, usePresence } from 'motion/react';
 import { cn } from '../cn';
 import { useI18n } from '../i18n';
+import { AutoHeight } from './motion';
 import { Button } from './forms';
 
 export interface DialogProps {
@@ -41,11 +43,11 @@ export function Dialog({
   return (
     <BaseDialog.Root open={open} onOpenChange={(next) => onOpenChange(next)}>
       <BaseDialog.Portal>
-        <BaseDialog.Backdrop className="fixed inset-0 z-50 bg-scrim backdrop-blur-[1px] transition-opacity data-ending-style:opacity-0 data-starting-style:opacity-0" />
+        <BaseDialog.Backdrop className="fixed inset-0 z-50 bg-scrim backdrop-blur-[1px] transition-opacity duration-200 ease-out data-ending-style:opacity-0 data-starting-style:opacity-0" />
         <BaseDialog.Viewport className="fixed inset-0 z-50 flex items-center justify-center p-4">
           <BaseDialog.Popup
             className={cn(
-              'flex max-h-[90dvh] w-full flex-col overflow-hidden rounded-lg border border-border bg-surface text-fg shadow-xl transition-all duration-150 outline-none data-ending-style:scale-98 data-ending-style:opacity-0 data-starting-style:scale-98 data-starting-style:opacity-0',
+              'flex max-h-[90dvh] w-full flex-col overflow-hidden rounded-lg border border-border bg-surface text-fg shadow-xl transition-[opacity,scale] duration-200 ease-out outline-none data-ending-style:scale-95 data-ending-style:opacity-0 data-starting-style:scale-95 data-starting-style:opacity-0',
               DIALOG_SIZES[size],
               className,
             )}
@@ -68,7 +70,9 @@ export function Dialog({
                 <X className="size-4" aria-hidden="true" />
               </BaseDialog.Close>
             </div>
-            <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">{children}</div>
+            <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
+              <AutoHeight>{children}</AutoHeight>
+            </div>
             {footer ? (
               <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-border bg-surface px-4 py-2.5">
                 {footer}
@@ -113,6 +117,11 @@ function useIsDesktopViewport(): boolean {
   return isDesktop;
 }
 
+/** Keep conditional drawer hosts mounted through Base UI's close transition. */
+export function DrawerPresence({ children }: { children: ReactNode }) {
+  return <AnimatePresence initial={false}>{children}</AnimatePresence>;
+}
+
 export function Drawer({
   open,
   onOpenChange,
@@ -126,6 +135,7 @@ export function Drawer({
 }: DrawerProps) {
   const { t } = useI18n();
   const isDesktop = useIsDesktopViewport();
+  const [present, remove] = usePresence();
   const swipeDirection =
     side === 'left'
       ? 'left'
@@ -157,7 +167,10 @@ export function Drawer({
 
   return (
     <BaseDrawer.Root
-      open={open}
+      open={open && present}
+      onOpenChangeComplete={(next) => {
+        if (!next) remove?.();
+      }}
       onOpenChange={(next) => {
         if (!next && saving) return;
         onOpenChange(next);
@@ -165,12 +178,17 @@ export function Drawer({
       swipeDirection={swipeDirection}
     >
       <BaseDrawer.Portal>
-        <BaseDrawer.Backdrop className="fixed inset-0 z-50 bg-scrim backdrop-blur-[1px] transition-opacity duration-200 data-ending-style:opacity-0 data-starting-style:opacity-0" />
+        <BaseDrawer.Backdrop className="fixed inset-0 z-50 bg-scrim backdrop-blur-[1px] transition-opacity duration-200 ease-out data-ending-style:opacity-0 data-starting-style:opacity-0 starting:opacity-0" />
         <BaseDrawer.Viewport className={cn('fixed inset-0 z-50 flex', viewportAlign)}>
           <BaseDrawer.Popup
             className={cn(
               'flex flex-col border-border bg-surface text-fg shadow-xl transition-transform duration-200 ease-out outline-none',
               popupLayout,
+              swipeDirection === 'right'
+                ? 'starting:translate-x-full'
+                : swipeDirection === 'left'
+                  ? 'starting:-translate-x-full'
+                  : 'starting:translate-y-full',
               className,
             )}
           >
@@ -204,8 +222,8 @@ export function Drawer({
                 <X className="size-4" aria-hidden="true" />
               </BaseDrawer.Close>
             </div>
-            <BaseDrawer.Content className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4">
-              {children}
+            <BaseDrawer.Content className="min-h-0 flex-1 [scrollbar-gutter:stable] overflow-y-auto overscroll-contain px-4 py-4">
+              <AutoHeight>{children}</AutoHeight>
             </BaseDrawer.Content>
             {footer ? (
               <div className="mg-sticky-actions sticky bottom-0 z-10 flex w-full shrink-0 flex-wrap items-center justify-end gap-2 border-t border-border bg-surface px-4 pt-3 [&>button]:min-w-0 [&>button]:flex-1 sm:[&>button]:flex-none">
@@ -247,9 +265,9 @@ export function ConfirmDialog({
   return (
     <BaseAlertDialog.Root open={open} onOpenChange={(next) => onOpenChange(next)}>
       <BaseAlertDialog.Portal>
-        <BaseAlertDialog.Backdrop className="fixed inset-0 z-50 bg-scrim backdrop-blur-[1px] transition-opacity data-ending-style:opacity-0 data-starting-style:opacity-0" />
+        <BaseAlertDialog.Backdrop className="fixed inset-0 z-50 bg-scrim backdrop-blur-[1px] transition-opacity duration-200 ease-out data-ending-style:opacity-0 data-starting-style:opacity-0" />
         <BaseAlertDialog.Viewport className="fixed inset-0 z-50 flex items-center justify-center p-4">
-          <BaseAlertDialog.Popup className="w-full max-w-md rounded-lg border border-border bg-surface p-4 text-fg shadow-xl transition-all duration-150 outline-none data-ending-style:scale-98 data-ending-style:opacity-0 data-starting-style:scale-98 data-starting-style:opacity-0">
+          <BaseAlertDialog.Popup className="w-full max-w-md rounded-lg border border-border bg-surface p-4 text-fg shadow-xl transition-[opacity,scale] duration-200 ease-out outline-none data-ending-style:scale-95 data-ending-style:opacity-0 data-starting-style:scale-95 data-starting-style:opacity-0">
             <BaseAlertDialog.Title className="text-sm font-semibold text-fg">
               {title}
             </BaseAlertDialog.Title>
@@ -312,7 +330,7 @@ export function Popover({
         <BasePopover.Positioner side={side} align={align} sideOffset={sideOffset} className="z-50">
           <BasePopover.Popup
             className={cn(
-              'max-h-(--available-height) max-w-(--available-width) overflow-y-auto rounded-md border border-border bg-elevated p-2 text-fg shadow-lg outline-none data-ending-style:animate-out data-ending-style:fade-out-0 data-ending-style:zoom-out-95 data-starting-style:animate-in data-starting-style:fade-in-0 data-starting-style:zoom-in-95',
+              'max-h-(--available-height) max-w-(--available-width) origin-(--transform-origin) overflow-y-auto rounded-md border border-border bg-elevated p-2 text-fg shadow-lg duration-150 ease-out outline-none data-ending-style:animate-out data-ending-style:fade-out-0 data-ending-style:zoom-out-95 data-starting-style:animate-in data-starting-style:fade-in-0 data-starting-style:zoom-in-95',
               width === 'trigger'
                 ? 'w-(--anchor-width)'
                 : width === 'content'
@@ -351,7 +369,7 @@ export function Tooltip({ content, children, side = 'top', sideOffset = 6 }: Too
       <BaseTooltip.Trigger render={children} />
       <BaseTooltip.Portal>
         <BaseTooltip.Positioner side={side} sideOffset={sideOffset} className="z-50">
-          <BaseTooltip.Popup className="max-w-[min(20rem,var(--available-width))] rounded-md border border-border bg-elevated px-2.5 py-1.5 text-xs font-medium text-fg shadow-md data-ending-style:animate-out data-ending-style:fade-out-0 data-starting-style:animate-in data-starting-style:fade-in-0">
+          <BaseTooltip.Popup className="max-w-[min(20rem,var(--available-width))] origin-(--transform-origin) rounded-md border border-border bg-elevated px-2.5 py-1.5 text-xs font-medium text-fg shadow-md duration-150 ease-out data-ending-style:animate-out data-ending-style:fade-out-0 data-starting-style:animate-in data-starting-style:fade-in-0">
             {content}
           </BaseTooltip.Popup>
         </BaseTooltip.Positioner>

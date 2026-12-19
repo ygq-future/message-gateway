@@ -1,6 +1,7 @@
 import { DEFAULT_PAGE_SIZE } from '../../../defaults';
 import { useEffect, useState } from 'react';
 import {
+  DrawerPresence,
   Badge,
   Button,
   Input,
@@ -418,20 +419,22 @@ function MessageHistory({ onImportAudit }: AuditsPageProps) {
         onOffsetChange={setOffset}
       />
 
-      {selectedId ? (
-        <AuditDetailDrawer
-          key={selectedId}
-          open
-          auditId={selectedId}
-          onOpenChange={(open) => {
-            if (!open) setSelectedId(null);
-          }}
-          onImport={(audit) => {
-            setSelectedId(null);
-            onImportAudit({ auditId: audit.id, sourceKey: audit.sourceKey });
-          }}
-        />
-      ) : null}
+      <DrawerPresence>
+        {selectedId ? (
+          <AuditDetailDrawer
+            key={selectedId}
+            open
+            auditId={selectedId}
+            onOpenChange={(open) => {
+              if (!open) setSelectedId(null);
+            }}
+            onImport={(audit) => {
+              setSelectedId(null);
+              onImportAudit({ auditId: audit.id, sourceKey: audit.sourceKey });
+            }}
+          />
+        ) : null}
+      </DrawerPresence>
     </div>
   );
 }

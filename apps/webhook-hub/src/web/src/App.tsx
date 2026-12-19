@@ -184,6 +184,7 @@ function HubConsole() {
         serviceIcon={<Webhook className="size-4" />}
         version={APP_VERSION}
         navItems={navItems}
+        pageKey={section}
         activeNavId={section === 'redaction' || section === 'dryRun' ? 'settings' : section}
         onSelectNav={(id) => navigate(id as HubSection)}
         onLogout={handleLogout}

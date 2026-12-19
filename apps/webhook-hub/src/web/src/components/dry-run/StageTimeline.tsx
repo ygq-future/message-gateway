@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { ChevronDown } from 'lucide-react';
 import { Badge, CodeBlock, DiffHighlight, useI18n } from '@mg/ui';
 import type { AiSafeEventPayload, DryRunResult, FieldRedactionReport } from '../../api';
 import {
@@ -49,17 +50,26 @@ interface StageCardProps {
 
 function StageCard({ index, title, badge, children }: StageCardProps) {
   return (
-    <section className="flex flex-col gap-2 rounded-lg border border-border bg-surface p-3.5">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <span className="inline-flex size-6 shrink-0 items-center justify-center rounded-full bg-primary font-mono text-[11px] font-semibold text-primary-fg tabular-nums">
-            {index}
-          </span>
-          <h2 className="text-sm font-semibold text-fg">{title}</h2>
-        </div>
-        {badge}
-      </div>
-      {children}
+    <section
+      className="mg-enter rounded-lg border border-border bg-surface p-3.5"
+      style={{ animationDelay: `${(index - 1) * 12}ms` }}
+    >
+      <details open className="group/stage">
+        <summary className="flex cursor-pointer list-none flex-wrap items-center gap-2 rounded-md hover:bg-subtle">
+          <h2 className="flex grow items-center gap-2 text-sm font-semibold text-fg">
+            <span className="inline-flex size-6 shrink-0 items-center justify-center rounded-full bg-primary font-mono text-[11px] font-semibold text-primary-fg tabular-nums">
+              {index}
+            </span>
+            {title}
+          </h2>
+          {badge}
+          <ChevronDown
+            aria-hidden="true"
+            className="size-3.5 text-fg-muted transition-transform group-open/stage:rotate-180"
+          />
+        </summary>
+        <div className="flex flex-col gap-2 pt-2">{children}</div>
+      </details>
     </section>
   );
 }
