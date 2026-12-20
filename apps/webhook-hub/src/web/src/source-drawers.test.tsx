@@ -245,6 +245,11 @@ function splitAdvanced(html: string) {
   return { basic: html.slice(0, index), advanced: html.slice(index) };
 }
 
+describe('Webhook list subtitles', () => {
+  const cases: [SourceAdapter, string][] = [
+    [{ type: 'generic_json', mapping: { titlePath: 'title', contentPath: 'message' } }, 'Shoutrrr'],
+    [{ type: 'android_income_sms_gateway_webhook' }, '短信转发'],
+    [{ type: 'generic_json', mapping: { contentPath: 'message' } }, 'JSON'],
     [
       {
         type: 'generic_json',
@@ -252,6 +257,18 @@ function splitAdvanced(html: string) {
       },
       'JSON',
     ],
+    [{ type: 'generic_form', mapping: { contentPath: 'message' } }, '表单'],
+    [{ type: 'generic_text' }, '纯文本'],
+  ];
+  for (const [adapter, label] of cases) {
+    it(`shows Webhook · ${label} for ${JSON.stringify(adapter)}`, () => {
+      const html = renderZh(<WebhookSubtitle source={{ adapter, auth: { type: 'bearer' } }} />);
+      expect(html).toContain(`>Webhook · ${label}</span>`);
+      expect(html).toContain(`title="Webhook · ${label}"`);
+    });
+  }
+});
+
 describe('Source drawer configuration layout', () => {
   it('provides a Shoutrrr sender address for HTTP listeners and HTTPS reverse proxies', () => {
     expect(shoutrrrUrl('http://192.168.1.10:3000/hooks/nas', 'a+b&c')).toBe(

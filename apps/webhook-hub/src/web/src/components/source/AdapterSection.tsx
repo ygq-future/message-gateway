@@ -2,11 +2,25 @@ import { CodeBlock, FormField, Input, RadioGroup, useI18n, type RadioOption } fr
 import type { AdminSource } from '../../api';
 import { ANDROID_SAMPLE, sourceFormat, type SourceDraft } from './model';
 
+const formatKeys = {
+  shoutrrr: 'hub.sources.format.shoutrrr',
+  android_income_sms_gateway_webhook: 'hub.sources.format.android',
+  generic_json: 'hub.sources.format.json',
+  generic_form: 'hub.sources.format.form',
+  generic_text: 'hub.sources.format.text',
+} as const satisfies Record<SourceDraft['adapterType'], string>;
+const formats = Object.keys(formatKeys) as SourceDraft['adapterType'][];
+
+export function WebhookSubtitle({ source }: { source: Pick<AdminSource, 'adapter' | 'auth'> }) {
+  const { t } = useI18n();
+  const label = `Webhook · ${t(formatKeys[sourceFormat(source)])}`;
   return (
     <span className="block truncate text-xs text-fg-muted" title={label}>
       {label}
     </span>
   );
+}
+
 export interface AdapterPickerProps {
   value: SourceDraft['adapterType'];
   onChange: (value: SourceDraft['adapterType']) => void;

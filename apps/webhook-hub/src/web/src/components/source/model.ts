@@ -113,10 +113,27 @@ export function emptyDraft(): SourceDraft {
   };
 }
 
+const SHOUTRRR_MAPPING = { titlePath: 'title', contentPath: 'message' };
+
+export function shoutrrrUrl(hookUrl: string, secret: string): string {
+  const url = new URL(hookUrl);
+  const transport = url.protocol === 'http:' ? '&disabletls=yes' : '';
+  return `generic://${url.host}${url.pathname}?template=json${transport}&@Authorization=Bearer%20${encodeURIComponent(secret)}`;
+}
+
 export function sourceFormat({
   adapter,
   auth,
 }: Pick<AdminSource, 'adapter' | 'auth'>): SourceDraft['adapterType'] {
+  return adapter.type === 'generic_json' &&
+    auth.type === 'bearer' &&
+    adapter.mapping.contentPath === SHOUTRRR_MAPPING.contentPath &&
+    adapter.mapping.titlePath === SHOUTRRR_MAPPING.titlePath &&
+    Object.keys(adapter.mapping).length === 2
+    ? 'shoutrrr'
+    : adapter.type;
+}
+
 export function draftFromSource(source: AdminSource): SourceDraft {
   const adapter = source.adapter;
   const mapping =
