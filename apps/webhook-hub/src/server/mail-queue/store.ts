@@ -536,17 +536,6 @@ export function readMailJobHeaders(job: MailJobRow, encryptKey: string): Record<
   );
 }
 
-/** Marks jobs whose callback was abandoned because Mail is unreachable; used by admin reporting. */
-export function listMailJobFailures(handle: WebhookHubDbHandle, limit: number): MailJobRow[] {
-  return handle.db
-    .select()
-    .from(mailJobs)
-    .where(eq(mailJobs.callbackStatus, 'abandoned'))
-    .orderBy(asc(mailJobs.createdAt))
-    .limit(limit)
-    .all();
-}
-
 /** Returns the latest mail job row for an internal event ID, if retained. */
 export function findMailJobByEventId(
   handle: WebhookHubDbHandle,

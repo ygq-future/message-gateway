@@ -119,10 +119,6 @@ function aiConditionFilterReason(
   return undefined;
 }
 
-export function matchesAiConditions(conditions: RoutingConditions, patch: AiPatch): boolean {
-  return aiConditionFilterReason(conditions, patch) === undefined;
-}
-
 /**
  * Per-rule AI need. Pure direct rules never call the model, except when their own conditions,
  * preset, or template consume AI output. Legacy `aiPolicy` overrides remain.

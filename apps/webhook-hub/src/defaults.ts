@@ -220,7 +220,6 @@ export const MAIL_DEDUP_DEFAULTS: MailDedupSettings = {
 export const DEFAULT_MAIL_QUEUE_POLL_INTERVAL_MS = 500;
 export const DEFAULT_MAIL_QUEUE_BATCH_SIZE = 5;
 export const DEFAULT_MAIL_CALLBACK_BATCH_SIZE = 10;
-export const DEFAULT_MAIL_CALLBACK_TIMEOUT_MS = 8_000;
 
 /** Bounded retry for the Hub's own processing; the transport already returned `202`. */
 export const MAIL_JOB_BACKOFF_MS = [2_000, 10_000, 60_000, 300_000] as const;

@@ -128,19 +128,16 @@ export {
 } from './components/drawer-drafts';
 
 export {
-  StepWizard,
   Tabs,
   ToastProvider,
   UiMotionProvider,
   useToast,
-  type StepWizardProps,
   type TabItem,
   type TabsProps,
   type ToastInput,
   type ToastProviderProps,
   type ToastTone,
   type UiMotionProviderProps,
-  type WizardStep,
 } from './components/feedback';
 
 export {
@@ -149,14 +146,12 @@ export {
   ResponsiveTable,
   ScrollArea,
   Skeleton,
-  StatCard,
   type BadgeProps,
   type BadgeTone,
   type EmptyStateProps,
   type ResponsiveTableProps,
   type ScrollAreaProps,
   type SkeletonProps,
-  type StatCardProps,
   type TableColumn,
 } from './components/data-display';
 export {

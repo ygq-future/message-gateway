@@ -44,12 +44,6 @@ export const ROUTING_MODE_KEYS = {
   ai_filter: 'hub.routing.mode.ai_filter',
 } as const satisfies Record<RoutingMode, TranslationKey>;
 
-export const ROUTING_MODE_HINT_KEYS = {
-  direct: 'hub.routing.mode.directHint',
-  ai_organize: 'hub.routing.mode.ai_organizeHint',
-  ai_filter: 'hub.routing.mode.ai_filterHint',
-} as const satisfies Record<RoutingMode, TranslationKey>;
-
 export const ROUTING_MODE_DESC_KEYS = {
   direct: 'hub.routing.modeOption.directDesc',
   ai_organize: 'hub.routing.modeOption.ai_organizeDesc',

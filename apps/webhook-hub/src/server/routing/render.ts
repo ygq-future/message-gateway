@@ -1,11 +1,6 @@
 import { DEFAULT_PUSH, renderTemplate, type CanonicalEvent } from '@mg/shared';
 import { aiCategoryZh, knownAiCategory } from '../../ai-policy';
-import {
-  DEFAULT_MESSAGE_TEMPLATE,
-  DEFAULT_PUSH_LOCALE,
-  PUSH_LOCALES,
-  type PushLocale,
-} from '../../defaults';
+import { DEFAULT_PUSH_LOCALE, PUSH_LOCALES, type PushLocale } from '../../defaults';
 import { confirmationUrlsInText, messageUrls } from '../ai/restore';
 import type { AiPatch, AiUrgency } from '../ai/types';
 import type { RoutingRule } from './types';
@@ -361,9 +356,4 @@ export function renderRulePush(
     urgency: patch?.urgency ?? DEFAULT_PUSH.urgency,
     fallbackApplied: rendered.fallbackApplied,
   };
-}
-
-/** True when the rule uses the shipped default template (bulk-upgrade candidate). */
-export function usesDefaultTemplate(rule: RoutingRule): boolean {
-  return rule.messageTemplate === DEFAULT_MESSAGE_TEMPLATE;
 }

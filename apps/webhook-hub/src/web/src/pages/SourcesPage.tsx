@@ -27,7 +27,6 @@ import {
   formatTimestamp,
   type AdminSource,
   type AuditListItem,
-  type InternalMailbox,
   type OverviewResponse,
   type PausedSourceNotification,
   type RoutingRule,
@@ -39,7 +38,6 @@ import {
   auditStatusBadge,
   publicHookUrl,
 } from '../presentation';
-import { MailboxDrawer } from '../components/MailboxDrawer';
 import { IngressQrDialog } from '../components/network/IngressQr';
 import { useIngressBaseUrl } from '../components/network/model';
 import { SourceDrawer } from '../components/SourceDrawer';
@@ -123,15 +121,14 @@ export function SourcesPage({
   const [summaryError, setSummaryError] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [editing, setEditing] = useState<AdminSource | null>(null);
-  const [mailboxDrawerOpen, setMailboxDrawerOpen] = useState(false);
-  const [editingMailbox, setEditingMailbox] = useState<{
-    account: MailAccount;
+  const [mailboxDrawer, setMailboxDrawer] = useState<{
+    account: MailAccount | null;
     presets: MailProviderPreset[];
     proxy: string | null;
   } | null>(null);
   const [resetting, setResetting] = useState(false);
   const [resettingAccount, setResettingAccount] = useState<MailAccount | null>(null);
-  const [deletingMailbox, setDeletingMailbox] = useState<InternalMailbox | null>(null);
+  const [deletingMailbox, setDeletingMailbox] = useState<MailAccount | null>(null);
   const [mailboxDeleteBusy, setMailboxDeleteBusy] = useState(false);
   const [deleting, setDeleting] = useState<AdminSource | null>(null);
   const [deleteBusy, setDeleteBusy] = useState(false);
@@ -333,9 +330,24 @@ export function SourcesPage({
     return row ? (row.mail?.name ?? row.hook?.name ?? sourceRef) : sourceRef;
   };
   const empty = !loading && !mailboxLoading && !error && !rows.length;
+  const openMailboxDrawer = (account: MailAccount | null) => {
+    void Promise.all([collectorApi.listPresets(), collectorApi.getSettings()])
+      .then(([p, s]) => {
+        setMailboxDrawer({
+          account,
+          presets: p.presets,
+          proxy: s.settings.proxyUrl,
+        });
+      })
+      .catch((err: unknown) =>
+        toast.notify({
+          tone: 'error',
+          title: err instanceof Error ? err.message : String(err),
+        }),
+      );
+  };
   const addMailbox = () => {
-    setEditingMailbox(null);
-    setMailboxDrawerOpen(true);
+    openMailboxDrawer(null);
   };
   const addWebhook = () => {
     setEditing(null);
@@ -561,20 +573,7 @@ export function SourcesPage({
                     const Icon = mail ? Mail : Webhook;
                     const edit = () => {
                       if (mail) {
-                        void Promise.all([collectorApi.listPresets(), collectorApi.getSettings()])
-                          .then(([p, s]) => {
-                            setEditingMailbox({
-                              account: mail,
-                              presets: p.presets,
-                              proxy: s.settings.proxyUrl,
-                            });
-                          })
-                          .catch((err: unknown) =>
-                            toast.notify({
-                              tone: 'error',
-                              title: err instanceof Error ? err.message : String(err),
-                            }),
-                          );
+                        openMailboxDrawer(mail);
                       } else {
                         setEditing(hook);
                         setDrawerOpen(true);
@@ -727,31 +726,33 @@ export function SourcesPage({
         </DrawerPresence>
 
         <DrawerPresence>
-          {editingMailbox && (
+          {mailboxDrawer && (
             <AccountDrawer
               open
-              editingAccount={editingMailbox.account}
-              presets={editingMailbox.presets}
-              globalProxyUrl={editingMailbox.proxy}
+              editingAccount={mailboxDrawer.account}
+              presets={mailboxDrawer.presets}
+              globalProxyUrl={mailboxDrawer.proxy}
               rulesSection={
-                <SourceRuleLinks
-                  sourceRef={makeSourceRef('mailbox', editingMailbox.account.id)}
-                  linkedRules={
-                    linkedByRef.get(makeSourceRef('mailbox', editingMailbox.account.id)) ?? []
-                  }
-                />
+                mailboxDrawer.account ? (
+                  <SourceRuleLinks
+                    sourceRef={makeSourceRef('mailbox', mailboxDrawer.account.id)}
+                    linkedRules={
+                      linkedByRef.get(makeSourceRef('mailbox', mailboxDrawer.account.id)) ?? []
+                    }
+                  />
+                ) : undefined
               }
               onDelete={
-                mailAvailable
+                mailboxDrawer.account && mailAvailable
                   ? () => {
-                      const target = editingMailbox.account;
-                      setEditingMailbox(null);
+                      const target = mailboxDrawer.account;
+                      setMailboxDrawer(null);
                       setDeletingMailbox(target);
                     }
                   : undefined
               }
               onOpenChange={(open) => {
-                if (!open) setEditingMailbox(null);
+                if (!open) setMailboxDrawer(null);
               }}
               onSaved={() => refreshMailboxes().then(loadRulesAndPaused)}
             />
@@ -775,21 +776,6 @@ export function SourcesPage({
           loading={resetting}
           onConfirm={handleResetCursors}
         />
-        <DrawerPresence>
-          {mailboxDrawerOpen ? (
-            <MailboxDrawer
-              open={mailboxDrawerOpen}
-              mailbox={null}
-              rules={rules}
-              linkContext={linkContext}
-              onOpenChange={setMailboxDrawerOpen}
-              onSaved={() => {
-                void refreshMailboxes().then(loadRulesAndPaused);
-                setMailboxDrawerOpen(false);
-              }}
-            />
-          ) : null}
-        </DrawerPresence>
 
         <ConfirmDialog
           open={deletingMailbox !== null}

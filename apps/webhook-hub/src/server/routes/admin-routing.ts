@@ -66,12 +66,6 @@ export function registerAdminRoutingRoutes(app: Hono, runtime: WebhookHubRuntime
     }
   });
 
-  app.get('/api/gateway/channels', async (c) => {
-    const force = ['1', 'true', 'yes'].includes((c.req.query('refresh') ?? '').toLowerCase());
-    const sync = await runtime.gateway.listChannels({ force });
-    return c.json({ ok: true, ...sync });
-  });
-
   app.post('/api/routing/rules', async (c) => {
     let rawBody: unknown;
     try {

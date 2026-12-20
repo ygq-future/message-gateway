@@ -129,46 +129,6 @@ export function getAdminSession(c: Context): AdminSession | undefined {
   return requestSessionStore.get(c.req.raw);
 }
 
-export interface BearerAuthMiddlewareOptions {
-  /** Expected `INTERNAL_API_TOKEN` value or getter. */
-  token: string | (() => string);
-  /** Optional HTTP WWW-Authenticate realm label. */
-  realm?: string;
-}
-
-/**
- * Hono middleware enforcing constant-time `Authorization: Bearer <INTERNAL_API_TOKEN>`.
- */
-export function createBearerAuthMiddleware(
-  options: BearerAuthMiddlewareOptions,
-): MiddlewareHandler {
-  const realm = options.realm ?? 'internal-api';
-
-  return async (c, next) => {
-    const expectedToken = typeof options.token === 'function' ? options.token() : options.token;
-    if (expectedToken.trim().length === 0) {
-      c.header('WWW-Authenticate', `Bearer realm="${realm}"`);
-      return c.json({ ok: false, error: 'Unauthorized' }, 401);
-    }
-
-    const authHeader = c.req.header('authorization');
-    if (!authHeader) {
-      c.header('WWW-Authenticate', `Bearer realm="${realm}"`);
-      return c.json({ ok: false, error: 'Unauthorized' }, 401);
-    }
-
-    const match = /^Bearer ([^\s]+)$/i.exec(authHeader);
-    const providedToken = match?.[1];
-    if (!providedToken || !constantTimeEqual(providedToken, expectedToken)) {
-      c.header('WWW-Authenticate', `Bearer realm="${realm}"`);
-      return c.json({ ok: false, error: 'Unauthorized' }, 401);
-    }
-
-    await next();
-    return;
-  };
-}
-
 export interface SessionAuthMiddlewareOptions {
   acceptsSubject?: (subject: string) => boolean;
   /** HMAC-SHA256 signing secret (`SESSION_SECRET`) or dynamic getter. */

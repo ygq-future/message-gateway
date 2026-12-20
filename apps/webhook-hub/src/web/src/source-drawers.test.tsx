@@ -7,7 +7,6 @@ import { SourceIdentityFields } from './components/SourceDrawer';
 import { AdapterSection, WebhookSubtitle } from './components/source/AdapterSection';
 import { WebhookSettings } from './components/source/WebhookSettings';
 import {
-  detectMailboxPresetId,
   createSourceDraft,
   generateSourceKey,
   sourceAuthInfo,
@@ -46,15 +45,6 @@ const baseRule: RoutingRule = {
 };
 
 describe('Personal source setup', () => {
-  it('recognizes provider domains and keeps custom servers explicit', () => {
-    expect(detectMailboxPresetId('test@GMAIL.com')).toBe('gmail');
-    expect(detectMailboxPresetId('test@163.com')).toBe('mail_163');
-    expect(detectMailboxPresetId('test@foxmail.com')).toBe('qq');
-    expect(detectMailboxPresetId('test@icloud.com')).toBe('icloud');
-    expect(detectMailboxPresetId('test@outlook.com')).toBe('outlook');
-    expect(detectMailboxPresetId('test@gmail.com.example.org')).toBe('custom');
-    expect(detectMailboxPresetId('test@')).toBeNull();
-  });
   it('accepts names without Latin letters and generates a distinct authenticated JSON endpoint', () => {
     const key = generateSourceKey('服务器监控', [], 'deadbeef');
     const second = generateSourceKey('服务器监控', [key], 'deadbeef');

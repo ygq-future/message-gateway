@@ -7,10 +7,6 @@ export const DEFAULT_PORTS = {
   chatGateway: 3200,
 } as const;
 
-export const DEFAULT_FEDERATION_INVITE_TTL_MS = 15 * 60 * 1000;
-export const DEFAULT_FEDERATION_SYNC_INTERVAL_MS = 60 * 1000;
-export const DEFAULT_FEDERATION_REQUEST_TIMEOUT_MS = 5_000;
-
 export const MIN_ADMIN_PASSWORD_LENGTH = 8;
 export const DEFAULT_SESSION_COOKIE_NAME = 'mg_session';
 export const DEFAULT_SESSION_TTL_SECONDS = 60 * 60 * 24 * 7;

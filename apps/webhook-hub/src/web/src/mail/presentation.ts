@@ -334,13 +334,6 @@ export function localizedImapError(
   return key ? t(key) : fallback;
 }
 
-export function providerLabel(
-  presets: ReadonlyArray<MailProviderPreset>,
-  id: MailProviderPresetId,
-): string {
-  return presets.find((preset) => preset.id === id)?.label ?? id;
-}
-
 export function pollStatusTone(
   status: PollLogStatus,
 ): 'success' | 'warning' | 'danger' | 'neutral' {
@@ -354,15 +347,6 @@ export function pollStatusTone(
     default:
       return 'danger';
   }
-}
-
-export function isPollLogStatus(value: string | null | undefined): value is PollLogStatus {
-  return (
-    value === 'success' ||
-    value === 'baseline' ||
-    value === 'uidvalidity_reset' ||
-    value === 'error'
-  );
 }
 
 export function outboxStatusTone(status: OutboxStatus): 'success' | 'warning' | 'danger' | 'info' {

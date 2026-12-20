@@ -9,7 +9,6 @@ import {
   SecretRequiredError,
   computeInboundHmac,
   constantTimeEqual,
-  createBearerAuthMiddleware,
   createSessionAuthMiddleware,
   decryptSecret,
   encryptSecret,
@@ -328,33 +327,7 @@ describe('@mg/shared universal inbound HMAC verifier', () => {
   });
 });
 
-describe('@mg/shared Bearer & Cookie session middlewares + Admin Auth routes', () => {
-  it('enforces constant-time Bearer token auth and rejects missing/wrong tokens with 401', async () => {
-    const app = new Hono();
-    app.use('/internal/*', createBearerAuthMiddleware({ token: 'internal-secret-token-xyz' }));
-    app.get('/internal/v1/channels', (c) => c.json({ ok: true }));
-
-    const noHeader = await app.request('/internal/v1/channels');
-    expect(noHeader.status).toBe(401);
-    expect(noHeader.headers.get('www-authenticate')).toContain('Bearer');
-
-    const wrongScheme = await app.request('/internal/v1/channels', {
-      headers: { Authorization: 'Basic internal-secret-token-xyz' },
-    });
-    expect(wrongScheme.status).toBe(401);
-
-    const wrongToken = await app.request('/internal/v1/channels', {
-      headers: { Authorization: 'Bearer wrong-token' },
-    });
-    expect(wrongToken.status).toBe(401);
-
-    const valid = await app.request('/internal/v1/channels', {
-      headers: { Authorization: 'Bearer internal-secret-token-xyz' },
-    });
-    expect(valid.status).toBe(200);
-    expect(await valid.json()).toEqual({ ok: true });
-  });
-
+describe('@mg/shared Cookie session middleware + Admin Auth routes', () => {
   it('accepts valid signed session cookies and rejects forged or expired cookies with 401', async () => {
     const sessionSecret = 'super-strong-session-signing-key-0123456789';
     let currentNowMs = Date.UTC(2026, 11, 10, 10, 0, 0);

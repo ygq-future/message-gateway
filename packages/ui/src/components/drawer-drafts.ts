@@ -30,11 +30,9 @@ const activeDrafts = new Map<string, ActiveDrawerDraft>();
 const pendingDialogs: PendingDialog[] = [];
 const draftListeners = new Set<() => void>();
 const dialogListeners = new Set<() => void>();
-let draftVersion = 0;
 let dialogId = 0;
 
 function emitDraftChange(): void {
-  draftVersion += 1;
   for (const listener of draftListeners) listener();
 }
 
@@ -77,10 +75,6 @@ export function subscribeDrawerDrafts(listener: () => void): () => void {
   return () => {
     draftListeners.delete(listener);
   };
-}
-
-export function getDrawerDraftsVersion(): number {
-  return draftVersion;
 }
 
 export function readDrawerDraft<T>(key: string): T | undefined {

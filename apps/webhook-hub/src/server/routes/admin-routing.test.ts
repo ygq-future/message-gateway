@@ -1,5 +1,4 @@
 import { describe, expect, it } from 'bun:test';
-import type { ChannelAliasSummary } from '@mg/shared/contracts';
 import {
   adminCookieHeader,
   createFakeChatGatewayPort,
@@ -17,23 +16,6 @@ function headers(): Record<string, string> {
   };
 }
 
-const channel: ChannelAliasSummary = {
-  alias: 'alerts',
-  displayName: 'Alerts',
-  enabled: true,
-  bindingCount: 1,
-  providers: ['telegram'],
-  targets: [
-    {
-      targetType: 'chat',
-      targetId: '-100200',
-      label: '运维群',
-      providerType: 'telegram',
-      accountName: 'Ops TG Bot',
-    },
-  ],
-};
-
 interface RuleEnvelope {
   rule: {
     id: string;
@@ -50,11 +32,6 @@ interface RuleEnvelope {
 
 interface RuleListEnvelope {
   rules: RuleEnvelope['rule'][];
-}
-
-interface ChannelsEnvelope {
-  channels: (typeof channel)[];
-  stale: boolean;
 }
 
 describe('routing admin API', () => {
@@ -145,64 +122,6 @@ describe('routing admin API', () => {
       });
       expect(invalidRes.status).toBe(400);
       expect(gatewayCalls).toBe(0);
-    } finally {
-      runtime.close();
-    }
-  });
-
-  it('delegates channel sync to the injected gateway and honours refresh', async () => {
-    let channelCalls = 0;
-    let healthy = true;
-    const forceCalls: Array<boolean | undefined> = [];
-    const gateway = createFakeChatGatewayPort({
-      listChannels: (options) => {
-        channelCalls += 1;
-        forceCalls.push(options?.force);
-        if (!healthy) {
-          return Promise.resolve({
-            channels: [channel],
-            fetchedAt: NOW_MS,
-            stale: true,
-            error: 'Gateway returned HTTP 503',
-          });
-        }
-        return Promise.resolve({ channels: [channel], fetchedAt: NOW_MS, stale: false });
-      },
-    });
-    const runtime = createTestRuntime({ now: () => NOW_MS, gateway });
-    try {
-      const app = createTestAdminApp(runtime);
-      const first = (await (
-        await app.request('/api/gateway/channels', { headers: headers() })
-      ).json()) as ChannelsEnvelope;
-      expect(first.channels).toHaveLength(1);
-      expect(first.stale).toBe(false);
-      expect(first.channels[0]?.targets).toEqual([
-        {
-          targetType: 'chat',
-          targetId: '-100200',
-          label: '运维群',
-          providerType: 'telegram',
-          accountName: 'Ops TG Bot',
-        },
-      ]);
-
-      healthy = false;
-      const degraded = (await (
-        await app.request('/api/gateway/channels', { headers: headers() })
-      ).json()) as ChannelsEnvelope & { error?: string };
-      expect(channelCalls).toBe(2);
-      expect(degraded.stale).toBe(true);
-      expect(degraded.channels).toHaveLength(1);
-      expect(degraded.error).toContain('503');
-
-      const forced = (await (
-        await app.request('/api/gateway/channels?refresh=1', { headers: headers() })
-      ).json()) as ChannelsEnvelope;
-      expect(channelCalls).toBe(3);
-      expect(forced.stale).toBe(true);
-      expect(forced.channels).toHaveLength(1);
-      expect(forceCalls).toEqual([false, false, true]);
     } finally {
       runtime.close();
     }

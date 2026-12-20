@@ -40,17 +40,8 @@ export function registerAdminDiscoveryRoutes(app: Hono, runtime: WebhookHubRunti
     return c.json({ ok: true, ...discovery });
   });
 
-  app.get('/api/mailboxes/presets', (c) => proxyMail(c, 'GET', '/internal/v1/presets'));
-  app.post('/api/mailboxes/probe', (c) => proxyMail(c, 'POST', '/internal/v1/mailboxes/probe'));
-  app.post('/api/mailboxes', (c) => proxyMail(c, 'POST', '/internal/v1/mailboxes'));
-  app.patch('/api/mailboxes/:id', (c) =>
-    proxyMail(c, 'PATCH', `/internal/v1/mailboxes/${encodeURIComponent(c.req.param('id'))}`),
-  );
   app.delete('/api/mailboxes/:id', (c) =>
     proxyMail(c, 'DELETE', `/internal/v1/mailboxes/${encodeURIComponent(c.req.param('id'))}`),
-  );
-  app.post('/api/mailboxes/:id/probe', (c) =>
-    proxyMail(c, 'POST', `/internal/v1/mailboxes/${encodeURIComponent(c.req.param('id'))}/probe`),
   );
   app.post('/api/mailboxes/:id/poll', (c) =>
     proxyMail(c, 'POST', `/internal/v1/mailboxes/${encodeURIComponent(c.req.param('id'))}/poll`),

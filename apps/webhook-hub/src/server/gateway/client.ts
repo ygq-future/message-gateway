@@ -1,7 +1,6 @@
 import type {
   ChannelAliasSummary,
   GatewayDeliveryStatusItem,
-  GatewayOverviewSummary,
   PushDispatchRequest,
   PushDispatchResponse,
 } from '@mg/shared';
@@ -53,9 +52,6 @@ export interface ChatGatewayPort {
     dispatchIds?: string[];
     eventIds?: string[];
   }): Promise<GatewayDeliveryLookupOutcome>;
-  getOverview(): Promise<
-    { ok: true; overview: GatewayOverviewSummary } | { ok: false; error: string }
-  >;
 }
 
 export function createUnavailableChatGatewayPort(): ChatGatewayPort {
@@ -71,7 +67,6 @@ export function createUnavailableChatGatewayPort(): ChatGatewayPort {
       }),
     lookupDeliveries: () =>
       Promise.resolve({ ok: false, offline: true, error: 'Chat gateway is not wired' }),
-    getOverview: () => Promise.resolve({ ok: false, error: 'Chat gateway is not wired' }),
   };
 }
 

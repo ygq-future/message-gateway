@@ -1,5 +1,4 @@
 import {
-  INTERNAL_MAIL_SOURCE_KEY,
   mailOutboxLookupResponseSchema,
   mailboxListResponseSchema,
   type MailEventStatusCallback,
@@ -110,5 +109,3 @@ export function applyMailEventStatus(
   }
   return { ok: true, outcome };
 }
-
-export const INTERNAL_MAIL_SOURCE_KEY_VALUE = INTERNAL_MAIL_SOURCE_KEY;

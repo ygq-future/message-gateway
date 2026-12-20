@@ -9,7 +9,6 @@ import {
 } from '@mg/shared';
 import { and, asc, eq, inArray } from 'drizzle-orm';
 import { channelAliases, channelBindings, deliveryJobs, providerAccounts } from './db';
-import { formatServiceIssues } from './providers/account-service';
 import type { ChatGatewayRuntime } from './runtime';
 
 export interface PushDispatchResult {
@@ -33,7 +32,10 @@ export function dispatchPush(
       data: {
         ok: false,
         error: 'Invalid dispatch payload',
-        issues: formatServiceIssues(parsed.error),
+        issues: parsed.error.issues.map((issue) => ({
+          path: issue.path.join('.'),
+          message: issue.message,
+        })),
       },
     };
   }

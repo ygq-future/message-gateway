@@ -11,8 +11,6 @@ import type { OutboxEntry, OutboxStatus } from '../mail/api';
 
 export { HubApiError as GatewayApiError };
 
-const BINDING_DEFAULTS = { ttlMs: 120_000 } as const;
-
 export type ProviderProxyMode = 'inherit' | 'direct' | 'custom';
 export type ProviderTargetType = 'c2c' | 'group' | 'chat';
 export type DeliveryJobStatus = 'pending' | 'processing' | 'delivered' | 'retrying' | 'dead_letter';
@@ -23,8 +21,6 @@ export const DELIVERY_STATUS_ORDER: ReadonlyArray<DeliveryJobStatus> = [
   'delivered',
   'dead_letter',
 ];
-export type BindingSessionStatus =
-  'starting' | 'listening' | 'matched' | 'expired' | 'cancelled' | 'failed';
 
 export interface PushErrorDiagnostic {
   code: string;
@@ -47,13 +43,6 @@ export interface PushErrorDiagnostic {
     | 'network'
     | 'conflict'
     | 'unknown';
-}
-
-export interface AuthStatusResponse {
-  ok: true;
-  authenticated: boolean;
-  needsPasswordSetup: boolean;
-  mode: 'production' | 'local';
 }
 
 export interface ProviderAccount {
@@ -194,60 +183,6 @@ export interface MessageDeliveryListParams {
   outcome?: MessageOutcome;
 }
 
-export interface DeliveryDetailResponse {
-  ok: true;
-  delivery: DeliveryJob;
-  diagnostic: PushErrorDiagnostic | null;
-}
-
-export interface QuotaCounterItem {
-  id: string;
-  providerAccountId: string;
-  providerAccountName: string;
-  providerType: PushProviderType;
-  targetType: ProviderTargetType;
-  targetId: string;
-  targetLabel?: string | null;
-  quotaDate: string;
-  sentCount: number;
-  dailyLimit: number;
-  warningThreshold: number;
-  warningTriggered: boolean;
-  updatedAt: string;
-}
-
-export interface OverviewResponse {
-  ok: true;
-  date: string;
-  providers: {
-    total: number;
-    enabled: number;
-    disabled: number;
-    byType: Record<string, { total: number; enabled: number }>;
-    accounts: ProviderAccount[];
-  };
-  channels: {
-    total: number;
-    enabled: number;
-    totalBindings: number;
-    activeBindings: number;
-  };
-  deliveries: {
-    deliveredToday: number;
-    totalDelivered: number;
-    pending: number;
-    processing: number;
-    retrying: number;
-    deadLetter: number;
-  };
-  quotas: QuotaCounterItem[];
-  settings: {
-    defaultProxyUrl: string | null;
-    qqDailyQuotaLimit: number;
-    qqDailyQuotaWarningThreshold: number;
-  };
-}
-
 export interface GatewaySettings {
   defaultProxyUrl: string | null;
   qqDailyQuotaLimit: number;
@@ -303,29 +238,6 @@ export interface TestPushResponse {
   diagnostic?: PushErrorDiagnostic;
 }
 
-export interface BindingSession {
-  id: string;
-  providerAccountId: string;
-  providerAccountName: string;
-  providerType: PushProviderType;
-  code: string;
-  commandText: string;
-  status: BindingSessionStatus;
-  ttlSeconds: number;
-  createdAt: string;
-  expiresAt: string;
-  remainingMs: number;
-  matchedTarget: {
-    targetType: ProviderTargetType;
-    targetId: string;
-    senderName: string | null;
-    rawEventType?: string;
-    capturedAt: string;
-  } | null;
-  error: string | null;
-  diagnostic: PushErrorDiagnostic | null;
-}
-
 function requestJson<T>(
   path: string,
   init?: RequestInit & { skipUnauthorizedEvent?: boolean },
@@ -336,9 +248,6 @@ function requestJson<T>(
 export { HubApiError };
 
 export const gatewayApi = {
-  // Overview
-  getOverview: () => requestJson<OverviewResponse>('/api/overview'),
-
   // Providers
   listProviders: () => requestJson<{ ok: true; accounts: ProviderAccount[] }>('/api/providers'),
   createProvider: (payload: {
@@ -376,17 +285,6 @@ export const gatewayApi = {
     requestJson<{ ok: true; deletedId: string }>(`/api/providers/${encodeURIComponent(id)}`, {
       method: 'DELETE',
     }),
-  verifyDraftProvider: (payload: {
-    providerType: PushProviderType;
-    config: Record<string, unknown>;
-    secret: Record<string, unknown>;
-    proxyMode?: ProviderProxyMode;
-    proxyUrl?: string | null;
-  }) =>
-    requestJson<VerifyCredentialsResponse>('/api/providers/verify', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    }),
   verifySavedProvider: (
     id: string,
     overrides?: {
@@ -415,86 +313,8 @@ export const gatewayApi = {
       body: JSON.stringify(payload),
     }),
 
-  // Temporary binding sessions
-  createBindingSession: (providerAccountId: string, ttlSeconds = BINDING_DEFAULTS.ttlMs / 1000) =>
-    requestJson<{ ok: true; session: BindingSession }>('/api/binding-sessions', {
-      method: 'POST',
-      body: JSON.stringify({ providerAccountId, ttlSeconds }),
-    }),
-  getBindingSession: (id: string) =>
-    requestJson<{ ok: true; session: BindingSession }>(
-      `/api/binding-sessions/${encodeURIComponent(id)}`,
-    ),
-  cancelBindingSession: (id: string) =>
-    requestJson<{ ok: true; session: BindingSession }>(
-      `/api/binding-sessions/${encodeURIComponent(id)}`,
-      { method: 'DELETE' },
-    ),
-
-  // Channels & Bindings
+  // Channels
   listChannels: () => requestJson<{ ok: true; channels: ChannelAlias[] }>('/api/channels'),
-  createChannel: (payload: {
-    alias: string;
-    displayName: string;
-    description?: string | null;
-    enabled?: boolean;
-  }) =>
-    requestJson<{ ok: true; channel: ChannelAlias }>('/api/channels', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    }),
-  updateChannel: (
-    id: string,
-    payload: {
-      alias?: string;
-      displayName?: string;
-      description?: string | null;
-      enabled?: boolean;
-    },
-  ) =>
-    requestJson<{ ok: true; channel: ChannelAlias }>(`/api/channels/${encodeURIComponent(id)}`, {
-      method: 'PATCH',
-      body: JSON.stringify(payload),
-    }),
-  deleteChannel: (id: string) =>
-    requestJson<{ ok: true; deletedId: string }>(`/api/channels/${encodeURIComponent(id)}`, {
-      method: 'DELETE',
-    }),
-  createBinding: (
-    channelAliasId: string,
-    payload: {
-      providerAccountId: string;
-      targetType: ProviderTargetType;
-      targetId: string;
-      targetLabel?: string | null;
-      enabled?: boolean;
-    },
-  ) =>
-    requestJson<{ ok: true; binding: ChannelBinding }>(
-      `/api/channels/${encodeURIComponent(channelAliasId)}/bindings`,
-      {
-        method: 'POST',
-        body: JSON.stringify(payload),
-      },
-    ),
-  updateBinding: (
-    id: string,
-    payload: {
-      providerAccountId?: string;
-      targetType?: ProviderTargetType;
-      targetId?: string;
-      targetLabel?: string | null;
-      enabled?: boolean;
-    },
-  ) =>
-    requestJson<{ ok: true; binding: ChannelBinding }>(`/api/bindings/${encodeURIComponent(id)}`, {
-      method: 'PATCH',
-      body: JSON.stringify(payload),
-    }),
-  deleteBinding: (id: string) =>
-    requestJson<{ ok: true; deletedId: string }>(`/api/bindings/${encodeURIComponent(id)}`, {
-      method: 'DELETE',
-    }),
 
   // Unified message deliveries (audit history + mail outbox + target deliveries)
   listMessageDeliveries: (params?: MessageDeliveryListParams) => {
@@ -517,8 +337,6 @@ export const gatewayApi = {
       `/api/message-deliveries${qs ? `?${qs}` : ''}`,
     );
   },
-  getDeliveryDetail: (id: string) =>
-    requestJson<DeliveryDetailResponse>(`/api/deliveries/${encodeURIComponent(id)}`),
   redriveDelivery: (id: string) =>
     requestJson<{ ok: true; delivery: DeliveryJob }>(
       `/api/deliveries/${encodeURIComponent(id)}/redrive`,

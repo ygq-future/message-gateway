@@ -1,4 +1,4 @@
-import { MAIL_DISPATCH_GENERATION_MAX, type MailEventStatusCallback } from '@mg/shared';
+import type { MailEventStatusCallback } from '@mg/shared';
 
 export type MailCallbackOutcome =
   | { ok: true; outcome: 'applied' | 'duplicate' | 'stale' | 'unknown' }
@@ -21,14 +21,4 @@ export function createUnavailableMailCallbackPort(): MailCallbackPort {
         error: 'Mail collector is not wired in this hub runtime',
       }),
   };
-}
-
-/** Clamps a sender-provided generation into the contract's accepted range. */
-export function parseDispatchGeneration(raw: string | undefined | null): number {
-  if (raw === undefined || raw === null) return 0;
-  const trimmed = raw.trim();
-  if (!/^\d{1,10}$/.test(trimmed)) return 0;
-  const value = Number(trimmed);
-  if (!Number.isSafeInteger(value) || value < 0) return 0;
-  return Math.min(value, MAIL_DISPATCH_GENERATION_MAX);
 }

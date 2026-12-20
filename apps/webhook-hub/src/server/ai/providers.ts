@@ -329,14 +329,6 @@ export function resolveQualifiedAiProviders(
     .map((row) => rowToProviderConfig(row, encryptKey));
 }
 
-/** Selects the highest-priority enabled and test-qualified provider for the AI pipeline. */
-export function resolveActiveAiProvider(
-  handle: WebhookHubDbHandle,
-  encryptKey: string,
-): AiProviderConfig | undefined {
-  return resolveQualifiedAiProviders(handle, encryptKey)[0];
-}
-
 export function createAiProvider(
   handle: WebhookHubDbHandle,
   input: CreateAiProviderInput,

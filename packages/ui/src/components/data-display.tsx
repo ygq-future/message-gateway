@@ -118,63 +118,6 @@ export function Badge({
   );
 }
 
-export interface StatCardProps {
-  label: string;
-  value: ReactNode;
-  mono?: boolean;
-  icon?: ReactNode;
-  badge?: ReactNode;
-  footer?: ReactNode;
-  action?: ReactNode;
-  className?: string;
-}
-
-export function StatCard({
-  label,
-  value,
-  mono = false,
-  icon,
-  badge,
-  footer,
-  action,
-  className,
-}: StatCardProps) {
-  return (
-    <section
-      className={cn(
-        'flex flex-col justify-between gap-2.5 rounded-lg border border-border bg-surface p-3 sm:gap-3 sm:p-4',
-        className,
-      )}
-    >
-      <div className="flex items-center justify-between gap-2">
-        <span className="truncate text-xs font-medium text-fg-muted">{label}</span>
-        {icon ? (
-          <span className="shrink-0 text-fg-subtle" aria-hidden="true">
-            {icon}
-          </span>
-        ) : null}
-      </div>
-      <div className="flex items-center justify-between gap-2">
-        <div
-          className={cn(
-            'min-w-0 truncate text-xl font-semibold tracking-tight text-fg tabular-nums',
-            mono && 'font-mono',
-          )}
-        >
-          {value}
-        </div>
-        {badge ? <div className="shrink-0">{badge}</div> : null}
-      </div>
-      {footer || action ? (
-        <div className="flex items-center justify-between gap-2 border-t border-border/70 pt-2 text-xs text-fg-muted">
-          <div className="min-w-0 truncate">{footer}</div>
-          {action ? <div className="shrink-0">{action}</div> : null}
-        </div>
-      ) : null}
-    </section>
-  );
-}
-
 export interface SkeletonProps {
   className?: string;
 }

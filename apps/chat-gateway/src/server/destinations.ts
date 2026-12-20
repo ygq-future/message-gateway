@@ -8,22 +8,19 @@ import {
   type ChannelStatus,
   type ChannelTargetSummary,
   type GatewayDeliveryStatusItem,
-  type GatewayOverviewSummary,
   type PushProviderType,
   type PushTargetType,
   type TargetBindingStatus,
 } from '@mg/shared';
 import { DEFAULT_PUSH } from '@mg/shared/defaults';
-import { and, asc, desc, eq, gte, inArray, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm';
 import { z } from 'zod';
-import { PAYLOAD_LIMITS, QUOTA_DEFAULTS, RECORD_DEFAULTS, TEST_PUSH_DEFAULTS } from '../defaults';
+import { PAYLOAD_LIMITS, RECORD_DEFAULTS, TEST_PUSH_DEFAULTS } from '../defaults';
 import {
   channelAliases,
   channelBindings,
   deliveryJobs,
-  formatChinaQuotaDate,
   providerAccounts,
-  quotaCounters,
   readGatewaySettings,
 } from './db';
 import { translateProviderError, type PushErrorDiagnostic } from './diagnostics';
@@ -1076,113 +1073,4 @@ export function lookupGatewayDeliveries(
     updatedAt: row.updatedAt,
     deliveredAt: row.deliveredAt,
   }));
-}
-
-export function getGatewayOverviewSummary(runtime: ChatGatewayRuntime): GatewayOverviewSummary {
-  const nowMs = runtime.now();
-  const quotaDate = formatChinaQuotaDate(nowMs);
-  const offsetMinutes = QUOTA_DEFAULTS.resetOffsetMinutes;
-  const sign = offsetMinutes < 0 ? '-' : '+';
-  const absMinutes = Math.abs(offsetMinutes);
-  const hours = String(Math.floor(absMinutes / 60)).padStart(2, '0');
-  const minutes = String(absMinutes % 60).padStart(2, '0');
-  const todayStartIso = new Date(
-    `${quotaDate}T00:00:00.000${sign}${hours}:${minutes}`,
-  ).toISOString();
-  const settings = readGatewaySettings(runtime.db);
-
-  const accountRows = runtime.db.db
-    .select({ enabled: providerAccounts.enabled })
-    .from(providerAccounts)
-    .all();
-  const aliasRows = runtime.db.db
-    .select({ enabled: channelAliases.enabled })
-    .from(channelAliases)
-    .all();
-  const bindingRows = runtime.db.db
-    .select({
-      providerAccountId: channelBindings.providerAccountId,
-      targetType: channelBindings.targetType,
-      targetId: channelBindings.targetId,
-      targetLabel: channelBindings.targetLabel,
-      enabled: channelBindings.enabled,
-      accountEnabled: providerAccounts.enabled,
-    })
-    .from(channelBindings)
-    .innerJoin(providerAccounts, eq(channelBindings.providerAccountId, providerAccounts.id))
-    .all();
-
-  const labelByKey = new Map<string, string>();
-  let activeBindings = 0;
-  for (const row of bindingRows) {
-    if (row.enabled && row.accountEnabled) activeBindings += 1;
-    if (row.targetLabel?.trim()) {
-      const key = `${row.providerAccountId}:${row.targetType}:${row.targetId}`;
-      if (!labelByKey.has(key)) labelByKey.set(key, row.targetLabel.trim());
-    }
-  }
-
-  const statusCounts = runtime.db.db
-    .select({ status: deliveryJobs.status, count: sql<number>`count(*)` })
-    .from(deliveryJobs)
-    .groupBy(deliveryJobs.status)
-    .all();
-  const deliveries = {
-    deliveredToday: 0,
-    totalDelivered: 0,
-    pending: 0,
-    processing: 0,
-    retrying: 0,
-    deadLetter: 0,
-  };
-  for (const row of statusCounts) {
-    const count = Number(row.count);
-    if (row.status === 'pending') deliveries.pending = count;
-    else if (row.status === 'processing') deliveries.processing = count;
-    else if (row.status === 'retrying') deliveries.retrying = count;
-    else if (row.status === 'delivered') deliveries.totalDelivered = count;
-    else if (row.status === 'dead_letter') deliveries.deadLetter = count;
-  }
-  const deliveredTodayRow = runtime.db.db
-    .select({ count: sql<number>`count(*)` })
-    .from(deliveryJobs)
-    .where(and(eq(deliveryJobs.status, 'delivered'), gte(deliveryJobs.deliveredAt, todayStartIso)))
-    .get();
-  deliveries.deliveredToday = Number(deliveredTodayRow?.count ?? 0);
-
-  const quotaRows = runtime.db.db
-    .select()
-    .from(quotaCounters)
-    .where(eq(quotaCounters.quotaDate, quotaDate))
-    .orderBy(desc(quotaCounters.sentCount))
-    .all();
-
-  return {
-    ok: true,
-    providers: {
-      total: accountRows.length,
-      enabled: accountRows.filter((row) => row.enabled).length,
-    },
-    channels: {
-      total: aliasRows.length,
-      enabled: aliasRows.filter((row) => row.enabled).length,
-      activeBindings,
-    },
-    deliveries,
-    quota: {
-      date: quotaDate,
-      dailyLimit: settings.qqDailyQuotaLimit,
-      warningThreshold: settings.qqDailyQuotaWarningThreshold,
-      items: quotaRows.map((row) => ({
-        providerAccountId: row.providerAccountId,
-        targetType: row.targetType,
-        targetId: row.targetId,
-        targetLabel:
-          labelByKey.get(`${row.providerAccountId}:${row.targetType}:${row.targetId}`) ?? null,
-        sentCount: row.sentCount,
-        dailyLimit: row.dailyLimit,
-        warningTriggered: row.warningTriggered,
-      })),
-    },
-  };
 }

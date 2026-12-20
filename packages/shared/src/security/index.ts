@@ -29,7 +29,6 @@ export {
 export {
   AdminSetupConflictError,
   InvalidCredentialsError,
-  createBearerAuthMiddleware,
   createSessionAuthMiddleware,
   getAdminSession,
   issueSessionToken,
@@ -39,7 +38,6 @@ export {
   type AdminAuthProvider,
   type AdminAuthRoutesOptions,
   type AdminSession,
-  type BearerAuthMiddlewareOptions,
   type SessionAuthMiddlewareOptions,
   type SessionVerifyResult,
 } from './auth';

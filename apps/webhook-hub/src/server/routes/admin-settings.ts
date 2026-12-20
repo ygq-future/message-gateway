@@ -114,18 +114,4 @@ export function registerAdminSettingsRoutes(
     }
     return c.json({ ok: true, ...readSettings(runtime) });
   });
-
-  app.post('/api/settings/gateway-test', async (c) => {
-    const startedAt = runtime.now();
-    const sync = await runtime.gateway.listChannels({ force: true });
-    return c.json({
-      ok: true,
-      reachable: !sync.stale,
-      latencyMs: runtime.now() - startedAt,
-      channels: sync.channels,
-      fetchedAt: sync.fetchedAt,
-      stale: sync.stale,
-      error: sync.error ?? null,
-    });
-  });
 }

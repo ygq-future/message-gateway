@@ -190,21 +190,4 @@ export function registerAdminDestinationRoutes(app: Hono, runtime: WebhookHubRun
     );
     return c.json(normalizeBindingResponse(res.data), res.status as 200);
   });
-
-  app.post('/api/gateway/bindings/:id/switch-provider', (c) =>
-    proxyWrite(
-      c,
-      'POST',
-      `/internal/v1/bindings/${encodeURIComponent(c.req.param('id'))}/switch-provider`,
-      { invalidateChannels: true },
-    ),
-  );
-
-  app.get('/api/gateway/overview', async (c) => {
-    const res = await runtime.gateway.getOverview();
-    if (!res.ok) {
-      return c.json({ ok: false, error: res.error }, 503);
-    }
-    return c.json(res.overview, 200);
-  });
 }

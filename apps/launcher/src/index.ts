@@ -11,7 +11,6 @@ import {
   createChatGatewayApp,
   createChatGatewayRuntime,
   dispatchPush,
-  getGatewayOverviewSummary,
   listChannelSummaries,
   lookupGatewayDeliveries,
   type ChatGatewayRuntime,
@@ -161,7 +160,6 @@ function createInProcessChatGatewayPort(
           ...(params.eventIds ? { eventIds: params.eventIds } : {}),
         }),
       }),
-    getOverview: () => Promise.resolve({ ok: true, overview: getGatewayOverviewSummary(runtime) }),
   };
 }
 

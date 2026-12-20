@@ -2,7 +2,6 @@ import type {
   CanonicalEvent,
   ChannelAliasSummary,
   GatewayDeliveryStatusItem,
-  GatewayOverviewSummary,
   MailDedupMatch,
   MailDedupSettings,
   PushProviderType,
@@ -27,7 +26,6 @@ import type { PlaceholderType } from '../../server/redaction/types';
 
 export type {
   GatewayDeliveryStatusItem,
-  GatewayOverviewSummary,
   MailDedupMatch,
   MessageDeliveryOutcomeSummary,
   MessageOutcome,
@@ -548,23 +546,6 @@ export interface BindingSessionSnapshot {
   capturedSender?: string | null;
   capturedChatKind?: 'auto' | 'private' | 'group' | null;
   error?: string | null;
-}
-
-export interface MailProviderPreset {
-  id: string;
-  label: string;
-  host: string;
-  port: number;
-  secure: boolean;
-  hint: string;
-}
-
-export interface ChannelSync {
-  ok: true;
-  channels: ChannelAliasSummary[];
-  fetchedAt: number | null;
-  stale: boolean;
-  error?: string;
 }
 
 export interface InternalMailbox {
@@ -1209,10 +1190,6 @@ export const hubApi = {
       method: 'PUT',
       body: JSON.stringify({ pushLocale }),
     }),
-  listGatewayChannels: (refresh?: boolean) =>
-    requestJson<ChannelSync>(
-      `/api/gateway/channels${queryString({ refresh: refresh ? 1 : undefined })}`,
-    ),
   listMailboxes: (refresh?: boolean) =>
     requestJson<MailboxDiscovery>(
       `/api/discovery/mailboxes${queryString({ refresh: refresh ? 1 : undefined })}`,
@@ -1326,22 +1303,6 @@ export const hubApi = {
     requestJson<{ ok: true }>(`/api/gateway/binding-sessions/${encodeURIComponent(id)}`, {
       method: 'DELETE',
     }),
-  switchBindingProvider: (
-    bindingId: string,
-    payload: {
-      newProviderAccountId: string;
-      targetType?: PushTargetType;
-      targetId?: string;
-      targetLabel?: string | null;
-      dryRun?: boolean;
-      sendTestMessage?: boolean;
-    },
-  ) =>
-    requestJson<{ ok: boolean; error?: string }>(
-      `/api/gateway/bindings/${encodeURIComponent(bindingId)}/switch-provider`,
-      { method: 'POST', body: JSON.stringify(payload) },
-    ),
-  getGatewayOverview: () => requestJson<GatewayOverviewSummary>('/api/gateway/overview'),
 
   // Source Notifications & Mailbox proxy
   listPausedSourceNotifications: () =>
@@ -1353,39 +1314,8 @@ export const hubApi = {
       '/api/sources/notifications/resume',
       { method: 'PUT', body: JSON.stringify({ sourceRef }) },
     ),
-  getMailboxPresets: () =>
-    requestJson<{ ok: true; presets: MailProviderPreset[] }>('/api/mailboxes/presets'),
-  probeMailbox: (payload: {
-    providerPreset: string;
-    imapHost: string;
-    imapPort: number;
-    imapSecure: boolean;
-    username: string;
-    password: string;
-    proxyMode?: string;
-    proxyUrl?: string | null;
-  }) =>
-    requestJson<{ ok: boolean; folders?: string[]; error?: string }>('/api/mailboxes/probe', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    }),
-  createMailbox: (payload: Record<string, unknown>) =>
-    requestJson<{ ok: true; account: InternalMailbox }>('/api/mailboxes', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    }),
-  updateMailbox: (id: string, payload: Record<string, unknown>) =>
-    requestJson<{ ok: true; account: InternalMailbox }>(
-      `/api/mailboxes/${encodeURIComponent(id)}`,
-      { method: 'PATCH', body: JSON.stringify(payload) },
-    ),
   deleteMailbox: (id: string) =>
     requestJson<{ ok: true }>(`/api/mailboxes/${encodeURIComponent(id)}`, { method: 'DELETE' }),
-  probeSavedMailbox: (id: string, payload?: Record<string, unknown>) =>
-    requestJson<{ ok: boolean; folders?: string[]; error?: string }>(
-      `/api/mailboxes/${encodeURIComponent(id)}/probe`,
-      { method: 'POST', body: JSON.stringify(payload ?? {}) },
-    ),
   pollMailbox: (id: string) =>
     requestJson<{ ok: boolean; accepted?: number; error?: string }>(
       `/api/mailboxes/${encodeURIComponent(id)}/poll`,

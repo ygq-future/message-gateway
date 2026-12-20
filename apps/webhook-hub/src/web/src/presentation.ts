@@ -1,14 +1,13 @@
 import { DEFAULT_LISTEN_HOST, DEFAULT_PORTS } from '@mg/shared/defaults';
 import type { DiffSegment, TranslateFn } from '@mg/ui';
-import {
-  hubApi,
-  type AiProviderStats,
-  type AuditDedupMailbox,
-  type AuditDedupReference,
-  type AuditListItem,
-  type AuditStatus,
-  type MessageOutcome,
-  type RestoredSpan,
+import type {
+  AiProviderStats,
+  AuditDedupMailbox,
+  AuditDedupReference,
+  AuditListItem,
+  AuditStatus,
+  MessageOutcome,
+  RestoredSpan,
 } from './api';
 
 export function auditOutcome(item: AuditListItem): MessageOutcome {
@@ -102,16 +101,6 @@ export function getIngressBaseUrl(): string {
 
 export function hookUrlFor(baseUrl: string, key: string): string {
   return `${baseUrl.replace(/\/+$/, '')}/hooks/${encodeURIComponent(key)}`;
-}
-
-/**
- * Reads the persisted LAN/all-IPv4/advertised ingress address once per page load so source URLs
- * and QR codes reflect the actual public listener instead of the admin console's hostname.
- */
-export async function refreshIngressBaseUrl(): Promise<string> {
-  const response = await hubApi.getNetwork();
-  setIngressBaseUrl(response.network.publicBaseUrl);
-  return response.network.publicBaseUrl;
 }
 
 export function publicHookUrl(key: string): string {

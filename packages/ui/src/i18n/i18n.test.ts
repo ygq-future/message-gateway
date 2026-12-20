@@ -62,8 +62,8 @@ describe('i18n core', () => {
     expect(tZh('common.theme.dark')).toBe('深色');
     expect(tEn('common.theme.dark')).toBe('Dark');
 
-    expect(tZh('common.wizard.stepOf', { current: 2, total: 4 })).toBe('第 2 / 4 步');
-    expect(tEn('common.wizard.stepOf', { current: 2, total: 4 })).toBe('Step 2 of 4');
+    expect(tZh('common.form.selectedCount', { count: 3 })).toBe('已选 3 项');
+    expect(tEn('common.form.selectedCount', { count: 3 })).toBe('3 selected');
 
     expect(tZh('common.auth.passwordTooShort', { minLength: 8 })).toBe('密码长度至少需要 8 位');
     expect(tEn('common.auth.passwordTooShort', { minLength: 8 })).toBe(

@@ -119,26 +119,6 @@ export interface ProbeResponse {
   latencyMs: number;
 }
 
-export interface PollFolderResult {
-  folder: string;
-  status: PollLogStatus;
-  fetchedCount: number;
-  emittedCount: number;
-  durationMs: number;
-  error?: string;
-  errorCode?: string | null;
-}
-
-export interface PollAccountResult {
-  ok: true;
-  result: {
-    accountId: string;
-    folders: PollFolderResult[];
-    fetchedCount: number;
-    emittedCount: number;
-  };
-}
-
 export interface PollLogEntry {
   id: string;
   accountId: string;
@@ -195,29 +175,6 @@ export interface OutboxEntry {
   title?: string;
   senderAddress?: string;
   occurredAt?: string;
-}
-
-export interface CollectorOverview {
-  accounts: { total: number; enabled: number };
-  outbox: {
-    pending: number;
-    processing: number;
-    delivered: number;
-    failed: number;
-    total: number;
-  };
-  collected24h: number;
-  lastPoll: {
-    accountId: string;
-    folder: string;
-    status: PollLogStatus;
-    startedAt: string;
-    finishedAt: string;
-    fetchedCount: number;
-    emittedCount: number;
-    error: string | null;
-    errorCode: string | null;
-  } | null;
 }
 
 export interface CollectorSettings {
@@ -280,10 +237,6 @@ export const collectorApi = {
       method: 'PATCH',
       body: JSON.stringify(payload),
     }),
-  deleteAccount: (id: string) =>
-    requestJson<{ ok: true; deletedId: string }>(`/api/accounts/${encodeURIComponent(id)}`, {
-      method: 'DELETE',
-    }),
   probeConnection: (payload: ProbeInstruction) =>
     requestJson<ProbeResponse>('/api/accounts/probe', {
       method: 'POST',
@@ -309,14 +262,7 @@ export const collectorApi = {
         body: JSON.stringify(folder ? { folder } : {}),
       },
     ),
-  pollAccount: (id: string, folder?: string) =>
-    requestJson<PollAccountResult>(`/api/accounts/${encodeURIComponent(id)}/poll`, {
-      method: 'POST',
-      body: JSON.stringify(folder ? { folder } : {}),
-    }),
-
-  // Overview & logs
-  getOverview: () => requestJson<{ ok: true; overview: CollectorOverview }>('/api/overview'),
+  // Logs & outbox
   listPollLogs: (params: {
     accountId?: string;
     status?: string;
@@ -341,11 +287,6 @@ export const collectorApi = {
 
   // Settings
   getSettings: () => requestJson<{ ok: true; settings: CollectorSettings }>('/api/settings'),
-  updateSettings: (payload: { proxyUrl?: string | null }) =>
-    requestJson<{ ok: true; settings: CollectorSettings }>('/api/settings', {
-      method: 'PATCH',
-      body: JSON.stringify(payload),
-    }),
 };
 
 export function formatTimestamp(iso: string | null | undefined, locale: string): string {
