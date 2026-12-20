@@ -185,28 +185,33 @@ function DuplicateRow({
   const { t, locale } = useI18n();
   const iso = child.receivedAt;
   return (
-    <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-md border border-border/70 bg-canvas/40 px-2.5 py-1.5 text-xs">
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-md border border-border/70 bg-canvas/40 px-2.5 py-1.5 text-xs md:grid md:grid-cols-[2.25rem_8.5rem_minmax(0,1fr)_12rem_7.25rem_10rem] md:gap-0 md:px-0 md:py-0">
+      <span className="hidden md:block" aria-hidden="true" />
       <span
-        className="font-mono text-[11px] text-fg-muted tabular-nums"
+        className="font-mono text-[11px] text-fg-muted tabular-nums md:px-3 md:py-1.5"
         title={iso ? formatTimestamp(iso, locale) : undefined}
       >
         {formatShortTimestamp(iso, locale)}
       </span>
-      <div className="min-w-0 flex-1 basis-48">
+      <div className="min-w-0 flex-1 basis-48 md:px-3 md:py-1.5">
         <MessageCell group={child} />
       </div>
-      <span className="max-w-48 truncate font-mono text-[11px] text-fg-muted">
+      <span className="max-w-48 truncate font-mono text-[11px] text-fg-muted md:max-w-none md:px-3 md:py-1.5">
         {sourceLabel(child)}
       </span>
-      <MessageResultBadge group={child} />
-      <Button
-        size="sm"
-        variant="ghost"
-        leadingIcon={<Eye className="size-3.5" />}
-        onClick={() => onOpenDetail(child)}
-      >
-        {t('gateway.deliveries.viewDetail')}
-      </Button>
+      <div className="md:px-3 md:py-1.5">
+        <MessageResultBadge group={child} />
+      </div>
+      <div className="md:px-3 md:py-1.5">
+        <Button
+          size="sm"
+          variant="ghost"
+          leadingIcon={<Eye className="size-3.5" />}
+          onClick={() => onOpenDetail(child)}
+        >
+          {t('gateway.deliveries.viewDetail')}
+        </Button>
+      </div>
     </div>
   );
 }
@@ -531,7 +536,7 @@ export function MessageDeliveryList({
                         <tr className="bg-subtle/20" inert={!expanded} aria-hidden={!expanded}>
                           <td colSpan={colCount} className="p-0">
                             <AnimatedNotice>
-                              {expanded && <div className="p-2.5">{renderDetails(group)}</div>}
+                              {expanded && <div className="py-2.5">{renderDetails(group)}</div>}
                             </AnimatedNotice>
                           </td>
                         </tr>

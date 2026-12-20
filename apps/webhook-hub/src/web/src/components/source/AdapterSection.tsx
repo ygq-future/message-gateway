@@ -1,21 +1,19 @@
 import { CodeBlock, FormField, Input, RadioGroup, useI18n, type RadioOption } from '@mg/ui';
-import type { SourceAdapterType } from '../../api';
-import { ANDROID_SAMPLE, type SourceDraft } from './model';
+import type { AdminSource } from '../../api';
+import { ANDROID_SAMPLE, sourceFormat, type SourceDraft } from './model';
 
 export interface AdapterPickerProps {
-  value: SourceAdapterType;
-  onChange: (value: SourceAdapterType) => void;
+  value: SourceDraft['adapterType'];
+  onChange: (value: SourceDraft['adapterType']) => void;
 }
 
 /** Compact payload-format selector for the primary create flow. */
 export function AdapterPicker({ value, onChange }: AdapterPickerProps) {
   const { t } = useI18n();
-  const options: RadioOption<SourceAdapterType>[] = [
-    { value: 'android_income_sms_gateway_webhook', label: t('hub.sources.format.android') },
-    { value: 'generic_json', label: t('hub.sources.format.json') },
-    { value: 'generic_form', label: t('hub.sources.format.form') },
-    { value: 'generic_text', label: t('hub.sources.format.text') },
-  ];
+  const options: RadioOption<SourceDraft['adapterType']>[] = formats.map((value) => ({
+    value,
+    label: t(formatKeys[value]),
+  }));
   return (
     <RadioGroup
       value={value}

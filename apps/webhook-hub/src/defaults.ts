@@ -175,7 +175,7 @@ export const SOURCE_DEFAULTS = {
   mappingContentPath: 'content',
   trustedInternal: false,
   dedupWindowSeconds: 300,
-  retainRawPayload: false,
+  retainRawPayload: true,
   rawRetentionDays: 7,
 } as const;
 

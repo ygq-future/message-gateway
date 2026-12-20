@@ -40,7 +40,7 @@ export interface SourceDraft {
   enabled: boolean;
   sourceType: SourceType;
   mode: SourceMode;
-  adapterType: SourceAdapterType;
+  adapterType: SourceAdapterType | 'shoutrrr';
   mapping: Required<Pick<GenericMapping, 'contentPath'>> & GenericMapping;
   authType: SourceAuth['type'];
   secret: string;
@@ -126,7 +126,7 @@ export function draftFromSource(source: AdminSource): SourceDraft {
     enabled: source.enabled,
     sourceType: source.sourceType,
     mode: source.mode,
-    adapterType: adapter.type,
+    adapterType: sourceFormat(source),
     mapping,
     authType: auth.type,
     secret: '',
@@ -174,6 +174,9 @@ function optionalPath(value: string | undefined): string | undefined {
 }
 
 function buildAdapter(draft: SourceDraft): SourceAdapter {
+  if (draft.adapterType === 'shoutrrr') {
+    return { type: 'generic_json', mapping: { ...SHOUTRRR_MAPPING } };
+  }
   if (draft.adapterType === 'generic_json' || draft.adapterType === 'generic_form') {
     const mapping = draft.mapping;
     return {

@@ -142,6 +142,7 @@ export function getInternalMailRetention(
       ) {
         return { retainRawPayload: true, rawRetentionDays: days };
       }
+      return { retainRawPayload: false, rawRetentionDays: DEFAULT_INTERNAL_MAIL_RETENTION_DAYS };
     }
   }
   const rawRetentionDays = readSetting(handle, INTERNAL_MAIL_RETENTION_DAYS_SETTING_KEY);
@@ -151,7 +152,7 @@ export function getInternalMailRetention(
     rawRetentionDays >= 1 &&
     rawRetentionDays <= INTERNAL_MAIL_RETENTION_DAYS_MAX;
   return {
-    retainRawPayload: retainRawPayload === true,
+    retainRawPayload: retainRawPayload !== false,
     rawRetentionDays: validDays ? rawRetentionDays : DEFAULT_INTERNAL_MAIL_RETENTION_DAYS,
   };
 }

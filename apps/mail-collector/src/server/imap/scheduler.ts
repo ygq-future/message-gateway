@@ -225,7 +225,10 @@ export class AccountWatch {
 export class MailPollScheduler {
   private readonly watches = new Map<string, AccountWatch>();
   private readonly closing = new Set<Promise<void>>();
+  private readonly monitoringListeners = new Set<() => void>();
+  private readonly manualSyncing = new Set<string>();
   private readonly logger: ServiceLogger;
+  private lastMonitoringSnapshot = '{}';
   private readonly now: () => number;
   private timer?: NodeJS.Timeout;
   private stopped = false;
@@ -247,22 +250,62 @@ export class MailPollScheduler {
 
   monitoring(): Record<string, MailMonitoring> {
     const snapshot: Record<string, MailMonitoring> = {};
-    for (const [id, watch] of this.watches) snapshot[id] = watch.monitoring();
+    for (const [id, watch] of this.watches) {
+      snapshot[id] = this.manualSyncing.has(id) ? { mode: 'syncing' } : watch.monitoring();
+    }
+    for (const id of this.manualSyncing) {
+      if (!snapshot[id]) snapshot[id] = { mode: 'syncing' };
+    }
     return snapshot;
   }
 
-  /** Account edits invalidate its session. Global proxy changes only affect inherited connections. */
+  onMonitoringChange(listener: () => void): () => void {
+    this.monitoringListeners.add(listener);
+    return () => this.monitoringListeners.delete(listener);
+  }
+
+  async waitForMonitoringChange(
+    previous: string,
+    timeoutMs = 25_000,
+  ): Promise<{ changed: boolean; monitoring: Record<string, MailMonitoring> }> {
+    const current = this.monitoring();
+    if (JSON.stringify(current) !== previous) return { changed: true, monitoring: current };
+    const { promise, resolve } = Promise.withResolvers<{
+      changed: boolean;
+      monitoring: Record<string, MailMonitoring>;
+    }>();
+    let unsubscribe = () => {};
+    const finish = () => {
+      clearTimeout(timer);
+      unsubscribe();
+      const monitoring = this.monitoring();
+      resolve({ changed: JSON.stringify(monitoring) !== previous, monitoring });
+    };
+    unsubscribe = this.onMonitoringChange(finish);
+    const timer = setTimeout(finish, timeoutMs);
+    return promise;
+  }
+
+  private notifyMonitoringChange(): void {
+    const snapshot = JSON.stringify(this.monitoring());
+    if (snapshot === this.lastMonitoringSnapshot) return;
+    this.lastMonitoringSnapshot = snapshot;
+    for (const listener of this.monitoringListeners) listener();
+  }
+
   refresh(accountId?: string): void {
     for (const [id, watch] of this.watches) {
       if (accountId ? id === accountId : watch.account.proxyMode === 'inherit')
         this.retire(id, watch);
     }
     if (this.timer) queueMicrotask(() => void this.tick());
+    this.notifyMonitoringChange();
   }
 
-  /** Manual sync shares the selected connection and the account's UID queue. */
   async syncNow(accountId: string, folder?: string): Promise<PollAccountResult> {
     const watch = this.watches.get(accountId);
+    this.manualSyncing.add(accountId);
+    this.notifyMonitoringChange();
     try {
       return await this.options.poller.pollAccount(accountId, {
         folders: folder ? [folder] : undefined,
@@ -272,6 +315,9 @@ export class MailPollScheduler {
       if (watch?.signal.aborted)
         throw new ImapConnectionError('Mailbox session changed during sync', 'connection_failed');
       throw error;
+    } finally {
+      this.manualSyncing.delete(accountId);
+      this.notifyMonitoringChange();
     }
   }
 
@@ -308,6 +354,7 @@ export class MailPollScheduler {
           return watch.tick();
         }),
       );
+      this.notifyMonitoringChange();
     } catch (error) {
       this.logger.error('scheduler', 'Mail scheduler tick failed', { error });
     }
@@ -319,5 +366,6 @@ export class MailPollScheduler {
     this.timer = undefined;
     for (const [id, watch] of this.watches) this.retire(id, watch);
     await Promise.all(this.closing);
+    this.monitoringListeners.clear();
   }
 }

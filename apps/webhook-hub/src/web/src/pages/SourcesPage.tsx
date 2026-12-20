@@ -43,6 +43,7 @@ import { MailboxDrawer } from '../components/MailboxDrawer';
 import { IngressQrDialog } from '../components/network/IngressQr';
 import { useIngressBaseUrl } from '../components/network/model';
 import { SourceDrawer } from '../components/SourceDrawer';
+import { WebhookSubtitle } from '../components/source/AdapterSection';
 
 import {
   collectorApi,
@@ -107,6 +108,7 @@ export function SourcesPage({
   const { t, locale } = useI18n();
   const toast = useToast();
   const [sources, setSources] = useState<AdminSource[]>([]);
+  const mailboxMonitoringSnapshot = useRef('{}');
   const [mailboxes, setMailboxes] = useState<MailAccountSnapshot | null>(null);
   const [rules, setRules] = useState<RoutingRule[]>([]);
   const [pausedSources, setPausedSources] = useState<PausedSourceNotification[]>([]);
@@ -182,6 +184,7 @@ export function SourcesPage({
       .then((result) => {
         if (id === mailRequest.current) {
           setMailboxError(null);
+          mailboxMonitoringSnapshot.current = JSON.stringify(result.monitoring);
           setMailboxes(result);
         }
       })
@@ -225,6 +228,36 @@ export function SourcesPage({
       active = false;
     };
   }, [loadRulesAndPaused, refreshMailboxes, refresh]);
+
+  useEffect(() => {
+    let active = true;
+    const controller = new AbortController();
+
+    const listen = async () => {
+      while (active) {
+        const result = await collectorApi.waitForMonitoring(
+          mailboxMonitoringSnapshot.current,
+          controller.signal,
+        );
+        if (!active) return;
+        if (result.changed) {
+          mailboxMonitoringSnapshot.current = JSON.stringify(result.monitoring);
+          setMailboxes((current) =>
+            current ? { ...current, monitoring: result.monitoring } : current,
+          );
+        }
+      }
+    };
+
+    void listen().catch((err: unknown) => {
+      if (active && !(err instanceof DOMException && err.name === 'AbortError'))
+        setMailboxError(err instanceof Error ? err.message : String(err));
+    });
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, []);
 
   const handleDeleteMailbox = async () => {
     if (!deletingMailbox) return;
@@ -594,12 +627,7 @@ export function SourcesPage({
                                 </span>
                               ) : null
                             ) : (
-                              <span
-                                className="block truncate text-xs text-fg-muted"
-                                title="Webhook"
-                              >
-                                Webhook
-                              </span>
+                              <WebhookSubtitle source={hook} />
                             )}
                             {!item.enabled || problem ? (
                               <span className="block truncate text-xs text-warning">

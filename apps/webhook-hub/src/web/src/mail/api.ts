@@ -265,6 +265,11 @@ export const collectorApi = {
   listPresets: () => requestJson<{ ok: true; presets: MailProviderPreset[] }>('/api/presets'),
   listAccounts: (signal?: AbortSignal) =>
     requestJson<MailAccountSnapshot & { ok: true }>('/api/accounts', { signal }),
+  waitForMonitoring: (since: string, signal?: AbortSignal) =>
+    requestJson<{ ok: true; changed: boolean; monitoring: MailAccountSnapshot['monitoring'] }>(
+      `/api/accounts/monitoring/wait?since=${encodeURIComponent(since)}`,
+      { signal },
+    ),
   createAccount: (payload: MailAccountInput) =>
     requestJson<{ ok: true; account: MailAccount }>('/api/accounts', {
       method: 'POST',

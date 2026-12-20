@@ -3,6 +3,7 @@ export const hubNotificationsZhCn = {
   'sources.advancedHint': '自动 Key、鉴权签名、限流、去重与原始报文。',
   'sources.field.format': '接收格式',
   'sources.format.android': '短信转发',
+  'sources.format.shoutrrr': 'Shoutrrr',
   'sources.format.json': 'JSON',
   'sources.format.form': '表单',
   'sources.format.text': '纯文本',
@@ -14,6 +15,11 @@ export const hubNotificationsZhCn = {
   'sources.created.title': '接入源已创建',
   'sources.created.hint': '复制地址与认证信息到发送端即可开始接收；密钥仅显示一次。',
   'sources.created.url': '接入地址',
+  'sources.shoutrrr.create': '保存后复制 Shoutrrr URL，粘贴到 Beszel 等应用的通知设置中。',
+  'sources.shoutrrr.edit':
+    '如需重新生成 Shoutrrr URL，请在高级设置中更换密钥并保存。原地址将失效。',
+  'sources.shoutrrr.hint': '地址包含密钥，仅在本次保存后显示。请复制到 Beszel 等应用的通知设置中。',
+  'sources.shoutrrr.copyFailed': '复制失败，请显示地址后手动复制。',
   'sources.created.auth': '认证信息',
   'sources.created.noAuth': '无需认证（仅内网可信来源）',
   'sources.created.done': '完成',
@@ -361,6 +367,7 @@ export const hubNotificationsEnUs = {
   'sources.advancedHint': 'Auto key, auth/signature, rate limits, dedup and raw payload.',
   'sources.field.format': 'Payload format',
   'sources.format.android': 'SMS relay',
+  'sources.format.shoutrrr': 'Shoutrrr',
   'sources.format.json': 'JSON',
   'sources.format.form': 'Form',
   'sources.format.text': 'Plain text',
@@ -373,6 +380,13 @@ export const hubNotificationsEnUs = {
   'sources.created.hint':
     'Copy the URL and auth details to your sender; the secret is shown only once.',
   'sources.created.url': 'Endpoint URL',
+  'sources.shoutrrr.create':
+    'Save to get a Shoutrrr URL for Beszel or another notification sender.',
+  'sources.shoutrrr.edit':
+    'To get a fresh Shoutrrr URL, rotate the secret in advanced settings and save. The previous URL will stop working.',
+  'sources.shoutrrr.hint':
+    'This URL contains a secret and is shown only once. Copy it into the notification settings of Beszel or another sender.',
+  'sources.shoutrrr.copyFailed': 'Copy failed. Reveal the URL and copy it manually.',
   'sources.created.auth': 'Authentication',
   'sources.created.noAuth': 'No authentication (trusted internal only)',
   'sources.created.done': 'Done',

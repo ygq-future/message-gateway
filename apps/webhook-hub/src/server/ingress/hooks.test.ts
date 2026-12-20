@@ -2,6 +2,11 @@ import { describe, expect, it } from 'bun:test';
 import { computeInboundHmac, type CanonicalEvent } from '@mg/shared';
 import type { Hono } from 'hono';
 import { createTestPublicApp, createTestRuntime, seedSource } from '../testing';
+import {
+  buildSourcePayload,
+  createSourceDraft,
+  shoutrrrUrl,
+} from '../../web/src/components/source/model';
 
 const NOW_MS = 1_700_000_000_000;
 
@@ -16,6 +21,48 @@ function jsonHook(app: Hono, path: string, payload: unknown, headers?: Record<st
 const genericJsonAdapter = { type: 'generic_json' as const, mapping: { contentPath: 'text' } };
 
 describe('public webhook pipeline', () => {
+  it('accepts a Shoutrrr JSON notification with the generated Bearer header', async () => {
+    const events: CanonicalEvent[] = [];
+    const runtime = createTestRuntime({
+      now: () => NOW_MS,
+      onEvent: (event) => {
+        events.push(event);
+      },
+    });
+    try {
+      const secret = 'beszel+test/'.repeat(3);
+      const source = seedSource(
+        runtime,
+        buildSourcePayload(
+          {
+            ...createSourceDraft(),
+            key: 'beszel',
+            name: 'Beszel',
+            adapterType: 'shoutrrr',
+            secret,
+          },
+          {},
+        ),
+      );
+      const url = new URL(shoutrrrUrl(`https://notify.example/hooks/${source.key}`, secret));
+      expect(url.protocol).toBe('generic:');
+      expect(url.searchParams.get('template')).toBe('json');
+      expect(url.searchParams.has('disabletls')).toBe(false);
+      const authorization = url.searchParams.get('@Authorization') ?? '';
+      const app = createTestPublicApp(runtime);
+      const payload = { title: 'CPU alert', message: 'NAS above 90%' };
+      expect(
+        (await jsonHook(app, url.pathname, payload, { authorization: 'Bearer wrong' })).status,
+      ).toBe(401);
+      expect((await jsonHook(app, url.pathname, payload, { authorization })).status).toBe(202);
+      expect(events).toMatchObject([
+        { sourceKey: 'beszel', title: 'CPU alert', content: 'NAS above 90%' },
+      ]);
+    } finally {
+      runtime.close();
+    }
+  });
+
   it('reply mode returns the configured challenge payload without invoking the pipeline', async () => {
     let sinkCalls = 0;
     const runtime = createTestRuntime({ now: () => NOW_MS, onEvent: () => void (sinkCalls += 1) });

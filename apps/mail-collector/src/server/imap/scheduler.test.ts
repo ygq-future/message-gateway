@@ -219,6 +219,16 @@ describe('Automatic IMAP monitoring', () => {
     expect(h.cursors().find((row) => row.folder === 'C')?.lastUid).toBe(1);
   });
 
+  it('publishes a monitoring event when a mailbox becomes active', async () => {
+    const h = await harness();
+    await h.add();
+    const waiting = h.runtime.scheduler.waitForMonitoringChange('{}', 1000);
+    await h.tick();
+    const event = await waiting;
+    expect(event.changed).toBe(true);
+    expect(Object.values(event.monitoring)[0]).toMatchObject({ mode: 'connecting' });
+  });
+
   it('polls on the configured interval when IDLE is absent or refused', async () => {
     const h = await harness();
     const id = await h.add();

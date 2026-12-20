@@ -111,23 +111,29 @@ export function WebhookSettings({
           </section>
         ) : null}
 
-        <div className="flex flex-wrap items-center gap-2">
-          <CodeBlock
-            label={t('hub.sources.guide.urlLabel')}
-            code={hookUrl}
-            language="url"
-            className="min-w-0 flex-1"
-          />
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            leadingIcon={<QrCode className="size-3.5" />}
-            onClick={() => setQrOpen(true)}
-          >
-            {t('hub.network.qr')}
-          </Button>
-        </div>
+        {draft.adapterType === 'shoutrrr' ? (
+          <p className="text-xs text-fg-muted">
+            {t(source ? 'hub.sources.shoutrrr.edit' : 'hub.sources.shoutrrr.create')}
+          </p>
+        ) : (
+          <div className="flex flex-wrap items-center gap-2">
+            <CodeBlock
+              label={t('hub.sources.guide.urlLabel')}
+              code={hookUrl}
+              language="url"
+              className="min-w-0 flex-1"
+            />
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              leadingIcon={<QrCode className="size-3.5" />}
+              onClick={() => setQrOpen(true)}
+            >
+              {t('hub.network.qr')}
+            </Button>
+          </div>
+        )}
       </section>
 
       <details className="group/advanced rounded-lg border border-border bg-subtle/40">

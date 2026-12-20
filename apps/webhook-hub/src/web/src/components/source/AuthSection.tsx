@@ -41,6 +41,7 @@ export function AuthSection({ draft, isEdit, patch, patchHmac }: AuthSectionProp
           <Select
             id={id}
             value={draft.authType}
+            disabled={draft.adapterType === 'shoutrrr'}
             options={authOptions}
             onValueChange={(value) => patch({ authType: value })}
           />

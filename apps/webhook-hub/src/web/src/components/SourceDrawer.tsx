@@ -6,6 +6,7 @@ import {
   Drawer,
   FormField,
   Input,
+  SecretInput,
   StickyFormActions,
   Switch,
   focusDrawerField,
@@ -16,15 +17,8 @@ import {
   useToast,
 } from '@mg/ui';
 import { CheckCircle2, Trash2 } from 'lucide-react';
-import {
-  hubApi,
-  HubApiError,
-  type AdminSource,
-  type RoutingRule,
-  type SourceAdapterType,
-  type SourceInput,
-} from '../api';
-import { publicHookUrl } from '../presentation';
+import { hubApi, HubApiError, type AdminSource, type RoutingRule, type SourceInput } from '../api';
+import { copyText, publicHookUrl } from '../presentation';
 import { IngressQrDialog } from './network/IngressQr';
 import { SourceRuleLinks } from './source/SourceRuleLinks';
 import { linkedRulesForSource, makeSourceRef, type SourceRuleLinkContext } from './source/rules';
@@ -37,6 +31,7 @@ import {
   generateSourceKey,
   createSourceDraft,
   sourceAuthInfo,
+  shoutrrrUrl,
   type SourceDraft,
 } from './source/model';
 
@@ -53,10 +48,10 @@ export interface SourceDrawerProps {
 interface SourceIdentityFieldsProps {
   name: string;
   enabled: boolean;
-  adapterType: SourceAdapterType;
+  adapterType: SourceDraft['adapterType'];
   onNameChange: (value: string) => void;
   onEnabledChange: (enabled: boolean) => void;
-  onAdapterTypeChange: (adapterType: SourceAdapterType) => void;
+  onAdapterTypeChange: (adapterType: SourceDraft['adapterType']) => void;
 }
 
 /** Primary identity row: enabled state sits inline with the name input. */
@@ -99,6 +94,46 @@ export function SourceIdentityFields({
         {() => <AdapterPicker value={adapterType} onChange={onAdapterTypeChange} />}
       </FormField>
     </section>
+  );
+}
+
+function ShoutrrrAddress({ url }: { url: string }) {
+  const { t } = useI18n();
+  const toast = useToast();
+  const [failed, setFailed] = useState(false);
+  return (
+    <FormField label="Shoutrrr URL" hint={t('hub.sources.shoutrrr.hint')}>
+      {({ id }) => (
+        <>
+          <div className="flex items-center gap-2">
+            <SecretInput
+              id={id}
+              readOnly
+              value={url}
+              onFocus={(event) => event.target.select()}
+              className="min-w-0 flex-1"
+            />
+            <Button
+              type="button"
+              size="sm"
+              onClick={() => {
+                void copyText(url).then((copied) => {
+                  setFailed(!copied);
+                  if (copied) toast.notify({ tone: 'success', title: t('hub.sources.urlCopied') });
+                });
+              }}
+            >
+              {t('hub.sources.action.copyUrl')}
+            </Button>
+          </div>
+          {failed ? (
+            <p role="alert" className="text-xs text-danger">
+              {t('hub.sources.shoutrrr.copyFailed')}
+            </p>
+          ) : null}
+        </>
+      )}
+    </FormField>
   );
 }
 
@@ -292,7 +327,8 @@ export function SourceDrawer({
 
     toast.notify({ tone: 'success', title: t('hub.sources.savedToast') });
     formDraft.markSaved();
-    if (isCreate) setCreated({ source: currentSource, secret: secret || null });
+    if (isCreate || (draft.adapterType === 'shoutrrr' && secret))
+      setCreated({ source: currentSource, secret: secret || null });
     else onSaved(currentSource);
     setSaving(false);
   };
@@ -316,14 +352,24 @@ export function SourceDrawer({
           <section className="flex flex-col gap-3 rounded-lg border border-success/40 bg-success-soft/25 p-3.5">
             <div className="flex items-center gap-2 text-sm font-semibold text-fg">
               <CheckCircle2 className="size-4 text-success" aria-hidden="true" />
-              {t('hub.sources.created.title')}
+              {t(source ? 'hub.sources.savedToast' : 'hub.sources.created.title')}
             </div>
-            <p className="text-xs text-fg-muted">{t('hub.sources.created.hint')}</p>
-            <CodeBlock label={t('hub.sources.created.url')} code={hookUrl} language="url" />
-            {createdAuth ? (
-              <CodeBlock label={t('hub.sources.created.auth')} code={createdAuth} language="http" />
+            {draft.adapterType === 'shoutrrr' && created.secret ? (
+              <ShoutrrrAddress url={shoutrrrUrl(hookUrl, created.secret)} />
             ) : (
-              <p className="text-xs text-fg-muted">{t('hub.sources.created.noAuth')}</p>
+              <>
+                <p className="text-xs text-fg-muted">{t('hub.sources.created.hint')}</p>
+                <CodeBlock label={t('hub.sources.created.url')} code={hookUrl} language="url" />
+                {createdAuth ? (
+                  <CodeBlock
+                    label={t('hub.sources.created.auth')}
+                    code={createdAuth}
+                    language="http"
+                  />
+                ) : (
+                  <p className="text-xs text-fg-muted">{t('hub.sources.created.noAuth')}</p>
+                )}
+              </>
             )}
           </section>
           <SourceRuleLinks
@@ -355,7 +401,13 @@ export function SourceDrawer({
             adapterType={draft.adapterType}
             onNameChange={handleNameChange}
             onEnabledChange={(enabled) => patch({ enabled })}
-            onAdapterTypeChange={(adapterType) => patch({ adapterType })}
+            onAdapterTypeChange={(adapterType) =>
+              patch(
+                adapterType === 'shoutrrr'
+                  ? { adapterType, authType: 'bearer', mode: 'pipeline', trustedInternal: false }
+                  : { adapterType },
+              )
+            }
           />
 
           <SourceRuleLinks

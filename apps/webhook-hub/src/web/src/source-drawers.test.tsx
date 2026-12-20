@@ -2,15 +2,16 @@ import { describe, expect, it } from 'bun:test';
 import { MgUiProvider } from '@mg/ui';
 import type { ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import type { RoutingRule } from './api';
+import type { RoutingRule, SourceAdapter } from './api';
 import { SourceIdentityFields } from './components/SourceDrawer';
-import { AdapterSection } from './components/source/AdapterSection';
+import { AdapterSection, WebhookSubtitle } from './components/source/AdapterSection';
 import { WebhookSettings } from './components/source/WebhookSettings';
 import {
   detectMailboxPresetId,
   createSourceDraft,
   generateSourceKey,
   sourceAuthInfo,
+  shoutrrrUrl,
   sourceKeyIsValid,
   type SourceDraft,
 } from './components/source/model';
@@ -245,6 +246,18 @@ function splitAdvanced(html: string) {
 }
 
 describe('Source drawer configuration layout', () => {
+  it('provides a Shoutrrr sender address for HTTP listeners and HTTPS reverse proxies', () => {
+    expect(shoutrrrUrl('http://192.168.1.10:3000/hooks/nas', 'a+b&c')).toBe(
+      'generic://192.168.1.10:3000/hooks/nas?template=json&disabletls=yes&@Authorization=Bearer%20a%2Bb%26c',
+    );
+    expect(shoutrrrUrl('https://notify.example/base/hooks/monitor', 'key')).toBe(
+      'generic://notify.example/base/hooks/monitor?template=json&@Authorization=Bearer%20key',
+    );
+    const html = renderWebhookSettings({ ...createSourceDraft(), adapterType: 'shoutrrr' });
+    expect(html).toContain('Beszel');
+    expect(html).not.toContain('source-mapping-content');
+  });
+
   it('places the enabled switch beside the name input outside advanced settings', () => {
     const html = renderZh(
       <SourceIdentityFields
