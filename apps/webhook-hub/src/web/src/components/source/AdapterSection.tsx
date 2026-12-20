@@ -2,6 +2,11 @@ import { CodeBlock, FormField, Input, RadioGroup, useI18n, type RadioOption } fr
 import type { AdminSource } from '../../api';
 import { ANDROID_SAMPLE, sourceFormat, type SourceDraft } from './model';
 
+  return (
+    <span className="block truncate text-xs text-fg-muted" title={label}>
+      {label}
+    </span>
+  );
 export interface AdapterPickerProps {
   value: SourceDraft['adapterType'];
   onChange: (value: SourceDraft['adapterType']) => void;

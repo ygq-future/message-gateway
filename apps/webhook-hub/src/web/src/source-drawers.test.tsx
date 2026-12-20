@@ -245,6 +245,13 @@ function splitAdvanced(html: string) {
   return { basic: html.slice(0, index), advanced: html.slice(index) };
 }
 
+    [
+      {
+        type: 'generic_json',
+        mapping: { titlePath: 'title', contentPath: 'message', tagsPath: 'tags' },
+      },
+      'JSON',
+    ],
 describe('Source drawer configuration layout', () => {
   it('provides a Shoutrrr sender address for HTTP listeners and HTTPS reverse proxies', () => {
     expect(shoutrrrUrl('http://192.168.1.10:3000/hooks/nas', 'a+b&c')).toBe(

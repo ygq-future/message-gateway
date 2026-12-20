@@ -113,6 +113,10 @@ export function emptyDraft(): SourceDraft {
   };
 }
 
+export function sourceFormat({
+  adapter,
+  auth,
+}: Pick<AdminSource, 'adapter' | 'auth'>): SourceDraft['adapterType'] {
 export function draftFromSource(source: AdminSource): SourceDraft {
   const adapter = source.adapter;
   const mapping =
