@@ -23,14 +23,7 @@ export interface ChannelsSyncResult {
   error?: string;
 }
 
-export interface GatewayDestinationsResult {
-  ok: boolean;
-  destinations: ChannelAliasSummary[];
-  stale: boolean;
-  error?: string;
-}
-
-export interface GatewayForwardResult {
+export interface GatewayActionResult {
   status: number;
   data: Record<string, unknown>;
 }
@@ -42,12 +35,7 @@ export interface GatewayForwardResult {
 export interface ChatGatewayPort {
   listChannels(options?: { force?: boolean }): Promise<ChannelsSyncResult>;
   dispatch(request: PushDispatchRequest, requestId: string): Promise<PushDispatchResponse>;
-  listDestinations(): Promise<GatewayDestinationsResult>;
-  forwardJson(
-    method: 'GET' | 'POST' | 'PATCH' | 'DELETE',
-    path: string,
-    body?: unknown,
-  ): Promise<GatewayForwardResult>;
+  retryDelivery(deliveryId: string): Promise<GatewayActionResult>;
   lookupDeliveries(params: {
     dispatchIds?: string[];
     eventIds?: string[];
@@ -59,8 +47,7 @@ export function createUnavailableChatGatewayPort(): ChatGatewayPort {
     listChannels: () => Promise.resolve({ channels: [], fetchedAt: null, stale: true }),
     dispatch: () =>
       Promise.reject(new GatewayRequestError('Chat gateway is not wired in this hub runtime')),
-    listDestinations: () => Promise.resolve({ ok: false, destinations: [], stale: true }),
-    forwardJson: () =>
+    retryDelivery: () =>
       Promise.resolve({
         status: 503,
         data: { ok: false, code: 'gateway_unavailable', error: 'Chat gateway is not wired' },

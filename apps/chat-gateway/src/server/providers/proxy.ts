@@ -1,24 +1,16 @@
-import { z } from 'zod';
+import { normalizeHttpProxyUrl, resolveEffectiveProxyUrl } from '@mg/shared/proxy';
 import { PROXY_DEFAULTS } from '../../defaults';
-import { httpProxyUrlSchema } from '../db';
 import { PushDeliveryError } from './types';
 
-/**
- * Per-account outbound proxy policy: `inherit` follows the global proxy (or a direct connection
- * when none is configured), `direct` always bypasses the global proxy, and `custom` pins the
- * account to its own proxy. Mirrors the mail-collector mailbox contract.
- */
-export const PROVIDER_PROXY_MODES = ['inherit', 'direct', 'custom'] as const;
-export type ProviderProxyMode = (typeof PROVIDER_PROXY_MODES)[number];
-
-export const providerProxyModeSchema = z.enum(PROVIDER_PROXY_MODES);
-
-/** Proxy URL field accepted by the account create/update payloads; blank clears it. */
-export const providerProxyUrlFieldSchema = z.union([httpProxyUrlSchema, z.literal(''), z.null()]);
-
-export type ProviderProxyResolution =
-  | { ok: true; proxyMode: ProviderProxyMode; proxyUrl: string | null }
-  | { ok: false; error: string };
+export {
+  PROXY_MODES as PROVIDER_PROXY_MODES,
+  proxyModeSchema as providerProxyModeSchema,
+  proxyUrlFieldSchema as providerProxyUrlFieldSchema,
+  resolveCreateProxy as resolveCreateProviderProxy,
+  resolveProxyPatch as resolveProviderProxyPatch,
+  type ProxyMode as ProviderProxyMode,
+  type ProxyResolution as ProviderProxyResolution,
+} from '@mg/shared/proxy';
 
 /** Validates a configured proxy URL, failing closed when it cannot be used. */
 export function normalizeProviderProxyUrl(raw: string): string {
@@ -35,14 +27,14 @@ export function normalizeProviderProxyUrl(raw: string): string {
       retryable: false,
     });
   }
-  const parsed = httpProxyUrlSchema.safeParse(trimmed);
-  if (!parsed.success) {
+  const normalized = normalizeHttpProxyUrl(trimmed);
+  if (!normalized) {
     throw new PushDeliveryError('Proxy URL must be a valid http:// or https:// URL', {
       code: 'PROXY_CONFIG_ERROR',
       retryable: false,
     });
   }
-  return parsed.data;
+  return normalized;
 }
 
 /**
@@ -55,80 +47,16 @@ export function resolveProviderProxyUrl(
   accountProxyUrl: string | null | undefined,
   globalProxyUrl: string | null,
 ): string | null {
-  switch (mode) {
-    case 'inherit':
-      return globalProxyUrl === null || globalProxyUrl.trim().length === 0
-        ? null
-        : normalizeProviderProxyUrl(globalProxyUrl);
-    case 'direct':
-      return null;
-    case 'custom':
-      if (accountProxyUrl === null || accountProxyUrl === undefined || !accountProxyUrl.trim()) {
-        throw new PushDeliveryError('A custom proxy is selected but no proxy URL is stored', {
-          code: 'PROXY_CONFIG_ERROR',
-          retryable: false,
-        });
-      }
-      return normalizeProviderProxyUrl(accountProxyUrl);
-    default:
-      throw new PushDeliveryError(`Unsupported provider proxy mode "${mode}"`, {
-        code: 'PROXY_CONFIG_ERROR',
-        retryable: false,
-      });
+  const result = resolveEffectiveProxyUrl(mode, accountProxyUrl, globalProxyUrl, {
+    maxLength: PROXY_DEFAULTS.maxUrlLength,
+    label: 'Proxy URL',
+    modeNoun: 'provider proxy',
+  });
+  if (!result.ok) {
+    throw new PushDeliveryError(result.error, {
+      code: 'PROXY_CONFIG_ERROR',
+      retryable: false,
+    });
   }
-}
-
-function selectProxy(
-  mode: ProviderProxyMode,
-  candidate: string | null | undefined,
-): ProviderProxyResolution {
-  if (mode !== 'custom') return { ok: true, proxyMode: mode, proxyUrl: null };
-  if (candidate === null || candidate === undefined || !candidate.trim()) {
-    return { ok: false, error: 'Proxy URL is required when a custom proxy is selected' };
-  }
-  try {
-    return {
-      ok: true,
-      proxyMode: 'custom',
-      proxyUrl: normalizeProviderProxyUrl(candidate),
-    };
-  } catch (err) {
-    return { ok: false, error: err instanceof Error ? err.message : 'Invalid proxy URL' };
-  }
-}
-
-/**
- * Resolves the proxy selection for a new account. A URL without an explicit mode implies `custom`;
- * without either, the account inherits the global proxy.
- */
-export function resolveCreateProviderProxy(
-  mode: ProviderProxyMode | undefined,
-  proxyUrl: string | null | undefined,
-): ProviderProxyResolution {
-  const hasUrl = Boolean(proxyUrl?.trim());
-  return selectProxy(mode ?? (hasUrl ? 'custom' : 'inherit'), proxyUrl);
-}
-
-/**
- * Applies a proxy patch without keeping a stale custom URL behind a mode change: leaving `custom`
- * clears the stored URL, and entering it requires a usable one. A patch that touches neither proxy
- * field keeps the stored selection untouched.
- */
-export function resolveProviderProxyPatch(
-  existing: { proxyMode: string; proxyUrl: string | null },
-  patch: { proxyMode?: ProviderProxyMode; proxyUrl?: string | null },
-): ProviderProxyResolution {
-  const storedMode = providerProxyModeSchema.safeParse(existing.proxyMode);
-  if (patch.proxyMode === undefined && patch.proxyUrl === undefined) {
-    const mode = storedMode.success ? storedMode.data : 'inherit';
-    return selectProxy(mode, mode === 'custom' ? existing.proxyUrl : null);
-  }
-  const mode: ProviderProxyMode = patch.proxyMode ?? (patch.proxyUrl ? 'custom' : 'inherit');
-  const candidate =
-    patch.proxyUrl !== undefined
-      ? patch.proxyUrl
-      : (storedMode.success ? storedMode.data : 'inherit') === 'custom'
-        ? existing.proxyUrl
-        : null;
-  return selectProxy(mode, candidate);
+  return result.url;
 }

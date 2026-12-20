@@ -35,7 +35,7 @@ export function createTestRuntime(
 }
 
 export function createTestApp(runtime: MailCollectorRuntime): Hono {
-  return createMailCollectorApp(runtime, { distRoot: ':memory:' });
+  return createMailCollectorApp(runtime);
 }
 
 /** Auth lives on the single hub admin app; module test apps run unauthenticated. */

@@ -82,53 +82,7 @@ export interface DevBackendHandle {
   stop(): Promise<void>;
 }
 
-function mapMailPath(path: string): string {
-  if (path === '/internal/v1/presets') return '/api/presets';
-  if (path === '/internal/v1/mailboxes') return '/api/accounts';
-  if (path === '/internal/v1/mailboxes/probe') return '/api/accounts/probe';
-  const match = /^\/internal\/v1\/mailboxes\/([^/]+)(\/probe|\/poll)?$/.exec(path);
-  if (match) return `/api/accounts/${match[1]}${match[2] ?? ''}`;
-  return path.replace(/^\/internal\/v1/, '/api');
-}
-
-function mapChatPath(method: string, path: string): string {
-  if (method === 'DELETE' && path.startsWith('/internal/v1/destinations/')) {
-    return path.replace('/internal/v1/destinations/', '/api/channels/');
-  }
-  const retry = /^\/internal\/v1\/deliveries\/([^/]+)\/retry$/.exec(path);
-  if (retry) return `/api/deliveries/${retry[1]}/redrive`;
-  return path.replace(/^\/internal\/v1/, '/api');
-}
-
-async function forwardToApp(
-  app: { fetch: (request: Request) => Response | Promise<Response> },
-  method: string,
-  path: string,
-  body?: unknown,
-): Promise<{ status: number; data: Record<string, unknown> }> {
-  const headers = new Headers({ accept: 'application/json' });
-  let requestBody: string | undefined;
-  if (body !== undefined) {
-    headers.set('content-type', 'application/json');
-    requestBody = JSON.stringify(body);
-  }
-  const response = await app.fetch(
-    new Request(`http://localhost${path}`, {
-      method,
-      headers,
-      ...(requestBody !== undefined ? { body: requestBody } : {}),
-    }),
-  );
-  const data: unknown = await response.json();
-  if (!data || typeof data !== 'object' || Array.isArray(data))
-    throw new Error('Invalid module response');
-  return { status: response.status, data: data as Record<string, unknown> };
-}
-
-function createInProcessChatGatewayPort(
-  runtime: ChatGatewayRuntime,
-  app: { fetch: (request: Request) => Response | Promise<Response> },
-): ChatGatewayPort {
+function createInProcessChatGatewayPort(runtime: ChatGatewayRuntime): ChatGatewayPort {
   return {
     listChannels: () =>
       Promise.resolve({
@@ -145,13 +99,25 @@ function createInProcessChatGatewayPort(
       }
       return Promise.resolve(pushDispatchResponseSchema.parse(result.data));
     },
-    listDestinations: () =>
-      Promise.resolve({
-        ok: true,
-        destinations: listChannelSummaries(runtime, { includeDisabled: true, detailed: true }),
-        stale: false,
-      }),
-    forwardJson: (method, path, body) => forwardToApp(app, method, mapChatPath(method, path), body),
+    retryDelivery: (deliveryId) => {
+      const outcome = runtime.worker.redriveJob(deliveryId);
+      if (!outcome.ok) {
+        if (outcome.reason === 'not_found') {
+          return Promise.resolve({
+            status: 404,
+            data: { ok: false, error: 'Delivery job not found' },
+          });
+        }
+        return Promise.resolve({
+          status: 409,
+          data: {
+            ok: false,
+            error: `Delivery job in status "${outcome.currentStatus ?? 'unknown'}" cannot be redriven`,
+          },
+        });
+      }
+      return Promise.resolve({ status: 200, data: { ok: true, delivery: outcome.job } });
+    },
     lookupDeliveries: (params) =>
       Promise.resolve({
         ok: true,
@@ -163,10 +129,7 @@ function createInProcessChatGatewayPort(
   };
 }
 
-function createInProcessMailSourcePort(
-  runtime: MailCollectorRuntime,
-  app: { fetch: (request: Request) => Response | Promise<Response> },
-): MailSourcePort {
+function createInProcessMailSourcePort(runtime: MailCollectorRuntime): MailSourcePort {
   return {
     listMailboxes: () =>
       Promise.resolve({
@@ -174,7 +137,6 @@ function createInProcessMailSourcePort(
         mailboxes: listMailboxSummaries(runtime.db),
         fetchedAt: runtime.now(),
       }),
-    forwardJson: (method, path, body) => forwardToApp(app, method, mapMailPath(path), body),
     lookupOutbox: (eventIds) => Promise.resolve(lookupMailOutbox(runtime.db, eventIds)),
   };
 }
@@ -225,9 +187,7 @@ function composeRuntimes(options: {
     secrets,
     startWorker: false,
   });
-  const chatApp = createChatGatewayApp(chatRuntime, {
-    ...(options.distRoot ? { distRoot: options.distRoot } : {}),
-  });
+  const chatApp = createChatGatewayApp(chatRuntime);
 
   const mailRuntime = createMailCollectorRuntime({
     logger,
@@ -243,9 +203,7 @@ function composeRuntimes(options: {
       });
     },
   });
-  const mailApp = createMailCollectorApp(mailRuntime, {
-    ...(options.distRoot ? { distRoot: options.distRoot } : {}),
-  });
+  const mailApp = createMailCollectorApp(mailRuntime);
 
   const runtime = createWebhookHubRuntime({
     logger,
@@ -254,8 +212,8 @@ function composeRuntimes(options: {
     adminPort: options.adminPort,
     defaultPublicBind: { host: options.publicHost, port: options.publicPort },
     applyIngressBind: options.applyIngressBind,
-    gateway: createInProcessChatGatewayPort(chatRuntime, chatApp),
-    mailSources: createInProcessMailSourcePort(mailRuntime, mailApp),
+    gateway: createInProcessChatGatewayPort(chatRuntime),
+    mailSources: createInProcessMailSourcePort(mailRuntime),
     mailCallbacks: createInProcessMailCallbackPort(mailRuntime),
     ...(options.disableWorkers ? { disableMailQueueWorker: true } : {}),
   });

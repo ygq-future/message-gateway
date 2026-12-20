@@ -724,9 +724,9 @@ describe('audit admin API', () => {
           })),
         });
       },
-      forwardJson: (method, path) => {
-        if (method === 'POST' && path === '/internal/v1/deliveries/deliv-1/retry') {
-          retriedIds.push('deliv-1');
+      retryDelivery: (deliveryId) => {
+        if (deliveryId === 'deliv-1') {
+          retriedIds.push(deliveryId);
           return Promise.resolve({
             status: 200,
             data: { ok: true, delivery: { id: 'deliv-1', status: 'pending' } },

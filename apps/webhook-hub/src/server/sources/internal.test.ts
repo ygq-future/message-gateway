@@ -11,17 +11,6 @@ describe('MailSourcePort unavailable fallback', () => {
     expect(result.fetchedAt).toBeNull();
   });
 
-  it('fails management forwarding with an explicit unavailable error', async () => {
-    const port = createUnavailableMailSourcePort();
-    const result = await port.forwardJson('POST', '/internal/v1/mailboxes', { name: 'Work' });
-    expect(result.status).toBe(503);
-    expect(result.data).toMatchObject({
-      ok: false,
-      code: 'mail_unavailable',
-      error: 'Mail collector is not wired',
-    });
-  });
-
   it('reports outbox lookups as offline instead of pretending the event is absent', async () => {
     const port = createUnavailableMailSourcePort();
     const result = await port.lookupOutbox(['evt-1']);

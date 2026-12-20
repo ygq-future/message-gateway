@@ -14,8 +14,6 @@ import { registerAdminAiRoutes } from './routes/admin-ai';
 import { registerAdminAuditRoutes, historyQuerySchema } from './routes/admin-audits';
 export { readHistoryAudits } from './routes/admin-audits';
 export { auditStatusForSuppressionReason } from './audit/types';
-import { registerAdminDestinationRoutes } from './routes/admin-destinations';
-import { registerAdminDiscoveryRoutes } from './routes/admin-discovery';
 import { registerAdminDryRunRoutes } from './routes/admin-dry-run';
 import { registerAdminGuardRoutes } from './routes/admin-guard';
 import { registerAdminNetworkRoutes } from './routes/admin-network';
@@ -104,12 +102,10 @@ export function createWebhookHubAdminApp(
 
   registerAdminSourceNotificationRoutes(app, runtime);
   registerAdminSourceRoutes(app, runtime);
-  registerAdminDiscoveryRoutes(app, runtime);
   registerAdminOverviewRoutes(app, runtime);
   registerAdminRedactionRoutes(app, runtime);
   registerAdminAiRoutes(app, runtime);
   registerAdminRoutingRoutes(app, runtime);
-  registerAdminDestinationRoutes(app, runtime);
   registerAdminAuditRoutes(app, runtime);
   registerAdminDryRunRoutes(app, runtime);
   registerAdminGuardRoutes(app, runtime);
@@ -133,11 +129,7 @@ export function createWebhookHubAdminApp(
   return app;
 }
 
-export type {
-  ChatGatewayPort,
-  ChannelsSyncResult,
-  GatewayDestinationsResult,
-} from './gateway/client';
+export type { ChatGatewayPort, ChannelsSyncResult } from './gateway/client';
 export type { MailboxDiscovery, MailSourcePort } from './sources/internal';
 export type { MailCallbackOutcome, MailCallbackPort } from './mail-queue/callback';
 export type { InternalMailIngestInput, InternalMailIngestResult } from './ingress/internal-mail';

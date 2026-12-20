@@ -527,6 +527,15 @@ export interface GatewayProviderAccount {
   updatedAt: string;
 }
 
+export interface CapturedBindingTarget {
+  targetType: PushTargetType;
+  targetId: string;
+  senderName: string | null;
+  chatKind?: 'private' | 'group';
+  rawEventType?: string;
+  capturedAt: string;
+}
+
 export interface BindingSessionSnapshot {
   id: string;
   providerAccountId: string;
@@ -537,14 +546,10 @@ export interface BindingSessionSnapshot {
   commandText?: string;
   status: 'starting' | 'listening' | 'matched' | 'expired' | 'cancelled' | 'failed';
   ttlSeconds?: number;
-  expiresAt: number;
-  remainingMs?: number;
+  expiresAt: string;
+  remainingMs: number;
   remainingSeconds: number;
-  capturedTargetType?: PushTargetType | null;
-  capturedTargetId?: string | null;
-  capturedTargetLabel?: string | null;
-  capturedSender?: string | null;
-  capturedChatKind?: 'auto' | 'private' | 'group' | null;
+  matchedTarget: CapturedBindingTarget | null;
   error?: string | null;
 }
 
@@ -1195,7 +1200,7 @@ export const hubApi = {
       `/api/discovery/mailboxes${queryString({ refresh: refresh ? 1 : undefined })}`,
     ),
 
-  // Destinations & Gateway proxy
+  // Destinations & Chat module routes (direct under /api/chat)
   listDestinations: () =>
     requestJson<{
       ok: boolean;
@@ -1203,7 +1208,7 @@ export const hubApi = {
       stale: boolean;
       offline?: boolean;
       error?: string;
-    }>('/api/destinations'),
+    }>('/api/chat/destinations'),
   createDestination: (payload: {
     providerAccountId: string;
     targetType: PushTargetType;
@@ -1214,7 +1219,7 @@ export const hubApi = {
     enabled?: boolean;
     reuseExisting?: boolean;
   }) =>
-    requestJson<{ ok: true; destination: ChannelAliasSummary }>('/api/destinations', {
+    requestJson<{ ok: true; destination: ChannelAliasSummary }>('/api/chat/destinations', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
@@ -1223,11 +1228,13 @@ export const hubApi = {
     payload: { displayName?: string; targetLabel?: string | null; enabled?: boolean },
   ) =>
     requestJson<{ ok: true; destination: ChannelAliasSummary }>(
-      `/api/destinations/${encodeURIComponent(id)}`,
+      `/api/chat/destinations/${encodeURIComponent(id)}`,
       { method: 'PATCH', body: JSON.stringify(payload) },
     ),
   deleteDestination: (id: string) =>
-    requestJson<{ ok: true }>(`/api/destinations/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+    requestJson<{ ok: true }>(`/api/chat/channels/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
   testDestination: (
     id: string,
     payload?: {
@@ -1242,7 +1249,7 @@ export const hubApi = {
       delivered?: boolean;
       latencyMs?: number;
       error?: string;
-    }>(`/api/destinations/${encodeURIComponent(id)}/test`, {
+    }>(`/api/chat/destinations/${encodeURIComponent(id)}/test`, {
       method: 'POST',
       body: JSON.stringify(payload ?? {}),
     }),
@@ -1252,7 +1259,7 @@ export const hubApi = {
     enabled?: boolean;
     memberAliases: string[];
   }) =>
-    requestJson<{ ok: true; group: ChannelAliasSummary }>('/api/destination-groups', {
+    requestJson<{ ok: true; group: ChannelAliasSummary }>('/api/chat/destination-groups', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
@@ -1266,15 +1273,15 @@ export const hubApi = {
     },
   ) =>
     requestJson<{ ok: true; group: ChannelAliasSummary }>(
-      `/api/destination-groups/${encodeURIComponent(id)}`,
+      `/api/chat/destination-groups/${encodeURIComponent(id)}`,
       { method: 'PATCH', body: JSON.stringify(payload) },
     ),
   listGatewayProviders: (providerType?: PushProviderType) =>
     requestJson<{ ok: true; accounts: GatewayProviderAccount[] }>(
-      `/api/gateway/providers${queryString({ providerType })}`,
+      `/api/chat/providers${queryString({ providerType })}`,
     ),
   createGatewayProvider: (payload: Record<string, unknown>) =>
-    requestJson<{ ok: true; account: GatewayProviderAccount }>('/api/gateway/providers', {
+    requestJson<{ ok: true; account: GatewayProviderAccount }>('/api/chat/providers', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
@@ -1289,22 +1296,22 @@ export const hubApi = {
         latencyMs: number;
       };
       error?: string;
-    }>('/api/gateway/providers/verify', { method: 'POST', body: JSON.stringify(payload) }),
+    }>('/api/chat/providers/verify', { method: 'POST', body: JSON.stringify(payload) }),
   createBindingSession: (providerAccountId: string) =>
-    requestJson<{ ok: true; session: BindingSessionSnapshot }>('/api/gateway/binding-sessions', {
+    requestJson<{ ok: true; session: BindingSessionSnapshot }>('/api/chat/binding-sessions', {
       method: 'POST',
       body: JSON.stringify({ providerAccountId }),
     }),
   getBindingSession: (id: string) =>
     requestJson<{ ok: true; session: BindingSessionSnapshot }>(
-      `/api/gateway/binding-sessions/${encodeURIComponent(id)}`,
+      `/api/chat/binding-sessions/${encodeURIComponent(id)}`,
     ),
   cancelBindingSession: (id: string) =>
-    requestJson<{ ok: true }>(`/api/gateway/binding-sessions/${encodeURIComponent(id)}`, {
+    requestJson<{ ok: true }>(`/api/chat/binding-sessions/${encodeURIComponent(id)}`, {
       method: 'DELETE',
     }),
 
-  // Source Notifications & Mailbox proxy
+  // Source Notifications & Mail module routes (direct under /api/mail)
   listPausedSourceNotifications: () =>
     requestJson<{ ok: true; paused: PausedSourceNotification[] }>(
       '/api/sources/notifications/paused',
@@ -1315,10 +1322,12 @@ export const hubApi = {
       { method: 'PUT', body: JSON.stringify({ sourceRef }) },
     ),
   deleteMailbox: (id: string) =>
-    requestJson<{ ok: true }>(`/api/mailboxes/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+    requestJson<{ ok: true }>(`/api/mail/accounts/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
   pollMailbox: (id: string) =>
     requestJson<{ ok: boolean; accepted?: number; error?: string }>(
-      `/api/mailboxes/${encodeURIComponent(id)}/poll`,
+      `/api/mail/accounts/${encodeURIComponent(id)}/poll`,
       { method: 'POST' },
     ),
 

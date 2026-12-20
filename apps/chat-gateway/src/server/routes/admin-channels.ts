@@ -558,8 +558,8 @@ export function registerAdminChannelRoutes(app: Hono, runtime: ChatGatewayRuntim
   });
 
   app.get('/api/destinations', (c) => {
-    const channels = listChannelSummaries(runtime, { includeDisabled: true });
-    return c.json({ ok: true, destinations: channels });
+    const channels = listChannelSummaries(runtime, { includeDisabled: true, detailed: true });
+    return c.json({ ok: true, destinations: channels, stale: false });
   });
 
   app.post('/api/destinations', async (c) => {

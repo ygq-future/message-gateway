@@ -373,7 +373,7 @@ export function DestinationQuickForm({
           if (!active) return;
           const next = res.session;
           setSession(next);
-          if (next.status === 'matched' && next.capturedTargetId) {
+          if (next.status === 'matched' && next.matchedTarget?.targetId) {
             activeSessionIdRef.current = null;
             const captured = resolveCapturedTarget(next, platformRef.current);
             if (captured) {
@@ -619,7 +619,7 @@ export function DestinationQuickForm({
   const matchingProviders = providers.filter((p) => p.providerType === platform && p.enabled);
   const listening = sessionRunning;
   const countdownSeconds = session
-    ? Math.max(0, Math.ceil((session.expiresAt - clockMs) / 1000))
+    ? Math.max(0, Math.ceil((Date.parse(session.expiresAt) - clockMs) / 1000))
     : 0;
   const countdownTtl = session
     ? (session.ttlSeconds ??

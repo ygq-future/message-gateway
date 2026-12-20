@@ -1,6 +1,8 @@
 import type { PushFormat, PushProviderType } from '@mg/shared/contracts';
 import {
   HubApiError,
+  formatTimestamp as formatShortTimestamp,
+  queryString,
   requestJson as hubRequestJson,
   type AiPipelineStatus,
   type AuditListItem,
@@ -317,26 +319,24 @@ export const gatewayApi = {
   listChannels: () => requestJson<{ ok: true; channels: ChannelAlias[] }>('/api/channels'),
 
   // Unified message deliveries (audit history + mail outbox + target deliveries)
-  listMessageDeliveries: (params?: MessageDeliveryListParams) => {
-    const query = new URLSearchParams();
-    if (params?.limit !== undefined) query.set('limit', String(params.limit));
-    if (params?.offset !== undefined) query.set('offset', String(params.offset));
-    if (params?.status) query.set('status', params.status);
-    if (params?.channelAlias?.trim()) query.set('channelAlias', params.channelAlias.trim());
-    if (params?.mailStatus) query.set('mailStatus', params.mailStatus);
-    if (params?.sourceKey?.trim()) query.set('sourceKey', params.sourceKey.trim());
-    if (params?.aiStatus) query.set('aiStatus', params.aiStatus);
-    if (params?.auditStatus) query.set('auditStatus', params.auditStatus);
-    if (params?.from !== undefined) query.set('from', String(params.from));
-    if (params?.to !== undefined) query.set('to', String(params.to));
-    if (params?.q?.trim()) query.set('q', params.q.trim());
-    if (params?.bucket) query.set('bucket', params.bucket);
-    if (params?.outcome) query.set('outcome', params.outcome);
-    const qs = query.toString();
-    return hubRequestJson<MessageDeliveryListResponse>(
-      `/api/message-deliveries${qs ? `?${qs}` : ''}`,
-    );
-  },
+  listMessageDeliveries: (params?: MessageDeliveryListParams) =>
+    hubRequestJson<MessageDeliveryListResponse>(
+      `/api/message-deliveries${queryString({
+        limit: params?.limit,
+        offset: params?.offset,
+        status: params?.status,
+        channelAlias: params?.channelAlias?.trim(),
+        mailStatus: params?.mailStatus,
+        sourceKey: params?.sourceKey?.trim(),
+        aiStatus: params?.aiStatus,
+        auditStatus: params?.auditStatus,
+        from: params?.from,
+        to: params?.to,
+        q: params?.q?.trim(),
+        bucket: params?.bucket,
+        outcome: params?.outcome,
+      })}`,
+    ),
   redriveDelivery: (id: string) =>
     requestJson<{ ok: true; delivery: DeliveryJob }>(
       `/api/deliveries/${encodeURIComponent(id)}/redrive`,
@@ -404,16 +404,4 @@ export function isRedrivableDelivery(status: DeliveryJobStatus): boolean {
   return status === 'dead_letter' || status === 'retrying';
 }
 
-export function formatShortTimestamp(iso: string | null | undefined, locale: string): string {
-  if (!iso) return '—';
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return iso;
-  return new Intl.DateTimeFormat(locale, {
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-    hour12: false,
-  }).format(date);
-}
+export { formatShortTimestamp };

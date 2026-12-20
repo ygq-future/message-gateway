@@ -1,4 +1,4 @@
-import { HubApiError, requestJson as hubRequestJson } from '../api';
+import { HubApiError, formatTimestamp, queryString, requestJson as hubRequestJson } from '../api';
 
 export { HubApiError as CollectorApiError };
 
@@ -208,15 +208,6 @@ function requestJson<T>(
 
 export { HubApiError };
 
-function queryString(params: Record<string, string | number | undefined>): string {
-  const query = new URLSearchParams();
-  for (const [key, value] of Object.entries(params)) {
-    if (value !== undefined && value !== '') query.set(key, String(value));
-  }
-  const serialized = query.toString();
-  return serialized ? `?${serialized}` : '';
-}
-
 export const collectorApi = {
   // Mail accounts
   listPresets: () => requestJson<{ ok: true; presets: MailProviderPreset[] }>('/api/presets'),
@@ -289,19 +280,7 @@ export const collectorApi = {
   getSettings: () => requestJson<{ ok: true; settings: CollectorSettings }>('/api/settings'),
 };
 
-export function formatTimestamp(iso: string | null | undefined, locale: string): string {
-  if (!iso) return '—';
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return iso;
-  return new Intl.DateTimeFormat(locale, {
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-    hour12: false,
-  }).format(date);
-}
+export { formatTimestamp };
 
 export function formatEpochMs(value: number | null | undefined, locale: string): string {
   if (value === null || value === undefined) return '—';

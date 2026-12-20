@@ -302,10 +302,7 @@ export function registerAdminAuditRoutes(app: Hono, runtime: WebhookHubRuntime):
       return c.json({ ok: false, error: 'Delivery record does not belong to this message' }, 404);
     }
 
-    const res = await runtime.gateway.forwardJson(
-      'POST',
-      `/internal/v1/deliveries/${encodeURIComponent(deliveryId)}/retry`,
-    );
+    const res = await runtime.gateway.retryDelivery(deliveryId);
     return c.json(res.data, res.status as 200);
   });
 }

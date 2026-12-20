@@ -665,7 +665,7 @@ describe('Chat Gateway HTTP API seams (multi-account, auth, idempotent dispatch 
       startWorker: false,
     });
     runtimes.push(runtime);
-    const app = createChatGatewayApp(runtime, { distRoot: ':memory:' });
+    const app = createChatGatewayApp(runtime);
     const res = await app.request('/api/health');
     expect(res.status).toBe(200);
     expect(healthPayloadSchema.parse(await res.json()).service).toBe('chat-gateway');

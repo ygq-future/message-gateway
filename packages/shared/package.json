@@ -12,7 +12,8 @@
     "./security": "./src/security/index.ts",
     "./runtime": "./src/runtime/index.ts",
     "./task-worker": "./src/runtime/task-worker.ts",
-    "./expr": "./src/expr/index.ts"
+    "./expr": "./src/expr/index.ts",
+    "./proxy": "./src/proxy.ts"
   },
   "dependencies": {
     "drizzle-orm": "^0.45.4",

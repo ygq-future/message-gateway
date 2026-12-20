@@ -1,19 +1,14 @@
 import { randomUUID } from 'node:crypto';
 import {
   buildEmbeddedMigrations,
+  httpProxyUrlSchema,
   openSqliteDatabase,
   readGlobalProxyUrl,
   type SqliteDatabaseHandle,
 } from '@mg/shared';
 import { and, eq } from 'drizzle-orm';
 import { z } from 'zod';
-import {
-  HTTP_DEFAULTS,
-  HTTP_LIMITS,
-  PROXY_DEFAULTS,
-  QUOTA_DEFAULTS,
-  QUOTA_LIMITS,
-} from '../../defaults';
+import { HTTP_DEFAULTS, HTTP_LIMITS, QUOTA_DEFAULTS, QUOTA_LIMITS } from '../../defaults';
 import initSql from './migrations/0000_init.sql' with { type: 'text' };
 import providerProxySql from './migrations/0001_provider_proxy.sql' with { type: 'text' };
 import destinationMetadataSql from './migrations/0002_destination_metadata.sql' with { type: 'text' };
@@ -37,22 +32,7 @@ export const SETTING_KEYS = {
   httpTimeoutMs: 'http_timeout_ms',
 } as const;
 
-export const httpProxyUrlSchema = z
-  .string()
-  .trim()
-  .min(1)
-  .max(PROXY_DEFAULTS.maxUrlLength)
-  .refine(
-    (value) => {
-      try {
-        const parsed = new URL(value);
-        return parsed.protocol === 'http:' || parsed.protocol === 'https:';
-      } catch {
-        return false;
-      }
-    },
-    { error: 'Proxy URL must be a valid http:// or https:// URL' },
-  );
+export { httpProxyUrlSchema };
 
 export const quotaDailyLimitSchema = z
   .number()

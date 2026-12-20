@@ -37,25 +37,15 @@ export function resolvePlatformDefaults(
 
 /** Turns a guided-binding session capture into a bindable target draft. */
 export function resolveCapturedTarget(
-  session: Partial<
-    Pick<
-      BindingSessionSnapshot,
-      | 'capturedTargetId'
-      | 'capturedTargetType'
-      | 'capturedTargetLabel'
-      | 'capturedSender'
-      | 'capturedChatKind'
-    >
-  >,
+  session: Partial<Pick<BindingSessionSnapshot, 'matchedTarget'>>,
   platform: PushProviderType,
 ): WizardTargetDraft | null {
-  const targetId = session.capturedTargetId?.trim();
+  const matched = session.matchedTarget;
+  const targetId = matched?.targetId.trim();
   if (!targetId) return null;
-  const targetType = session.capturedTargetType ?? (platform === 'telegram' ? 'chat' : 'c2c');
-  const chatKind =
-    session.capturedChatKind === 'group' || targetType === 'group' ? 'group' : 'private';
-  const targetLabel =
-    (session.capturedTargetLabel ?? '').trim() || (session.capturedSender ?? '').trim();
+  const targetType = matched?.targetType ?? (platform === 'telegram' ? 'chat' : 'c2c');
+  const chatKind = matched?.chatKind === 'group' || targetType === 'group' ? 'group' : 'private';
+  const targetLabel = (matched?.senderName ?? '').trim();
   return { targetType, targetId, targetLabel, chatKind };
 }
 

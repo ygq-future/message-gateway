@@ -21,6 +21,12 @@ function formatIssues(error: z.ZodError) {
 }
 
 export function registerAdminSourceRoutes(app: Hono, runtime: WebhookHubRuntime): void {
+  app.get('/api/discovery/mailboxes', async (c) => {
+    const force = ['1', 'true', 'yes'].includes((c.req.query('refresh') ?? '').toLowerCase());
+    const discovery = await runtime.mailSources.listMailboxes({ force });
+    return c.json({ ok: true, ...discovery });
+  });
+
   app.get('/api/sources', (c) => {
     return c.json({
       ok: true,

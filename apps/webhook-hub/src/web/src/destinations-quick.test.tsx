@@ -102,11 +102,13 @@ describe('DestinationQuickWizard compact single-form helpers', () => {
     expect(
       resolveCapturedTarget(
         {
-          capturedTargetId: 'GROUP_9',
-          capturedTargetType: 'group',
-          capturedChatKind: 'group',
-          capturedTargetLabel: '研发群',
-          capturedSender: 'Alice',
+          matchedTarget: {
+            targetId: 'GROUP_9',
+            targetType: 'group',
+            chatKind: 'group',
+            senderName: '研发群',
+            capturedAt: '2026-12-01T00:00:00.000Z',
+          },
         },
         'qq_official',
       ),
@@ -117,15 +119,22 @@ describe('DestinationQuickWizard compact single-form helpers', () => {
       chatKind: 'group',
     });
 
-    // Falls back to sender, then infers kind from target type.
+    // Infers private kind from target type when chatKind is absent.
     expect(
       resolveCapturedTarget(
-        { capturedTargetId: '20002', capturedTargetType: 'chat', capturedSender: 'Bob' },
+        {
+          matchedTarget: {
+            targetId: '20002',
+            targetType: 'chat',
+            senderName: 'Bob',
+            capturedAt: '2026-12-01T00:00:00.000Z',
+          },
+        },
         'telegram',
       ),
     ).toEqual({ targetType: 'chat', targetId: '20002', targetLabel: 'Bob', chatKind: 'private' });
 
-    expect(resolveCapturedTarget({ capturedTargetId: null }, 'telegram')).toBeNull();
+    expect(resolveCapturedTarget({ matchedTarget: null }, 'telegram')).toBeNull();
   });
 
   it('keeps manual binding in the same draft shape and infers chat kind', () => {

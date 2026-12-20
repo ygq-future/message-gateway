@@ -30,7 +30,7 @@ describe('mail-collector server', () => {
   it('serves module routes without binding a console listener', async () => {
     const runtime = createTestRuntime();
     runtimes.push(runtime);
-    const app = createMailCollectorApp(runtime, { distRoot: ':memory:' });
+    const app = createMailCollectorApp(runtime);
 
     const res = await app.request('http://127.0.0.1:3100/api/health');
     expect(res.status).toBe(200);

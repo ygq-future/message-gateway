@@ -1,39 +1,21 @@
-import { z } from 'zod';
+import {
+  normalizeHttpProxyUrl,
+  readGlobalProxyRaw,
+  resolveEffectiveProxyUrl,
+  writeGlobalProxyUrl,
+} from '@mg/shared';
 import { MAIL_PROXY_DEFAULTS } from '../defaults';
 import type { MailCollectorDbHandle } from './db';
 import { ImapConnectionError } from './imap/types';
-import { readGlobalProxyRaw, writeGlobalProxyUrl } from '@mg/shared';
 
-/**
- * `inherit` uses the global proxy (or a direct connection when none is configured), `direct`
- * always bypasses the global proxy, and `custom` pins this account to its own proxy.
- */
-export const MAIL_PROXY_MODES = ['inherit', 'direct', 'custom'] as const;
-export type MailProxyMode = (typeof MAIL_PROXY_MODES)[number];
+export {
+  PROXY_MODES as MAIL_PROXY_MODES,
+  httpProxyUrlSchema as mailProxyUrlSchema,
+  redactProxyCredentials,
+  type ProxyMode as MailProxyMode,
+} from '@mg/shared/proxy';
 
 export const MAIL_PROXY_URL_SETTING_KEY = 'imap.proxyUrl';
-
-const URL_CREDENTIALS_RE = /([a-z][a-z0-9+.-]*:\/\/)([^/\s@]+)@/gi;
-
-function isHttpProxyUrl(value: string): boolean {
-  try {
-    const parsed = new URL(value);
-    return parsed.protocol === 'http:' || parsed.protocol === 'https:';
-  } catch {
-    return false;
-  }
-}
-
-/**
- * Mirrors the Chat Gateway `defaultProxyUrl` contract: HTTP CONNECT proxies only, expressed as
- * a valid `http://` or `https://` URL.
- */
-export const mailProxyUrlSchema = z
-  .string()
-  .trim()
-  .min(1)
-  .max(MAIL_PROXY_DEFAULTS.maxUrlLength)
-  .refine(isHttpProxyUrl, { error: 'Proxy URL must be a valid http:// or https:// URL' });
 
 /** Normalizes a configured proxy URL, failing closed when it cannot be used. */
 export function normalizeMailProxyUrl(raw: string): string {
@@ -44,13 +26,14 @@ export function normalizeMailProxyUrl(raw: string): string {
   if (trimmed.length > MAIL_PROXY_DEFAULTS.maxUrlLength) {
     throw new ImapConnectionError('Mail proxy URL is too long', 'proxy_error');
   }
-  if (!isHttpProxyUrl(trimmed)) {
+  const normalized = normalizeHttpProxyUrl(trimmed);
+  if (!normalized) {
     throw new ImapConnectionError(
       'Mail proxy URL must be a valid http:// or https:// URL',
       'proxy_error',
     );
   }
-  return trimmed;
+  return normalized;
 }
 
 export function normalizeOptionalMailProxyUrl(raw: string | null | undefined): string | null {
@@ -85,29 +68,16 @@ export function resolveMailProxyUrl(
   accountProxyUrl: string | null | undefined,
   globalProxyUrl: string | null,
 ): string | null {
-  switch (mode) {
-    case 'inherit':
-      return globalProxyUrl === null ? null : normalizeMailProxyUrl(globalProxyUrl);
-    case 'direct':
-      return null;
-    case 'custom':
-      if (
-        accountProxyUrl === null ||
-        accountProxyUrl === undefined ||
-        accountProxyUrl.trim() === ''
-      ) {
-        throw new ImapConnectionError(
-          'A custom proxy is selected but no proxy URL is stored',
-          'proxy_error',
-        );
-      }
-      return normalizeMailProxyUrl(accountProxyUrl);
-    default:
-      throw new ImapConnectionError(`Unsupported mailbox proxy mode "${mode}"`, 'proxy_error');
+  if (mode === 'inherit' && globalProxyUrl !== null && globalProxyUrl.trim() === '') {
+    throw new ImapConnectionError('Mail proxy URL is empty', 'proxy_error');
   }
-}
-
-/** Strips URL userinfo so proxy credentials never reach logs or admin diagnostics. */
-export function redactProxyCredentials(value: string): string {
-  return value.replace(URL_CREDENTIALS_RE, '$1***@');
+  const result = resolveEffectiveProxyUrl(mode, accountProxyUrl, globalProxyUrl, {
+    maxLength: MAIL_PROXY_DEFAULTS.maxUrlLength,
+    label: 'Mail proxy URL',
+    modeNoun: 'mailbox proxy',
+  });
+  if (!result.ok) {
+    throw new ImapConnectionError(result.error, 'proxy_error');
+  }
+  return result.url;
 }

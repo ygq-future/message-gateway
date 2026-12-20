@@ -357,7 +357,7 @@ describe('single-process application composition', () => {
           body: JSON.stringify(data),
         }),
       );
-    const provider = await post('gateway/providers', {
+    const provider = await post('chat/providers', {
       name: 'Personal',
       providerType: 'telegram',
       enabled: true,
@@ -366,15 +366,15 @@ describe('single-process application composition', () => {
     });
     expect(provider.status).toBe(201);
     const { account } = (await provider.json()) as { account: { id: string } };
-    const bind = await post('gateway/binding-sessions', { providerAccountId: account.id });
+    const bind = await post('chat/binding-sessions', { providerAccountId: account.id });
     expect(bind.status).toBe(201);
     const { session } = (await bind.json()) as {
-      session: { command: string; remainingSeconds: number; expiresAt: number };
+      session: { command: string; remainingSeconds: number; expiresAt: string };
     };
     expect(session.command).toMatch(/^BIND \S+$/);
     expect(session.remainingSeconds).toBeGreaterThan(0);
-    expect(session.expiresAt).toBeGreaterThan(Date.now());
-    const created = await post('destinations', {
+    expect(Date.parse(session.expiresAt)).toBeGreaterThan(Date.now());
+    const created = await post('chat/destinations', {
       providerAccountId: account.id,
       targetType: 'chat',
       targetId: '10001',
@@ -384,14 +384,14 @@ describe('single-process application composition', () => {
     expect(created.status).toBe(201);
     const { destination } = (await created.json()) as { destination: { id: string } };
     const removed = await backend.fetch(
-      new Request(`http://admin.test/api/destinations/${destination.id}`, {
+      new Request(`http://admin.test/api/chat/channels/${destination.id}`, {
         method: 'DELETE',
         headers: { cookie },
       }),
     );
     expect(removed.ok).toBe(true);
     const remaining = await backend.fetch(
-      new Request('http://admin.test/api/destinations', { headers: { cookie } }),
+      new Request('http://admin.test/api/chat/destinations', { headers: { cookie } }),
     );
     expect(await remaining.json()).toMatchObject({ destinations: [] });
     const publicHealth = await fetch(`http://127.0.0.1:${backend.publicServer.port ?? 0}/health`);
