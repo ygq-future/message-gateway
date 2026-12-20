@@ -5,7 +5,6 @@ import type { TokenCountDisplay } from '../presentation';
 import { AuditEventJson } from './AuditRedaction';
 import type { ReactNode } from 'react';
 import { ChevronDown } from 'lucide-react';
-import type { AuditMailCallback } from './audit-detail-model';
 export function DetailFold({
   title,
   children,
@@ -43,7 +42,6 @@ export function DetailField({ label, children }: { label: string; children: Reac
 export interface AuditTechnicalDetailsProps {
   group: MessageDeliveryGroup;
   audit: AuditRecord | null;
-  mailCallback: AuditMailCallback | null;
   mailActions: ReactNode;
   aiOutput: AiPatch | null | undefined;
   aiOutputHidden: boolean;
@@ -56,7 +54,6 @@ export interface AuditTechnicalDetailsProps {
 export function AuditTechnicalDetails({
   group,
   audit,
-  mailCallback,
   mailActions,
   aiOutput,
   aiOutputHidden,
@@ -69,7 +66,7 @@ export function AuditTechnicalDetails({
   const eventId = group.eventId || audit?.eventId || group.audit?.eventId || '';
   const auditId = audit?.id || group.audit?.id || '';
   const sourceKey = group.sourceKey || audit?.sourceKey || group.audit?.sourceKey || '';
-  if (!audit && !eventId && !sourceKey && !group.mail && !group.jobStatus) return null;
+  if (!audit && !eventId && !sourceKey && !group.mail) return null;
   const headers = audit?.ingress.headers ?? {};
   const hasHeaders = Object.keys(headers).length > 0;
 
@@ -89,9 +86,6 @@ export function AuditTechnicalDetails({
           ) : null}
           {group.mail ? (
             <DetailField label={t('hub.audits.detail.mailId')}>{group.mail.id}</DetailField>
-          ) : null}
-          {group.jobStatus ? (
-            <DetailField label={t('hub.audits.detail.jobStatus')}>{group.jobStatus}</DetailField>
           ) : null}
           {audit ? (
             <>
@@ -132,33 +126,6 @@ export function AuditTechnicalDetails({
             code={JSON.stringify(headers, null, 2)}
             language="json"
           />
-        ) : null}
-        {mailCallback ? (
-          <div className="flex flex-col gap-2">
-            <h4 className="text-xs font-semibold text-fg-muted">
-              {t('hub.audits.detail.mailCallbackTitle')}
-            </h4>
-            <dl className="grid grid-cols-1 gap-2 text-[11px] sm:grid-cols-2">
-              <DetailField label={t('hub.audits.detail.mailJob')}>
-                {mailCallback.mailJobStatus} / {mailCallback.callbackStatus}
-              </DetailField>
-              <DetailField label={t('hub.audits.detail.mailCollector')}>
-                {mailCallback.mailCollectorOnline
-                  ? (mailCallback.outboxStatus ?? '—')
-                  : t('hub.overview.module.offline')}
-              </DetailField>
-              {mailCallback.callbackAttempts > 0 ? (
-                <DetailField label={t('gateway.deliveries.field.attempts')}>
-                  {mailCallback.callbackAttempts}
-                </DetailField>
-              ) : null}
-            </dl>
-            {mailCallback.callbackError || mailCallback.outboxError ? (
-              <p className="rounded border border-danger/30 bg-danger-soft px-2 py-1 text-[11px] break-words text-danger">
-                {mailCallback.callbackError ?? mailCallback.outboxError}
-              </p>
-            ) : null}
-          </div>
         ) : null}
       </DetailFold>
 

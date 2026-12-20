@@ -160,20 +160,22 @@ describe('single-process application composition', () => {
       items: [{ eventId: 'mail' }],
     });
     const db = backend.mailRuntime.db.client;
-    db.run(
-      `INSERT INTO mail_jobs(id,event_id,idempotency_key,source_key,received_at,created_at,updated_at,next_attempt_at)
-      VALUES ('orphan','orphan','orphan','isolated',?,0,0,0)`,
-      [createdAt],
-    );
-    expect(await list('?sourceKey=isolated')).toMatchObject({
-      total: 1,
-      items: [
-        { eventId: 'orphan', jobStatus: 'queued', result: 'processing', mail: null, audit: null },
-      ],
-    });
-    db.run(
-      `UPDATE mail_jobs SET status='done',hub_status='suppressed',hub_status_reason='ai_urgency_filtered' WHERE id='orphan'`,
-    );
+    backend.mailRuntime.db.db
+      .insert(pushOutbox)
+      .values({
+        id: 'isolated-row',
+        eventId: 'orphan',
+        idempotencyKey: 'orphan',
+        sourceKey: 'isolated',
+        payloadJson: '{}',
+        status: 'delivered',
+        hubStatus: 'suppressed',
+        hubStatusReason: 'ai_urgency_filtered',
+        createdAt,
+        updatedAt: createdAt,
+        nextAttemptAt: 0,
+      })
+      .run();
     expect(await list('?sourceKey=isolated&bucket=skipped')).toMatchObject({
       total: 1,
       items: [{ eventId: 'orphan', audit: null, result: 'ai_urgency_filtered' }],

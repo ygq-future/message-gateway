@@ -60,7 +60,7 @@ export function RuleCard({
                   <Badge tone="warning">{t('hub.routing.card.legacyTemplate')}</Badge>
                 ) : null}
               </div>
-              <p className="text-xs break-words text-fg-muted">
+              <p className="text-xs wrap-break-word text-fg-muted">
                 {summary.messages}
                 <span className="mx-1 text-fg-subtle" aria-hidden="true">
                   →
@@ -72,7 +72,7 @@ export function RuleCard({
                 {recipients.length ? (
                   <Tooltip
                     content={
-                      <span className="break-words whitespace-pre-line">
+                      <span className="wrap-break-word whitespace-pre-line">
                         {recipients.join('\n')}
                       </span>
                     }

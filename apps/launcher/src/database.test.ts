@@ -90,7 +90,7 @@ describe('unified database preparation', () => {
 
     const mail = openMailCollectorDatabase(dbPath);
     const chat = openChatGatewayDatabase(dbPath);
-    const hub = openWebhookHubDatabase(dbPath, { encryptKey: ENCRYPT_KEY });
+    const hub = openWebhookHubDatabase(dbPath);
     try {
       setGlobalMailProxyUrl(mail, 'http://127.0.0.1:7891');
       updateGatewaySettings(chat, { httpTimeoutMs: 12000 });
@@ -103,7 +103,7 @@ describe('unified database preparation', () => {
 
     const reopenedMail = openMailCollectorDatabase(dbPath);
     const reopenedChat = openChatGatewayDatabase(dbPath);
-    const reopenedHub = openWebhookHubDatabase(dbPath, { encryptKey: ENCRYPT_KEY });
+    const reopenedHub = openWebhookHubDatabase(dbPath);
     try {
       expect(getStoredGlobalMailProxyUrl(reopenedMail)).toBe('http://127.0.0.1:7891');
       expect(readGatewaySettings(reopenedChat).defaultProxyUrl).toBe('http://127.0.0.1:7891');

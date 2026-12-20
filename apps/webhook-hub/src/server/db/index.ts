@@ -15,10 +15,8 @@ import personalNotificationsSql from './migrations/0012_personal_notifications.s
 import routingPushLocaleSql from './migrations/0013_routing_push_locale.sql' with { type: 'text' };
 import aiProviderProxySql from './migrations/0014_ai_provider_proxy.sql' with { type: 'text' };
 import journal from './migrations/meta/_journal.json';
-import { reconcileLegacyMailJobs } from './mail-jobs-upgrade';
 import { aiFailures } from './ai-failures-schema';
 import { redactionMappings } from './redaction-history';
-import { mailJobs } from './mail-jobs-schema';
 import {
   aiProviders,
   dedupKeys,
@@ -63,19 +61,10 @@ export const webhookHubSchema = {
   routingRules,
   sourceNotificationStates,
   eventAudits,
-  mailJobs,
 };
 
 export type WebhookHubSchema = typeof webhookHubSchema;
 export type WebhookHubDbHandle = SqliteDatabaseHandle<WebhookHubSchema>;
-
-export interface OpenWebhookHubDatabaseOptions {
-  /**
-   * Runtime master key used to seal legacy plaintext `mail_jobs` payloads while repairing an
-   * older table shape. Required only when drifted rows still hold plaintext data.
-   */
-  encryptKey?: string;
-}
 
 /** Some installs recorded the migration before the audit span columns were added. */
 function reconcileAuditSchema({ client }: WebhookHubDbHandle): void {
@@ -101,10 +90,7 @@ function reconcileAuditSchema({ client }: WebhookHubDbHandle): void {
     .immediate();
 }
 
-export function openWebhookHubDatabase(
-  dbPath: string,
-  options?: OpenWebhookHubDatabaseOptions,
-): WebhookHubDbHandle {
+export function openWebhookHubDatabase(dbPath: string): WebhookHubDbHandle {
   const handle = openSqliteDatabase({
     path: dbPath,
     schema: webhookHubSchema,
@@ -114,7 +100,6 @@ export function openWebhookHubDatabase(
     },
   });
   try {
-    reconcileLegacyMailJobs(handle.client, options);
     reconcileAuditSchema(handle);
   } catch (err) {
     handle.close();

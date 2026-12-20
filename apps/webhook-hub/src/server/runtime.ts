@@ -16,8 +16,6 @@ import type { AiModule, AiTokenUsage, FetchLike } from './ai/types';
 import { startAuditRetentionWorker } from './audit/retention';
 import { createMailDeduplicator } from './ingress/mail-dedup';
 import { createUnavailableChatGatewayPort, type ChatGatewayPort } from './gateway/client';
-import { createUnavailableMailCallbackPort, type MailCallbackPort } from './mail-queue/callback';
-import { createMailQueue, type MailQueueController } from './mail-queue';
 import { createUnavailableMailSourcePort, type MailSourcePort } from './sources/internal';
 import {
   ingestInternalMail,
@@ -127,12 +125,6 @@ export interface CreateWebhookHubRuntimeOptions {
   adminPort?: number;
   /** In-process mail-collector port; production wires the concrete adapter in the launcher. */
   mailSources?: MailSourcePort;
-  /** In-process mail status callback port. */
-  mailCallbacks?: MailCallbackPort;
-  /** Internal mail queue poll interval; tests may shorten it. */
-  mailQueuePollIntervalMs?: number;
-  /** Disables the background mail queue worker (tests drive `flush` manually). */
-  disableMailQueueWorker?: boolean;
 }
 
 export interface AnalyzeEventOptions {
@@ -156,15 +148,8 @@ export interface WebhookHubRuntime {
   readonly outboundFetch: FetchLike;
   readonly gateway: ChatGatewayPort;
   readonly mailSources: MailSourcePort;
-  readonly mailCallbacks: MailCallbackPort;
-  /** Durable internal-mail queue: enqueue, stats, callback re-arm and manual kicks. */
-  readonly mailQueue: MailQueueController;
-  /**
-   * True when an injected `onEvent` sink replaces the built-in pipeline. There is then no audit and
-   * no routing outcome to report, so internal mail runs inline against the sink and no callback is
-   * promised. Production never sets this.
-   */
-  readonly inlineInternalMail: boolean;
+  /** True when an injected `onEvent` sink replaces the built-in pipeline (tests). */
+  readonly hasCustomEventSink: boolean;
 
   readonly guard: GuardController;
   readonly network: IngressNetworkController;
@@ -189,7 +174,7 @@ export function createWebhookHubRuntime(
   const logger = options?.logger ?? createServiceLogger({ service: 'webhook-hub', now });
   const secrets = options?.secrets ?? loadRuntimeSecrets(options?.secretsOptions);
   const dbPath = options?.dbPath ?? path.join(secrets.dataDir, 'webhook-hub.db');
-  const db = openWebhookHubDatabase(dbPath, { encryptKey: secrets.encryptKey });
+  const db = openWebhookHubDatabase(dbPath);
   ensureBuiltInRedactionRules(db, now());
   const adminPort =
     options?.adminPort ?? Number(Bun.env.WEBHOOK_HUB_ADMIN_PORT ?? DEFAULT_PORTS.webhookHubAdmin);
@@ -207,7 +192,6 @@ export function createWebhookHubRuntime(
   });
   const gateway = options?.gateway ?? createUnavailableChatGatewayPort();
   const mailSources = options?.mailSources ?? createUnavailableMailSourcePort();
-  const mailCallbacks = options?.mailCallbacks ?? createUnavailableMailCallbackPort();
 
   let guardSettings = getGuardSettings(db);
   const guard: GuardController =
@@ -271,19 +255,6 @@ export function createWebhookHubRuntime(
     analyzeEvent,
   };
 
-  const mailQueue = createMailQueue({
-    db,
-    encryptKey: secrets.encryptKey,
-    now,
-    logger,
-    callbacks: mailCallbacks,
-    processEvent: (event, context) => runEventProcessor(deps, event, context),
-    autoStart: options?.disableMailQueueWorker !== true,
-    ...(options?.mailQueuePollIntervalMs !== undefined
-      ? { pollIntervalMs: options.mailQueuePollIntervalMs }
-      : {}),
-  });
-
   const stopRetention =
     options?.disableAuditRetention === true
       ? () => {}
@@ -306,9 +277,7 @@ export function createWebhookHubRuntime(
     outboundFetch,
     gateway,
     mailSources,
-    mailCallbacks,
-    mailQueue,
-    inlineInternalMail: options?.onEvent !== undefined,
+    hasCustomEventSink: options?.onEvent !== undefined,
     guard,
     network,
     adminPort,
@@ -329,12 +298,6 @@ export function createWebhookHubRuntime(
       if (closed) return;
       closed = true;
       stopRetention();
-      // Stops the queue timer so no new work is claimed. Graceful draining belongs to the server
-      // entry, which awaits `mailQueue.stop()` before calling this; an abrupt close keeps the
-      // handle synchronous, and any interrupted job stays `processing` for restart recovery.
-      void mailQueue.stop().catch(() => {
-        logger.warn('internal', 'Mail queue shutdown failed', { code: 'mail_queue_shutdown' });
-      });
       void Promise.resolve(guard.close()).catch(() => {
         logger.warn('redaction', 'AstrLink Guard shutdown failed', { code: 'guard_shutdown' });
       });

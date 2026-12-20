@@ -112,8 +112,8 @@ export function LogsPage({ embedded = false }: { embedded?: boolean } = {}) {
       key: 'started',
       header: t('collector.logs.poll.column.started'),
       mobilePrimary: true,
-      headerClassName: 'w-[8.25rem]',
-      cellClassName: 'w-[8.25rem] whitespace-nowrap',
+      headerClassName: 'w-33',
+      cellClassName: 'w-33 whitespace-nowrap',
       cell: (entry) => (
         <span className="font-mono text-xs tabular-nums">
           {formatTimestamp(entry.startedAt, locale)}
@@ -133,16 +133,16 @@ export function LogsPage({ embedded = false }: { embedded?: boolean } = {}) {
     {
       key: 'folder',
       header: t('collector.logs.poll.column.folder'),
-      headerClassName: 'w-[5.5rem]',
-      cellClassName: 'w-[5.5rem]',
+      headerClassName: 'w-22',
+      cellClassName: 'w-22',
       cell: (entry) => <span className="block truncate font-mono text-xs">{entry.folder}</span>,
     },
     {
       key: 'status',
       header: t('collector.logs.poll.column.status'),
       mobileBadge: true,
-      headerClassName: 'w-[5.75rem]',
-      cellClassName: 'w-[5.75rem] whitespace-nowrap',
+      headerClassName: 'w-23',
+      cellClassName: 'w-23 whitespace-nowrap',
       cell: (entry) => (
         <Badge tone={pollStatusTone(entry.status)} dot>
           {t(`collector.logs.pollStatus.${entry.status}`)}
@@ -155,8 +155,8 @@ export function LogsPage({ embedded = false }: { embedded?: boolean } = {}) {
       align: 'right',
       mono: true,
       hideOnMobile: true,
-      headerClassName: 'w-[5.25rem]',
-      cellClassName: 'w-[5.25rem] whitespace-nowrap',
+      headerClassName: 'w-21',
+      cellClassName: 'w-21 whitespace-nowrap',
       cell: (entry) => `${entry.durationMs} ms`,
     },
     {
@@ -164,8 +164,8 @@ export function LogsPage({ embedded = false }: { embedded?: boolean } = {}) {
       header: t('collector.logs.poll.column.fetched'),
       align: 'right',
       mono: true,
-      headerClassName: 'w-[4.5rem]',
-      cellClassName: 'w-[4.5rem] whitespace-nowrap',
+      headerClassName: 'w-18',
+      cellClassName: 'w-18 whitespace-nowrap',
       cell: (entry) => entry.fetchedCount,
     },
     {
@@ -173,16 +173,16 @@ export function LogsPage({ embedded = false }: { embedded?: boolean } = {}) {
       header: t('collector.logs.poll.column.emitted'),
       align: 'right',
       mono: true,
-      headerClassName: 'w-[4.5rem]',
-      cellClassName: 'w-[4.5rem] whitespace-nowrap',
+      headerClassName: 'w-18',
+      cellClassName: 'w-18 whitespace-nowrap',
       cell: (entry) => entry.emittedCount,
     },
     {
       key: 'error',
       header: t('collector.logs.poll.column.error'),
       hideOnMobile: true,
-      headerClassName: 'w-[9.5rem]',
-      cellClassName: 'w-[9.5rem]',
+      headerClassName: 'w-38',
+      cellClassName: 'w-38',
       cell: (entry) => {
         const message = localizedImapError(t, entry.errorCode, entry.error);
         return message ? (

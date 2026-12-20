@@ -10,14 +10,4 @@ describe('MailSourcePort unavailable fallback', () => {
     expect(result.mailboxes).toEqual([]);
     expect(result.fetchedAt).toBeNull();
   });
-
-  it('reports outbox lookups as offline instead of pretending the event is absent', async () => {
-    const port = createUnavailableMailSourcePort();
-    const result = await port.lookupOutbox(['evt-1']);
-    expect(result).toEqual({
-      ok: false,
-      items: [],
-      error: 'Mail collector is not wired',
-    });
-  });
 });

@@ -215,21 +215,6 @@ export const MAIL_DEDUP_DEFAULTS: MailDedupSettings = {
   logDuplicates: true,
 };
 
-/* -------------------------------------------------------------- mail queue */
-
-export const DEFAULT_MAIL_QUEUE_POLL_INTERVAL_MS = 500;
-export const DEFAULT_MAIL_QUEUE_BATCH_SIZE = 5;
-export const DEFAULT_MAIL_CALLBACK_BATCH_SIZE = 10;
-
-/** Bounded retry for the Hub's own processing; the transport already returned `202`. */
-export const MAIL_JOB_BACKOFF_MS = [2_000, 10_000, 60_000, 300_000] as const;
-export const MAIL_JOB_MAX_ATTEMPTS = 5;
-/** Callback delivery is retried far longer than processing: Mail may simply be restarting. */
-export const MAIL_CALLBACK_BACKOFF_MS = [2_000, 10_000, 30_000, 120_000, 300_000] as const;
-export const MAIL_CALLBACK_MAX_ATTEMPTS = 6;
-
-/** Replayed header values are bounded; credentials are never in the allowlist at all. */
-export const MAIL_JOB_HEADER_MAX_VALUE_CHARS = 512;
 /** Route failure reasons are operator-facing text; they are clipped before reaching Mail. */
 export const MAIL_ROUTE_REASON_MAX_CHARS = 300;
 

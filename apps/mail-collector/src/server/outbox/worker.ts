@@ -1,19 +1,21 @@
 import {
+  CANONICAL_EVENT_SCHEMA_VERSION,
   MAIL_DISPATCH_GENERATION_HEADER,
   createSilentLogger,
   eventIngestAcceptedResponseSchema,
   mailOutboxStatusSchema,
+  type MailHubOutcome,
   type ServiceLogger,
 } from '@mg/shared';
 import { and, asc, eq, inArray, lte } from 'drizzle-orm';
 import { MAIL_DIAGNOSTICS_LIMITS, MAIL_OUTBOX_DEFAULTS, MAIL_OUTBOX_LIMITS } from '../../defaults';
 import { pushOutbox, type MailCollectorDbHandle, type PushOutboxRow } from '../db';
 import {
+  applyHubStatus,
   clearHubStatus,
   isPurgeable,
   isRetryable,
   markHubLegacyAccepted,
-  markHubProcessing,
   reserveDispatchAttempt,
   retryModeFor,
   type OutboxRetryMode,
@@ -443,10 +445,18 @@ export class PushOutboxWorker {
       if (result.status >= 200 && result.status < 300) {
         const accepted = this.parseIngestResponse(result.body, result.status);
         this.markDelivered(job.id, result.status);
-        // A current Hub promises a callback; a legacy-shaped response does not. Recording the
-        // distinction keeps the UI from showing "awaiting status" forever.
-        if (accepted.callbackPending) {
-          markHubProcessing(this.db, job.id, job.dispatchAttempt, this.now());
+        if (accepted.hubOutcome) {
+          applyHubStatus(
+            this.db,
+            {
+              schemaVersion: CANONICAL_EVENT_SCHEMA_VERSION,
+              eventId: job.eventId,
+              idempotencyKey: job.idempotencyKey,
+              attempt: job.dispatchAttempt,
+              ...accepted.hubOutcome,
+            },
+            this.now(),
+          );
         } else {
           markHubLegacyAccepted(this.db, job.id, job.dispatchAttempt, this.now());
         }
@@ -476,19 +486,16 @@ export class PushOutboxWorker {
     }
   }
 
-  /**
-   * Reads the ingest acknowledgement. A body without the async extras is treated as "no callback
-   * coming" so the row never waits on a status forever.
-   */
-  private parseIngestResponse(raw: unknown, status: number): { callbackPending: boolean } {
+  /** Reads the ingest acknowledgement and extracts any direct terminal Hub outcome. */
+  private parseIngestResponse(raw: unknown, status: number): { hubOutcome?: MailHubOutcome } {
     const parsed = eventIngestAcceptedResponseSchema.safeParse(raw);
     if (!parsed.success) {
       this.logger.warn('outbox', 'Hub accepted event with an unexpected response shape', {
         status,
       });
-      return { callbackPending: false };
+      return {};
     }
-    return { callbackPending: parsed.data.callbackPending };
+    return parsed.data.hubOutcome ? { hubOutcome: parsed.data.hubOutcome } : {};
   }
 
   private markDelivered(jobId: string, statusCode: number): void {

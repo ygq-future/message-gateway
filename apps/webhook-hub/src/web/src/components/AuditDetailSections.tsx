@@ -76,7 +76,6 @@ import {
   detailPayloads,
   type DetailPayload,
   type DetailTarget,
-  type AuditMailCallback,
 } from './audit-detail-model';
 
 function StageCard({
@@ -164,7 +163,7 @@ function MailActionsPanel({
         </div>
       </div>
       {mail.lastError ? (
-        <p className="rounded border border-danger/30 bg-danger-soft px-2 py-1 font-mono text-[11px] break-words text-danger">
+        <p className="rounded border border-danger/30 bg-danger-soft px-2 py-1 font-mono text-[11px] wrap-break-word text-danger">
           {mail.lastError}
         </p>
       ) : null}
@@ -236,7 +235,7 @@ function TargetRow({
         {when ? <span className="tabular-nums">{formatShortTimestamp(when, locale)}</span> : null}
       </div>
       {target.lastError ? (
-        <p className="rounded border border-danger/30 bg-danger-soft px-2 py-1 text-[11px] break-words text-danger">
+        <p className="rounded border border-danger/30 bg-danger-soft px-2 py-1 text-[11px] wrap-break-word text-danger">
           {target.lastError}
         </p>
       ) : null}
@@ -300,7 +299,7 @@ function DetailPayloads({ payloads }: { payloads: ReadonlyArray<DetailPayload> }
       {payloads.map((payload) => (
         <div key={payload.key} className="flex flex-col gap-1.5">
           {payload.title ? (
-            <p className="text-xs font-medium break-words text-fg">{payload.title}</p>
+            <p className="text-xs font-medium wrap-break-word text-fg">{payload.title}</p>
           ) : null}
           <CodeBlock code={payload.content} />
         </div>
@@ -343,7 +342,7 @@ function AiStage({
       ) : null}
       {output?.reason && <p className="text-xs wrap-anywhere text-fg-muted">{output.reason}</p>}
       {audit?.ai.error ? (
-        <p className="rounded border border-danger/30 bg-danger-soft px-2 py-1 text-xs break-words text-danger">
+        <p className="rounded border border-danger/30 bg-danger-soft px-2 py-1 text-xs wrap-break-word text-danger">
           {audit.ai.error}
         </p>
       ) : null}
@@ -385,8 +384,8 @@ function RoutingStage({ audit }: { audit: AuditRecord }) {
                 <p
                   className={
                     route.status === 'failed'
-                      ? 'text-[11px] break-words text-danger'
-                      : 'text-[11px] break-words text-fg-muted'
+                      ? 'text-[11px] wrap-break-word text-danger'
+                      : 'text-[11px] wrap-break-word text-fg-muted'
                   }
                 >
                   {outcomeReasonText(route.reason, t)}
@@ -421,7 +420,6 @@ export interface AuditDetailContentProps {
   error: string | null;
   deliveryOutcome: MessageDeliveryOutcomeSummary | null;
   gatewayDeliveries: ReadonlyArray<GatewayDeliveryStatusItem>;
-  mailCallback: AuditMailCallback | null;
   revealOriginal: boolean;
   onToggleReveal: () => void;
   retryingId: string | null;
@@ -438,7 +436,6 @@ export function AuditDetailContent({
   error,
   deliveryOutcome,
   gatewayDeliveries,
-  mailCallback,
   revealOriginal,
   onToggleReveal,
   retryingId,
@@ -575,7 +572,6 @@ export function AuditDetailContent({
         group={group}
         audit={audit}
         mailActions={mailTrouble ? null : mailActions}
-        mailCallback={mailCallback}
         aiOutput={aiOutput}
         aiOutputHidden={aiOutputHidden}
         tokenDisplay={tokenDisplay}

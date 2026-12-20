@@ -69,7 +69,7 @@ function FailureRow({ item, props }: { item: AiFailureItem; props: AiFailureHist
         </span>
       </div>
 
-      <p className="font-mono text-[11px] break-words text-fg-muted">{item.error}</p>
+      <p className="font-mono text-[11px] wrap-break-word text-fg-muted">{item.error}</p>
 
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex min-w-0 flex-wrap items-center gap-2 text-[11px] text-fg-muted">

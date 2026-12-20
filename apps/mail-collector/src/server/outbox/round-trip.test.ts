@@ -6,9 +6,9 @@ import {
 } from '@mg/shared';
 import { eq } from 'drizzle-orm';
 import { pushOutbox } from '../db';
-import { applyMailEventStatus } from '../routes/internal';
 import { createTestApp, createTestRuntime } from '../testing';
 import type { MailCollectorRuntime } from '../runtime';
+import { applyHubStatus } from './status';
 import type { DeliverToHub } from './worker';
 
 const NOW_MS = Date.parse('2026-12-15T02:00:00.000Z');
@@ -39,17 +39,13 @@ function makeEvent(): CanonicalEvent {
 }
 
 /**
- * End-to-end Mail side: the worker hands the event to the in-process Hub seam, that Hub replies
- * `callbackPending`, then delivers a real status callback through the in-process callback seam.
- * Everything after the seam (ACK parsing, generation bookkeeping, callback apply) runs through
- * production code.
+ * End-to-end Mail side: the outbox worker hands the event to the in-process Hub seam, which
+ * processes it and returns the terminal `hubOutcome` directly. Generation bookkeeping and status
+ * application run through production code in one pass.
  */
-describe('mail ↔ hub async status round trip', () => {
-  it('moves the row from accepted to the Hub outcome via the callback seam', async () => {
+describe('mail ↔ hub direct outcome round trip', () => {
+  it('applies the returned hubOutcome directly onto push_outbox in one pass', async () => {
     const event = makeEvent();
-    const runtimeRef: { current: MailCollectorRuntime | undefined } = { current: undefined };
-    const callbacks: MailEventStatusCallback[] = [];
-    const outcomes: Array<{ ok: true; outcome: string }> = [];
 
     const deliverToHub: DeliverToHub = (input) => {
       const parsed = canonicalEventSchema.parse(JSON.parse(input.payloadJson));
@@ -57,20 +53,6 @@ describe('mail ↔ hub async status round trip', () => {
       expect(input.generation).toBe(0);
       expect(input.headers['x-mg-dispatch-generation']).toBe('0');
 
-      const callback: MailEventStatusCallback = {
-        schemaVersion: 1,
-        eventId: event.eventId,
-        idempotencyKey: event.idempotencyKey,
-        attempt: input.generation,
-        status: 'dispatched',
-        routes: [{ channelAlias: 'alerts', status: 'dispatched', acceptedCount: 1 }],
-        processedAt: new Date(NOW_MS).toISOString(),
-      };
-      callbacks.push(callback);
-
-      const runtime = runtimeRef.current;
-      if (!runtime) throw new Error('runtime not ready');
-      outcomes.push(applyMailEventStatus(runtime, callback));
       return Promise.resolve({
         status: 202,
         body: {
@@ -78,14 +60,16 @@ describe('mail ↔ hub async status round trip', () => {
           eventId: event.eventId,
           idempotencyKey: event.idempotencyKey,
           status: 'accepted',
-          callbackPending: true,
-          jobId: 'job-1',
+          hubOutcome: {
+            status: 'dispatched',
+            routes: [{ channelAlias: 'alerts', status: 'dispatched', acceptedCount: 1 }],
+            processedAt: new Date(NOW_MS).toISOString(),
+          },
         },
       });
     };
 
     const runtime = createTestRuntime({ now: () => NOW_MS, deliverToHub });
-    runtimeRef.current = runtime;
     runtimes.push(runtime);
 
     const nowIso = new Date(NOW_MS).toISOString();
@@ -116,8 +100,6 @@ describe('mail ↔ hub async status round trip', () => {
 
     await runtime.outbox.processOnce();
 
-    expect(callbacks).toHaveLength(1);
-    expect(outcomes).toEqual([{ ok: true, outcome: 'applied' }]);
     const row = runtime.db.db.select().from(pushOutbox).where(eq(pushOutbox.id, 'outbox-1')).get();
     expect(row).toMatchObject({
       status: 'delivered',
@@ -168,8 +150,8 @@ describe('mail ↔ hub async status round trip', () => {
       processedAt: nowIso,
     };
 
-    expect(applyMailEventStatus(runtime, callback)).toEqual({ ok: true, outcome: 'applied' });
-    expect(applyMailEventStatus(runtime, callback)).toEqual({ ok: true, outcome: 'duplicate' });
+    expect(applyHubStatus(runtime.db, callback, NOW_MS)).toBe('applied');
+    expect(applyHubStatus(runtime.db, callback, NOW_MS)).toBe('duplicate');
 
     const row = runtime.db.db
       .select()

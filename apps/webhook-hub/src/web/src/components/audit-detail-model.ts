@@ -3,23 +3,12 @@ import type { GatewayDeliveryStatusItem, AuditRecord, MessageDeliveryOutcomeSumm
 import type { DeliveryJob, DeliveryJobStatus, MessageDeliveryGroup } from '../chat/api';
 import { auditMessageDisplay } from '../presentation';
 
-export interface AuditMailCallback {
-  mailJobStatus: string;
-  callbackStatus: string;
-  callbackAttempts: number;
-  callbackError: string | null;
-  mailCollectorOnline: boolean;
-  outboxStatus: string | null;
-  outboxError: string | null;
-}
-
 export interface AuditDetailResponse {
   ok: true;
   audit: AuditRecord;
   deliveryOutcome?: MessageDeliveryOutcomeSummary;
   deliveries?: GatewayDeliveryStatusItem[];
   gatewayState?: { online: boolean; error?: string };
-  mailCallback?: AuditMailCallback;
 }
 
 export function messageDetailTitle(group: MessageDeliveryGroup, t: TranslateFn): string {

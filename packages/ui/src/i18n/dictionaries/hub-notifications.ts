@@ -220,7 +220,6 @@ export const hubNotificationsZhCn = {
   'home.inbox': '来源',
   'home.disable': '停用接入',
   'home.enable': '启用接入',
-  'overview.module.offline': '离线或未配对',
   'settings.tab.privacy': '隐私与脱敏',
   'settings.tab.network': '网络与代理',
 
@@ -249,7 +248,6 @@ export const hubNotificationsZhCn = {
   'audits.detail.targetsTitle': '各目标投递状态',
   'audits.detail.retryDelivery': '重试投递',
   'audits.detail.retrySuccess': '已重新加入网关投递队列',
-  'audits.detail.mailCallbackTitle': '邮箱采集回调与交接状态',
   'audits.detail.stage.received': '接收',
   'audits.detail.stage.processed': '处理',
   'audits.detail.stage.ai': 'AI 判断',
@@ -262,9 +260,6 @@ export const hubNotificationsZhCn = {
   'audits.detail.auditId': '审计 ID',
   'audits.detail.sourceKey': '接入源',
   'audits.detail.mailId': '邮件 ID',
-  'audits.detail.jobStatus': '队列状态',
-  'audits.detail.mailJob': '邮件任务',
-  'audits.detail.mailCollector': '邮件采集器',
   'audits.detail.format': '推送格式',
   'audits.detail.chunks': '分片数',
 } as const;
@@ -510,7 +505,6 @@ export const hubNotificationsEnUs = {
   'home.inbox': 'Source',
   'home.disable': 'Disable source',
   'home.enable': 'Enable source',
-  'overview.module.offline': 'Offline / Unpaired',
   'settings.tab.privacy': 'Privacy & Redaction',
   'settings.tab.network': 'Network & Proxy',
 
@@ -540,7 +534,6 @@ export const hubNotificationsEnUs = {
   'audits.detail.targetsTitle': 'Per-Target Delivery Status',
   'audits.detail.retryDelivery': 'Retry delivery',
   'audits.detail.retrySuccess': 'Re-queued in Chat Gateway',
-  'audits.detail.mailCallbackTitle': 'Mail Collector Callback & Outbox',
   'audits.detail.stage.received': 'Received',
   'audits.detail.stage.processed': 'Processing',
   'audits.detail.stage.ai': 'AI decision',
@@ -553,9 +546,6 @@ export const hubNotificationsEnUs = {
   'audits.detail.auditId': 'Audit ID',
   'audits.detail.sourceKey': 'Source',
   'audits.detail.mailId': 'Mail ID',
-  'audits.detail.jobStatus': 'Queue status',
-  'audits.detail.mailJob': 'Mail job',
-  'audits.detail.mailCollector': 'Mail collector',
   'audits.detail.format': 'Push format',
   'audits.detail.chunks': 'Chunks',
 } as const;

@@ -97,9 +97,9 @@ function MappingRow({
         <span className="truncate font-mono text-[11px] text-fg-muted">{item.sourceKey}</span>
       </div>
 
-      <p className="flex min-w-0 gap-1.5 font-mono text-[11px] break-words text-fg-muted">
+      <p className="flex min-w-0 gap-1.5 font-mono text-[11px] wrap-break-word text-fg-muted">
         <span className="shrink-0 font-sans text-[11px]">{t('hub.redaction.history.context')}</span>
-        <span className="min-w-0 break-words">{item.context}</span>
+        <span className="min-w-0 wrap-break-word">{item.context}</span>
       </p>
 
       <div className="flex flex-wrap items-center justify-between gap-2">

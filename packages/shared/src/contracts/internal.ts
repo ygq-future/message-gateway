@@ -33,26 +33,5 @@ export const mailboxListResponseSchema = z.object({
 });
 export type MailboxListResponse = z.infer<typeof mailboxListResponseSchema>;
 
-export const mailOutboxLookupItemSchema = z.object({
-  id: z.string().min(1),
-  eventId: z.string().min(1),
-  status: z.string().min(1),
-  attemptCount: z.number().int().nonnegative(),
-  dispatchAttempt: z.number().int().nonnegative(),
-  lastError: z.string().nullable(),
-  lastStatusCode: z.number().int().nullable(),
-  deliveredAt: z.string().nullable(),
-  hubStatus: z.string().nullable(),
-  hubStatusReason: z.string().nullable(),
-  hubUpdatedAt: z.string().nullable(),
-});
-export type MailOutboxLookupItem = z.infer<typeof mailOutboxLookupItemSchema>;
-
-export const mailOutboxLookupResponseSchema = z.object({
-  ok: z.literal(true),
-  items: z.array(mailOutboxLookupItemSchema),
-});
-export type MailOutboxLookupResponse = z.infer<typeof mailOutboxLookupResponseSchema>;
-
 /** Stable `sourceKey` emitted by Mail Collector and used for automatic internal source discovery. */
 export const INTERNAL_MAIL_SOURCE_KEY = 'mail-collector';

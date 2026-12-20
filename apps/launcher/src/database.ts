@@ -115,12 +115,12 @@ export function convergeProxySettings(client: Database): void {
   }
 }
 
-function ensureUnifiedMigrations(dbPath: string, secrets: RuntimeSecrets): void {
+function ensureUnifiedMigrations(dbPath: string): void {
   const mail = openMailCollectorDatabase(dbPath);
   mail.close();
   const chat = openChatGatewayDatabase(dbPath);
   chat.close();
-  const hub = openWebhookHubDatabase(dbPath, { encryptKey: secrets.encryptKey });
+  const hub = openWebhookHubDatabase(dbPath);
   hub.close();
 }
 
@@ -132,7 +132,7 @@ function ensureUnifiedMigrations(dbPath: string, secrets: RuntimeSecrets): void 
 export function prepareDatabase(secrets: RuntimeSecrets): string {
   const dbPath = path.join(secrets.dataDir, UNIFIED_DATABASE_FILENAME);
   mkdirSync(secrets.dataDir, { recursive: true });
-  ensureUnifiedMigrations(dbPath, secrets);
+  ensureUnifiedMigrations(dbPath);
 
   const handle = openSqliteDatabase({ path: dbPath });
   try {

@@ -426,7 +426,7 @@ function ComboSelect<T extends string>(props: SelectProps<T>) {
       </span>
       <ChevronDown
         className={cn(
-          'pointer-events-none absolute top-1/2 size-3.5 -translate-y-1/2 text-fg-muted transition-transform duration-150 ease-out group-data-[popup-open]:rotate-180',
+          'pointer-events-none absolute top-1/2 size-3.5 -translate-y-1/2 text-fg-muted transition-transform duration-150 ease-out group-data-popup-open:rotate-180',
           inline ? 'right-1.5' : 'right-2.5',
         )}
         aria-hidden="true"

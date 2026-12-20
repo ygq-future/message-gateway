@@ -92,12 +92,6 @@ describe('admin overview aggregation', () => {
         hours: number;
         audits: { ingress: number; filtered: number; degraded: number; dispatched: number };
         aiMasterEnabled: boolean;
-        mailQueue: {
-          queued: number;
-          processing: number;
-          failed: number;
-          callbacksPending: number;
-        };
         counts: { sources: number; sourcesEnabled: number; redactionRules: number };
         settings: { auditRetentionDays: number };
       };
@@ -112,13 +106,6 @@ describe('admin overview aggregation', () => {
         dispatched: 1,
       });
       expect(payload.aiMasterEnabled).toBe(true);
-      // The internal-mail queue is idle here; the shape must still be present for the dashboard.
-      expect(payload.mailQueue).toEqual({
-        queued: 0,
-        processing: 0,
-        failed: 0,
-        callbacksPending: 0,
-      });
       expect(payload.counts.sources).toBe(1);
       expect(payload.counts.sourcesEnabled).toBe(1);
       expect(payload.counts.redactionRules).toBeGreaterThan(0);

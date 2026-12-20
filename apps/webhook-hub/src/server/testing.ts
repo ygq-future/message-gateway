@@ -25,7 +25,6 @@ import { createSourceSchema, type SourceConfig } from './sources/config';
 import { createSource } from './sources/repository';
 import { createUnavailableChatGatewayPort, type ChatGatewayPort } from './gateway/client';
 import { createUnavailableMailSourcePort, type MailSourcePort } from './sources/internal';
-import type { MailCallbackPort } from './mail-queue/callback';
 
 const TEST_SESSION_SECRET = 's'.repeat(64);
 export const TEST_ENCRYPT_KEY = 'e'.repeat(64);
@@ -63,8 +62,6 @@ export function createTestSecrets(): RuntimeSecrets {
 
 export interface TestRuntimeOptions {
   now?: () => number;
-  /** Keep the durable mail queue idle so tests can drive `flushMailQueue` deterministically. */
-  disableMailQueueWorker?: boolean;
   onEvent?: WebhookHubEventSink;
   fetchImpl?: FetchLike;
   disableAuditRetention?: boolean;
@@ -75,7 +72,6 @@ export interface TestRuntimeOptions {
   adminPort?: number;
   gateway?: ChatGatewayPort;
   mailSources?: MailSourcePort;
-  mailCallbacks?: MailCallbackPort;
 }
 
 export function createTestRuntime(options?: TestRuntimeOptions): WebhookHubRuntime {
@@ -89,10 +85,8 @@ export function createTestRuntime(options?: TestRuntimeOptions): WebhookHubRunti
     guard: options?.guard ?? new FakeGuardController(),
     logger: options?.logger,
     adminPort: options?.adminPort ?? 3001,
-    disableMailQueueWorker: options?.disableMailQueueWorker ?? true,
     ...(options?.gateway ? { gateway: options.gateway } : {}),
     ...(options?.mailSources ? { mailSources: options.mailSources } : {}),
-    ...(options?.mailCallbacks ? { mailCallbacks: options.mailCallbacks } : {}),
     ...(options?.networkInterfaces ? { networkInterfaces: options.networkInterfaces } : {}),
     ...(options?.applyIngressBind ? { applyIngressBind: options.applyIngressBind } : {}),
   });
@@ -273,16 +267,6 @@ export class FakeGuardController implements GuardController {
     this.closed = true;
     return Promise.resolve();
   }
-}
-
-/**
- * Drains the durable internal-mail queue and its status callbacks to completion.
- *
- * Ingest is asynchronous by design, so tests that assert on pipeline side effects must flush
- * instead of expecting them to happen inside the HTTP request.
- */
-export async function flushMailQueue(runtime: WebhookHubRuntime): Promise<void> {
-  await runtime.mailQueue.flush();
 }
 
 export function qualifyAiProvider(

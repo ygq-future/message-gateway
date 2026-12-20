@@ -19,7 +19,6 @@ import {
   type AuditMailboxDirectoryEntry,
 } from '../audit/store';
 import { AUDIT_STATUSES, type AuditRoutingStage, type EventAuditListItem } from '../audit/types';
-import { findMailJobByEventId } from '../mail-queue/store';
 import type { WebhookHubRuntime } from '../runtime';
 import { formatZodIssues } from './validation';
 
@@ -238,35 +237,6 @@ export function registerAdminAuditRoutes(app: Hono, runtime: WebhookHubRuntime):
       ? { online: true as const }
       : { online: false as const, error: gwLookup.error };
 
-    let mailCallback:
-      | {
-          mailJobStatus: string;
-          callbackStatus: string;
-          callbackAttempts: number;
-          callbackError: string | null;
-          mailCollectorOnline: boolean;
-          outboxStatus: string | null;
-          outboxError: string | null;
-        }
-      | undefined;
-
-    if (audit.origin === 'internal') {
-      const job = findMailJobByEventId(runtime.db, audit.eventId);
-      const outbox = await runtime.mailSources.lookupOutbox([audit.eventId]);
-      const remoteItem = outbox.ok
-        ? outbox.items.find((entry) => entry.eventId === audit.eventId)
-        : undefined;
-      mailCallback = {
-        mailJobStatus: job?.status ?? 'pruned',
-        callbackStatus: job?.callbackStatus ?? 'unknown',
-        callbackAttempts: job?.callbackAttemptCount ?? 0,
-        callbackError: job?.callbackLastError ?? null,
-        mailCollectorOnline: outbox.ok,
-        outboxStatus: remoteItem?.status ?? null,
-        outboxError: remoteItem?.lastError ?? outbox.error ?? null,
-      };
-    }
-
     const { providerOutput: _providerOutput, ...ai } = displayAudit.ai;
     return c.json({
       ok: true,
@@ -274,7 +244,6 @@ export function registerAdminAuditRoutes(app: Hono, runtime: WebhookHubRuntime):
       deliveryOutcome,
       deliveries,
       gatewayState,
-      ...(mailCallback ? { mailCallback } : {}),
     });
   });
 

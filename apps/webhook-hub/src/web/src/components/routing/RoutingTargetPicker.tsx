@@ -108,7 +108,7 @@ export function RoutingTargetPicker({
     <div
       className={
         compact
-          ? 'grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-start gap-2 [&>*]:col-span-full'
+          ? 'grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-start gap-2 *:col-span-full'
           : 'flex min-w-0 flex-col gap-2'
       }
     >

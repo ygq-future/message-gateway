@@ -271,7 +271,6 @@ function contentProps(overrides: Partial<AuditDetailContentProps> = {}): AuditDe
     error: null,
     deliveryOutcome: null,
     gatewayDeliveries: [],
-    mailCallback: null,
     revealOriginal: false,
     onToggleReveal: noop,
     retryingId: null,
@@ -290,7 +289,6 @@ describe('unified message detail drawer', () => {
       deliveries: [],
       result: 'ai_should_notify_false',
       bucket: 'skipped',
-      jobStatus: 'done',
     });
     const html = render(
       <AuditDetailContent
@@ -351,7 +349,6 @@ describe('unified message detail drawer', () => {
       mail: MAIL,
       audit: null,
       receivedAt: '',
-      jobStatus: 'queued',
       result: 'mail_failed',
       bucket: 'error',
     });

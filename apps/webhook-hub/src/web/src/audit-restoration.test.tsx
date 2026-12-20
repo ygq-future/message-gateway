@@ -339,7 +339,7 @@ describe('shared code block wrapping', () => {
   it('preserves automatic wrapping for non-JSON previews without a wrap toggle', () => {
     const html = codeBlockHtml('text');
     expect(html).toContain('whitespace-pre-wrap');
-    expect(html).toContain('[overflow-wrap:anywhere]');
+    expect(html).toContain('wrap-anywhere');
     expect(html).not.toContain('overflow-x-auto');
     expect(html).not.toContain('自动换行');
     expect(html).not.toContain('aria-pressed');

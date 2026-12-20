@@ -131,6 +131,5 @@ export function createWebhookHubAdminApp(
 
 export type { ChatGatewayPort, ChannelsSyncResult } from './gateway/client';
 export type { MailboxDiscovery, MailSourcePort } from './sources/internal';
-export type { MailCallbackOutcome, MailCallbackPort } from './mail-queue/callback';
 export type { InternalMailIngestInput, InternalMailIngestResult } from './ingress/internal-mail';
 export * from './runtime';

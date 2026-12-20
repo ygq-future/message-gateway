@@ -99,7 +99,7 @@ function ActionMenuContent({
             }}
             className={cn(
               'group flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs font-medium whitespace-nowrap transition-[color,background-color,scale] duration-150 ease-out outline-none select-none active:scale-[0.99] disabled:active:scale-100',
-              'focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent',
+              'focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent',
               entry.destructive
                 ? 'text-danger hover:bg-danger-soft focus-visible:bg-danger-soft'
                 : 'text-fg hover:bg-subtle focus-visible:bg-subtle',

@@ -16,11 +16,9 @@ import {
   type ChatGatewayRuntime,
 } from '@mg/chat-gateway';
 import {
-  applyMailEventStatus,
   createMailCollectorApp,
   createMailCollectorRuntime,
   listMailboxSummaries,
-  lookupMailOutbox,
   type MailCollectorRuntime,
 } from '@mg/mail-collector';
 import {
@@ -28,7 +26,6 @@ import {
   createWebhookHubPublicApp,
   createWebhookHubRuntime,
   type ChatGatewayPort,
-  type MailCallbackPort,
   type MailSourcePort,
   type WebhookHubRuntime,
 } from '@mg/webhook-hub';
@@ -137,23 +134,6 @@ function createInProcessMailSourcePort(runtime: MailCollectorRuntime): MailSourc
         mailboxes: listMailboxSummaries(runtime.db),
         fetchedAt: runtime.now(),
       }),
-    lookupOutbox: (eventIds) => Promise.resolve(lookupMailOutbox(runtime.db, eventIds)),
-  };
-}
-
-function createInProcessMailCallbackPort(runtime: MailCollectorRuntime): MailCallbackPort {
-  return {
-    applyStatus: (callback) => {
-      try {
-        return Promise.resolve(applyMailEventStatus(runtime, callback));
-      } catch (err) {
-        return Promise.resolve({
-          ok: false,
-          retryable: true,
-          error: err instanceof Error ? err.message : String(err),
-        });
-      }
-    },
   };
 }
 
@@ -214,8 +194,6 @@ function composeRuntimes(options: {
     applyIngressBind: options.applyIngressBind,
     gateway: createInProcessChatGatewayPort(chatRuntime),
     mailSources: createInProcessMailSourcePort(mailRuntime),
-    mailCallbacks: createInProcessMailCallbackPort(mailRuntime),
-    ...(options.disableWorkers ? { disableMailQueueWorker: true } : {}),
   });
 
   const adminApp = createWebhookHubAdminApp(runtime, {
@@ -394,7 +372,6 @@ async function startComposed(
 }
 
 async function stopComposed(composed: ComposedRuntimes): Promise<void> {
-  await composed.runtime.mailQueue.stop();
   await composed.mailRuntime.close();
   composed.runtime.close();
   await composed.chatRuntime.close();

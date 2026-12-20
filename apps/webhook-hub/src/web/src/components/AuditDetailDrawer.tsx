@@ -171,7 +171,6 @@ export function AuditDetailDrawer({
           error={error}
           deliveryOutcome={detail?.deliveryOutcome ?? null}
           gatewayDeliveries={detail?.deliveries ?? []}
-          mailCallback={detail?.mailCallback ?? null}
           revealOriginal={revealOriginal}
           onToggleReveal={() => setRevealOriginal((value) => !value)}
           retryingId={retryingId}

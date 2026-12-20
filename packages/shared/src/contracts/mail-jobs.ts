@@ -45,29 +45,25 @@ export const mailHubRouteSummarySchema = z.object({
 });
 export type MailHubRouteSummary = z.infer<typeof mailHubRouteSummarySchema>;
 
-/**
- * Hub → Mail final status callback (`POST /internal/v1/event-status`).
- *
- * Idempotent per `(eventId, attempt)`: Mail keeps the newest `attempt` and ignores replays of an
- * already applied attempt, so retried callbacks and duplicate deliveries converge.
- */
-export const mailEventStatusCallbackSchema = z.object({
-  schemaVersion: z.literal(CANONICAL_EVENT_SCHEMA_VERSION),
-  eventId: z.string().min(1),
-  idempotencyKey: z.string().min(1),
-  /** Dispatch generation echoed from `MAIL_DISPATCH_GENERATION_HEADER`. Legacy senders are `0`. */
-  attempt: z.number().int().nonnegative().max(MAIL_DISPATCH_GENERATION_MAX),
+/** Terminal outcome returned by Webhook Hub when processing an internal mail event. */
+export const mailHubOutcomeSchema = z.object({
   status: mailHubFinalStatusSchema,
   reason: z.string().max(300).optional(),
   auditId: z.string().min(1).optional(),
   routes: z.array(mailHubRouteSummarySchema).max(50).default([]),
   processedAt: z.iso.datetime({ offset: true }),
 });
-export type MailEventStatusCallback = z.infer<typeof mailEventStatusCallbackSchema>;
+export type MailHubOutcome = z.infer<typeof mailHubOutcomeSchema>;
 
-/** Mail acknowledgement for the status callback; `stale`/`unknown` are still `200`. */
-export const mailEventStatusResponseSchema = z.object({
-  ok: z.literal(true),
-  outcome: z.enum(['applied', 'duplicate', 'stale', 'unknown']),
+/**
+ * Hub outcome applied to a `push_outbox` row, keyed by `(eventId, idempotencyKey, attempt)`.
+ * Mail keeps the newest `attempt` and ignores replays of an already applied attempt.
+ */
+export const mailEventStatusCallbackSchema = mailHubOutcomeSchema.extend({
+  schemaVersion: z.literal(CANONICAL_EVENT_SCHEMA_VERSION),
+  eventId: z.string().min(1),
+  idempotencyKey: z.string().min(1),
+  /** Dispatch generation echoed from `MAIL_DISPATCH_GENERATION_HEADER`. */
+  attempt: z.number().int().nonnegative().max(MAIL_DISPATCH_GENERATION_MAX),
 });
-export type MailEventStatusResponse = z.infer<typeof mailEventStatusResponseSchema>;
+export type MailEventStatusCallback = z.infer<typeof mailEventStatusCallbackSchema>;

@@ -36,7 +36,7 @@ export function ScrollArea({
         aria-label={label}
         tabIndex={label ? 0 : undefined}
         className={cn(
-          'min-h-0 w-full flex-initial [scrollbar-width:none] overflow-y-auto [&::-webkit-scrollbar]:hidden',
+          'min-h-0 w-full flex-initial scrollbar-none overflow-y-auto [&::-webkit-scrollbar]:hidden',
           horizontal ? 'overflow-x-auto' : 'overflow-x-hidden',
           viewportClassName,
         )}
@@ -47,14 +47,14 @@ export function ScrollArea({
       </BaseScrollArea.Viewport>
       <BaseScrollArea.Scrollbar
         orientation="vertical"
-        className="pointer-events-auto absolute top-1 right-0.5 bottom-1 z-20 flex w-1.5 justify-center rounded-full opacity-45 transition-opacity duration-150 data-[hovering]:opacity-100 data-[scrolling]:opacity-100"
+        className="pointer-events-auto absolute top-1 right-0.5 bottom-1 z-20 flex w-1.5 justify-center rounded-full opacity-45 transition-opacity duration-150 data-hovering:opacity-100 data-scrolling:opacity-100"
       >
         <BaseScrollArea.Thumb className="w-full rounded-full bg-border-strong/80 hover:bg-border-strong" />
       </BaseScrollArea.Scrollbar>
       {horizontal ? (
         <BaseScrollArea.Scrollbar
           orientation="horizontal"
-          className="pointer-events-auto absolute right-1 bottom-0.5 left-1 z-20 flex h-1.5 items-center rounded-full opacity-45 transition-opacity duration-150 data-[hovering]:opacity-100 data-[scrolling]:opacity-100"
+          className="pointer-events-auto absolute right-1 bottom-0.5 left-1 z-20 flex h-1.5 items-center rounded-full opacity-45 transition-opacity duration-150 data-hovering:opacity-100 data-scrolling:opacity-100"
         >
           <BaseScrollArea.Thumb className="h-full rounded-full bg-border-strong/80 hover:bg-border-strong" />
         </BaseScrollArea.Scrollbar>

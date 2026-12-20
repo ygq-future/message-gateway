@@ -177,7 +177,11 @@ describe('PushOutboxWorker retry seam', () => {
           eventId: 'evt-over-cap',
           idempotencyKey: 'mail:account:INBOX:100:7',
           status: 'accepted',
-          callbackPending: true,
+          hubOutcome: {
+            status: 'dispatched',
+            routes: [],
+            processedAt: new Date(nowMs).toISOString(),
+          },
         },
       });
     };

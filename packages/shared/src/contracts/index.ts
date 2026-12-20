@@ -104,24 +104,12 @@ export const eventIngestResponseSchema = z.object({
 });
 export type EventIngestResponse = z.infer<typeof eventIngestResponseSchema>;
 
-/**
- * Optional extras on the ingest response. Older Hub builds omit them, so Mail treats a missing
- * `callbackPending` as "legacy Hub, no callback is coming" instead of waiting forever.
- */
-export const eventIngestExtrasSchema = z.object({
-  /** Hub accepted the event into its durable queue; the final status arrives by callback. */
-  callbackPending: z.boolean().default(false),
-  /** Hub persisted job id, used to correlate logs across services. */
-  jobId: z.string().min(1).optional(),
-  /** Queued position hint (0-based) for operator feedback. */
-  queuePosition: z.number().int().nonnegative().optional(),
-});
-export type EventIngestExtras = z.infer<typeof eventIngestExtrasSchema>;
+import { mailHubOutcomeSchema } from './mail-jobs';
 
-/** Ingest response as returned by current Hub builds: legacy fields plus optional async extras. */
-export const eventIngestAcceptedResponseSchema = eventIngestResponseSchema.extend(
-  eventIngestExtrasSchema.shape,
-);
+/** Ingest response returned by in-process Hub mail ingestion, carrying the terminal Hub outcome. */
+export const eventIngestAcceptedResponseSchema = eventIngestResponseSchema.extend({
+  hubOutcome: mailHubOutcomeSchema.optional(),
+});
 export type EventIngestAcceptedResponse = z.infer<typeof eventIngestAcceptedResponseSchema>;
 
 import { pushProviderTypeSchema, pushTargetTypeSchema } from './deliveries';

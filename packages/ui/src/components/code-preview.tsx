@@ -95,9 +95,7 @@ export function CodeBlock({
       <pre
         className={cn(
           'max-w-full min-w-0 p-3 font-mono text-xs leading-relaxed text-fg tabular-nums',
-          shouldWrap
-            ? '[overflow-wrap:anywhere] whitespace-pre-wrap'
-            : 'overflow-x-auto whitespace-pre',
+          shouldWrap ? 'wrap-anywhere whitespace-pre-wrap' : 'overflow-x-auto whitespace-pre',
         )}
       >
         <code>{children ?? code}</code>
@@ -133,7 +131,7 @@ export function DiffHighlight({ segments, className }: DiffHighlightProps) {
   return (
     <div
       className={cn(
-        'max-w-full min-w-0 rounded-lg border border-border bg-surface p-3 font-mono text-xs leading-relaxed [overflow-wrap:anywhere] whitespace-pre-wrap tabular-nums',
+        'max-w-full min-w-0 rounded-lg border border-border bg-surface p-3 font-mono text-xs leading-relaxed wrap-anywhere whitespace-pre-wrap tabular-nums',
         className,
       )}
     >

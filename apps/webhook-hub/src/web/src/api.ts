@@ -114,12 +114,6 @@ export interface OverviewResponse {
   aiMasterEnabled: boolean;
   aiReadiness?: AiReadinessState;
   /** Durable internal-mail queue depth and callbacks Mail has not confirmed yet. */
-  mailQueue: {
-    queued: number;
-    processing: number;
-    failed: number;
-    callbacksPending: number;
-  };
   counts: {
     sources: number;
     sourcesEnabled: number;
@@ -1358,15 +1352,6 @@ export const hubApi = {
       deliveryOutcome?: MessageDeliveryOutcomeSummary;
       deliveries?: GatewayDeliveryStatusItem[];
       gatewayState?: { online: boolean; error?: string };
-      mailCallback?: {
-        mailJobStatus: string;
-        callbackStatus: string;
-        callbackAttempts: number;
-        callbackError: string | null;
-        mailCollectorOnline: boolean;
-        outboxStatus: string | null;
-        outboxError: string | null;
-      };
     }>(`/api/audits/${encodeURIComponent(id)}`),
   retryAuditDelivery: (auditId: string, deliveryId: string) =>
     requestJson<{ ok: boolean; delivery?: GatewayDeliveryStatusItem; error?: string }>(

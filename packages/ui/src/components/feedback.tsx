@@ -167,7 +167,7 @@ export function Tabs({
       value={item.value}
       className={cn(
         'mg-fade outline-none',
-        fill && 'flex min-h-0 flex-1 flex-col [&[hidden]]:hidden',
+        fill && 'flex min-h-0 flex-1 flex-col [[hidden]]:hidden',
       )}
     >
       {item.content}

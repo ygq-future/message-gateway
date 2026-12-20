@@ -20,9 +20,6 @@ WITH args AS (
 ), audit_ids AS (
   SELECT id, event_id, row_number() OVER (PARTITION BY event_id ORDER BY created_at DESC,id DESC) AS rank
   FROM event_audits
-), attempts AS (
-  SELECT id, event_id, row_number() OVER (PARTITION BY event_id ORDER BY attempt DESC,created_at DESC) AS rank
-  FROM mail_jobs
 ), targets AS MATERIALIZED (
   SELECT CASE WHEN nullif(event_id,'') IS NULL THEN 'dispatch:' || dispatch_id ELSE 'event:' || event_id END AS k,
     nullif(event_id,'') AS eventId, id, status, created_at,
@@ -37,18 +34,16 @@ WITH args AS (
 ), keys AS (
   SELECT 'event:' || event_id AS k, event_id AS eventId FROM audit_ids WHERE rank=1
   UNION SELECT 'event:' || event_id, event_id FROM push_outbox
-  UNION SELECT 'event:' || event_id, event_id FROM attempts WHERE rank=1
   UNION SELECT k, eventId FROM delivery
 ), messages AS (
-  SELECT keys.k, keys.eventId, a.id AS auditId, m.id AS mailId, j.status AS jobStatus,
-    coalesce(a.received_at,j.received_at,m.created_at,d.started) AS receivedAt,
-    coalesce(a.source_key,j.source_key,m.source_key,'') AS sourceKey,
-    coalesce(j.hub_status_reason,m.hub_status_reason) AS reason,
+  SELECT keys.k, keys.eventId, a.id AS auditId, m.id AS mailId,
+    coalesce(a.received_at,m.created_at,d.started) AS receivedAt,
+    coalesce(a.source_key,m.source_key,'') AS sourceKey,
+    m.hub_status_reason AS reason,
     a.status AS auditStatus, a.origin='internal' AND a.source_type='email' AS internalMail,
     CASE WHEN a.status='deduplicated' THEN a.stage_routing_json ->> '$.dedup.firstEventId' END AS original,
     CASE WHEN m.status='failed' THEN 'mail_failed'
          WHEN m.status IN ('pending','processing') THEN m.status
-         WHEN j.status IN ('queued','processing') THEN 'processing'
          WHEN d.retrying THEN 'retrying'
          WHEN d.waiting THEN 'dispatched'
          WHEN d.dead THEN CASE WHEN d.sent>0 THEN 'partial' ELSE 'dead_letter' END
@@ -56,21 +51,19 @@ WITH args AS (
            SELECT 1 FROM json_each(a.stage_routing_json,'$.routes') r WHERE r.value ->> 'status'='failed'
              AND (channel IS NULL OR r.value ->> 'channelAlias'=channel
                OR EXISTS (SELECT 1 FROM json_each(r.value,'$.channelAliases') WHERE value=channel))
-         ) OR (channel IS NULL AND a.id IS NULL AND coalesce(j.hub_status,m.hub_status)='partial') THEN 'partial' ELSE 'delivered' END
+         ) OR (channel IS NULL AND a.id IS NULL AND m.hub_status='partial') THEN 'partial' ELSE 'delivered' END
          WHEN a.status='dispatched' THEN CASE WHEN EXISTS (
            SELECT 1 FROM json_each(a.stage_routing_json,'$.routes') r WHERE r.value ->> 'acceptedCount'=0
          ) AND NOT EXISTS (
            SELECT 1 FROM json_each(a.stage_routing_json,'$.routes') r WHERE r.value ->> 'acceptedCount'>0 OR r.value ->> 'deduplicatedCount'>0
          ) THEN 'dispatch_failed' ELSE 'unknown' END
          WHEN a.id IS NOT NULL THEN a.status
-         WHEN coalesce(j.hub_status,m.hub_status)='failed' THEN 'mail_failed'
-         WHEN coalesce(j.hub_status,m.hub_status) IN ('processing','suppressed','deduplicated','unrouted') THEN coalesce(j.hub_status,m.hub_status)
+         WHEN m.hub_status='failed' THEN 'mail_failed'
+         WHEN m.hub_status IN ('processing','suppressed','deduplicated','unrouted') THEN m.hub_status
          ELSE 'unknown' END AS result
   FROM keys CROSS JOIN args
   LEFT JOIN audit_ids ai ON ai.event_id=keys.eventId AND ai.rank=1
   LEFT JOIN event_audits a ON a.id=ai.id
-  LEFT JOIN attempts ON attempts.event_id=keys.eventId AND attempts.rank=1
-  LEFT JOIN mail_jobs j ON j.id=attempts.id
   LEFT JOIN push_outbox m ON m.event_id=keys.eventId
   LEFT JOIN delivery d ON d.k=keys.k
   WHERE (channel IS NULL OR d.n>0) AND (targetFilter IS NULL OR d.matches)
@@ -110,7 +103,7 @@ WITH args AS (
   SELECT k,receivedAt FROM roots WHERE matches ORDER BY receivedAt DESC,k DESC LIMIT ?2 OFFSET ?3
 )
 SELECT totals.*, f.k, f.root, f.eventId, f.auditId, f.mailId, f.receivedAt, f.sourceKey, f.reason,
-  f.jobStatus,f.bucket,f.result,t.id AS jobId
+  f.bucket,f.result,t.id AS jobId
 FROM totals LEFT JOIN page p ON true LEFT JOIN folded f ON f.root=p.k LEFT JOIN targets t ON t.k=f.k
 ORDER BY p.receivedAt DESC,p.k DESC,f.k=f.root DESC,f.receivedAt DESC,f.k DESC
 `;
@@ -125,7 +118,6 @@ interface HistoryRow {
   jobId: string | null;
   receivedAt: string;
   sourceKey: string;
-  jobStatus: string | null;
   result: string;
   reason: string | null;
   bucket: Bucket;
@@ -193,7 +185,6 @@ export async function listMessageDeliveries(
     eventId,
     receivedAt,
     sourceKey,
-    jobStatus,
     result,
     reason,
     bucket,
@@ -204,7 +195,6 @@ export async function listMessageDeliveries(
     eventId,
     receivedAt,
     sourceKey,
-    jobStatus,
     result: !auditId && result === 'suppressed' ? auditStatusForSuppressionReason(reason) : result,
     bucket,
     audit: auditId ? (audits.get(auditId) ?? null) : null,

@@ -5,12 +5,10 @@ import { eq } from 'drizzle-orm';
 import { pushOutbox, type MailCollectorDbHandle } from '../db';
 import { createTestApp, createTestRuntime, loginAsAdmin } from '../testing';
 import type { MailCollectorRuntime } from '../runtime';
-import { applyMailEventStatus } from '../routes/internal';
 import {
   applyHubStatus,
   isPurgeable,
   isRetryable,
-  markHubProcessing,
   parseHubRoutes,
   pendingPhase,
   retryModeFor,
@@ -139,42 +137,29 @@ describe('hub status callbacks', () => {
     });
   });
 
-  it('answers unknown for a purged row so the Hub stops retrying', () => {
+  it('answers unknown for a purged row', () => {
     const runtime = createTestRuntime({ now: () => NOW_MS });
     runtimes.push(runtime);
 
-    const outcome = applyMailEventStatus(
-      runtime,
-      callbackFor({ eventId: 'gone', idempotencyKey: 'gone' }),
-    );
-    expect(outcome).toEqual({ ok: true, outcome: 'unknown' });
+    expect(
+      applyHubStatus(runtime.db, callbackFor({ eventId: 'gone', idempotencyKey: 'gone' }), NOW_MS),
+    ).toBe('unknown');
   });
 
-  it('answers unknown when the callback idempotency key does not match the stored row', () => {
+  it('answers unknown when the idempotency key does not match the stored row', () => {
     const runtime = createTestRuntime({ now: () => NOW_MS });
     runtimes.push(runtime);
     const { id, event } = insertOutbox(runtime.db, { status: 'delivered', dispatchAttempt: 0 });
 
-    const outcome = applyMailEventStatus(
-      runtime,
-      callbackFor({ eventId: event.eventId, idempotencyKey: 'other-key' }),
-    );
-    expect(outcome).toEqual({ ok: true, outcome: 'unknown' });
+    expect(
+      applyHubStatus(
+        runtime.db,
+        callbackFor({ eventId: event.eventId, idempotencyKey: 'other-key' }),
+        NOW_MS,
+      ),
+    ).toBe('unknown');
     const row = runtime.db.db.select().from(pushOutbox).where(eq(pushOutbox.id, id)).get();
     expect(row).toMatchObject({ hubStatus: null, hubAttempt: null });
-  });
-
-  it('keeps a terminal status when the ACK is processed after an early callback', () => {
-    const runtime = createTestRuntime({ now: () => NOW_MS });
-    runtimes.push(runtime);
-    const { id, event } = insertOutbox(runtime.db, { status: 'processing', dispatchAttempt: 0 });
-
-    // Fast Hub: the callback lands before Mail finishes handling the ingest response.
-    expect(applyHubStatus(runtime.db, callbackFor(event), NOW_MS)).toBe('applied');
-    markHubProcessing(runtime.db, id, 0, NOW_MS + 1);
-
-    const row = runtime.db.db.select().from(pushOutbox).where(eq(pushOutbox.id, id)).get();
-    expect(row).toMatchObject({ hubStatus: 'dispatched', hubAttempt: 0 });
   });
 });
 
@@ -361,7 +346,7 @@ describe('outbox retry eligibility', () => {
 });
 
 describe('outbox hub acknowledgement', () => {
-  it('sends the reserved generation and records that a callback is pending', async () => {
+  it('sends the reserved generation and applies a direct hubOutcome immediately', async () => {
     const deliveries: Array<{ headers: Record<string, string>; generation: number }> = [];
     const deliverToHub: DeliverToHub = (input) => {
       deliveries.push({ headers: input.headers, generation: input.generation });
@@ -372,7 +357,11 @@ describe('outbox hub acknowledgement', () => {
           eventId: 'evt-1',
           idempotencyKey: 'mail:1',
           status: 'accepted',
-          callbackPending: true,
+          hubOutcome: {
+            status: 'dispatched',
+            routes: [{ channelAlias: 'alerts', status: 'dispatched', acceptedCount: 1 }],
+            processedAt: new Date(NOW_MS).toISOString(),
+          },
         },
       });
     };
@@ -388,12 +377,12 @@ describe('outbox hub acknowledgement', () => {
     const row = runtime.db.db.select().from(pushOutbox).where(eq(pushOutbox.id, id)).get();
     expect(row).toMatchObject({
       status: 'delivered',
-      hubStatus: 'processing',
+      hubStatus: 'dispatched',
       hubAttempt: 3,
     });
   });
 
-  it('records a legacy acknowledgement when the Hub does not promise a callback', async () => {
+  it('records a legacy acknowledgement when the Hub omits hubOutcome', async () => {
     const deliverToHub: DeliverToHub = () =>
       Promise.resolve({
         status: 202,

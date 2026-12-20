@@ -501,7 +501,7 @@ export function MessageDeliveryList({
       ) : (
         <>
           <div className="hidden md:block">
-            <table className="w-full min-w-[880px] table-fixed border-collapse text-left text-[13px]">
+            <table className="w-full min-w-220 table-fixed border-collapse text-left text-[13px]">
               <caption className="sr-only">{t('gateway.deliveries.title')}</caption>
               <thead className="sticky top-0 z-10 border-b border-border bg-subtle text-[11px] font-medium tracking-wide text-fg-muted uppercase">
                 <tr>
@@ -513,19 +513,19 @@ export function MessageDeliveryList({
                   <th scope="col" className="w-9 px-1 py-2 font-medium">
                     <span className="sr-only">{t('gateway.deliveries.col.expand')}</span>
                   </th>
-                  <th scope="col" className="w-[8.5rem] px-3 py-2 font-medium">
+                  <th scope="col" className="w-34 px-3 py-2 font-medium">
                     {t('gateway.deliveries.col.time')}
                   </th>
                   <th scope="col" className="px-3 py-2 font-medium">
                     {t('gateway.deliveries.col.message')}
                   </th>
-                  <th scope="col" className="w-[12rem] px-3 py-2 font-medium">
+                  <th scope="col" className="w-48 px-3 py-2 font-medium">
                     {t('gateway.deliveries.col.source')}
                   </th>
-                  <th scope="col" className="w-[7.25rem] px-3 py-2 font-medium">
+                  <th scope="col" className="w-29 px-3 py-2 font-medium">
                     {t('gateway.deliveries.col.result')}
                   </th>
-                  <th scope="col" className="w-[10rem] px-3 py-2 text-right font-medium">
+                  <th scope="col" className="w-40 px-3 py-2 text-right font-medium">
                     {t('gateway.deliveries.col.actions')}
                   </th>
                 </tr>

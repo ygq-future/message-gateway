@@ -356,7 +356,7 @@ export function Checkbox({
       aria-label={!label ? ariaLabel : undefined}
       onCheckedChange={(next) => onCheckedChange?.(next)}
       className={cn(
-        'inline-flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-[4px] border border-border-strong bg-surface text-primary-fg transition-colors duration-150 ease-out focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-50 data-checked:border-primary data-checked:bg-primary data-indeterminate:border-primary data-indeterminate:bg-primary',
+        'inline-flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-sm border border-border-strong bg-surface text-primary-fg transition-colors duration-150 ease-out focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-50 data-checked:border-primary data-checked:bg-primary data-indeterminate:border-primary data-indeterminate:bg-primary',
         !label && className,
       )}
     >
@@ -465,9 +465,9 @@ export function RadioGroup<T extends string = string>({
             </BaseRadio.Indicator>
           </span>
           <span className="relative min-w-0 flex-1">
-            <span className="block break-words whitespace-normal">{option.label}</span>
+            <span className="block wrap-break-word whitespace-normal">{option.label}</span>
             {option.description ? (
-              <span className="mt-0.5 block text-[11px] leading-snug font-normal break-words whitespace-normal text-fg-muted">
+              <span className="mt-0.5 block text-[11px] leading-snug font-normal wrap-break-word whitespace-normal text-fg-muted">
                 {option.description}
               </span>
             ) : null}

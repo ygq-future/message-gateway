@@ -86,43 +86,7 @@ export function applyHubStatus(
 }
 
 /**
- * Records that the Hub accepted the event and a callback is expected.
- *
- * Guarded by `hub_attempt` so an ACK that arrives *after* a fast callback cannot downgrade a
- * terminal outcome back to `processing`: only a strictly newer generation may claim the row, and a
- * generation already holding a terminal status keeps it.
- */
-export function markHubProcessing(
-  handle: MailCollectorDbHandle,
-  outboxId: string,
-  attempt: number,
-  nowMs: number,
-): void {
-  const nowIso = new Date(nowMs).toISOString();
-  handle.client.transaction(() => {
-    const row = handle.db.select().from(pushOutbox).where(eq(pushOutbox.id, outboxId)).get();
-    if (!row) return;
-    if (row.hubAttempt !== null && row.hubAttempt > attempt) return;
-    if (row.hubAttempt === attempt && row.hubStatus !== null && row.hubStatus !== 'processing') {
-      return;
-    }
-    handle.db
-      .update(pushOutbox)
-      .set({
-        hubStatus: 'processing',
-        hubStatusReason: null,
-        hubAttempt: attempt,
-        hubUpdatedAt: nowIso,
-        updatedAt: nowIso,
-      })
-      .where(eq(pushOutbox.id, outboxId))
-      .run();
-  })();
-}
-
-/**
- * Records that an older Hub accepted the event without promising a callback, so the row never
- * looks like it is still waiting for a status that will never arrive.
+ * Records that an older Hub accepted the event without returning a terminal `hubOutcome`.
  */
 export function markHubLegacyAccepted(
   handle: MailCollectorDbHandle,
@@ -134,7 +98,7 @@ export function markHubLegacyAccepted(
   handle.client.transaction(() => {
     const row = handle.db.select().from(pushOutbox).where(eq(pushOutbox.id, outboxId)).get();
     if (!row) return;
-    // Same monotonic rule as `markHubProcessing`: never regress a terminal outcome.
+    // Monotonic rule: never regress an already-applied terminal outcome.
     if (row.hubAttempt !== null && row.hubAttempt > attempt) return;
     if (row.hubAttempt === attempt && row.hubStatus !== null && row.hubStatus !== 'processing') {
       return;

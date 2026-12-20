@@ -70,8 +70,6 @@ export function registerAdminOverviewRoutes(app: Hono, runtime: WebhookHubRuntim
       },
       aiMasterEnabled: getAiMasterSwitch(runtime.db),
       aiReadiness: getAiReadiness(runtime.db),
-      /** Durable internal-mail queue depth; `callbacksPending` means Mail has not confirmed yet. */
-      mailQueue: runtime.mailQueue.stats(),
       counts: {
         sources: Number(sourcesRow?.value ?? 0),
         sourcesEnabled: Number(enabledSourcesRow?.value ?? 0),

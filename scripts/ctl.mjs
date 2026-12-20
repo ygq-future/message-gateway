@@ -551,6 +551,17 @@ function checkCommitRange(range) {
   console.log(`[PASS] commit-range (${range}): ${lines.length} commit(s) valid`);
 }
 
+function runLintAndLsp() {
+  const eslintRes = runCommand('bunx', ['eslint', '.', '--max-warnings', '0']);
+  if (eslintRes.status !== 0) return eslintRes;
+  const twRes = runCommand('bun', [path.join(ROOT_DIR, 'scripts', 'tailwind-canonical.mjs')]);
+  return {
+    status: twRes.status,
+    stdout: `${eslintRes.stdout}${twRes.stdout}`,
+    stderr: `${eslintRes.stderr}${twRes.stderr}`,
+  };
+}
+
 function runQualityGate(args) {
   const verbose = args.includes('--verbose');
   const onlyStage = parseFlagValue(args, '--stage');
@@ -559,7 +570,7 @@ function runQualityGate(args) {
     { name: 'topology-version', fn: checkTopologyAndVersion },
     { name: 'format', fn: () => runCommand('bunx', ['prettier', '--check', '.']) },
     { name: 'typecheck', fn: runTypechecks },
-    { name: 'lint-lsp', fn: () => runCommand('bunx', ['eslint', '.', '--max-warnings', '0']) },
+    { name: 'lint-lsp', fn: runLintAndLsp },
     { name: 'test', fn: runTests },
     { name: 'build', fn: buildWebBundle },
   ];
