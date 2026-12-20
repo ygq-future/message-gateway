@@ -9,7 +9,7 @@ export interface AuditsPageProps {
 export function AuditsPage({ onImportAudit }: AuditsPageProps) {
   const { t } = useI18n();
   return (
-    <div className="flex max-h-[calc(100dvh-5.5rem)] flex-col overflow-hidden md:max-h-[calc(100dvh-5.75rem)]">
+    <div className="flex max-h-(--mg-main-max-h) flex-col overflow-hidden">
       <Tabs
         fill
         items={[

@@ -1,5 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { AnimatedNotice, AnimatedSwap, ConfirmDialog, useI18n, useToast } from '@mg/ui';
+import {
+  AnimatedNotice,
+  ConfirmDialog,
+  DrawerPresence,
+  ScrollArea,
+  useI18n,
+  useToast,
+} from '@mg/ui';
 import { DEFAULT_PAGE_SIZE as PAGE_SIZE } from '../../../defaults';
 import { collectorApi, type OutboxEntry } from '../mail/api';
 import { normalizeListOffset } from '../pagination';
@@ -39,10 +46,7 @@ export function MessageHistory({ onImportAudit }: MessageHistoryProps) {
   const toast = useToast();
 
   const [channels, setChannels] = useState<ChannelAlias[]>([]);
-  const [page, setPage] = useState<{ data: MessageDeliveryListResponse; view: string } | null>(
-    null,
-  );
-  const data = page?.data;
+  const [data, setData] = useState<MessageDeliveryListResponse | null>(null);
   const [offset, setOffset] = useState(0);
   const [refreshToken, setRefreshToken] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -121,7 +125,7 @@ export function MessageHistory({ onImportAudit }: MessageHistoryProps) {
           setOffset(normalized);
           return;
         }
-        setPage({ data: res, view: JSON.stringify([filters, offset]) });
+        setData(res);
         setExpandedKeys((keys) =>
           keys.size
             ? new Set(res.items.filter((item) => keys.has(item.key)).map((item) => item.key))
@@ -385,31 +389,35 @@ export function MessageHistory({ onImportAudit }: MessageHistoryProps) {
         aria-busy={loading}
         inert={loading || Boolean(error)}
       >
-        <div className="min-h-0 [scrollbar-gutter:stable] overflow-y-auto rounded-lg border border-border bg-surface">
-          <AnimatedSwap view={page?.view ?? 'initial'}>
-            <MessageDeliveryList
-              items={items}
-              loading={loading && !data}
-              expandedKeys={expandedKeys}
-              batchMode={batchMode}
-              selectedMailIds={selectedMailIds}
-              selectedTargetIds={selectedTargetIds}
-              busyGroupKey={busyGroupKey}
-              busyTargetId={busyTargetId}
-              channelName={channelName}
-              onToggleExpand={toggleExpand}
-              onToggleMail={toggleMailSelect}
-              onToggleTarget={toggleTargetSelect}
-              onOpenDetail={(group) => setDetailKey(group.key)}
-              onRetryGroup={(group) => {
-                void handleRetryGroup(group);
-              }}
-              onRedriveTarget={(id) => {
-                void handleRedriveTarget(id);
-              }}
-            />
-          </AnimatedSwap>
-        </div>
+        <ScrollArea
+          horizontal
+          label={t('gateway.deliveries.title')}
+          className={`flex-1 rounded-lg border border-border bg-surface transition-opacity duration-150 ${
+            loading && data ? 'opacity-65' : 'opacity-100'
+          }`}
+        >
+          <MessageDeliveryList
+            items={items}
+            loading={loading && !data}
+            expandedKeys={expandedKeys}
+            batchMode={batchMode}
+            selectedMailIds={selectedMailIds}
+            selectedTargetIds={selectedTargetIds}
+            busyGroupKey={busyGroupKey}
+            busyTargetId={busyTargetId}
+            channelName={channelName}
+            onToggleExpand={toggleExpand}
+            onToggleMail={toggleMailSelect}
+            onToggleTarget={toggleTargetSelect}
+            onOpenDetail={(group) => setDetailKey(group.key)}
+            onRetryGroup={(group) => {
+              void handleRetryGroup(group);
+            }}
+            onRedriveTarget={(id) => {
+              void handleRedriveTarget(id);
+            }}
+          />
+        </ScrollArea>
       </div>
       <Pager
         total={data?.total ?? 0}
@@ -419,22 +427,24 @@ export function MessageHistory({ onImportAudit }: MessageHistoryProps) {
         onOffsetChange={(next) => resetView(next)}
       />
 
-      {detailGroup ? (
-        <AuditDetailDrawer
-          key={`${detailGroup.key}:${detailGroup.audit?.id ?? ''}`}
-          group={detailGroup}
-          open
-          onOpenChange={(open) => {
-            if (!open) setDetailKey(null);
-          }}
-          onImport={(auditId) => {
-            const sourceKey = detailGroup.sourceKey;
-            setDetailKey(null);
-            onImportAudit?.({ auditId, sourceKey });
-          }}
-          onRefresh={refreshDeliveries}
-        />
-      ) : null}
+      <DrawerPresence>
+        {detailGroup ? (
+          <AuditDetailDrawer
+            key={`${detailGroup.key}:${detailGroup.audit?.id ?? ''}`}
+            group={detailGroup}
+            open
+            onOpenChange={(open) => {
+              if (!open) setDetailKey(null);
+            }}
+            onImport={(auditId) => {
+              const sourceKey = detailGroup.sourceKey;
+              setDetailKey(null);
+              onImportAudit?.({ auditId, sourceKey });
+            }}
+            onRefresh={refreshDeliveries}
+          />
+        ) : null}
+      </DrawerPresence>
 
       <ConfirmDialog
         open={purgeMailIds !== null}

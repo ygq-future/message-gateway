@@ -322,6 +322,10 @@
   }
 }
 
+:root {
+  --mg-main-max-h: calc(100dvh - 5.5rem);
+}
+
 .mg-sticky-actions {
   padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
 }

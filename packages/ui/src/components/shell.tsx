@@ -268,7 +268,7 @@ export function AppShell({
           />
           <span
             aria-hidden="true"
-            className="pointer-events-none absolute top-12 left-1/2 inline-flex size-6 -translate-x-1/2 -translate-y-1/2 scale-90 items-center justify-center rounded-full border border-border-strong bg-surface text-fg-muted opacity-0 shadow-xs transition-all duration-150 group-hover/rail:scale-100 group-hover/rail:bg-elevated group-hover/rail:text-fg group-hover/rail:opacity-100 group-focus-visible/rail:scale-100 group-focus-visible/rail:bg-elevated group-focus-visible/rail:text-fg group-focus-visible/rail:opacity-100 group-focus-visible/rail:ring-2 group-focus-visible/rail:ring-accent group-focus-visible/rail:ring-offset-2 group-focus-visible/rail:ring-offset-canvas"
+            className="pointer-events-none absolute top-12 left-1/2 inline-flex size-6 -translate-x-1/2 -translate-y-1/2 scale-90 items-center justify-center rounded-full border border-border-strong bg-surface text-fg-muted opacity-0 shadow-xs transition-[opacity,transform,background-color,color] duration-150 ease-out group-hover/rail:scale-100 group-hover/rail:bg-elevated group-hover/rail:text-fg group-hover/rail:opacity-100 group-focus-visible/rail:scale-100 group-focus-visible/rail:bg-elevated group-focus-visible/rail:text-fg group-focus-visible/rail:opacity-100 group-focus-visible/rail:ring-2 group-focus-visible/rail:ring-accent group-focus-visible/rail:ring-offset-2 group-focus-visible/rail:ring-offset-canvas"
           >
             {collapsed ? (
               <ChevronRight className="size-3.5" aria-hidden="true" />
@@ -349,7 +349,10 @@ export function AppShell({
           </div>
         </header>
 
-        <main id="main-content" className="min-w-0 flex-1 px-4 py-4 md:px-6 md:py-5">
+        <main
+          id="main-content"
+          className="min-w-0 flex-1 px-4 py-4 [--mg-main-max-h:calc(100dvh-5.5rem)] md:px-6 md:py-5 md:[--mg-main-max-h:calc(100dvh-5.75rem)]"
+        >
           <div key={pageKey} className="mg-enter mx-auto w-full max-w-6xl min-w-0">
             {children}
           </div>

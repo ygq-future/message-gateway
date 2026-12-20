@@ -164,7 +164,7 @@ export function MessageFilterBar({
               size="sm"
               variant="ghost"
               aria-pressed={filters.bucket === option.value}
-              className="relative isolate min-w-0 flex-col gap-0 px-0 py-1 text-fg-muted active:scale-100 aria-pressed:text-fg sm:h-7 sm:flex-row sm:gap-1 sm:px-2"
+              className="relative isolate min-w-0 flex-col gap-0 px-0 py-1 text-fg-muted aria-pressed:text-fg sm:h-7 sm:flex-row sm:gap-1 sm:px-2"
               onClick={() => {
                 if (filters.bucket !== option.value) onFiltersChange({ bucket: option.value });
               }}

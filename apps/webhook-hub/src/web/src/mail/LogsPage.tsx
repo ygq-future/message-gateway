@@ -201,7 +201,7 @@ export function LogsPage({ embedded = false }: { embedded?: boolean } = {}) {
       className={
         embedded
           ? 'flex min-h-0 flex-initial flex-col gap-3 overflow-hidden'
-          : 'flex max-h-[calc(100dvh-5.5rem)] flex-col gap-3 overflow-hidden md:max-h-[calc(100dvh-5.75rem)]'
+          : 'flex max-h-(--mg-main-max-h) flex-col gap-3 overflow-hidden'
       }
     >
       {embedded ? null : (

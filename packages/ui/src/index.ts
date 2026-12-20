@@ -1,7 +1,6 @@
 export { cn, type ClassValue } from './cn';
 export {
   AnimatedNotice,
-  AnimatedSwap,
   SlidingHighlight,
   AutoHeight,
   ListItem,

@@ -1,6 +1,5 @@
 import { Fragment } from 'react';
 import {
-  AnimatedNotice,
   Badge,
   Button,
   Checkbox,
@@ -175,34 +174,96 @@ function retryableJobs(group: MessageDeliveryGroup): DeliveryJob[] {
   return group.deliveries.filter((job) => isRedrivableDelivery(job.status));
 }
 
-function DuplicateRow({
+function TreeBranchCell({ continues }: { continues: boolean }) {
+  return (
+    <td className="relative px-1 py-1.5 align-middle" aria-hidden="true">
+      <span
+        className={
+          continues
+            ? 'pointer-events-none absolute inset-y-0 left-1/2 w-px -translate-x-1/2 bg-border-strong/70'
+            : 'pointer-events-none absolute top-0 left-1/2 h-1/2 w-px -translate-x-1/2 bg-border-strong/70'
+        }
+      />
+      <span className="pointer-events-none absolute top-1/2 left-1/2 h-px w-2.5 bg-border-strong/70" />
+    </td>
+  );
+}
+
+function DuplicateTableRow({
+  child,
+  batchMode,
+  continues,
+  onOpenDetail,
+}: {
+  child: MessageDeliveryGroup;
+  batchMode: boolean;
+  continues: boolean;
+  onOpenDetail: (group: MessageDeliveryGroup) => void;
+}) {
+  const { t } = useI18n();
+  return (
+    <tr
+      className={
+        continues
+          ? 'mg-row-enter border-border/45 bg-subtle/20 transition-colors duration-150 hover:bg-subtle/45'
+          : 'mg-row-enter bg-subtle/20 transition-colors duration-150 hover:bg-subtle/45'
+      }
+    >
+      {batchMode ? <td className="px-2 py-1.5 align-middle" aria-hidden="true" /> : null}
+      <TreeBranchCell continues={continues} />
+      <td className="px-3 py-1.5 align-middle whitespace-nowrap">
+        <TimeCell group={child} />
+      </td>
+      <td className="min-w-0 px-3 py-1.5 align-middle">
+        <MessageCell group={child} />
+      </td>
+      <td className="min-w-0 px-3 py-1.5 align-middle">
+        <SourceCell group={child} />
+      </td>
+      <td className="px-3 py-1.5 align-middle whitespace-nowrap">
+        <MessageResultBadge group={child} />
+      </td>
+      <td className="px-3 py-1.5 align-middle">
+        <div className="flex items-center justify-end gap-1">
+          <Button
+            size="sm"
+            variant="ghost"
+            leadingIcon={<Eye className="size-3.5" />}
+            onClick={() => onOpenDetail(child)}
+          >
+            {t('gateway.deliveries.viewDetail')}
+          </Button>
+        </div>
+      </td>
+    </tr>
+  );
+}
+
+function MobileDuplicateCard({
   child,
   onOpenDetail,
 }: {
   child: MessageDeliveryGroup;
   onOpenDetail: (group: MessageDeliveryGroup) => void;
 }) {
-  const { t, locale } = useI18n();
-  const iso = child.receivedAt;
+  const { t } = useI18n();
   return (
-    <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-md border border-border/70 bg-canvas/40 px-2.5 py-1.5 text-xs md:grid md:grid-cols-[2.25rem_8.5rem_minmax(0,1fr)_12rem_7.25rem_10rem] md:gap-0 md:px-0 md:py-0">
-      <span className="hidden md:block" aria-hidden="true" />
-      <span
-        className="font-mono text-[11px] text-fg-muted tabular-nums md:px-3 md:py-1.5"
-        title={iso ? formatTimestamp(iso, locale) : undefined}
-      >
-        {formatShortTimestamp(iso, locale)}
-      </span>
-      <div className="min-w-0 flex-1 basis-48 md:px-3 md:py-1.5">
-        <MessageCell group={child} />
-      </div>
-      <span className="max-w-48 truncate font-mono text-[11px] text-fg-muted md:max-w-none md:px-3 md:py-1.5">
-        {sourceLabel(child)}
-      </span>
-      <div className="md:px-3 md:py-1.5">
+    <div className="flex flex-col gap-1.5 rounded-md border border-border/70 bg-canvas/50 p-2 text-xs">
+      <div className="flex items-start justify-between gap-2">
+        <div className="min-w-0 flex-1">
+          <MessageCell group={child} />
+        </div>
         <MessageResultBadge group={child} />
       </div>
-      <div className="md:px-3 md:py-1.5">
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex min-w-0 items-center gap-2">
+          <div className="shrink-0">
+            <TimeCell group={child} />
+          </div>
+          <div className="min-w-0 flex-1">
+            <SourceCell group={child} />
+          </div>
+        </div>
         <Button
           size="sm"
           variant="ghost"
@@ -300,7 +361,7 @@ interface GroupDetailsProps {
   onOpenDetail: (group: MessageDeliveryGroup) => void;
 }
 
-function GroupDetails({
+function MobileGroupDetails({
   group,
   batchMode,
   channelName,
@@ -314,15 +375,15 @@ function GroupDetails({
   const duplicates = group.duplicates ?? [];
   const failed = batchMode ? retryableJobs(group) : [];
   return (
-    <div className="flex flex-col gap-2">
+    <div className="flex flex-col gap-2.5">
       {duplicates.length > 0 ? (
         <section className="flex flex-col gap-1.5">
-          <h4 className="text-xs font-semibold text-fg-muted">
+          <h4 className="text-[11px] font-medium text-fg-muted">
             {t('gateway.deliveries.duplicates', { count: duplicates.length })}
           </h4>
           <div className="flex flex-col gap-1.5">
             {duplicates.map((child) => (
-              <DuplicateRow key={child.key} child={child} onOpenDetail={onOpenDetail} />
+              <MobileDuplicateCard key={child.key} child={child} onOpenDetail={onOpenDetail} />
             ))}
           </div>
         </section>
@@ -390,7 +451,7 @@ export function MessageDeliveryList({
         onClick={() => onToggleExpand(key)}
       >
         <ChevronRight
-          className={`size-4 motion-safe:transition-transform motion-safe:duration-200 ${expanded ? 'rotate-90' : ''}`}
+          className={`size-4 motion-safe:transition-transform motion-safe:duration-180 motion-safe:ease-[cubic-bezier(0.2,0,0,1)] ${expanded ? 'rotate-90' : ''}`}
           aria-hidden="true"
         />
       </Button>
@@ -412,19 +473,6 @@ export function MessageDeliveryList({
       </Button>
     ) : null;
 
-  const renderDetails = (group: MessageDeliveryGroup) => (
-    <GroupDetails
-      group={group}
-      batchMode={batchMode}
-      channelName={channelName}
-      selectedTargetIds={selectedTargetIds}
-      busyTargetId={busyTargetId}
-      onToggleTarget={onToggleTarget}
-      onRedriveTarget={onRedriveTarget}
-      onOpenDetail={onOpenDetail}
-    />
-  );
-
   const selectMailCell = (group: MessageDeliveryGroup, title: string) => {
     const mail = group.mail;
     if (!mail) return <span className="text-fg-subtle">—</span>;
@@ -436,8 +484,6 @@ export function MessageDeliveryList({
       />
     );
   };
-
-  const colCount = batchMode ? 7 : 6;
 
   return (
     <>
@@ -454,32 +500,32 @@ export function MessageDeliveryList({
         />
       ) : (
         <>
-          <div className="hidden overflow-x-auto md:block">
+          <div className="hidden md:block">
             <table className="w-full min-w-[880px] table-fixed border-collapse text-left text-[13px]">
               <caption className="sr-only">{t('gateway.deliveries.title')}</caption>
               <thead className="sticky top-0 z-10 border-b border-border bg-subtle text-[11px] font-medium tracking-wide text-fg-muted uppercase">
                 <tr>
                   {batchMode ? (
-                    <th scope="col" className="w-9 px-2 py-1.5 font-medium">
+                    <th scope="col" className="w-9 px-2 py-2 font-medium">
                       <span className="sr-only">{t('gateway.deliveries.selectMail')}</span>
                     </th>
                   ) : null}
-                  <th scope="col" className="w-9 px-1 py-1.5 font-medium">
+                  <th scope="col" className="w-9 px-1 py-2 font-medium">
                     <span className="sr-only">{t('gateway.deliveries.col.expand')}</span>
                   </th>
-                  <th scope="col" className="w-[8.5rem] px-3 py-1.5 font-medium">
+                  <th scope="col" className="w-[8.5rem] px-3 py-2 font-medium">
                     {t('gateway.deliveries.col.time')}
                   </th>
-                  <th scope="col" className="px-3 py-1.5 font-medium">
+                  <th scope="col" className="px-3 py-2 font-medium">
                     {t('gateway.deliveries.col.message')}
                   </th>
-                  <th scope="col" className="w-[12rem] px-3 py-1.5 font-medium">
+                  <th scope="col" className="w-[12rem] px-3 py-2 font-medium">
                     {t('gateway.deliveries.col.source')}
                   </th>
-                  <th scope="col" className="w-[7.25rem] px-3 py-1.5 font-medium">
+                  <th scope="col" className="w-[7.25rem] px-3 py-2 font-medium">
                     {t('gateway.deliveries.col.result')}
                   </th>
-                  <th scope="col" className="w-[10rem] px-3 py-1.5 text-right font-medium">
+                  <th scope="col" className="w-[10rem] px-3 py-2 text-right font-medium">
                     {t('gateway.deliveries.col.actions')}
                   </th>
                 </tr>
@@ -487,19 +533,25 @@ export function MessageDeliveryList({
               <tbody className="divide-y divide-border/80">
                 {items.map((group) => {
                   const title = groupTitle(group, t);
-                  const expandable =
-                    (group.duplicates?.length ?? 0) > 0 ||
-                    (batchMode && retryableJobs(group).length > 0);
+                  const duplicates = group.duplicates ?? [];
+                  const failed = batchMode ? retryableJobs(group) : [];
+                  const expandable = duplicates.length > 0 || failed.length > 0;
                   const expanded = expandable && expandedKeys.has(group.key);
                   return (
                     <Fragment key={group.key}>
-                      <tr className="transition-colors hover:bg-subtle/40">
+                      <tr
+                        className={
+                          expanded
+                            ? 'bg-subtle/30 transition-colors duration-150 hover:bg-subtle/45'
+                            : 'transition-colors duration-150 hover:bg-subtle/40'
+                        }
+                      >
                         {batchMode ? (
                           <td className="px-2 py-1.5 align-middle">
                             {selectMailCell(group, title)}
                           </td>
                         ) : null}
-                        <td className="px-1 py-1 align-middle">
+                        <td className="relative px-1 py-1 align-middle">
                           {expandable ? (
                             expandButton(group.key, title, expanded)
                           ) : (
@@ -532,15 +584,46 @@ export function MessageDeliveryList({
                           </div>
                         </td>
                       </tr>
-                      {expandable && (
-                        <tr className="bg-subtle/20" inert={!expanded} aria-hidden={!expanded}>
-                          <td colSpan={colCount} className="p-0">
-                            <AnimatedNotice>
-                              {expanded && <div className="py-2.5">{renderDetails(group)}</div>}
-                            </AnimatedNotice>
+                      {expanded && duplicates.length > 0 ? (
+                        <>
+                          <tr className="mg-row-enter border-b-0 bg-subtle/20">
+                            {batchMode ? <td className="px-2 py-1" aria-hidden="true" /> : null}
+                            <td className="relative px-1 py-1" aria-hidden="true">
+                              <span className="pointer-events-none absolute inset-y-0 left-1/2 w-px -translate-x-1/2 bg-border-strong/70" />
+                            </td>
+                            <td colSpan={5} className="px-3 pt-2 pb-1">
+                              <span className="text-[11px] font-medium text-fg-muted">
+                                {t('gateway.deliveries.duplicates', { count: duplicates.length })}
+                              </span>
+                            </td>
+                          </tr>
+                          {duplicates.map((child, idx) => (
+                            <DuplicateTableRow
+                              key={child.key}
+                              child={child}
+                              batchMode={batchMode}
+                              continues={idx < duplicates.length - 1 || failed.length > 0}
+                              onOpenDetail={onOpenDetail}
+                            />
+                          ))}
+                        </>
+                      ) : null}
+                      {expanded && failed.length > 0 ? (
+                        <tr className="mg-row-enter bg-subtle/20">
+                          {batchMode ? <td className="px-2 py-2" aria-hidden="true" /> : null}
+                          <TreeBranchCell continues={false} />
+                          <td colSpan={5} className="px-3 py-2.5">
+                            <FailedTargets
+                              jobs={failed}
+                              channelName={channelName}
+                              selectedTargetIds={selectedTargetIds}
+                              busyTargetId={busyTargetId}
+                              onToggleTarget={onToggleTarget}
+                              onRedriveTarget={onRedriveTarget}
+                            />
                           </td>
                         </tr>
-                      )}
+                      ) : null}
                     </Fragment>
                   );
                 })}
@@ -580,7 +663,7 @@ export function MessageDeliveryList({
                       <Button
                         variant="ghost"
                         aria-label={`${t('gateway.deliveries.viewDetail')}: ${title}`}
-                        className="absolute inset-0 rounded-md p-0 hover:bg-transparent active:scale-100 active:bg-subtle/40"
+                        className="absolute inset-0 rounded-md p-0 hover:bg-transparent active:bg-subtle/40"
                         onClick={() => onOpenDetail(group)}
                       />
                     </div>
@@ -589,17 +672,24 @@ export function MessageDeliveryList({
                       {renderRetry(group)}
                     </div>
                   </div>
-                  {expandable && (
-                    <div inert={!expanded}>
-                      <AnimatedNotice>
-                        {expanded && (
-                          <div className="border-t border-border/60 p-2.5">
-                            {renderDetails(group)}
-                          </div>
-                        )}
-                      </AnimatedNotice>
+                  {expandable ? (
+                    <div className="mg-disclosure" inert={!expanded} aria-hidden={!expanded}>
+                      <div>
+                        <div className="border-t border-border/60 bg-subtle/20 p-2.5">
+                          <MobileGroupDetails
+                            group={group}
+                            batchMode={batchMode}
+                            channelName={channelName}
+                            selectedTargetIds={selectedTargetIds}
+                            busyTargetId={busyTargetId}
+                            onToggleTarget={onToggleTarget}
+                            onRedriveTarget={onRedriveTarget}
+                            onOpenDetail={onOpenDetail}
+                          />
+                        </div>
+                      </div>
                     </div>
-                  )}
+                  ) : null}
                 </article>
               );
             })}

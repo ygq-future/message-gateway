@@ -425,6 +425,11 @@ describe('Chat Gateway Slice 04 Web UI contracts', () => {
     expect(batchHtml).toContain('选择目标');
     expect(batchHtml).toContain('aria-expanded="true"');
 
+    const batchBody = batchHtml.match(/<tbody[\s\S]*?<\/tbody>/)?.[0] ?? '';
+    const batchRows = batchBody.match(/<tr\b[\s\S]*?<\/tr>/g) ?? [];
+    expect(batchRows).toHaveLength(4);
+    expect(batchRows[2]?.match(/<td\b/g)).toHaveLength(7);
+
     const viewHtml = renderZh(
       <MessageDeliveryList {...baseProps} batchMode={false} expandedKeys={new Set(['evt-main'])} />,
     );
@@ -433,6 +438,17 @@ describe('Chat Gateway Slice 04 Web UI contracts', () => {
     expect(viewHtml).not.toContain('失败目标');
     expect(viewHtml).not.toContain('选择邮件');
     expect(viewHtml).not.toContain('选择目标');
+    const viewBody = viewHtml.match(/<tbody[\s\S]*?<\/tbody>/)?.[0] ?? '';
+    const viewRows = viewBody.match(/<tr\b[\s\S]*?<\/tr>/g) ?? [];
+    expect(viewRows).toHaveLength(3);
+    expect(viewRows[2]?.match(/<td\b/g)).toHaveLength(6);
+    expect(viewRows[2]).toContain('justify-end');
+
+    const collapsedHtml = renderZh(
+      <MessageDeliveryList {...baseProps} batchMode={false} expandedKeys={new Set()} />,
+    );
+    const collapsedBody = collapsedHtml.match(/<tbody[\s\S]*?<\/tbody>/)?.[0] ?? '';
+    expect(collapsedBody.match(/<tr\b/g)).toHaveLength(1);
   });
 
   it('maps every primary result state to a single localized badge', () => {

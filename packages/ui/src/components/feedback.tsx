@@ -1,9 +1,8 @@
-import { useEffect, useId, useMemo, useRef, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, type ReactNode } from 'react';
 import { Tabs as BaseTabs } from '@base-ui/react/tabs';
 import { Toast as BaseToast } from '@base-ui/react/toast';
 import { AlertCircle, Check, CheckCircle2, Info, TriangleAlert, X } from 'lucide-react';
-import { LazyMotion, MotionConfig, domMax, m } from 'motion/react';
-import { AutoHeight } from './motion';
+import { LazyMotion, MotionConfig, domMax } from 'motion/react';
 import { cn } from '../cn';
 import { useI18n } from '../i18n';
 import { Button, StickyFormActions } from './forms';
@@ -63,7 +62,7 @@ function ToastViewportList() {
               key={toast.id}
               toast={toast}
               className={cn(
-                'flex gap-2.5 rounded-lg border bg-elevated px-3 py-2 text-fg shadow-lg transition-all duration-150 data-ending-style:translate-y-2 data-ending-style:opacity-0 data-starting-style:translate-y-2 data-starting-style:opacity-0',
+                'flex gap-2.5 rounded-lg border bg-elevated px-3 py-2 text-fg shadow-lg transition-[transform,opacity] duration-180 ease-[cubic-bezier(0.2,0,0,1)] data-ending-style:translate-y-2 data-ending-style:opacity-0 data-starting-style:translate-y-2 data-starting-style:opacity-0',
                 hasDescription ? 'items-start py-2.5' : 'items-center',
                 style.border,
               )}
@@ -163,14 +162,12 @@ export function Tabs({
   className,
 }: TabsProps) {
   const fallback = defaultValue ?? items[0]?.value ?? '';
-  const indicatorId = useId();
-  const activeValue = value ?? fallback;
   const panels = items.map((item) => (
     <BaseTabs.Panel
       key={item.value}
       value={item.value}
       className={cn(
-        'mg-enter outline-none',
+        'mg-fade outline-none',
         fill && 'flex min-h-0 flex-1 flex-col [&[hidden]]:hidden',
       )}
     >
@@ -190,37 +187,25 @@ export function Tabs({
       className={cn('flex flex-col gap-3', fill && 'min-h-0 flex-1', className)}
     >
       <BaseTabs.List className="relative flex max-w-full shrink-0 items-center gap-1 overflow-x-auto border-b border-border pb-px">
-        {items.map((item) => {
-          const isControlledActive = value !== undefined && activeValue === item.value;
-          return (
-            <BaseTabs.Tab
-              key={item.value}
-              value={item.value}
-              disabled={item.disabled}
-              className="relative inline-flex min-h-8 shrink-0 cursor-pointer items-center gap-1.5 px-3 py-1.5 text-[13px] font-medium whitespace-nowrap text-fg-muted transition-colors hover:text-fg disabled:cursor-not-allowed disabled:opacity-45 data-active:text-fg"
-            >
-              <span>{item.label}</span>
-              {item.badge !== undefined ? (
-                <span className="rounded bg-subtle px-1.5 py-0.5 font-mono text-[11px] text-fg-muted tabular-nums">
-                  {item.badge}
-                </span>
-              ) : null}
-              {isControlledActive ? (
-                <m.span
-                  layoutId={`tabs-indicator-${indicatorId}`}
-                  transition={{ duration: 0.18, ease: 'easeOut' }}
-                  className="pointer-events-none absolute right-1 bottom-0 left-1 h-0.5 rounded-full bg-fg"
-                />
-              ) : null}
-            </BaseTabs.Tab>
-          );
-        })}
-        {value === undefined ? (
-          <BaseTabs.Indicator className="pointer-events-none absolute bottom-0 left-0 h-0.5 w-(--active-tab-width) translate-x-(--active-tab-left) rounded-full bg-fg transition-all duration-150 ease-out" />
-        ) : null}
+        {items.map((item) => (
+          <BaseTabs.Tab
+            key={item.value}
+            value={item.value}
+            disabled={item.disabled}
+            className="relative inline-flex min-h-8 shrink-0 cursor-pointer items-center gap-1.5 px-3 py-1.5 text-[13px] font-medium whitespace-nowrap text-fg-muted transition-colors hover:text-fg disabled:cursor-not-allowed disabled:opacity-45 data-active:text-fg"
+          >
+            <span>{item.label}</span>
+            {item.badge !== undefined ? (
+              <span className="rounded bg-subtle px-1.5 py-0.5 font-mono text-[11px] text-fg-muted tabular-nums">
+                {item.badge}
+              </span>
+            ) : null}
+          </BaseTabs.Tab>
+        ))}
+        <BaseTabs.Indicator className="pointer-events-none absolute bottom-0 left-0 h-0.5 w-(--active-tab-width) translate-x-(--active-tab-left) rounded-full bg-fg transition-[transform,width] duration-200 ease-[cubic-bezier(0.2,0,0,1)]" />
       </BaseTabs.List>
 
-      {fill ? panels : <AutoHeight>{panels}</AutoHeight>}
+      {panels}
     </BaseTabs.Root>
   );
 }
@@ -330,23 +315,21 @@ export function StepWizard({
       </nav>
 
       <div className="min-h-0">
-        <AutoHeight>
-          <div key={activeStep.id} className="mg-enter flex flex-col gap-3">
-            <div>
-              <h2
-                ref={headingRef}
-                tabIndex={-1}
-                className="text-sm font-semibold text-fg outline-none"
-              >
-                {activeStep.title}
-              </h2>
-              {activeStep.summary ? (
-                <p className="mt-0.5 text-xs text-fg-muted">{activeStep.summary}</p>
-              ) : null}
-            </div>
-            <div>{activeStep.content}</div>
+        <div key={activeStep.id} className="mg-enter flex flex-col gap-3">
+          <div>
+            <h2
+              ref={headingRef}
+              tabIndex={-1}
+              className="text-sm font-semibold text-fg outline-none"
+            >
+              {activeStep.title}
+            </h2>
+            {activeStep.summary ? (
+              <p className="mt-0.5 text-xs text-fg-muted">{activeStep.summary}</p>
+            ) : null}
           </div>
-        </AutoHeight>
+          <div>{activeStep.content}</div>
+        </div>
       </div>
 
       <StickyFormActions>

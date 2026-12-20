@@ -62,38 +62,6 @@ export function SlidingHighlight({ id }: { id: string }) {
   );
 }
 
-function SwapPanel({ children }: { children: ReactNode }) {
-  const present = useIsPresent();
-  return (
-    <m.div
-      inert={!present}
-      className={present ? undefined : 'absolute inset-x-0 top-0'}
-      initial={enter}
-      animate={visible}
-      exit={exit}
-      transition={transition}
-    >
-      {children}
-    </m.div>
-  );
-}
-
-/** Only the incoming panel contributes to the measured height during a crossfade. */
-export function AnimatedSwap({ view, children }: { view: string; children: ReactNode }) {
-  const reduced = useReducedMotion();
-  return (
-    <AutoHeight className="relative flow-root">
-      {reduced ? (
-        children
-      ) : (
-        <AnimatePresence initial={false}>
-          <SwapPanel key={view}>{children}</SwapPanel>
-        </AnimatePresence>
-      )}
-    </AutoHeight>
-  );
-}
-
 export function ListPresence({ children }: { children: ReactNode }) {
   const reduced = useReducedMotion();
   return (
