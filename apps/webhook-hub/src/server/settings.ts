@@ -197,16 +197,18 @@ export function setInternalMailRetention(
 function readGuardSettings(value: unknown): GuardSettings {
   if (typeof value !== 'object' || value === null) return { ...defaultGuardSettings };
   const record = value as Record<string, unknown>;
-  const { enabled, threshold, idleMs } = guardSettingsSchema.shape;
+  const { enabled, threshold, idleMs, skipLabels, remoteUrl } = guardSettingsSchema.shape;
   const parsedEnabled = enabled.safeParse(record.enabled);
   const parsedThreshold = threshold.safeParse(record.threshold);
   const parsedIdleMs = idleMs.safeParse(record.idleMs);
-  const skipped = guardSettingsSchema.shape.skipLabels.safeParse(record.skipLabels);
+  const skipped = skipLabels.safeParse(record.skipLabels);
+  const parsedRemoteUrl = remoteUrl.safeParse(record.remoteUrl);
   return {
     enabled: parsedEnabled.success ? parsedEnabled.data : defaultGuardSettings.enabled,
     threshold: parsedThreshold.success ? parsedThreshold.data : defaultGuardSettings.threshold,
     idleMs: parsedIdleMs.success ? parsedIdleMs.data : defaultGuardSettings.idleMs,
     ...(skipped.success && skipped.data ? { skipLabels: skipped.data } : {}),
+    ...(parsedRemoteUrl.success && parsedRemoteUrl.data ? { remoteUrl: parsedRemoteUrl.data } : {}),
   };
 }
 

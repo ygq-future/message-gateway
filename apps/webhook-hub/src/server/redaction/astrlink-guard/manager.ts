@@ -3,6 +3,7 @@ import { GUARD_RETRY_COOLDOWN_MS, GUARD_TEST_LIMIT } from '../../../defaults';
 import {
   guardEntityByLabel,
   type GuardInstallation,
+  type GuardRemoteProbeResult,
   type GuardSettings,
   type GuardStatus,
   type GuardTestResult,
@@ -17,8 +18,10 @@ import {
   type GuardTimers,
 } from './contracts';
 import { defaultGuardModelSource, defaultTimers, importInference } from './defaults';
+import type { GuardFetch } from './download';
 import { GuardDownloadController, type GuardDownloadResult } from './download-controller';
 import type { GuardModel } from './inference';
+import { detectRemoteGuard, probeRemoteGuard } from './remote';
 import {
   ensureGuardModelDirSync,
   GUARD_MODEL_FILES,
@@ -47,6 +50,7 @@ export class GuardManager implements AstrLinkGuardDetector {
 
   private readonly dataDir: string;
   private readonly source: GuardModelSource;
+  private readonly remoteFetch: GuardFetch;
   private readonly loadInference: () => Promise<GuardInferenceModule>;
   private readonly timers: GuardTimers;
   private readonly now: () => number;
@@ -71,6 +75,7 @@ export class GuardManager implements AstrLinkGuardDetector {
     this.dataDir = dataDir;
     this.settings = { ...settings };
     this.source = options?.source ?? defaultGuardModelSource;
+    this.remoteFetch = options?.remoteFetchImpl ?? options?.fetchImpl ?? fetch;
     this.loadInference = options?.loadInference ?? importInference;
     this.timers = options?.timers ?? defaultTimers;
     this.now = options?.now ?? Date.now;
@@ -84,16 +89,29 @@ export class GuardManager implements AstrLinkGuardDetector {
       onSettled: (result) => this.handleDownloadSettled(result),
     });
 
-    // A persisted resident guard starts loading with the process; finite idle policies stay lazy
-    // until the first request (or enabling transition) needs the model.
-    if (this.settings.enabled && this.settings.idleMs === null && this.installed) {
+    // A persisted resident local guard starts loading with the process; finite idle policies stay
+    // lazy until the first request needs the model. Remote mode requires no local warmup.
+    if (
+      this.settings.enabled &&
+      !this.hasRemote &&
+      this.settings.idleMs === null &&
+      this.installed
+    ) {
       this.startWarmup();
     }
   }
 
-  /** Only enabled + installed managers expose a detector; otherwise redaction stays regex-only. */
+  private get hasRemote(): boolean {
+    return Boolean(this.settings.remoteUrl);
+  }
+
+  private get available(): boolean {
+    return this.installed || this.hasRemote;
+  }
+
+  /** Enabled managers backed by either verified local weights or a remote URL expose a detector. */
   get detector(): AstrLinkGuardDetector | undefined {
-    if (!this.settings.enabled || !this.installed || this.retryBlocked()) return undefined;
+    if (!this.settings.enabled || !this.available || this.retryBlocked()) return undefined;
     return this;
   }
 
@@ -118,14 +136,15 @@ export class GuardManager implements AstrLinkGuardDetector {
 
   configure(settings: GuardSettings): void {
     const previous = this.settings;
-    // Enabling without verified weights is refused; callers persist the returned status instead
-    // of presenting an enabled guard that can never detect.
-    const enabled = settings.enabled && this.installed;
+    const nextRemote = Boolean(settings.remoteUrl);
+    // Enabling without verified local weights or an external URL is refused.
+    const enabled = settings.enabled && (this.installed || nextRemote);
     const wasEnabled = previous.enabled;
+    const remoteChanged = previous.remoteUrl !== settings.remoteUrl;
     this.settings = { ...settings, enabled };
 
     if (!enabled) {
-      if (wasEnabled) {
+      if (wasEnabled || remoteChanged) {
         this.clearRetry();
         if (this.error !== 'delete') this.error = null;
       }
@@ -134,7 +153,17 @@ export class GuardManager implements AstrLinkGuardDetector {
       return;
     }
 
-    if (!wasEnabled) {
+    if (nextRemote) {
+      if (!wasEnabled || remoteChanged) {
+        this.clearRetry();
+        if (this.error !== 'delete') this.error = null;
+      }
+      this.clearIdle();
+      void this.unload();
+      return;
+    }
+
+    if (!wasEnabled || remoteChanged) {
       this.clearRetry();
       if (this.error !== 'delete') this.error = null;
       this.startWarmup();
@@ -152,15 +181,21 @@ export class GuardManager implements AstrLinkGuardDetector {
   status(): GuardStatus {
     const state: GuardStatus['state'] = this.downloadController.active
       ? 'downloading'
-      : this.loadTask
-        ? 'loading'
-        : this.model
-          ? 'ready'
-          : this.error
-            ? 'error'
-            : this.installed
-              ? 'installed'
-              : 'missing';
+      : this.hasRemote
+        ? this.error === 'inference' || this.error === 'delete'
+          ? 'error'
+          : this.settings.enabled
+            ? 'ready'
+            : 'installed'
+        : this.loadTask
+          ? 'loading'
+          : this.model
+            ? 'ready'
+            : this.error
+              ? 'error'
+              : this.installed
+                ? 'installed'
+                : 'missing';
     return {
       settings: { ...this.settings },
       state,
@@ -255,19 +290,31 @@ export class GuardManager implements AstrLinkGuardDetector {
    * Clear the failure cooldown and warm the installed model again. Resolves once loading has
    * started; progress and the terminal outcome stay observable through `status()`.
    */
-  retry(): Promise<void> {
-    if (this.closed || this.deleting) return Promise.resolve();
+  probeRemote(url: string): Promise<GuardRemoteProbeResult> {
+    return probeRemoteGuard(url, { fetchImpl: this.remoteFetch, now: this.now });
+  }
+
+  async retry(): Promise<void> {
+    if (this.closed || this.deleting) return;
     this.clearRetry();
-    if (!this.installed || !this.settings.enabled) return Promise.resolve();
+    if (!this.settings.enabled) return;
+    if (this.settings.remoteUrl) {
+      this.error = null;
+      const probe = await this.probeRemote(this.settings.remoteUrl);
+      if (!probe.available) {
+        this.error = 'inference';
+        this.scheduleRetry();
+      }
+      return;
+    }
+    if (!this.installed) return;
     this.error = null;
     this.startWarmup();
-    return Promise.resolve();
   }
 
   /**
-   * Local recognition test. Requires an enabled, installed guard (the admin UI/API rejects
-   * disabled tests) and never fetches weights or accepts text over the configured limit. Throws
-   * typed refusals so the admin route can map them without exposing paths, raw text or internals.
+   * Recognition test against the active local or external AstrLink Guard detector. Throws typed
+   * refusals so the admin route can map them without exposing paths, raw text or internals.
    */
   async test(text: string): Promise<GuardTestResult> {
     if (text.length > GUARD_TEST_LIMIT) {
@@ -279,7 +326,7 @@ export class GuardManager implements AstrLinkGuardDetector {
     if (!this.settings.enabled) {
       throw new GuardUnavailableError('disabled', 'AstrLink Guard is disabled');
     }
-    if (!this.installed) {
+    if (!this.available) {
       throw new GuardUnavailableError('missing', 'AstrLink Guard model is not installed');
     }
     if (this.retryBlocked()) {
@@ -294,7 +341,7 @@ export class GuardManager implements AstrLinkGuardDetector {
       if (!this.settings.enabled) {
         throw new GuardUnavailableError('disabled', 'AstrLink Guard was disabled');
       }
-      if (!this.installed || this.error === 'verification') {
+      if (!this.available || this.error === 'verification') {
         throw new GuardUnavailableError('verification', 'AstrLink Guard model failed verification');
       }
       throw new Error('AstrLink Guard test failed');
@@ -309,20 +356,48 @@ export class GuardManager implements AstrLinkGuardDetector {
     }
   }
 
+  private filterSkippedSpans(
+    spans: DetectedSpan[],
+    skipLabels: GuardSettings['skipLabels'],
+  ): DetectedSpan[] {
+    if (!skipLabels?.length || !spans.length) return spans;
+    return spans.filter(
+      (span) => !skipLabels.some((label) => guardEntityByLabel[label] === span.type),
+    );
+  }
+
   /**
-   * Shared detection operation for the pipeline and the local test: one lease spans model load,
-   * inference and release policy. Returns null on any failure without masking it; status keeps the
-   * load vs inference reason.
+   * Shared detection operation for the pipeline and the admin test: handles both remote HTTP
+   * detection and local ONNX lease management. Returns null on any failure without masking it.
    */
   private async runDetection(text: string): Promise<DetectedSpan[] | null> {
     if (
       this.closed ||
       this.deleting ||
       !this.settings.enabled ||
-      !this.installed ||
+      !this.available ||
       this.retryBlocked()
     ) {
       return null;
+    }
+
+    const remoteUrl = this.settings.remoteUrl;
+    if (remoteUrl) {
+      const { threshold, skipLabels } = this.settings;
+      try {
+        const spans = await detectRemoteGuard(remoteUrl, text, threshold, {
+          fetchImpl: this.remoteFetch,
+        });
+        if (this.closed || this.deleting || !this.settings.enabled) return null;
+        if (this.error === 'load' || this.error === 'inference') this.error = null;
+        this.clearRetry();
+        return this.filterSkippedSpans(spans, skipLabels);
+      } catch (error) {
+        this.error = 'inference';
+        this.scheduleRetry();
+        this.reportError(error);
+        return null;
+      }
     }
 
     // Hold the lease before the first await so an idle/disable unload cannot release the model
@@ -341,10 +416,7 @@ export class GuardManager implements AstrLinkGuardDetector {
       const spans = await model.detect(text, threshold);
       if (this.error === 'load' || this.error === 'inference') this.error = null;
       this.clearRetry();
-      if (!skipLabels?.length || !spans.length) return spans;
-      return spans.filter(
-        (span) => !skipLabels.some((label) => guardEntityByLabel[label] === span.type),
-      );
+      return this.filterSkippedSpans(spans, skipLabels);
     } catch (error) {
       failed = true;
       if (stage === 'load') {
@@ -368,10 +440,12 @@ export class GuardManager implements AstrLinkGuardDetector {
     }
   }
 
-  /** Cancels any pending work, disables the guard, releases the model, then removes every file. */
+  /** Cancels local model work, releases the local model, and removes local weight files. */
   delete(): Promise<void> {
     if (this.closed) return Promise.resolve();
-    this.settings = { ...this.settings, enabled: false };
+    if (!this.hasRemote) {
+      this.settings = { ...this.settings, enabled: false };
+    }
     this.clearRetry();
     this.clearIdle();
     this.downloadController.abort();

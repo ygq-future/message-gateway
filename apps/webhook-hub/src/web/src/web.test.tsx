@@ -1066,6 +1066,39 @@ describe('AstrLink Guard redaction card', () => {
     expect(html).toContain('自动回退到正则脱敏');
   });
 
+  it('unlocks Guard switch, hides local install panel, and renders remote probe status when external URL is used', () => {
+    const html = renderGuard(
+      {
+        ...GUARD_STATUS,
+        state: 'ready',
+        installed: false,
+        settings: {
+          ...GUARD_STATUS.settings,
+          enabled: true,
+          remoteUrl: 'http://100.89.187.0:18081',
+        },
+      },
+      {
+        installation: GUARD_INSTALLATION,
+        probeResult: {
+          available: true,
+          url: 'http://100.89.187.0:18081',
+          latencyMs: 14,
+          model: 'QuantumNous/astrlink-guard',
+          variant: 'int8',
+        },
+      },
+    );
+
+    expect(html).toContain('外部模型');
+    expect(html).toContain('http://100.89.187.0:18081');
+    expect(html).toContain('服务可用 · QuantumNous/astrlink-guard (int8) · 14 ms');
+    expect(switchTags(html)[0]).not.toContain('data-disabled=""');
+    expect(html).toContain('测试识别');
+    expect(html).not.toContain('自动下载');
+    expect(html).not.toContain('空闲卸载');
+  });
+
   it('distinguishes stopped, standby, loading and ready lifecycle states', () => {
     const stopped = renderGuard({
       ...GUARD_STATUS,
@@ -1113,13 +1146,19 @@ describe('AstrLink Guard redaction card', () => {
     expect(html).not.toMatch(/<input[^>]+type="number"/i);
 
     expect(
-      guardSettingsFromDraft({ threshold: '80', idleMinutes: '5', resident: true }, true),
+      guardSettingsFromDraft(
+        { threshold: '80', idleMinutes: '5', resident: true, remoteUrl: '' },
+        true,
+      ),
     ).toEqual({
       ok: true,
       settings: { enabled: true, threshold: 0.8, idleMs: null },
     });
     expect(
-      guardSettingsFromDraft({ threshold: '92.5', idleMinutes: '30', resident: false }, false),
+      guardSettingsFromDraft(
+        { threshold: '92.5', idleMinutes: '30', resident: false, remoteUrl: '' },
+        false,
+      ),
     ).toEqual({
       ok: true,
       settings: { enabled: false, threshold: 0.925, idleMs: 1_800_000 },
@@ -1185,11 +1224,13 @@ describe('AstrLink Guard redaction card', () => {
       threshold: '80',
       idleMinutes: '5',
       resident: false,
+      remoteUrl: '',
     });
     expect(guardDraftFromSettings({ enabled: false, threshold: 0.805, idleMs: null })).toEqual({
       threshold: '80.5',
       idleMinutes: '5',
       resident: true,
+      remoteUrl: '',
     });
     const subMinute = guardDraftFromSettings({
       enabled: true,

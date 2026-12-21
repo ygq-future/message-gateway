@@ -1,8 +1,8 @@
 import type { ReactNode } from 'react';
 import { useId } from 'react';
-import { AutoHeight, Badge, Button, ConfirmDialog, Switch, cn, useI18n } from '@mg/ui';
-import { FlaskConical, RefreshCw, ShieldCheck, Trash2 } from 'lucide-react';
-import type { GuardInstallation, GuardStatus } from '../../../guard';
+import { AutoHeight, Badge, Button, ConfirmDialog, Input, Switch, cn, useI18n } from '@mg/ui';
+import { CheckCircle2, FlaskConical, Globe, RefreshCw, ShieldCheck, Trash2, X } from 'lucide-react';
+import type { GuardInstallation, GuardRemoteProbeResult, GuardStatus } from '../../../guard';
 import {
   GUARD_STATE_LABELS,
   GUARD_STATE_TONES,
@@ -21,6 +21,9 @@ export interface GuardCardHandlers {
   toggleEnabled: (enabled: boolean) => void;
   changeDraft: (patch: Partial<GuardDraft>) => void;
   save: () => void;
+  probeRemote?: () => void;
+  enableRemote?: () => void;
+  clearRemote?: () => void;
   download: () => void;
   install: () => void;
   retry: () => void;
@@ -37,6 +40,7 @@ export interface GuardCardViewProps {
   draft: GuardDraft;
   installation: GuardInstallation | null;
   installationError: string | null;
+  probeResult?: GuardRemoteProbeResult | null;
   busy: GuardBusy;
   refreshing: boolean;
   loadError: string | null;
@@ -56,6 +60,7 @@ export function GuardCardView({
   draft,
   installation,
   installationError,
+  probeResult = null,
   busy,
   refreshing,
   loadError,
@@ -67,15 +72,23 @@ export function GuardCardView({
 }: GuardCardViewProps) {
   const { t } = useI18n();
   const headingId = useId();
+  const remoteInputId = useId();
   const displayState = guardDisplayState(status);
   const progress = downloadPercent(status.receivedBytes, status.totalBytes);
   const downloading = status.state === 'downloading';
+  const hasRemote = Boolean(status.settings.remoteUrl);
   const actionsDisabled = busy !== null;
-  const switchLocked = !status.installed && !status.settings.enabled;
-  const canTest = status.settings.enabled && status.installed;
+  const switchLocked = !status.installed && !hasRemote && !status.settings.enabled;
+  const canTest = status.settings.enabled && (status.installed || hasRemote);
   const installError = status.error === 'download' || status.error === 'verification';
-  const showInstallOptions = (!status.installed || installError) && !downloading;
+  const showInstallOptions = !hasRemote && (!status.installed || installError) && !downloading;
   const totalLabel = status.totalBytes > 0 ? formatBytes(status.totalBytes) : '—';
+  const trimmedRemote = draft.remoteUrl.trim();
+  const remoteChanged = trimmedRemote !== (status.settings.remoteUrl ?? '');
+  const canEnableRemote =
+    Boolean(probeResult?.available) &&
+    Boolean(trimmedRemote) &&
+    (remoteChanged || !status.settings.enabled);
 
   return (
     <section
@@ -98,8 +111,8 @@ export function GuardCardView({
                     {t(GUARD_STATE_LABELS[displayState])}
                   </Badge>
                 </span>
-                <Badge tone="neutral" mono>
-                  {t('hub.redaction.guard.size')}
+                <Badge tone={hasRemote ? 'info' : 'neutral'} mono>
+                  {t(hasRemote ? 'hub.redaction.guard.remoteBadge' : 'hub.redaction.guard.size')}
                 </Badge>
               </div>
               <p className="mt-1 text-xs text-fg-muted">{t('hub.redaction.guard.desc')}</p>
@@ -123,11 +136,115 @@ export function GuardCardView({
           onCheckedChange={handlers.toggleEnabled}
           label={t('hub.redaction.guard.enabled')}
           description={t(
-            status.installed
-              ? 'hub.redaction.guard.enabledHint'
-              : 'hub.redaction.guard.missingHint',
+            hasRemote
+              ? 'hub.redaction.guard.remoteEnabledHint'
+              : status.installed
+                ? 'hub.redaction.guard.enabledHint'
+                : 'hub.redaction.guard.missingHint',
           )}
         />
+
+        <div className="flex flex-col gap-2 rounded-md border border-border bg-subtle/40 p-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <label
+              htmlFor={remoteInputId}
+              className="inline-flex items-center gap-1.5 text-xs font-medium text-fg"
+            >
+              <Globe className="size-3.5 text-fg-muted" aria-hidden="true" />
+              {t('hub.redaction.guard.remote.label')}
+            </label>
+            {hasRemote ? (
+              <Badge tone="info" mono>
+                {status.settings.remoteUrl}
+              </Badge>
+            ) : null}
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <Input
+              id={remoteInputId}
+              type="url"
+              mono
+              spellCheck={false}
+              autoComplete="off"
+              placeholder={t('hub.redaction.guard.remote.placeholder')}
+              value={draft.remoteUrl}
+              disabled={actionsDisabled}
+              className="min-w-48 flex-1"
+              onChange={(event) => handlers.changeDraft({ remoteUrl: event.target.value })}
+            />
+            <Button
+              size="sm"
+              variant="outline"
+              loading={busy === 'probe'}
+              disabled={actionsDisabled || trimmedRemote.length === 0 || !handlers.probeRemote}
+              onClick={() => handlers.probeRemote?.()}
+            >
+              {t('hub.redaction.guard.remote.probe')}
+            </Button>
+            {canEnableRemote && handlers.enableRemote ? (
+              <Button
+                size="sm"
+                variant="primary"
+                loading={busy === 'save'}
+                disabled={actionsDisabled}
+                onClick={handlers.enableRemote}
+              >
+                {t('hub.redaction.guard.remote.enable')}
+              </Button>
+            ) : remoteChanged && trimmedRemote.length > 0 ? (
+              <Button
+                size="sm"
+                variant="outline"
+                loading={busy === 'save'}
+                disabled={actionsDisabled}
+                onClick={handlers.save}
+              >
+                {t('hub.redaction.guard.remote.save')}
+              </Button>
+            ) : null}
+            {hasRemote && handlers.clearRemote ? (
+              <Button
+                size="sm"
+                variant="ghost"
+                leadingIcon={<X className="size-3.5" />}
+                disabled={actionsDisabled}
+                onClick={handlers.clearRemote}
+              >
+                {t('hub.redaction.guard.remote.clear')}
+              </Button>
+            ) : null}
+          </div>
+          {probeResult ? (
+            probeResult.available ? (
+              <p
+                role="status"
+                className="inline-flex flex-wrap items-center gap-1.5 text-xs text-success"
+              >
+                <CheckCircle2 className="size-3.5 shrink-0" aria-hidden="true" />
+                <span>
+                  {t('hub.redaction.guard.remote.probeOk', {
+                    ms: probeResult.latencyMs,
+                    model: probeResult.model
+                      ? probeResult.variant
+                        ? `${probeResult.model} (${probeResult.variant})`
+                        : probeResult.model
+                      : 'AstrLink Guard',
+                  })}
+                </span>
+              </p>
+            ) : (
+              <p role="alert" className="text-xs text-danger">
+                {t('hub.redaction.guard.remote.probeFailed', {
+                  message: probeResult.error ?? 'Unavailable',
+                })}
+              </p>
+            )
+          ) : (
+            <p className="text-[11px] leading-snug text-fg-muted">
+              {t('hub.redaction.guard.remote.hint')}
+            </p>
+          )}
+        </div>
 
         {loadError ? (
           <p role="alert" className="text-xs text-danger">
@@ -242,6 +359,7 @@ export function GuardCardView({
           draft={draft}
           busy={busy}
           error={draftError}
+          remoteMode={hasRemote}
           onChange={handlers.changeDraft}
           onSave={handlers.save}
         />

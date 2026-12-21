@@ -9,7 +9,13 @@ import {
   type ServiceLogger,
 } from '@mg/shared';
 import type { AiPolicy } from '../ai-policy';
-import type { GuardInstallation, GuardSettings, GuardStatus, GuardTestResult } from '../guard';
+import type {
+  GuardInstallation,
+  GuardRemoteProbeResult,
+  GuardSettings,
+  GuardStatus,
+  GuardTestResult,
+} from '../guard';
 import { openWebhookHubDatabase, type WebhookHubDbHandle } from './db';
 import { runAiPipeline, type AiPipelinePolicy, type AiPipelineResult } from './ai/pipeline';
 import type { AiModule, AiTokenUsage, FetchLike } from './ai/types';
@@ -57,9 +63,11 @@ export interface GuardController {
   download(): Promise<void>;
   /** Verifies operator-placed weights and publishes the install; never fetches from the network. */
   install(): Promise<void>;
-  /** Clears a load/inference cooldown and starts another background load attempt. */
+  /** Checks connectivity and `/health` + `/detect` contract of a custom external Guard service. */
+  probeRemote(url: string): Promise<GuardRemoteProbeResult>;
+  /** Clears a load/inference cooldown and starts another background load or remote probe. */
   retry(): Promise<void>;
-  /** Local recognition on the real detector: placeholder-masked text plus offset reports. */
+  /** Recognition on the active local or remote detector: placeholder-masked text plus offsets. */
   test(text: string): Promise<GuardTestResult>;
   delete(): Promise<void>;
   close(): Promise<void>;
@@ -198,6 +206,7 @@ export function createWebhookHubRuntime(
     options?.guard ??
     new GuardManager(secrets.dataDir, guardSettings, {
       fetchImpl: outboundFetch,
+      remoteFetchImpl: runtimeFetch,
       // Release/cleanup/install anomalies never carry URLs or payloads into the log: only the
       // closed operation code reaches the operator, while status() keeps the user-facing reason.
       onError: (error) => {
@@ -206,9 +215,8 @@ export function createWebhookHubRuntime(
         });
       },
     });
-  // Reconcile an opt-in whose weights vanished between runs: never stay "enabled" without a
-  // model, and persist the correction so the next boot and the admin card agree.
-  if (guardSettings.enabled && !guard.status().installed) {
+  // Reconcile an opt-in whose local weights vanished between runs (remote mode stays enabled).
+  if (guardSettings.enabled && !guard.status().installed && !guardSettings.remoteUrl) {
     guardSettings = setGuardSettings(db, { ...guardSettings, enabled: false }, now());
   }
   guard.configure(guardSettings);

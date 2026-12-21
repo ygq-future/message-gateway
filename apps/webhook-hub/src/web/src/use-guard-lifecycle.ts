@@ -1,6 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useI18n, useToast } from '@mg/ui';
-import type { GuardInstallation, GuardSettings, GuardStatus } from '../../guard';
+import {
+  normalizeGuardRemoteUrl,
+  type GuardInstallation,
+  type GuardRemoteProbeResult,
+  type GuardSettings,
+  type GuardStatus,
+} from '../../guard';
 import { hubApi } from './api';
 import {
   EMPTY_GUARD_DRAFT,
@@ -28,11 +34,15 @@ export interface GuardLifecycle {
   deleting: boolean;
   installation: GuardInstallation | null;
   installationError: string | null;
+  probeResult: GuardRemoteProbeResult | null;
   testOpen: boolean;
   refresh: () => void;
   changeDraft: (patch: Partial<GuardDraft>) => void;
   toggleEnabled: (enabled: boolean) => void;
   saveSettings: () => void;
+  probeRemote: () => void;
+  enableRemote: () => void;
+  clearRemote: () => void;
   downloadModel: () => void;
   installModel: () => void;
   retryModel: () => void;
@@ -64,6 +74,7 @@ export function useGuardLifecycle(): GuardLifecycle {
   const [deleting, setDeleting] = useState(false);
   const [installation, setInstallation] = useState<GuardInstallation | null>(null);
   const [installationError, setInstallationError] = useState<string | null>(null);
+  const [probeResult, setProbeResult] = useState<GuardRemoteProbeResult | null>(null);
   const [testOpen, setTestOpen] = useState(false);
   const draftDirty = useRef(false);
   const busyRef = useRef<GuardBusy>(null);
@@ -79,7 +90,9 @@ export function useGuardLifecycle(): GuardLifecycle {
     setStatus(next);
     if (!draftDirty.current) setDraft(guardDraftFromSettings(next.settings));
     setLoadError(null);
-    if (!next.settings.enabled || !next.installed) setTestOpen(false);
+    if (!next.settings.enabled || (!next.installed && !next.settings.remoteUrl)) {
+      setTestOpen(false);
+    }
   }, []);
 
   /** Applies a mutation response and invalidates every status read that started before it. */
@@ -193,6 +206,7 @@ export function useGuardLifecycle(): GuardLifecycle {
     draftDirty.current = true;
     setDraft((prev) => ({ ...prev, ...patch }));
     setDraftError(null);
+    if (patch.remoteUrl !== undefined) setProbeResult(null);
   };
 
   /** Toggle persists only the stored settings plus the switch, leaving unsaved draft edits alone. */
@@ -220,12 +234,73 @@ export function useGuardLifecycle(): GuardLifecycle {
 
   const saveSettings = () => {
     if (!status) return;
-    const parsed = guardSettingsFromDraft(draft, status.settings.enabled);
+    const nextEnabled =
+      draft.remoteUrl.trim() === '' && !status.installed ? false : status.settings.enabled;
+    const parsed = guardSettingsFromDraft(draft, nextEnabled);
     if (!parsed.ok) {
       setDraftError(t(GUARD_DRAFT_ERROR_KEYS[parsed.error]));
       return;
     }
     setDraftError(null);
+    void persistSettings(parsed.settings);
+  };
+
+  const probeRemote = () => {
+    if (busyRef.current !== null) return;
+    const normalized = normalizeGuardRemoteUrl(draft.remoteUrl);
+    if (!normalized) {
+      setProbeResult(null);
+      setDraftError(t(GUARD_DRAFT_ERROR_KEYS.remoteUrl));
+      return;
+    }
+    setDraftError(null);
+    changeBusy('probe');
+    void (async () => {
+      try {
+        const result = await hubApi.probeGuardRemote(normalized);
+        setProbeResult(result);
+        setDraft((prev) => ({ ...prev, remoteUrl: result.url }));
+        toast.notify({
+          tone: result.available ? 'success' : 'error',
+          title: result.available
+            ? t('hub.redaction.guard.remote.probeOkToast', { ms: result.latencyMs })
+            : t('hub.redaction.guard.remote.probeFailedToast', {
+                message: result.error ?? 'Unavailable',
+              }),
+        });
+      } catch (err) {
+        const message = errorMessage(err);
+        setProbeResult({ available: false, url: normalized, latencyMs: 0, error: message });
+        toast.notify({
+          tone: 'error',
+          title: t('hub.redaction.guard.remote.probeFailedToast', { message }),
+        });
+      } finally {
+        changeBusy(null);
+      }
+    })();
+  };
+
+  const enableRemote = () => {
+    if (!status || busyRef.current !== null) return;
+    const parsed = guardSettingsFromDraft(draft, true);
+    if (!parsed.ok || !parsed.settings.remoteUrl) {
+      setDraftError(t(GUARD_DRAFT_ERROR_KEYS.remoteUrl));
+      return;
+    }
+    setDraftError(null);
+    void persistSettings(parsed.settings);
+  };
+
+  const clearRemote = () => {
+    if (!status || busyRef.current !== null) return;
+    setProbeResult(null);
+    setDraftError(null);
+    const nextDraft: GuardDraft = { ...draft, remoteUrl: '' };
+    setDraft(nextDraft);
+    const nextEnabled = status.installed ? status.settings.enabled : false;
+    const parsed = guardSettingsFromDraft(nextDraft, nextEnabled);
+    if (!parsed.ok) return;
     void persistSettings(parsed.settings);
   };
 
@@ -367,11 +442,15 @@ export function useGuardLifecycle(): GuardLifecycle {
     deleting,
     installation,
     installationError,
+    probeResult,
     testOpen,
     refresh,
     changeDraft,
     toggleEnabled,
     saveSettings,
+    probeRemote,
+    enableRemote,
+    clearRemote,
     downloadModel,
     installModel,
     retryModel,

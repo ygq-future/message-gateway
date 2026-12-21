@@ -30,6 +30,8 @@ export interface GuardTimers {
 
 export interface GuardManagerOptions {
   fetchImpl?: GuardFetch;
+  /** Direct fetch for custom external AstrLink Guard URLs (bypasses outbound internet proxy). */
+  remoteFetchImpl?: GuardFetch;
   /** Lazy import seam; defaults to `import('./inference')` on first model load. */
   loadInference?: () => Promise<GuardInferenceModule>;
   source?: GuardModelSource;

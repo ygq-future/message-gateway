@@ -349,7 +349,8 @@ describe('Chat Gateway Slice 04 Web UI contracts', () => {
     expect(cards[0]).toContain('aria-label="详情: OTP code"');
     expect(cards[0]).toContain('重试');
     expect(cards[1]).toContain('aria-label="详情: Newsletter"');
-    expect(cards[1]).not.toContain('>详情<');
+    expect(cards[1]).toContain('md:hidden');
+    expect(cards[1]).toContain('hidden md:order-4 md:flex');
     expect(html).toContain('Alice &lt;alice@example.com&gt;');
     expect(html).toContain('Newsletter');
     expect(html).toContain('Mail only');
@@ -425,10 +426,11 @@ describe('Chat Gateway Slice 04 Web UI contracts', () => {
     expect(batchHtml).toContain('选择目标');
     expect(batchHtml).toContain('aria-expanded="true"');
 
-    const batchBody = batchHtml.match(/<tbody[\s\S]*?<\/tbody>/)?.[0] ?? '';
-    const batchRows = batchBody.match(/<tr\b[\s\S]*?<\/tr>/g) ?? [];
-    expect(batchRows).toHaveLength(4);
-    expect(batchRows[2]?.match(/<td\b/g)).toHaveLength(7);
+    // Batch mode uses the 7-column CSS Grid template shared by header, parent row, and duplicate row.
+    expect(batchHtml).toContain(
+      'md:grid-cols-[2.25rem_2.25rem_8.5rem_minmax(0,1fr)_12rem_7.25rem_10rem]',
+    );
+    expect(batchHtml.match(/class="mg-disclosure"/g)).toHaveLength(1);
 
     const viewHtml = renderZh(
       <MessageDeliveryList {...baseProps} batchMode={false} expandedKeys={new Set(['evt-main'])} />,
@@ -438,17 +440,19 @@ describe('Chat Gateway Slice 04 Web UI contracts', () => {
     expect(viewHtml).not.toContain('失败目标');
     expect(viewHtml).not.toContain('选择邮件');
     expect(viewHtml).not.toContain('选择目标');
-    const viewBody = viewHtml.match(/<tbody[\s\S]*?<\/tbody>/)?.[0] ?? '';
-    const viewRows = viewBody.match(/<tr\b[\s\S]*?<\/tr>/g) ?? [];
-    expect(viewRows).toHaveLength(3);
-    expect(viewRows[2]?.match(/<td\b/g)).toHaveLength(6);
-    expect(viewRows[2]).toContain('justify-end');
+    // View mode uses the 6-column CSS Grid template with right-aligned actions and one disclosure.
+    expect(viewHtml).toContain('md:grid-cols-[2.25rem_8.5rem_minmax(0,1fr)_12rem_7.25rem_10rem]');
+    expect(viewHtml.match(/class="mg-disclosure"/g)).toHaveLength(1);
+    expect(viewHtml).toContain('md:justify-end');
+    expect(viewHtml).toContain('overflow-hidden rounded-md border border-border/70 bg-canvas/50');
 
+    // Collapsed state keeps the exact same .mg-disclosure mounted with inert for smooth close animation.
     const collapsedHtml = renderZh(
       <MessageDeliveryList {...baseProps} batchMode={false} expandedKeys={new Set()} />,
     );
-    const collapsedBody = collapsedHtml.match(/<tbody[\s\S]*?<\/tbody>/)?.[0] ?? '';
-    expect(collapsedBody.match(/<tr\b/g)).toHaveLength(1);
+    expect(collapsedHtml).toContain('class="mg-disclosure" inert="" aria-hidden="true"');
+    expect(collapsedHtml).toContain('overflow-x-hidden overflow-y-auto md:overflow-x-auto');
+    expect(collapsedHtml).toContain('role="table"');
   });
 
   it('maps every primary result state to a single localized badge', () => {

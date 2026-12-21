@@ -8,6 +8,7 @@ export interface GuardAdvancedSettingsProps {
   draft: GuardDraft;
   busy: GuardBusy;
   error: string | null;
+  remoteMode?: boolean;
   onChange: (patch: Partial<GuardDraft>) => void;
   onSave: () => void;
 }
@@ -124,6 +125,7 @@ export function GuardAdvancedSettings({
   draft,
   busy,
   error,
+  remoteMode = false,
   onChange,
   onSave,
 }: GuardAdvancedSettingsProps) {
@@ -162,35 +164,39 @@ export function GuardAdvancedSettings({
               />
             )}
           </FormField>
-          <FormField
-            className="flex-row items-center gap-2 [&>p]:sr-only"
-            label={t('hub.redaction.guard.idle')}
-            hint={t('hub.redaction.guard.idleHint')}
-          >
-            {({ id, describedBy, invalid }) => (
-              <Input
-                id={id}
-                className="max-w-20"
-                title={t('hub.redaction.guard.idleHint')}
-                aria-describedby={describedBy}
-                invalid={invalid}
-                type="numeric"
-                inputMode="numeric"
-                mono
-                value={draft.idleMinutes}
-                disabled={disabled || draft.resident}
-                onChange={(event) => onChange({ idleMinutes: event.target.value })}
-              />
-            )}
-          </FormField>
-          <div title={t('hub.redaction.guard.residentHint')}>
-            <Switch
-              checked={draft.resident}
-              disabled={disabled}
-              onCheckedChange={(resident) => onChange({ resident })}
-              label={t('hub.redaction.guard.resident')}
-            />
-          </div>
+          {!remoteMode ? (
+            <>
+              <FormField
+                className="flex-row items-center gap-2 [&>p]:sr-only"
+                label={t('hub.redaction.guard.idle')}
+                hint={t('hub.redaction.guard.idleHint')}
+              >
+                {({ id, describedBy, invalid }) => (
+                  <Input
+                    id={id}
+                    className="max-w-20"
+                    title={t('hub.redaction.guard.idleHint')}
+                    aria-describedby={describedBy}
+                    invalid={invalid}
+                    type="numeric"
+                    inputMode="numeric"
+                    mono
+                    value={draft.idleMinutes}
+                    disabled={disabled || draft.resident}
+                    onChange={(event) => onChange({ idleMinutes: event.target.value })}
+                  />
+                )}
+              </FormField>
+              <div title={t('hub.redaction.guard.residentHint')}>
+                <Switch
+                  checked={draft.resident}
+                  disabled={disabled}
+                  onCheckedChange={(resident) => onChange({ resident })}
+                  label={t('hub.redaction.guard.resident')}
+                />
+              </div>
+            </>
+          ) : null}
         </div>
         <SkipLabels draft={draft} busy={busy} onChange={onChange} />
 

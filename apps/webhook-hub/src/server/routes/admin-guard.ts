@@ -1,7 +1,7 @@
 import type { Hono } from 'hono';
 import { z } from 'zod';
 import { GUARD_TEST_LIMIT } from '../../defaults';
-import { guardSettingsSchema, type GuardStatus } from '../../guard';
+import { guardProbeRequestSchema, guardSettingsSchema, type GuardStatus } from '../../guard';
 import type { WebhookHubRuntime } from '../runtime';
 import { getGuardSettings, setGuardSettings } from '../settings';
 import { formatZodIssues } from './validation';
@@ -69,9 +69,8 @@ export function registerAdminGuardRoutes(app: Hono, runtime: WebhookHubRuntime):
       );
     }
 
-    // Enabling is only meaningful with verified weights. Reject the request without persisting
-    // the posted threshold/idle changes, so a refused opt-in cannot alter the stored policy.
-    if (parsed.data.enabled && !runtime.guard.status().installed) {
+    // Enabling requires either verified local weights or a custom external Guard URL.
+    if (parsed.data.enabled && !runtime.guard.status().installed && !parsed.data.remoteUrl) {
       return c.json(
         { ...statusPayload(runtime.guard.status()), ok: false, error: INSTALL_REQUIRED_ERROR },
         409,
@@ -111,6 +110,30 @@ export function registerAdminGuardRoutes(app: Hono, runtime: WebhookHubRuntime):
     return c.json(statusPayload(runtime.guard.status()));
   });
 
+  app.post('/api/guard/probe', async (c) => {
+    let rawBody: unknown;
+    try {
+      rawBody = await c.req.json();
+    } catch {
+      return c.json({ ok: false, error: 'Invalid JSON request body' }, 400);
+    }
+
+    const parsed = guardProbeRequestSchema.safeParse(rawBody);
+    if (!parsed.success) {
+      return c.json(
+        {
+          ok: false,
+          error: 'Invalid external AstrLink Guard URL',
+          issues: formatZodIssues(parsed.error),
+        },
+        400,
+      );
+    }
+
+    const result = await runtime.guard.probeRemote(parsed.data.remoteUrl);
+    return c.json({ ok: true, ...result });
+  });
+
   app.post('/api/guard/retry', async (c) => {
     try {
       await runtime.guard.retry();
@@ -144,7 +167,7 @@ export function registerAdminGuardRoutes(app: Hono, runtime: WebhookHubRuntime):
     }
 
     const status = runtime.guard.status();
-    if (!status.installed) {
+    if (!status.installed && !status.settings.remoteUrl) {
       return c.json({ ok: false, error: INSTALL_REQUIRED_ERROR }, 409);
     }
     if (!status.settings.enabled) {
@@ -178,14 +201,14 @@ export function registerAdminGuardRoutes(app: Hono, runtime: WebhookHubRuntime):
     } catch {
       deleteFailed = true;
     }
-    // Deleting weights also disables the detector, preserving every other valid setting. Persist
-    // even after a hard removal failure so neither the manager nor the stored opt-in stays enabled.
-    const disabled = setGuardSettings(
+    // Deleting local weights disables the detector unless an external Guard URL is configured.
+    const stored = getGuardSettings(runtime.db);
+    const updated = setGuardSettings(
       runtime.db,
-      { ...getGuardSettings(runtime.db), enabled: false },
+      stored.remoteUrl ? stored : { ...stored, enabled: false },
       runtime.now(),
     );
-    runtime.guard.configure(disabled);
+    runtime.guard.configure(updated);
     if (deleteFailed) {
       // The manager normally reports partial removal through GuardStatus.error='delete'; a hard
       // rejection is still answered without surfacing paths, permissions or raw error text.

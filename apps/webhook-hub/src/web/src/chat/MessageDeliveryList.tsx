@@ -1,4 +1,3 @@
-import { Fragment } from 'react';
 import {
   Badge,
   Button,
@@ -22,6 +21,9 @@ import { formatTimestamp } from '../mail/api';
 import { PROVIDER_TYPE_KEYS } from '../components/routing/model';
 import { auditDedupMailboxLabel, auditMessageDisplay } from '../presentation';
 import { isAbnormalAiStatus, messageResultView } from './message-list-model';
+
+const GRID_COLS = 'md:grid-cols-[2.25rem_8.5rem_minmax(0,1fr)_12rem_7.25rem_10rem]';
+const GRID_COLS_BATCH = 'md:grid-cols-[2.25rem_2.25rem_8.5rem_minmax(0,1fr)_12rem_7.25rem_10rem]';
 
 const AI_STATUS_TONE: Record<AiPipelineStatus, BadgeTone> = {
   ok: 'success',
@@ -174,9 +176,9 @@ function retryableJobs(group: MessageDeliveryGroup): DeliveryJob[] {
   return group.deliveries.filter((job) => isRedrivableDelivery(job.status));
 }
 
-function TreeBranchCell({ continues }: { continues: boolean }) {
+function TreeRail({ continues, branch }: { continues: boolean; branch?: boolean }) {
   return (
-    <td className="relative px-1 py-1.5 align-middle" aria-hidden="true">
+    <div className="relative hidden self-stretch md:block" aria-hidden="true">
       <span
         className={
           continues
@@ -184,86 +186,70 @@ function TreeBranchCell({ continues }: { continues: boolean }) {
             : 'pointer-events-none absolute top-0 left-1/2 h-1/2 w-px -translate-x-1/2 bg-border-strong/70'
         }
       />
-      <span className="pointer-events-none absolute top-1/2 left-1/2 h-px w-2.5 bg-border-strong/70" />
-    </td>
+      {branch ? (
+        <span className="pointer-events-none absolute top-1/2 left-1/2 h-px w-2.5 bg-border-strong/70" />
+      ) : null}
+    </div>
   );
 }
 
-function DuplicateTableRow({
+function DuplicateRow({
   child,
   batchMode,
+  gridCols,
   continues,
   onOpenDetail,
 }: {
   child: MessageDeliveryGroup;
   batchMode: boolean;
+  gridCols: string;
   continues: boolean;
   onOpenDetail: (group: MessageDeliveryGroup) => void;
 }) {
   const { t } = useI18n();
+  const title = groupTitle(child, t);
   return (
-    <tr
-      className={
-        continues
-          ? 'mg-row-enter border-border/45 bg-subtle/20 transition-colors duration-150 hover:bg-subtle/45'
-          : 'mg-row-enter bg-subtle/20 transition-colors duration-150 hover:bg-subtle/45'
-      }
+    <div
+      role="row"
+      className={`relative flex min-w-0 items-center gap-2 overflow-hidden rounded-md border border-border/70 bg-canvas/50 px-2.5 py-2 text-xs md:grid md:items-center md:gap-0 md:rounded-none md:border-x-0 md:border-t md:border-b-0 md:border-border/45 md:bg-transparent md:p-0 md:transition-colors md:duration-150 md:hover:bg-subtle/45 ${gridCols}`}
     >
-      {batchMode ? <td className="px-2 py-1.5 align-middle" aria-hidden="true" /> : null}
-      <TreeBranchCell continues={continues} />
-      <td className="px-3 py-1.5 align-middle whitespace-nowrap">
-        <TimeCell group={child} />
-      </td>
-      <td className="min-w-0 px-3 py-1.5 align-middle">
-        <MessageCell group={child} />
-      </td>
-      <td className="min-w-0 px-3 py-1.5 align-middle">
-        <SourceCell group={child} />
-      </td>
-      <td className="px-3 py-1.5 align-middle whitespace-nowrap">
-        <MessageResultBadge group={child} />
-      </td>
-      <td className="px-3 py-1.5 align-middle">
-        <div className="flex items-center justify-end gap-1">
-          <Button
-            size="sm"
-            variant="ghost"
-            leadingIcon={<Eye className="size-3.5" />}
-            onClick={() => onOpenDetail(child)}
-          >
-            {t('gateway.deliveries.viewDetail')}
-          </Button>
-        </div>
-      </td>
-    </tr>
-  );
-}
+      {batchMode ? <div className="hidden md:block" aria-hidden="true" /> : null}
+      <TreeRail continues={continues} branch />
 
-function MobileDuplicateCard({
-  child,
-  onOpenDetail,
-}: {
-  child: MessageDeliveryGroup;
-  onOpenDetail: (group: MessageDeliveryGroup) => void;
-}) {
-  const { t } = useI18n();
-  return (
-    <div className="flex flex-col gap-1.5 rounded-md border border-border/70 bg-canvas/50 p-2 text-xs">
-      <div className="flex items-start justify-between gap-2">
-        <div className="min-w-0 flex-1">
-          <MessageCell group={child} />
-        </div>
-        <MessageResultBadge group={child} />
-      </div>
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex min-w-0 items-center gap-2">
-          <div className="shrink-0">
+      <div className="flex min-w-0 flex-1 flex-col gap-1.5 md:contents">
+        <div role="cell" className="order-2 flex min-w-0 items-center gap-2 md:contents">
+          <div className="shrink-0 whitespace-nowrap md:order-1 md:px-3 md:py-1.5">
             <TimeCell group={child} />
           </div>
-          <div className="min-w-0 flex-1">
+          <div className="min-w-0 flex-1 md:order-3 md:px-3 md:py-1.5">
             <SourceCell group={child} />
           </div>
         </div>
+        <div
+          role="cell"
+          className="order-1 flex min-w-0 items-start justify-between gap-2 md:contents"
+        >
+          <div className="min-w-0 flex-1 md:order-2 md:px-3 md:py-1.5">
+            <MessageCell group={child} />
+          </div>
+          <div className="shrink-0 whitespace-nowrap md:order-4 md:px-3 md:py-1.5">
+            <MessageResultBadge group={child} />
+          </div>
+        </div>
+      </div>
+
+      <ChevronRight className="size-3.5 shrink-0 text-fg-subtle md:hidden" aria-hidden="true" />
+      <Button
+        variant="ghost"
+        aria-label={`${t('gateway.deliveries.viewDetail')}: ${title}`}
+        className="absolute inset-0 rounded-md p-0 hover:bg-subtle/30 active:bg-subtle/50 md:hidden"
+        onClick={() => onOpenDetail(child)}
+      />
+
+      <div
+        role="cell"
+        className="hidden md:order-5 md:flex md:items-center md:justify-end md:gap-1 md:px-3 md:py-1.5"
+      >
         <Button
           size="sm"
           variant="ghost"
@@ -296,8 +282,8 @@ function FailedTargets({
 }: FailedTargetsProps) {
   const { t } = useI18n();
   return (
-    <section className="flex flex-col gap-1.5">
-      <h4 className="text-xs font-semibold text-fg-muted">
+    <section className="flex min-w-0 flex-col gap-1.5">
+      <h4 className="text-[11px] font-medium text-fg-muted">
         {t('gateway.deliveries.failedTargets', { count: jobs.length })}
       </h4>
       {jobs.map((job) => (
@@ -350,58 +336,6 @@ function FailedTargets({
   );
 }
 
-interface GroupDetailsProps {
-  group: MessageDeliveryGroup;
-  batchMode: boolean;
-  channelName: (job: DeliveryJob) => string;
-  selectedTargetIds: ReadonlySet<string>;
-  busyTargetId: string | null;
-  onToggleTarget: (id: string, checked: boolean) => void;
-  onRedriveTarget: (id: string) => void;
-  onOpenDetail: (group: MessageDeliveryGroup) => void;
-}
-
-function MobileGroupDetails({
-  group,
-  batchMode,
-  channelName,
-  selectedTargetIds,
-  busyTargetId,
-  onToggleTarget,
-  onRedriveTarget,
-  onOpenDetail,
-}: GroupDetailsProps) {
-  const { t } = useI18n();
-  const duplicates = group.duplicates ?? [];
-  const failed = batchMode ? retryableJobs(group) : [];
-  return (
-    <div className="flex flex-col gap-2.5">
-      {duplicates.length > 0 ? (
-        <section className="flex flex-col gap-1.5">
-          <h4 className="text-[11px] font-medium text-fg-muted">
-            {t('gateway.deliveries.duplicates', { count: duplicates.length })}
-          </h4>
-          <div className="flex flex-col gap-1.5">
-            {duplicates.map((child) => (
-              <MobileDuplicateCard key={child.key} child={child} onOpenDetail={onOpenDetail} />
-            ))}
-          </div>
-        </section>
-      ) : null}
-      {failed.length > 0 ? (
-        <FailedTargets
-          jobs={failed}
-          channelName={channelName}
-          selectedTargetIds={selectedTargetIds}
-          busyTargetId={busyTargetId}
-          onToggleTarget={onToggleTarget}
-          onRedriveTarget={onRedriveTarget}
-        />
-      ) : null}
-    </div>
-  );
-}
-
 export interface MessageDeliveryListProps {
   items: ReadonlyArray<MessageDeliveryGroup>;
   loading: boolean;
@@ -438,6 +372,7 @@ export function MessageDeliveryList({
   onRedriveTarget,
 }: MessageDeliveryListProps) {
   const { t } = useI18n();
+  const gridCols = batchMode ? GRID_COLS_BATCH : GRID_COLS;
 
   const expandButton = (key: string, title: string, expanded: boolean) => {
     const label = expanded ? t('gateway.deliveries.collapse') : t('gateway.deliveries.expand');
@@ -451,7 +386,7 @@ export function MessageDeliveryList({
         onClick={() => onToggleExpand(key)}
       >
         <ChevronRight
-          className={`size-4 motion-safe:transition-transform motion-safe:duration-180 motion-safe:ease-[cubic-bezier(0.2,0,0,1)] ${expanded ? 'rotate-90' : ''}`}
+          className={`size-4 motion-safe:transition-transform motion-safe:duration-200 motion-safe:ease-[cubic-bezier(0.22,1,0.36,1)] ${expanded ? 'rotate-90' : ''}`}
           aria-hidden="true"
         />
       </Button>
@@ -485,134 +420,191 @@ export function MessageDeliveryList({
     );
   };
 
+  if (loading) {
+    return (
+      <div className="flex flex-col gap-2 rounded-lg border border-border bg-surface p-3">
+        {[0, 1, 2, 3].map((idx) => (
+          <Skeleton key={idx} className="h-8 w-full" />
+        ))}
+      </div>
+    );
+  }
+
+  if (items.length === 0) {
+    return (
+      <EmptyState
+        title={t('gateway.deliveries.emptyTitle')}
+        description={t('gateway.deliveries.emptyDesc')}
+      />
+    );
+  }
+
   return (
-    <>
-      {loading ? (
-        <div className="flex flex-col gap-2 p-3">
-          {[0, 1, 2, 3].map((idx) => (
-            <Skeleton key={idx} className="h-8 w-full" />
-          ))}
+    <div
+      role="table"
+      aria-label={t('gateway.deliveries.title')}
+      className="flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto md:overflow-x-auto md:rounded-lg md:border md:border-border md:bg-surface"
+    >
+      <div
+        role="rowgroup"
+        className="hidden md:sticky md:top-0 md:z-10 md:block md:min-w-220 md:border-b md:border-border md:bg-subtle"
+      >
+        <div
+          role="row"
+          className={`grid items-center text-left text-[11px] font-medium tracking-wide text-fg-muted uppercase ${gridCols}`}
+        >
+          {batchMode ? (
+            <div role="columnheader" className="px-2 py-2">
+              <span className="sr-only">{t('gateway.deliveries.selectMail')}</span>
+            </div>
+          ) : null}
+          <div role="columnheader" className="px-1 py-2">
+            <span className="sr-only">{t('gateway.deliveries.col.expand')}</span>
+          </div>
+          <div role="columnheader" className="px-3 py-2">
+            {t('gateway.deliveries.col.time')}
+          </div>
+          <div role="columnheader" className="px-3 py-2">
+            {t('gateway.deliveries.col.message')}
+          </div>
+          <div role="columnheader" className="px-3 py-2">
+            {t('gateway.deliveries.col.source')}
+          </div>
+          <div role="columnheader" className="px-3 py-2">
+            {t('gateway.deliveries.col.result')}
+          </div>
+          <div role="columnheader" className="px-3 py-2 text-right">
+            {t('gateway.deliveries.col.actions')}
+          </div>
         </div>
-      ) : items.length === 0 ? (
-        <EmptyState
-          title={t('gateway.deliveries.emptyTitle')}
-          description={t('gateway.deliveries.emptyDesc')}
-        />
-      ) : (
-        <>
-          <div className="hidden md:block">
-            <table className="w-full min-w-220 table-fixed border-collapse text-left text-[13px]">
-              <caption className="sr-only">{t('gateway.deliveries.title')}</caption>
-              <thead className="sticky top-0 z-10 border-b border-border bg-subtle text-[11px] font-medium tracking-wide text-fg-muted uppercase">
-                <tr>
-                  {batchMode ? (
-                    <th scope="col" className="w-9 px-2 py-2 font-medium">
-                      <span className="sr-only">{t('gateway.deliveries.selectMail')}</span>
-                    </th>
-                  ) : null}
-                  <th scope="col" className="w-9 px-1 py-2 font-medium">
-                    <span className="sr-only">{t('gateway.deliveries.col.expand')}</span>
-                  </th>
-                  <th scope="col" className="w-34 px-3 py-2 font-medium">
-                    {t('gateway.deliveries.col.time')}
-                  </th>
-                  <th scope="col" className="px-3 py-2 font-medium">
-                    {t('gateway.deliveries.col.message')}
-                  </th>
-                  <th scope="col" className="w-48 px-3 py-2 font-medium">
-                    {t('gateway.deliveries.col.source')}
-                  </th>
-                  <th scope="col" className="w-29 px-3 py-2 font-medium">
-                    {t('gateway.deliveries.col.result')}
-                  </th>
-                  <th scope="col" className="w-40 px-3 py-2 text-right font-medium">
-                    {t('gateway.deliveries.col.actions')}
-                  </th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-border/80">
-                {items.map((group) => {
-                  const title = groupTitle(group, t);
-                  const duplicates = group.duplicates ?? [];
-                  const failed = batchMode ? retryableJobs(group) : [];
-                  const expandable = duplicates.length > 0 || failed.length > 0;
-                  const expanded = expandable && expandedKeys.has(group.key);
-                  return (
-                    <Fragment key={group.key}>
-                      <tr
-                        className={
-                          expanded
-                            ? 'bg-subtle/30 transition-colors duration-150 hover:bg-subtle/45'
-                            : 'transition-colors duration-150 hover:bg-subtle/40'
-                        }
-                      >
-                        {batchMode ? (
-                          <td className="px-2 py-1.5 align-middle">
-                            {selectMailCell(group, title)}
-                          </td>
-                        ) : null}
-                        <td className="relative px-1 py-1 align-middle">
-                          {expandable ? (
-                            expandButton(group.key, title, expanded)
-                          ) : (
-                            <span className="inline-block size-8" aria-hidden="true" />
-                          )}
-                        </td>
-                        <td className="px-3 py-1.5 align-middle whitespace-nowrap">
-                          <TimeCell group={group} />
-                        </td>
-                        <td className="min-w-0 px-3 py-1.5 align-middle">
-                          <MessageCell group={group} />
-                        </td>
-                        <td className="min-w-0 px-3 py-1.5 align-middle">
-                          <SourceCell group={group} />
-                        </td>
-                        <td className="px-3 py-1.5 align-middle whitespace-nowrap">
-                          <MessageResultBadge group={group} />
-                        </td>
-                        <td className="px-3 py-1.5 align-middle">
-                          <div className="flex items-center justify-end gap-1">
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              leadingIcon={<Eye className="size-3.5" />}
-                              onClick={() => onOpenDetail(group)}
-                            >
-                              {t('gateway.deliveries.viewDetail')}
-                            </Button>
-                            {renderRetry(group)}
+      </div>
+
+      <div
+        role="rowgroup"
+        className="flex min-w-0 flex-col gap-2 pb-1 md:min-w-220 md:gap-0 md:pb-0"
+      >
+        {items.map((group) => {
+          const title = groupTitle(group, t);
+          const duplicates = group.duplicates ?? [];
+          const failed = batchMode ? retryableJobs(group) : [];
+          const expandable = duplicates.length > 0 || failed.length > 0;
+          const expanded = expandable && expandedKeys.has(group.key);
+          const retryAction = renderRetry(group);
+          return (
+            <article
+              key={group.key}
+              className="flex min-w-0 shrink-0 flex-col overflow-hidden rounded-lg border border-border bg-surface md:rounded-none md:border-x-0 md:border-t-0 md:border-b md:border-border/80 md:bg-transparent md:last:border-b-0"
+            >
+              <div
+                role="row"
+                className={`flex min-w-0 items-center gap-1.5 px-3 transition-colors duration-150 md:grid md:gap-0 md:px-0 ${
+                  expanded ? 'md:bg-subtle/30 md:hover:bg-subtle/45' : 'md:hover:bg-subtle/40'
+                } ${gridCols}`}
+              >
+                {batchMode ? (
+                  <div role="cell" className="shrink-0 md:flex md:items-center md:px-2 md:py-1.5">
+                    {selectMailCell(group, title)}
+                  </div>
+                ) : null}
+
+                <div
+                  role="cell"
+                  className="order-3 hidden shrink-0 md:order-0 md:flex md:items-center md:justify-center md:px-1 md:py-1"
+                >
+                  {expandable ? (
+                    expandButton(group.key, title, expanded)
+                  ) : (
+                    <span className="inline-block size-8" aria-hidden="true" />
+                  )}
+                </div>
+
+                <div className="relative flex min-w-0 flex-1 flex-col gap-1.5 py-2.5 md:contents">
+                  <div role="cell" className="order-2 flex min-w-0 items-center gap-2 md:contents">
+                    <div className="shrink-0 whitespace-nowrap md:order-0 md:px-3 md:py-1.5">
+                      <TimeCell group={group} />
+                    </div>
+                    <div className="min-w-0 flex-1 md:order-2 md:px-3 md:py-1.5">
+                      <SourceCell group={group} />
+                    </div>
+                  </div>
+                  <div
+                    role="cell"
+                    className="order-1 flex min-w-0 items-start justify-between gap-2 md:contents"
+                  >
+                    <div className="min-w-0 flex-1 md:order-1 md:px-3 md:py-1.5">
+                      <MessageCell group={group} />
+                    </div>
+                    <div className="shrink-0 whitespace-nowrap md:order-3 md:px-3 md:py-1.5">
+                      <MessageResultBadge group={group} />
+                    </div>
+                  </div>
+                  <Button
+                    variant="ghost"
+                    aria-label={`${t('gateway.deliveries.viewDetail')}: ${title}`}
+                    className="absolute inset-0 rounded-md p-0 hover:bg-transparent active:bg-subtle/40 md:hidden"
+                    onClick={() => onOpenDetail(group)}
+                  />
+                </div>
+
+                {expandable || retryAction ? (
+                  <div className="flex shrink-0 flex-col items-center gap-1 md:hidden">
+                    {expandable ? expandButton(group.key, title, expanded) : null}
+                    {retryAction}
+                  </div>
+                ) : null}
+
+                <div
+                  role="cell"
+                  className="hidden md:order-4 md:flex md:items-center md:justify-end md:gap-1 md:px-3 md:py-1.5"
+                >
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    leadingIcon={<Eye className="size-3.5" />}
+                    onClick={() => onOpenDetail(group)}
+                  >
+                    {t('gateway.deliveries.viewDetail')}
+                  </Button>
+                  {retryAction}
+                </div>
+              </div>
+
+              {expandable ? (
+                <div className="mg-disclosure" inert={!expanded} aria-hidden={!expanded}>
+                  <div>
+                    <div className="flex min-w-0 flex-col gap-2.5 border-t border-border/60 bg-subtle/20 p-2.5 md:gap-0 md:border-border/45 md:p-0">
+                      {duplicates.length > 0 ? (
+                        <section className="flex min-w-0 flex-col gap-1.5 md:gap-0">
+                          <div className={`md:grid md:items-center ${gridCols}`}>
+                            {batchMode ? (
+                              <div className="hidden md:block" aria-hidden="true" />
+                            ) : null}
+                            <TreeRail continues />
+                            <h4 className="text-[11px] font-medium text-fg-muted md:col-span-5 md:px-3 md:pt-2 md:pb-1">
+                              {t('gateway.deliveries.duplicates', { count: duplicates.length })}
+                            </h4>
                           </div>
-                        </td>
-                      </tr>
-                      {expanded && duplicates.length > 0 ? (
-                        <>
-                          <tr className="mg-row-enter border-b-0 bg-subtle/20">
-                            {batchMode ? <td className="px-2 py-1" aria-hidden="true" /> : null}
-                            <td className="relative px-1 py-1" aria-hidden="true">
-                              <span className="pointer-events-none absolute inset-y-0 left-1/2 w-px -translate-x-1/2 bg-border-strong/70" />
-                            </td>
-                            <td colSpan={5} className="px-3 pt-2 pb-1">
-                              <span className="text-[11px] font-medium text-fg-muted">
-                                {t('gateway.deliveries.duplicates', { count: duplicates.length })}
-                              </span>
-                            </td>
-                          </tr>
-                          {duplicates.map((child, idx) => (
-                            <DuplicateTableRow
-                              key={child.key}
-                              child={child}
-                              batchMode={batchMode}
-                              continues={idx < duplicates.length - 1 || failed.length > 0}
-                              onOpenDetail={onOpenDetail}
-                            />
-                          ))}
-                        </>
+                          <div className="flex min-w-0 flex-col gap-1.5 md:gap-0">
+                            {duplicates.map((child, idx) => (
+                              <DuplicateRow
+                                key={child.key}
+                                child={child}
+                                batchMode={batchMode}
+                                gridCols={gridCols}
+                                continues={idx < duplicates.length - 1 || failed.length > 0}
+                                onOpenDetail={onOpenDetail}
+                              />
+                            ))}
+                          </div>
+                        </section>
                       ) : null}
-                      {expanded && failed.length > 0 ? (
-                        <tr className="mg-row-enter bg-subtle/20">
-                          {batchMode ? <td className="px-2 py-2" aria-hidden="true" /> : null}
-                          <TreeBranchCell continues={false} />
-                          <td colSpan={5} className="px-3 py-2.5">
+                      {failed.length > 0 ? (
+                        <div className={`min-w-0 md:grid md:items-stretch ${gridCols}`}>
+                          {batchMode ? (
+                            <div className="hidden md:block" aria-hidden="true" />
+                          ) : null}
+                          <TreeRail continues={false} branch />
+                          <div className="min-w-0 md:col-span-5 md:border-t md:border-border/45 md:px-3 md:py-2.5">
                             <FailedTargets
                               jobs={failed}
                               channelName={channelName}
@@ -621,81 +613,17 @@ export function MessageDeliveryList({
                               onToggleTarget={onToggleTarget}
                               onRedriveTarget={onRedriveTarget}
                             />
-                          </td>
-                        </tr>
+                          </div>
+                        </div>
                       ) : null}
-                    </Fragment>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-
-          <div className="flex flex-col gap-2 p-2 md:hidden">
-            {items.map((group) => {
-              const title = groupTitle(group, t);
-              const expandable =
-                (group.duplicates?.length ?? 0) > 0 ||
-                (batchMode && retryableJobs(group).length > 0);
-              const expanded = expandable && expandedKeys.has(group.key);
-              return (
-                <article
-                  key={group.key}
-                  className="flex flex-col overflow-hidden rounded-lg border border-border bg-surface"
-                >
-                  <div className="flex items-center gap-1 px-2.5">
-                    {batchMode ? selectMailCell(group, title) : null}
-                    <div className="relative flex min-w-0 flex-1 flex-col gap-1 py-2">
-                      <div className="flex min-w-0 items-start gap-2">
-                        <div className="min-w-0 flex-1">
-                          <MessageCell group={group} />
-                        </div>
-                        <MessageResultBadge group={group} />
-                      </div>
-                      <div className="flex min-w-0 items-center gap-2">
-                        <div className="shrink-0">
-                          <TimeCell group={group} />
-                        </div>
-                        <div className="min-w-0 flex-1">
-                          <SourceCell group={group} />
-                        </div>
-                      </div>
-                      <Button
-                        variant="ghost"
-                        aria-label={`${t('gateway.deliveries.viewDetail')}: ${title}`}
-                        className="absolute inset-0 rounded-md p-0 hover:bg-transparent active:bg-subtle/40"
-                        onClick={() => onOpenDetail(group)}
-                      />
-                    </div>
-                    <div className="flex shrink-0 flex-col items-center gap-1 empty:hidden">
-                      {expandable ? expandButton(group.key, title, expanded) : null}
-                      {renderRetry(group)}
                     </div>
                   </div>
-                  {expandable ? (
-                    <div className="mg-disclosure" inert={!expanded} aria-hidden={!expanded}>
-                      <div>
-                        <div className="border-t border-border/60 bg-subtle/20 p-2.5">
-                          <MobileGroupDetails
-                            group={group}
-                            batchMode={batchMode}
-                            channelName={channelName}
-                            selectedTargetIds={selectedTargetIds}
-                            busyTargetId={busyTargetId}
-                            onToggleTarget={onToggleTarget}
-                            onRedriveTarget={onRedriveTarget}
-                            onOpenDetail={onOpenDetail}
-                          />
-                        </div>
-                      </div>
-                    </div>
-                  ) : null}
-                </article>
-              );
-            })}
-          </div>
-        </>
-      )}
-    </>
+                </div>
+              ) : null}
+            </article>
+          );
+        })}
+      </div>
+    </div>
   );
 }

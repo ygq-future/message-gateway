@@ -13,16 +13,19 @@ export interface GuardDraft {
   idleMinutes: string;
   resident: boolean;
   skipLabels?: GuardSettings['skipLabels'];
+  remoteUrl: string;
 }
 
-export type GuardBusy = 'save' | 'download' | 'install' | 'retry' | 'test' | 'delete' | null;
+export type GuardBusy =
+  'save' | 'probe' | 'download' | 'install' | 'retry' | 'test' | 'delete' | null;
 
-export type GuardDraftError = 'threshold' | 'idle';
+export type GuardDraftError = 'threshold' | 'idle' | 'remoteUrl';
 
 export const EMPTY_GUARD_DRAFT: GuardDraft = {
   threshold: String(Number((defaultGuardSettings.threshold * 100).toFixed(2))),
   idleMinutes: String(Number((defaultGuardSettings.idleMs / 60_000).toFixed(5))),
   resident: false,
+  remoteUrl: '',
 };
 
 /**
@@ -61,6 +64,7 @@ export const GUARD_STATE_TONES = {
 export const GUARD_DRAFT_ERROR_KEYS = {
   threshold: 'hub.redaction.guard.validation.threshold',
   idle: 'hub.redaction.guard.validation.idle',
+  remoteUrl: 'hub.redaction.guard.validation.remoteUrl',
 } as const satisfies Record<GuardDraftError, TranslationKey>;
 
 const BYTE_UNITS = ['B', 'KB', 'MB', 'GB'] as const;
@@ -74,6 +78,7 @@ export function guardDraftFromSettings(settings: GuardSettings): GuardDraft {
         : String(Number((settings.idleMs / 60_000).toFixed(5))),
     resident: settings.idleMs === null,
     ...(settings.skipLabels ? { skipLabels: settings.skipLabels } : {}),
+    remoteUrl: settings.remoteUrl ?? '',
   };
 }
 
@@ -97,25 +102,29 @@ export function guardSettingsFromDraft(
     idleMs = Math.round(numericInput(draft.idleMinutes) * 60_000);
   }
 
+  const remoteUrl = draft.remoteUrl.trim();
   const parsed = guardSettingsSchema.safeParse({
     enabled,
     threshold,
     idleMs,
     ...(draft.skipLabels ? { skipLabels: draft.skipLabels } : {}),
+    ...(remoteUrl ? { remoteUrl } : {}),
   });
   if (parsed.success) return { ok: true, settings: parsed.data };
 
   const field = parsed.error.issues[0]?.path[0];
+  if (field === 'remoteUrl') return { ok: false, error: 'remoteUrl' };
   return { ok: false, error: field === 'threshold' ? 'threshold' : 'idle' };
 }
 
 /**
- * Download/load progress polls fast; an enabled+installed detector keeps a slow heartbeat so
- * idle release, standby wake-up and inference errors surface without a page reload.
+ * Download/load progress polls fast; an enabled+installed local detector keeps a slow heartbeat
+ * so idle release, standby wake-up and inference errors surface without a page reload.
  */
 export function guardPollInterval(status: GuardStatus | null | undefined): number | null {
   if (!status) return null;
   if (status.state === 'downloading' || status.state === 'loading') return GUARD_FAST_POLL_MS;
+  if (status.settings.remoteUrl) return null;
   if (status.installed && status.settings.enabled) return GUARD_IDLE_POLL_MS;
   return null;
 }
@@ -135,10 +144,10 @@ export function formatBytes(bytes: number): string {
   return `${rounded} ${BYTE_UNITS[exponent] ?? 'B'}`;
 }
 
-/** Retry only recovers a failed load/inference on an installed, enabled detector. */
+/** Retry recovers a failed load/inference on an active local or external detector. */
 export function guardRetryAvailable(status: GuardStatus): boolean {
   return (
-    status.installed &&
+    (status.installed || Boolean(status.settings.remoteUrl)) &&
     status.settings.enabled &&
     (status.error === 'load' || status.error === 'inference')
   );

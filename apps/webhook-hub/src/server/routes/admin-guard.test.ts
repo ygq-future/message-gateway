@@ -836,4 +836,67 @@ describe('AstrLink Guard admin API', () => {
       runtime.close();
     }
   });
+
+  it('probes an external AstrLink Guard URL and allows enabling & testing without local install', async () => {
+    const guard = new FakeGuardController({
+      installed: false,
+      state: 'missing',
+      detector: new TestGuardDetector(),
+    });
+    const runtime = createTestRuntime({ now: () => NOW_MS, guard });
+    try {
+      const app = createTestAdminApp(runtime);
+
+      const invalidProbe = await app.request('/api/guard/probe', {
+        method: 'POST',
+        headers: adminHeaders(),
+        body: JSON.stringify({ remoteUrl: 'ftp://invalid.local' }),
+      });
+      expect(invalidProbe.status).toBe(400);
+
+      const probe = await app.request('/api/guard/probe', {
+        method: 'POST',
+        headers: adminHeaders(),
+        body: JSON.stringify({ remoteUrl: 'http://100.89.187.0:18081/detect' }),
+      });
+      expect(probe.status).toBe(200);
+      expect(await probe.json()).toMatchObject({
+        ok: true,
+        available: true,
+        url: 'http://100.89.187.0:18081',
+        model: 'QuantumNous/astrlink-guard',
+        variant: 'int8',
+      });
+      expect(guard.probeUrls).toEqual(['http://100.89.187.0:18081']);
+
+      const saved = await putSettings(app, {
+        enabled: true,
+        threshold: 0.8,
+        idleMs: 300_000,
+        remoteUrl: 'http://100.89.187.0:18081/',
+      });
+      expect(saved.status).toBe(200);
+      const savedBody = (await saved.json()) as GuardEnvelope;
+      expect(savedBody).toMatchObject({
+        ok: true,
+        state: 'ready',
+        installed: false,
+        settings: { enabled: true, remoteUrl: 'http://100.89.187.0:18081' },
+      });
+      expect(getGuardSettings(runtime.db).remoteUrl).toBe('http://100.89.187.0:18081');
+
+      const tested = await app.request('/api/guard/test', {
+        method: 'POST',
+        headers: adminHeaders(),
+        body: JSON.stringify({ text: `联系人 ${NAME}` }),
+      });
+      expect(tested.status).toBe(200);
+      const testBody = (await tested.json()) as TestEnvelope;
+      expect(testBody.ok).toBe(true);
+      expect(testBody.text).not.toContain(NAME);
+      expect(testBody.spans).toHaveLength(1);
+    } finally {
+      runtime.close();
+    }
+  });
 });

@@ -38,7 +38,8 @@ export function GuardCard() {
     );
   }
 
-  const canTest = status.settings.enabled && status.installed;
+  const canTest =
+    status.settings.enabled && (status.installed || Boolean(status.settings.remoteUrl));
 
   return (
     <GuardCardView
@@ -46,6 +47,7 @@ export function GuardCard() {
       draft={guard.draft}
       installation={guard.installation}
       installationError={guard.installationError}
+      probeResult={guard.probeResult}
       busy={guard.busy}
       refreshing={guard.loading}
       loadError={guard.loadError}
@@ -62,6 +64,9 @@ export function GuardCard() {
         toggleEnabled: guard.toggleEnabled,
         changeDraft: guard.changeDraft,
         save: guard.saveSettings,
+        probeRemote: guard.probeRemote,
+        enableRemote: guard.enableRemote,
+        clearRemote: guard.clearRemote,
         download: guard.downloadModel,
         install: guard.installModel,
         retry: guard.retryModel,

@@ -10,7 +10,13 @@ import type {
 } from '@mg/shared/contracts';
 import type { AiPolicy } from '../../ai-policy';
 import type { AuditStatus } from '../../defaults';
-import type { GuardInstallation, GuardSettings, GuardStatus, GuardTestResult } from '../../guard';
+import type {
+  GuardInstallation,
+  GuardRemoteProbeResult,
+  GuardSettings,
+  GuardStatus,
+  GuardTestResult,
+} from '../../guard';
 import type {
   AiFailureDetail,
   AiFailureFilter,
@@ -1405,6 +1411,11 @@ export const hubApi = {
     }),
   installGuard: () => requestJson<GuardStatus>('/api/guard/install', { method: 'POST' }),
   downloadGuard: () => requestJson<GuardStatus>('/api/guard/download', { method: 'POST' }),
+  probeGuardRemote: (remoteUrl: string) =>
+    requestJson<GuardRemoteProbeResult & { ok: true }>('/api/guard/probe', {
+      method: 'POST',
+      body: JSON.stringify({ remoteUrl }),
+    }),
   retryGuard: () => requestJson<GuardStatus>('/api/guard/retry', { method: 'POST' }),
   getGuardInstallation: () => requestJson<GuardInstallation>('/api/guard/installation'),
   testGuard: (text: string) =>

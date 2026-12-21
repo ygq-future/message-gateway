@@ -2,7 +2,13 @@ import { createHmac } from 'node:crypto';
 import { issueSessionToken, type RuntimeSecrets, type ServiceLogger } from '@mg/shared';
 import type { Hono } from 'hono';
 import { defaultGuardSettings } from '../defaults';
-import type { GuardInstallation, GuardSettings, GuardStatus, GuardTestResult } from '../guard';
+import type {
+  GuardInstallation,
+  GuardRemoteProbeResult,
+  GuardSettings,
+  GuardStatus,
+  GuardTestResult,
+} from '../guard';
 import { createWebhookHubAdminApp, createWebhookHubPublicApp } from './index';
 import {
   beginAiProviderProbe,
@@ -109,6 +115,8 @@ export interface FakeGuardOptions {
   deleteError?: Error;
   /** Mirrors a manager that rejects outright instead of recording a status. */
   deleteThrows?: Error;
+  /** Result returned by `probeRemote`; defaults to a healthy probe result. */
+  probeResult?: GuardRemoteProbeResult;
 }
 
 export const FAKE_GUARD_INSTALLATION: GuardInstallation = {
@@ -140,6 +148,7 @@ export class FakeGuardController implements GuardController {
   readonly configured: GuardSettings[] = [];
   downloadCount = 0;
   installCount = 0;
+  probeUrls: string[] = [];
   retryCount = 0;
   testCount = 0;
   deleteCount = 0;
@@ -157,6 +166,7 @@ export class FakeGuardController implements GuardController {
   private readonly testError: Error | undefined;
   private readonly deleteError: Error | undefined;
   private readonly deleteThrows: Error | undefined;
+  private readonly probeResultValue: GuardRemoteProbeResult | undefined;
   private readonly installationValue: GuardInstallation;
 
   constructor(options?: FakeGuardOptions) {
@@ -173,6 +183,7 @@ export class FakeGuardController implements GuardController {
     this.testError = options?.testError;
     this.deleteError = options?.deleteError;
     this.deleteThrows = options?.deleteThrows;
+    this.probeResultValue = options?.probeResult;
     this.installationValue = options?.installation ?? FAKE_GUARD_INSTALLATION;
   }
 
@@ -185,6 +196,10 @@ export class FakeGuardController implements GuardController {
     const wasEnabled = this.currentSettings.enabled;
     this.configured.push(settings);
     this.currentSettings = settings;
+    if (settings.remoteUrl) {
+      this.currentState = settings.enabled ? 'ready' : 'installed';
+      return;
+    }
     if (settings.enabled && !wasEnabled && this.currentInstalled) {
       this.currentState = 'loading';
     }
@@ -225,6 +240,20 @@ export class FakeGuardController implements GuardController {
     return Promise.resolve();
   }
 
+  probeRemote(url: string): Promise<GuardRemoteProbeResult> {
+    this.probeUrls.push(url);
+    if (this.probeResultValue) {
+      return Promise.resolve({ ...this.probeResultValue, url });
+    }
+    return Promise.resolve({
+      available: true,
+      url,
+      latencyMs: 12,
+      model: 'QuantumNous/astrlink-guard',
+      variant: 'int8',
+    });
+  }
+
   retry(): Promise<void> {
     this.retryCount += 1;
     if (this.retryError) return Promise.reject(this.retryError);
@@ -240,7 +269,7 @@ export class FakeGuardController implements GuardController {
   async test(text: string): Promise<GuardTestResult> {
     this.testCount += 1;
     if (this.testError) throw this.testError;
-    if (!this.currentInstalled || !this.currentDetector) {
+    if ((!this.currentInstalled && !this.currentSettings.remoteUrl) || !this.currentDetector) {
       throw new Error('AstrLink Guard model is not available');
     }
     const spans = await this.currentDetector.detect(text);

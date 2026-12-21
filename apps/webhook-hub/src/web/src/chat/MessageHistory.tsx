@@ -1,12 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import {
-  AnimatedNotice,
-  ConfirmDialog,
-  DrawerPresence,
-  ScrollArea,
-  useI18n,
-  useToast,
-} from '@mg/ui';
+import { AnimatedNotice, ConfirmDialog, DrawerPresence, useI18n, useToast } from '@mg/ui';
 import { DEFAULT_PAGE_SIZE as PAGE_SIZE } from '../../../defaults';
 import { collectorApi, type OutboxEntry } from '../mail/api';
 import { normalizeListOffset } from '../pagination';
@@ -385,39 +378,33 @@ export function MessageHistory({ onImportAudit }: MessageHistoryProps) {
       </div>
 
       <div
-        className="flex min-h-0 flex-1 flex-col"
+        className={`flex min-h-0 flex-1 flex-col transition-opacity duration-150 ${
+          loading && data ? 'opacity-65' : 'opacity-100'
+        }`}
         aria-busy={loading}
         inert={loading || Boolean(error)}
       >
-        <ScrollArea
-          horizontal
-          label={t('gateway.deliveries.title')}
-          className={`flex-1 rounded-lg border border-border bg-surface transition-opacity duration-150 ${
-            loading && data ? 'opacity-65' : 'opacity-100'
-          }`}
-        >
-          <MessageDeliveryList
-            items={items}
-            loading={loading && !data}
-            expandedKeys={expandedKeys}
-            batchMode={batchMode}
-            selectedMailIds={selectedMailIds}
-            selectedTargetIds={selectedTargetIds}
-            busyGroupKey={busyGroupKey}
-            busyTargetId={busyTargetId}
-            channelName={channelName}
-            onToggleExpand={toggleExpand}
-            onToggleMail={toggleMailSelect}
-            onToggleTarget={toggleTargetSelect}
-            onOpenDetail={(group) => setDetailKey(group.key)}
-            onRetryGroup={(group) => {
-              void handleRetryGroup(group);
-            }}
-            onRedriveTarget={(id) => {
-              void handleRedriveTarget(id);
-            }}
-          />
-        </ScrollArea>
+        <MessageDeliveryList
+          items={items}
+          loading={loading && !data}
+          expandedKeys={expandedKeys}
+          batchMode={batchMode}
+          selectedMailIds={selectedMailIds}
+          selectedTargetIds={selectedTargetIds}
+          busyGroupKey={busyGroupKey}
+          busyTargetId={busyTargetId}
+          channelName={channelName}
+          onToggleExpand={toggleExpand}
+          onToggleMail={toggleMailSelect}
+          onToggleTarget={toggleTargetSelect}
+          onOpenDetail={(group) => setDetailKey(group.key)}
+          onRetryGroup={(group) => {
+            void handleRetryGroup(group);
+          }}
+          onRedriveTarget={(id) => {
+            void handleRedriveTarget(id);
+          }}
+        />
       </div>
       <Pager
         total={data?.total ?? 0}

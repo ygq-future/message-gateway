@@ -253,6 +253,7 @@ export const hubDictionary = defineDictionary({
     'redaction.guard.desc':
       '在本地识别姓名、住址等需要结合上下文判断的隐私信息，仅处理发往 AI 的内容，模型约需 39 MB 磁盘空间。',
     'redaction.guard.size': '39M 模型',
+    'redaction.guard.remoteBadge': '外部模型',
     'redaction.guard.state.missing': '未安装',
     'redaction.guard.state.downloading': '下载中',
     'redaction.guard.state.stopped': '已停止',
@@ -263,7 +264,21 @@ export const hubDictionary = defineDictionary({
     'redaction.guard.enabled': '启用本地隐私检测',
     'redaction.guard.enabledHint':
       '仅处理发往 AI 的内容；关闭后立即释放内存并保留已安装文件，可随时重新启用。',
-    'redaction.guard.missingHint': '先安装模型，才能启用本地隐私检测。',
+    'redaction.guard.missingHint': '先安装本地模型或配置外部服务地址，才能启用隐私检测。',
+    'redaction.guard.remoteEnabledHint':
+      '使用自定义外部 AstrLink Guard 服务检测发往 AI 的内容，无需本地安装模型。',
+    'redaction.guard.remote.label': '外部模型服务 URL（可选）',
+    'redaction.guard.remote.placeholder': '例如 http://100.89.187.0:18081',
+    'redaction.guard.remote.hint':
+      '填写后点击「检测可用性」校验 /health 与 /detect；可用时无需本地安装即可直接启用。',
+    'redaction.guard.remote.probe': '检测可用性',
+    'redaction.guard.remote.enable': '保存并启用',
+    'redaction.guard.remote.save': '保存地址',
+    'redaction.guard.remote.clear': '清除',
+    'redaction.guard.remote.probeOk': '服务可用 · {model} · {ms} ms',
+    'redaction.guard.remote.probeFailed': '检测不可用：{message}',
+    'redaction.guard.remote.probeOkToast': '外部 AstrLink Guard 可用（{ms} ms）',
+    'redaction.guard.remote.probeFailedToast': '外部 AstrLink Guard 不可用：{message}',
     'redaction.guard.skipLabels': '忽略的 Guard 实体标签',
     'redaction.guard.skipHint': 'Guard 会保留所选类型的原文，独立的正则脱敏规则仍然生效。',
     'redaction.guard.skipPlaceholder': '输入标签后按回车，如 private_date',
@@ -328,6 +343,7 @@ export const hubDictionary = defineDictionary({
     'redaction.guard.fallback': '模型不可用时自动回退到正则脱敏，消息投递不受影响。',
     'redaction.guard.validation.threshold': '阈值需为 0 到 100 之间的百分比。',
     'redaction.guard.validation.idle': '空闲卸载需在 1 秒到 24 小时（1440 分钟）之间。',
+    'redaction.guard.validation.remoteUrl': '请输入有效的 http:// 或 https:// 外部服务地址。',
 
     // AI
     'ai.title': 'AI 节点',
@@ -1151,6 +1167,7 @@ export const hubDictionary = defineDictionary({
     'redaction.guard.desc':
       'Detect contextual names, addresses and other personal information locally. Only AI-bound content is scanned; the model uses about 39 MB of disk space.',
     'redaction.guard.size': '39M model',
+    'redaction.guard.remoteBadge': 'External model',
     'redaction.guard.state.missing': 'Not installed',
     'redaction.guard.state.downloading': 'Downloading',
     'redaction.guard.state.stopped': 'Stopped',
@@ -1161,7 +1178,22 @@ export const hubDictionary = defineDictionary({
     'redaction.guard.enabled': 'Enable local privacy detection',
     'redaction.guard.enabledHint':
       'Only AI-bound content is scanned; disabling releases RAM but keeps installed files for re-enabling.',
-    'redaction.guard.missingHint': 'Install the model before enabling local privacy detection.',
+    'redaction.guard.missingHint':
+      'Install the local model or configure an external service URL before enabling privacy detection.',
+    'redaction.guard.remoteEnabledHint':
+      'Uses your external AstrLink Guard service for AI-bound content without installing local weights.',
+    'redaction.guard.remote.label': 'External service URL (optional)',
+    'redaction.guard.remote.placeholder': 'e.g. http://100.89.187.0:18081',
+    'redaction.guard.remote.hint':
+      'Verify /health and /detect first; when available, enable directly without local model installation.',
+    'redaction.guard.remote.probe': 'Check availability',
+    'redaction.guard.remote.enable': 'Save & enable',
+    'redaction.guard.remote.save': 'Save URL',
+    'redaction.guard.remote.clear': 'Clear',
+    'redaction.guard.remote.probeOk': 'Available · {model} · {ms} ms',
+    'redaction.guard.remote.probeFailed': 'Unavailable: {message}',
+    'redaction.guard.remote.probeOkToast': 'External AstrLink Guard available ({ms} ms)',
+    'redaction.guard.remote.probeFailedToast': 'External AstrLink Guard unavailable: {message}',
     'redaction.guard.skipLabels': 'Skip Guard labels',
     'redaction.guard.skipHint':
       'Guard keeps the original text for these labels. Independent regex rules still apply.',
@@ -1236,6 +1268,7 @@ export const hubDictionary = defineDictionary({
     'redaction.guard.validation.threshold': 'Threshold must be a percentage between 0 and 100.',
     'redaction.guard.validation.idle':
       'Idle unload must be between 1 second and 24 hours (1440 minutes).',
+    'redaction.guard.validation.remoteUrl': 'Enter a valid http:// or https:// service base URL.',
 
     // AI
     'ai.title': 'AI Nodes',
