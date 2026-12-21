@@ -224,6 +224,8 @@ export const hubNotificationsZhCn = {
   'home.enable': '启用接入',
   'settings.tab.privacy': '隐私与脱敏',
   'settings.tab.network': '网络与代理',
+  'settings.tab.account': '账号与安全',
+  'settings.tab.appearance': '外观与偏好',
 
   // Unified 8-State Audits
   'audits.outcomeFilter.all': '全部状态',
@@ -511,6 +513,8 @@ export const hubNotificationsEnUs = {
   'home.enable': 'Enable source',
   'settings.tab.privacy': 'Privacy & Redaction',
   'settings.tab.network': 'Network & Proxy',
+  'settings.tab.account': 'Account & Security',
+  'settings.tab.appearance': 'Appearance',
 
   // Unified 8-State Audits
   'audits.outcomeFilter.all': 'All outcomes',

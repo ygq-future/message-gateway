@@ -56,6 +56,9 @@ import type {
   RedactionRuleInput,
   RedactionTestResult,
   SourceInput,
+  TwoFactorRecoveryResponse,
+  TwoFactorSetupResponse,
+  TwoFactorStatus,
 } from './types-sources';
 
 export type {
@@ -82,16 +85,47 @@ export const hubApi = {
       skipUnauthorizedEvent: true,
     }),
   login: (password: string) =>
-    requestJson<{ ok: true }>('/api/auth/login', {
+    requestJson<{ ok: true; mfaRequired?: boolean }>('/api/auth/login', {
       method: 'POST',
       body: JSON.stringify({ password }),
       skipUnauthorizedEvent: true,
     }),
+  verifyMfa: (code: string) =>
+    requestJson<{ ok: true; usedRecoveryCode?: boolean; remainingRecoveryCodes?: number }>(
+      '/api/auth/2fa/verify',
+      {
+        method: 'POST',
+        body: JSON.stringify({ code }),
+        skipUnauthorizedEvent: true,
+      },
+    ),
   logout: () => requestJson<{ ok: true }>('/api/auth/logout', { method: 'POST' }),
+  logoutAll: () => requestJson<{ ok: true }>('/api/auth/logout-all', { method: 'POST' }),
   changePassword: (currentPassword: string, newPassword: string) =>
     requestJson<{ ok: true }>('/api/auth/change-password', {
       method: 'POST',
       body: JSON.stringify({ currentPassword, newPassword }),
+    }),
+  getTwoFactorStatus: () => requestJson<TwoFactorStatus>('/api/auth/2fa/status'),
+  setupTwoFactor: (currentPassword: string) =>
+    requestJson<TwoFactorSetupResponse>('/api/auth/2fa/setup', {
+      method: 'POST',
+      body: JSON.stringify({ currentPassword }),
+    }),
+  confirmTwoFactor: (code: string) =>
+    requestJson<TwoFactorRecoveryResponse & { enabled: true }>('/api/auth/2fa/confirm', {
+      method: 'POST',
+      body: JSON.stringify({ code }),
+    }),
+  disableTwoFactor: (currentPassword: string, code: string) =>
+    requestJson<{ ok: true; enabled: false }>('/api/auth/2fa/disable', {
+      method: 'POST',
+      body: JSON.stringify({ currentPassword, code }),
+    }),
+  regenerateRecoveryCodes: (currentPassword: string, code: string) =>
+    requestJson<TwoFactorRecoveryResponse>('/api/auth/2fa/recovery-codes/regenerate', {
+      method: 'POST',
+      body: JSON.stringify({ currentPassword, code }),
     }),
 
   // Overview

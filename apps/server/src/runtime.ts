@@ -1,9 +1,10 @@
-import { DEFAULT_PORTS } from '@mg/shared/defaults';
+import { DEFAULT_PORTS, DEFAULT_WEBHOOK_MAX_BODY_BYTES } from '@mg/shared/defaults';
 import path from 'node:path';
 import {
   INTERNAL_MAIL_SOURCE_KEY,
   createServiceLogger,
   loadRuntimeSecrets,
+  parseTrustedProxyIps,
   type CanonicalEvent,
   type ChannelAliasSummary,
   type GatewayDeliveryStatusItem,
@@ -125,6 +126,7 @@ import {
 } from './network';
 import { getDefaultProxyUrl, getGuardSettings, setGuardSettings } from './settings';
 import { createOutboundFetch } from './outbound-proxy';
+import { createHubAuthSecurity, type HubAuthSecurity } from './auth-security';
 
 /**
  * Runtime seam for the optional AstrLink Guard lifecycle. `GuardManager` satisfies this
@@ -210,6 +212,10 @@ export interface CreateWebhookHubRuntimeOptions {
   adminPort?: number;
   /** In-process mail-collector port; production wires the concrete adapter in the launcher. */
   mailSources?: MailSourcePort;
+  /** Trusted reverse-proxy IPs/CIDRs allowed to supply forwarded client IP headers. */
+  trustedProxyIps?: readonly string[];
+  /** Hard byte limit enforced before buffering/authenticating webhook requests. */
+  webhookMaxBodyBytes?: number;
 }
 
 export interface AnalyzeEventOptions {
@@ -239,6 +245,9 @@ export interface WebhookHubRuntime {
   readonly guard: GuardController;
   readonly network: IngressNetworkController;
   readonly adminPort: number;
+  readonly authSecurity: HubAuthSecurity;
+  readonly trustedProxyIps: readonly string[];
+  readonly webhookMaxBodyBytes: number;
   /** In-process internal-mail ingestion used by the mail collector outbox. */
   ingestMailEvent(input: InternalMailIngestInput): Promise<InternalMailIngestResult>;
   emitEvent(event: CanonicalEvent, context: WebhookHubEventContext): Promise<void>;
@@ -263,6 +272,10 @@ export function createWebhookHubRuntime(
   ensureBuiltInRedactionRules(db, now());
   const adminPort =
     options?.adminPort ?? Number(Bun.env.WEBHOOK_HUB_ADMIN_PORT ?? DEFAULT_PORTS.webhookHubAdmin);
+  const trustedProxyIps =
+    options?.trustedProxyIps ?? parseTrustedProxyIps(Bun.env.TRUSTED_PROXY_IPS);
+  const webhookMaxBodyBytes = options?.webhookMaxBodyBytes ?? DEFAULT_WEBHOOK_MAX_BODY_BYTES;
+  const authSecurity = createHubAuthSecurity(db, secrets.encryptKey, { now });
   const network = createIngressNetwork({
     db,
     now,
@@ -366,6 +379,9 @@ export function createWebhookHubRuntime(
     guard,
     network,
     adminPort,
+    authSecurity,
+    trustedProxyIps,
+    webhookMaxBodyBytes,
     ingestMailEvent: (input) => ingestInternalMail(runtime, input, processMail),
     async emitEvent(event, context): Promise<void> {
       if (options?.onEvent) {

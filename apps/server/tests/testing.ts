@@ -82,6 +82,8 @@ export interface TestRuntimeOptions {
   adminPort?: number;
   gateway?: ChatGatewayPort;
   mailSources?: MailSourcePort;
+  trustedProxyIps?: readonly string[];
+  webhookMaxBodyBytes?: number;
 }
 
 export function createTestRuntime(options?: TestRuntimeOptions): WebhookHubRuntime {
@@ -99,6 +101,10 @@ export function createTestRuntime(options?: TestRuntimeOptions): WebhookHubRunti
     ...(options?.mailSources ? { mailSources: options.mailSources } : {}),
     ...(options?.networkInterfaces ? { networkInterfaces: options.networkInterfaces } : {}),
     ...(options?.applyIngressBind ? { applyIngressBind: options.applyIngressBind } : {}),
+    ...(options?.trustedProxyIps ? { trustedProxyIps: options.trustedProxyIps } : {}),
+    ...(options?.webhookMaxBodyBytes !== undefined
+      ? { webhookMaxBodyBytes: options.webhookMaxBodyBytes }
+      : {}),
   });
 }
 

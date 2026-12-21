@@ -1,5 +1,6 @@
 import {
   APP_VERSION,
+  attachRequestRemoteIp,
   createServiceLogger,
   loadRuntimeSecrets,
   pushDispatchResponseSchema,
@@ -272,7 +273,8 @@ async function startComposed(
       publicServer = Bun.serve({
         hostname: target.host,
         port: target.port,
-        fetch: (request) => {
+        fetch: (request, server) => {
+          attachRequestRemoteIp(request, server.requestIP(request)?.address);
           if (!publicFetchRef.current) throw new Error('Public app is not ready');
           return publicFetchRef.current(request);
         },
@@ -281,7 +283,8 @@ async function startComposed(
       try {
         publicServer = Bun.serve({
           ...previous,
-          fetch: (request) => {
+          fetch: (request, server) => {
+            attachRequestRemoteIp(request, server.requestIP(request)?.address);
             if (!publicFetchRef.current) throw new Error('Public app is not ready');
             return publicFetchRef.current(request);
           },
@@ -324,7 +327,10 @@ async function startComposed(
     publicServer = Bun.serve({
       hostname: startupBind.host,
       port: startupBind.port,
-      fetch: (request) => composed.publicApp.fetch(request),
+      fetch: (request, server) => {
+        attachRequestRemoteIp(request, server.requestIP(request)?.address);
+        return composed.publicApp.fetch(request);
+      },
     });
     composed.runtime.network.markApplied(startupBind);
   } catch (err) {
@@ -344,7 +350,10 @@ async function startComposed(
         hostname: endpoints.adminHost,
         port: endpoints.adminPort,
         idleTimeout: 30,
-        fetch: (request) => composed.adminApp.fetch(request),
+        fetch: (request, server) => {
+          attachRequestRemoteIp(request, server.requestIP(request)?.address);
+          return composed.adminApp.fetch(request);
+        },
       });
     } catch (err) {
       composed.runtime.logger.error('server', 'Failed to start admin listener', {

@@ -605,6 +605,31 @@ function runQualityGate(args) {
   );
 }
 
+async function runAuthRecovery(action, args) {
+  const { resolveDataDir } = await import('../packages/shared/src/runtime/bootstrap.ts');
+  const { UNIFIED_DATABASE_FILENAME } = await import('../apps/server/src/database.ts');
+  const { openWebhookHubDatabase } = await import('../apps/server/src/db/index.ts');
+  const { clearPersistedAuthLockouts, resetPersistedAdminMfa } =
+    await import('../apps/server/src/auth-security.ts');
+  const dataDir = resolveDataDir({ argv: args });
+  const dbPath = path.join(dataDir, UNIFIED_DATABASE_FILENAME);
+  if (!existsSync(dbPath)) {
+    throw new Error(`Database not found at ${dbPath}`);
+  }
+  const handle = openWebhookHubDatabase(dbPath);
+  try {
+    if (action === 'unlock') {
+      clearPersistedAuthLockouts(handle);
+      console.log(`[OK] Cleared admin auth lockouts in ${dbPath}`);
+    } else {
+      const nextEpoch = resetPersistedAdminMfa(handle);
+      console.log(`[OK] Reset admin 2FA and bumped session epoch to ${nextEpoch} in ${dbPath}`);
+    }
+  } finally {
+    handle.close();
+  }
+}
+
 async function main() {
   const [command, ...args] = process.argv.slice(2);
   if (args.includes('--only') || args.some((arg) => arg.startsWith('--only=')))
@@ -642,12 +667,18 @@ async function main() {
     case 'commit-msg':
       checkCommitMsgFile(args[0]);
       break;
+    case 'unlock-auth':
+      await runAuthRecovery('unlock', args);
+      break;
+    case 'reset-2fa':
+      await runAuthRecovery('reset-2fa', args);
+      break;
     case 'commit-range':
       checkCommitRange(args[0]);
       break;
     default:
       console.error(
-        'Usage: bun scripts/ctl.mjs <dev|start|stop|restart|status|build|quality|commit-msg|commit-range> [options]',
+        'Usage: bun scripts/ctl.mjs <dev|start|stop|restart|status|build|quality|unlock-auth|reset-2fa|commit-msg|commit-range> [options]',
       );
       process.exit(1);
   }

@@ -1,7 +1,11 @@
 import { createHash, randomUUID } from 'node:crypto';
 import {
+  BodyTooLargeError,
   CANONICAL_EVENT_SCHEMA_VERSION,
+  DEFAULT_WEBHOOK_MAX_BODY_BYTES,
   canonicalEventSchema,
+  readBodyWithLimit,
+  resolveClientIp,
   type CanonicalEvent,
 } from '@mg/shared';
 import type { Context } from 'hono';
@@ -12,12 +16,6 @@ import type { WebhookHubRuntime } from '../runtime';
 import { authenticateSource } from './auth';
 import { claimDedupKey, releaseDedupKey } from './dedup';
 import { FixedWindowRateLimiter } from './rate-limiter';
-
-function resolveClientIp(headers: Headers): string {
-  const forwarded = headers.get('x-forwarded-for')?.split(',')[0]?.trim();
-  if (forwarded) return forwarded;
-  return headers.get('x-real-ip')?.trim() || headers.get('cf-connecting-ip')?.trim() || 'unknown';
-}
 
 function resolveDedupKey(
   source: SourceConfig,
@@ -91,7 +89,7 @@ export function createWebhookHookHandler(runtime: WebhookHubRuntime) {
     const source = findSourceByKey(runtime.db, sourceKey);
     if (!source || !source.enabled) return c.json({ ok: false, error: 'Not Found' }, 404);
 
-    const clientIp = resolveClientIp(c.req.raw.headers);
+    const clientIp = resolveClientIp(c.req.raw, runtime.trustedProxyIps);
     const rate = limiter.check(
       `${source.key}:${clientIp}`,
       source.rateLimit.limit,
@@ -103,7 +101,18 @@ export function createWebhookHookHandler(runtime: WebhookHubRuntime) {
       return c.json({ ok: false, error: 'Too Many Requests' }, 429);
     }
 
-    const rawBody = Buffer.from(await c.req.arrayBuffer());
+    let rawBody: Buffer;
+    try {
+      rawBody = await readBodyWithLimit(
+        c.req.raw,
+        runtime.webhookMaxBodyBytes ?? DEFAULT_WEBHOOK_MAX_BODY_BYTES,
+      );
+    } catch (err) {
+      if (err instanceof BodyTooLargeError) {
+        return c.json({ ok: false, error: 'Payload Too Large' }, 413);
+      }
+      throw err;
+    }
     const query = new URL(c.req.url).searchParams;
 
     let secret: string | null;

@@ -25,12 +25,15 @@ import { hubApi, type HubSettings } from '../api';
 import { gatewayApi, type GatewaySettings } from '../api/chat';
 import { MailDedupSettings } from '../features/source/MailDedupSettings';
 import { NetworkSettings } from '../features/network/NetworkSettings';
+import { TwoFactorSection } from '../features/security/TwoFactorSection';
 import { RedactionPage } from './RedactionPage';
 
 export function SettingsPage({
   onOpenDryRun,
+  onSignedOutAll,
 }: {
   onOpenDryRun?: () => void;
+  onSignedOutAll?: () => void;
 } = {}) {
   const { t } = useI18n();
   const toast = useToast();
@@ -417,7 +420,14 @@ export function SettingsPage({
                     </div>
                   </form>
                 </section>
-
+              </div>
+            ),
+          },
+          {
+            value: 'account',
+            label: t('hub.settings.tab.account'),
+            content: (
+              <div className="flex flex-col gap-4">
                 <section className="flex flex-col gap-3 rounded-lg border border-border bg-surface p-4">
                   <div className="flex items-center gap-2">
                     <KeyRound className="size-4 text-fg-muted" aria-hidden="true" />
@@ -467,12 +477,23 @@ export function SettingsPage({
                         {passwordError}
                       </p>
                     ) : null}
-                    <Button type="submit" size="sm" loading={changingPassword}>
-                      {t('hub.settings.changePassword')}
-                    </Button>
+                    <div>
+                      <Button type="submit" size="sm" loading={changingPassword}>
+                        {t('hub.settings.changePassword')}
+                      </Button>
+                    </div>
                   </form>
                 </section>
 
+                <TwoFactorSection onSignedOutAll={onSignedOutAll} />
+              </div>
+            ),
+          },
+          {
+            value: 'appearance',
+            label: t('hub.settings.tab.appearance'),
+            content: (
+              <div className="flex flex-col gap-4">
                 <section className="flex flex-col gap-3 rounded-lg border border-border bg-surface p-4">
                   <div className="flex items-center gap-2">
                     <Palette className="size-4 text-fg-muted" aria-hidden="true" />

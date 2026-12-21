@@ -125,12 +125,23 @@ function HubConsole() {
     setAuthError(null);
     setAuthSubmitting(true);
     try {
-      await hubApi.login(password);
+      const res = await hubApi.login(password);
+      if (res.mfaRequired) {
+        setAuthStatus((prev) => ({
+          ok: true,
+          authenticated: false,
+          needsPasswordSetup: false,
+          mode: prev?.mode ?? 'production',
+          mfaRequired: true,
+        }));
+        return;
+      }
       setAuthStatus({
         ok: true,
         authenticated: true,
         needsPasswordSetup: false,
         mode: authStatus?.mode ?? 'production',
+        mfaRequired: false,
       });
     } catch (err) {
       setAuthError(err instanceof Error ? err.message : String(err));
@@ -139,12 +150,49 @@ function HubConsole() {
     }
   };
 
+  const handleVerifyMfa = async (code: string) => {
+    setAuthError(null);
+    setAuthSubmitting(true);
+    try {
+      await hubApi.verifyMfa(code);
+      setAuthStatus({
+        ok: true,
+        authenticated: true,
+        needsPasswordSetup: false,
+        mode: authStatus?.mode ?? 'production',
+        mfaRequired: false,
+        mfaEnabled: true,
+      });
+    } catch (err) {
+      setAuthError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setAuthSubmitting(false);
+    }
+  };
+
+  const handleCancelMfa = () => {
+    void hubApi.logout().finally(() => {
+      setAuthError(null);
+      setAuthStatus((prev) =>
+        prev ? { ...prev, authenticated: false, mfaRequired: false } : prev,
+      );
+    });
+  };
+
   const handleLogout = useCallback(() => {
     void hubApi.logout().finally(() => {
       clearDrawerDrafts();
       setAuthError(null);
-      setAuthStatus((prev) => (prev ? { ...prev, authenticated: false } : prev));
+      setAuthStatus((prev) =>
+        prev ? { ...prev, authenticated: false, mfaRequired: false } : prev,
+      );
     });
+  }, []);
+
+  const handleSignedOutAll = useCallback(() => {
+    clearDrawerDrafts();
+    setAuthError(null);
+    setAuthStatus((prev) => (prev ? { ...prev, authenticated: false, mfaRequired: false } : prev));
   }, []);
 
   if (!authStatus) {
@@ -172,7 +220,10 @@ function HubConsole() {
         version={APP_VERSION}
         loading={authSubmitting}
         error={authError}
+        mfaRequired={authStatus?.mfaRequired === true}
         onSubmit={handleLogin}
+        onVerifyMfa={handleVerifyMfa}
+        onCancelMfa={handleCancelMfa}
       />
     );
   }
@@ -207,7 +258,12 @@ function HubConsole() {
             }}
           />
         ) : null}
-        {section === 'settings' ? <SettingsPage onOpenDryRun={() => navigate('dryRun')} /> : null}
+        {section === 'settings' ? (
+          <SettingsPage
+            onOpenDryRun={() => navigate('dryRun')}
+            onSignedOutAll={handleSignedOutAll}
+          />
+        ) : null}
       </AppShell>
     </AiReadinessProvider>
   );

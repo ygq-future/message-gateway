@@ -404,6 +404,7 @@ describe('@mg/shared Cookie session middleware + Admin Auth routes', () => {
       authenticated: false,
       needsPasswordSetup: true,
       mode: 'local',
+      mfaRequired: false,
     });
 
     const loginBeforeSetup = await app.request('/api/auth/login', {

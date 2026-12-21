@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'bun:test';
-import { computeInboundHmac, type CanonicalEvent } from '@mg/shared';
+import { attachRequestRemoteIp, computeInboundHmac, type CanonicalEvent } from '@mg/shared';
 import type { Hono } from 'hono';
+import { FixedWindowRateLimiter } from '../../src/ingress/rate-limiter';
 import { createTestPublicApp, createTestRuntime, seedSource } from '../testing';
 import {
   buildSourcePayload,
@@ -108,7 +109,7 @@ describe('public webhook pipeline', () => {
         key: 'android-sms',
         name: 'Android SMS',
         sourceType: 'sms',
-        auth: { type: 'hmac', algorithm: 'sha256', encoding: 'hex' },
+        auth: { type: 'hmac', algorithm: 'sha256', encoding: 'hex', payloadMode: 'raw-body' },
         authSecret: secret,
         adapter: { type: 'android_income_sms_gateway_webhook' },
       });
@@ -166,30 +167,66 @@ describe('public webhook pipeline', () => {
       });
 
       const app = createTestPublicApp(runtime);
-      const first = await jsonHook(app, '/hooks/limited', { text: 'one' });
-      const second = await jsonHook(app, '/hooks/limited', { text: 'two' });
-      const third = await jsonHook(app, '/hooks/limited', { text: 'three' });
+      const reqFrom = (peerIp: string, xff?: string) => {
+        const req = new Request('http://localhost/hooks/limited', {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            ...(xff ? { 'x-forwarded-for': xff } : {}),
+          },
+          body: JSON.stringify({ text: 'msg' }),
+        });
+        attachRequestRemoteIp(req, peerIp);
+        return app.request(req);
+      };
 
-      expect(first.status).toBe(200);
-      expect(second.status).toBe(200);
+      expect((await reqFrom('198.51.100.1')).status).toBe(200);
+      expect((await reqFrom('198.51.100.1')).status).toBe(200);
+      const third = await reqFrom('198.51.100.1');
       expect(third.status).toBe(429);
       expect(third.headers.get('retry-after')).toBeTruthy();
 
-      const otherIp = await jsonHook(
-        app,
-        '/hooks/limited',
-        { text: 'four' },
-        {
-          'x-forwarded-for': '{{IP_5a0gxnyq}}',
-        },
-      );
-      expect(otherIp.status).toBe(200);
+      // Untrusted peer cannot bypass per-IP rate limiting by spoofing x-forwarded-for.
+      expect((await reqFrom('198.51.100.1', '203.0.113.99')).status).toBe(429);
+
+      // A different direct socket peer IP gets its own bucket.
+      expect((await reqFrom('198.51.100.2')).status).toBe(200);
     } finally {
       runtime.close();
     }
   });
 
-  it('accepts a valid HMAC timestamp and rejects tampered or expired requests', async () => {
+  it('rejects oversized webhook payloads with 413 before authentication', async () => {
+    const runtime = createTestRuntime({ now: () => NOW_MS, webhookMaxBodyBytes: 64 });
+    try {
+      seedSource(runtime, {
+        key: 'capped',
+        name: 'Capped source',
+        auth: { type: 'bearer' },
+        authSecret: 'secret-token',
+        adapter: genericJsonAdapter,
+      });
+
+      const app = createTestPublicApp(runtime);
+      const oversized = await jsonHook(app, '/hooks/capped', { text: 'x'.repeat(200) });
+      expect(oversized.status).toBe(413);
+    } finally {
+      runtime.close();
+    }
+  });
+
+  it('bounds FixedWindowRateLimiter memory under key floods', () => {
+    const limiter = new FixedWindowRateLimiter(3);
+    expect(limiter.check('a', 10, 60, NOW_MS).allowed).toBe(true);
+    expect(limiter.check('b', 10, 60, NOW_MS).allowed).toBe(true);
+    expect(limiter.check('c', 10, 60, NOW_MS).allowed).toBe(true);
+    expect(limiter.check('d', 10, 60, NOW_MS).allowed).toBe(true);
+    // Oldest key 'a' was evicted when capacity filled; reinserting starts fresh.
+    expect(limiter.check('a', 1, 60, NOW_MS).allowed).toBe(true);
+    expect(limiter.check('a', 1, 60, NOW_MS).allowed).toBe(false);
+  });
+
+  it('defaults HMAC sources to raw-body+ts and rejects timestamp-swap replays', async () => {
     let sinkCalls = 0;
     let nowMs = NOW_MS;
     const runtime = createTestRuntime({
@@ -213,8 +250,9 @@ describe('public webhook pipeline', () => {
         secret,
         algorithm: 'sha256',
         encoding: 'hex',
-        payloadMode: 'raw-body',
+        payloadMode: 'raw-body+ts',
         rawBody: body,
+        timestamp,
       });
 
       const valid = await app.request('/hooks/hmac', {
@@ -228,6 +266,19 @@ describe('public webhook pipeline', () => {
       });
       expect(valid.status).toBe(202);
       expect(sinkCalls).toBe(1);
+
+      // Replacing timestamp header with the old signature must fail verification.
+      nowMs = NOW_MS + 60_000;
+      const replayedTs = await app.request('/hooks/hmac', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'x-signature': signature,
+          'x-timestamp': String(nowMs / 1000),
+        },
+        body,
+      });
+      expect(replayedTs.status).toBe(401);
 
       const tampered = await app.request('/hooks/hmac', {
         method: 'POST',

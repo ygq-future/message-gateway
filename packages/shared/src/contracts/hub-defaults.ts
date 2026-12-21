@@ -177,7 +177,7 @@ export const SOURCE_AUTH_DEFAULTS = {
   queryParam: 'token',
   algorithm: 'sha256',
   encoding: 'hex',
-  payloadMode: 'raw-body',
+  payloadMode: 'raw-body+ts',
   signatureHeader: 'x-signature',
   timestampHeader: 'x-timestamp',
   timestampToleranceSeconds: DEFAULT_HMAC_TOLERANCE_SECONDS,

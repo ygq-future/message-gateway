@@ -5,7 +5,7 @@ import { AutoHeight } from './motion';
 import { cn } from '../cn';
 import { LocaleToggle, useI18n } from '../i18n';
 import { ThemeToggle } from '../theme';
-import { Button, FormField, SecretInput } from './forms';
+import { Button, FormField, Input, SecretInput } from './forms';
 
 export function SessionLoader<T>({
   load,
@@ -121,6 +121,9 @@ export interface LoginViewProps {
   serviceIcon?: ReactNode;
   version: string;
   onSubmit: (password: string) => void | Promise<void>;
+  mfaRequired?: boolean;
+  onVerifyMfa?: (code: string) => void | Promise<void>;
+  onCancelMfa?: () => void;
   error?: string | null;
   loading?: boolean;
 }
@@ -130,13 +133,19 @@ export function LoginView({
   serviceIcon,
   version,
   onSubmit,
+  mfaRequired = false,
+  onVerifyMfa,
+  onCancelMfa,
   error: externalError,
   loading = false,
 }: LoginViewProps) {
   const { t } = useI18n();
   const [password, setPassword] = useState('');
+  const [mfaCode, setMfaCode] = useState('');
+  const [useRecovery, setUseRecovery] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const mfaInputRef = useRef<HTMLInputElement | null>(null);
 
   const displayError = localError ?? externalError ?? undefined;
 
@@ -149,6 +158,102 @@ export function LoginView({
     }
     setLocalError(null);
     await onSubmit(password);
+  }
+
+  async function handleMfaSubmit(event: SubmitEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!mfaCode.trim()) {
+      setLocalError(t('common.auth.mfaCodeRequired'));
+      mfaInputRef.current?.focus();
+      return;
+    }
+    setLocalError(null);
+    await onVerifyMfa?.(mfaCode.trim());
+  }
+
+  if (mfaRequired && onVerifyMfa) {
+    return (
+      <AuthShell
+        serviceName={serviceName}
+        serviceIcon={serviceIcon}
+        version={version}
+        title={t('common.auth.mfaTitle')}
+      >
+        <form
+          method="post"
+          noValidate
+          onSubmit={(event) => {
+            void handleMfaSubmit(event);
+          }}
+          className="flex flex-col gap-4"
+        >
+          <FormField
+            label={t(useRecovery ? 'common.auth.mfaRecoveryLabel' : 'common.auth.mfaCodeLabel')}
+            error={displayError}
+            required
+          >
+            {({ id, describedBy, invalid }) => (
+              <Input
+                ref={mfaInputRef}
+                id={id}
+                name="code"
+                type="text"
+                inputMode={useRecovery ? 'text' : 'numeric'}
+                autoComplete="one-time-code"
+                enterKeyHint="done"
+                autoFocus
+                mono
+                value={mfaCode}
+                invalid={invalid}
+                aria-describedby={describedBy}
+                placeholder={t(
+                  useRecovery
+                    ? 'common.auth.mfaRecoveryPlaceholder'
+                    : 'common.auth.mfaCodePlaceholder',
+                )}
+                onChange={(event) => {
+                  setMfaCode(event.target.value);
+                  if (localError) setLocalError(null);
+                }}
+                required
+              />
+            )}
+          </FormField>
+
+          <Button type="submit" variant="primary" loading={loading} className="w-full">
+            {t('common.auth.mfaVerifySubmit')}
+          </Button>
+
+          <div className="flex items-center justify-between gap-2 text-xs">
+            <button
+              type="button"
+              className="text-fg-muted transition-colors hover:text-fg"
+              onClick={() => {
+                setUseRecovery((prev) => !prev);
+                setMfaCode('');
+                setLocalError(null);
+              }}
+            >
+              {t(useRecovery ? 'common.auth.mfaUseTotp' : 'common.auth.mfaUseRecovery')}
+            </button>
+            {onCancelMfa ? (
+              <button
+                type="button"
+                className="text-fg-muted transition-colors hover:text-fg"
+                onClick={() => {
+                  setMfaCode('');
+                  setUseRecovery(false);
+                  setLocalError(null);
+                  onCancelMfa();
+                }}
+              >
+                {t('common.auth.mfaBackToLogin')}
+              </button>
+            ) : null}
+          </div>
+        </form>
+      </AuthShell>
+    );
   }
 
   return (

@@ -79,6 +79,7 @@ export function createWebhookHubAdminApp(
     secret,
     cookieName,
     now: runtime.now,
+    getSessionEpoch: () => runtime.authSecurity.authStore.getSessionEpoch(),
   });
   registerAdminAuthRoutes(app, {
     provider: runtime.secrets,
@@ -86,6 +87,17 @@ export function createWebhookHubAdminApp(
     cookieName,
     cookieSecure: options?.cookieSecure,
     now: runtime.now,
+    authStore: runtime.authSecurity.authStore,
+    twoFactorStore: runtime.authSecurity.twoFactorStore,
+    trustedProxies: runtime.trustedProxyIps,
+    onBruteForceAlert: (alert) => {
+      runtime.logger.warn('auth', 'Admin authentication brute-force threshold triggered', {
+        ip: alert.ip,
+        failedCount: alert.failedCount,
+        lockedSeconds: alert.lockedSeconds,
+        globalRecentFailures: alert.globalRecentFailures,
+      });
+    },
   });
   app.use('/api/*', requireSession);
 
