@@ -132,7 +132,7 @@ function createInProcessMailSourcePort(runtime: MailCollectorRuntime): MailSourc
     listMailboxes: () =>
       Promise.resolve({
         sourceKey: 'mail-collector' as const,
-        mailboxes: listMailboxSummaries(runtime.db),
+        mailboxes: listMailboxSummaries(runtime.db, runtime.secrets.encryptKey),
         fetchedAt: runtime.now(),
       }),
   };
@@ -197,18 +197,20 @@ function composeRuntimes(options: {
     mailSources: createInProcessMailSourcePort(mailRuntime),
   });
 
+  const envCookieSecure = /^(1|true|yes)$/i.test((Bun.env.COOKIE_SECURE ?? '').trim());
+  const cookieSecure = options.cookieSecure ?? envCookieSecure;
   const adminApp = createWebhookHubAdminApp(runtime, {
     listMessageDeliveries: async (query) =>
       Response.json(await listMessageDeliveries(runtime, mailRuntime, chatRuntime, query)),
     onProxyChanged: () => mailRuntime.scheduler.refresh(),
     ...(options.distRoot ? { distRoot: options.distRoot } : {}),
-    ...(options.cookieSecure !== undefined ? { cookieSecure: options.cookieSecure } : {}),
+    cookieSecure,
     moduleApps: [
       { prefix: '/api/mail', app: mailApp },
       { prefix: '/api/chat', app: chatApp },
     ],
   });
-  const publicApp = createWebhookHubPublicApp(runtime);
+  const publicApp = createWebhookHubPublicApp(runtime, { cookieSecure });
 
   if (!options.disableWorkers) {
     mailRuntime.startWorkers();

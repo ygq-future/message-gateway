@@ -13,7 +13,7 @@ import {
   retryModeFor,
 } from '../outbox/status';
 import { OUTBOX_STATUSES } from '../outbox/worker';
-import { getStoredGlobalMailProxyUrl } from '../proxy';
+import { getStoredGlobalMailProxyUrl, redactProxyCredentials } from '../proxy';
 import type { MailCollectorRuntime } from '../runtime';
 
 const listQuerySchema = z.object({
@@ -122,9 +122,13 @@ export function readOutboxEntries(runtime: MailCollectorRuntime, ids: string[]) 
 
 export function registerAdminOperationRoutes(app: Hono, runtime: MailCollectorRuntime): void {
   // Read-only proxy view for mailbox editors; global proxy writes go through Hub settings.
-  app.get('/api/settings', (c) =>
-    c.json({ ok: true, settings: { proxyUrl: getStoredGlobalMailProxyUrl(runtime.db) } }),
-  );
+  app.get('/api/settings', (c) => {
+    const raw = getStoredGlobalMailProxyUrl(runtime.db, runtime.secrets.encryptKey);
+    return c.json({
+      ok: true,
+      settings: { proxyUrl: raw ? redactProxyCredentials(raw) : null },
+    });
+  });
   app.get('/api/overview', (c) => {
     const nowMs = runtime.now();
     const sinceIso = new Date(nowMs - MAIL_CONSOLE_DEFAULTS.overviewWindowMs).toISOString();

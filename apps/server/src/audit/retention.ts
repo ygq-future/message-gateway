@@ -6,6 +6,17 @@ import { getAuditRetentionDays } from '../settings';
 import { pruneAiFailures } from './ai-failures';
 import { pruneAudits, type AuditPruneResult } from './store';
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+function tableExists(handle: WebhookHubDbHandle, tableName: string): boolean {
+  const row = handle.client
+    .query<{ name: string }, [string]>(
+      "SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?",
+    )
+    .get(tableName);
+  return row !== null;
+}
+
 export interface AuditRetentionWorkerOptions {
   db: WebhookHubDbHandle;
   now: () => number;
@@ -17,22 +28,60 @@ export interface AuditRetentionPassResult extends AuditPruneResult {
   retentionDays: number;
   /** Encrypted failed-AI-exchange rows removed because their own window closed. */
   aiFailuresDeleted: number;
+  dedupKeysDeleted: number;
+  outboxDeleted: number;
+  deliveryJobsDeleted: number;
+  pollLogsDeleted: number;
 }
 
 /**
- * Runs one retention pass: expired audits, expired raw payloads, expired mail-body claims and the
- * independently configured failed-AI-exchange history.
+ * Runs one retention pass across expired audits, raw payloads, mail-body claims, dedup/replay keys,
+ * failed AI exchanges, and terminal records in unified-DB module tables when present.
  */
 export function runAuditRetentionPass(
   handle: WebhookHubDbHandle,
   nowMs: number,
 ): AuditRetentionPassResult {
   const retentionDays = getAuditRetentionDays(handle);
+  const cutoffIso = new Date(nowMs - retentionDays * DAY_MS).toISOString();
   handle.db.delete(mailBodyClaims).where(lte(mailBodyClaims.expiresAt, nowMs)).run();
+  const dedupDeleted = handle.client
+    .query('DELETE FROM dedup_keys WHERE expires_at <= ?')
+    .run(nowMs);
   const aiFailuresDeleted = pruneAiFailures(handle, nowMs);
+
+  let outboxDeleted = 0;
+  if (tableExists(handle, 'push_outbox')) {
+    outboxDeleted = handle.client
+      .query(
+        "DELETE FROM push_outbox WHERE status IN ('delivered', 'failed', 'suppressed', 'dead') AND updated_at <= ?",
+      )
+      .run(cutoffIso).changes;
+  }
+
+  let deliveryJobsDeleted = 0;
+  if (tableExists(handle, 'delivery_jobs')) {
+    deliveryJobsDeleted = handle.client
+      .query(
+        "DELETE FROM delivery_jobs WHERE status IN ('delivered', 'failed', 'dead', 'cancelled', 'suppressed') AND updated_at <= ?",
+      )
+      .run(cutoffIso).changes;
+  }
+
+  let pollLogsDeleted = 0;
+  if (tableExists(handle, 'poll_logs')) {
+    pollLogsDeleted = handle.client
+      .query('DELETE FROM poll_logs WHERE started_at <= ?')
+      .run(cutoffIso).changes;
+  }
+
   return {
     retentionDays,
     aiFailuresDeleted,
+    dedupKeysDeleted: dedupDeleted.changes,
+    outboxDeleted,
+    deliveryJobsDeleted,
+    pollLogsDeleted,
     ...pruneAudits(handle, { nowMs, retentionDays }),
   };
 }

@@ -1,4 +1,9 @@
-import { readJsonBody, deliveryJobStatusSchema, pushProviderTypeSchema } from '@mg/shared';
+import {
+  readJsonBody,
+  deliveryJobStatusSchema,
+  pushProviderTypeSchema,
+  redactProxyCredentials,
+} from '@mg/shared';
 import { PAGINATION_DEFAULTS, QUOTA_DEFAULTS } from '../defaults';
 import { and, asc, desc, eq, gte, inArray, sql } from 'drizzle-orm';
 import type { Hono } from 'hono';
@@ -68,7 +73,7 @@ export function registerAdminOperationRoutes(app: Hono, runtime: ChatGatewayRunt
     const nowMs = runtime.now();
     const quotaDate = formatChinaQuotaDate(nowMs);
     const todayStartIso = startOfQuotaDayIso(quotaDate);
-    const settings = readGatewaySettings(runtime.db);
+    const settings = readGatewaySettings(runtime.db, runtime.secrets.encryptKey);
 
     const accountRows = runtime.db.db
       .select()
@@ -219,7 +224,9 @@ export function registerAdminOperationRoutes(app: Hono, runtime: ChatGatewayRunt
       deliveries,
       quotas,
       settings: {
-        defaultProxyUrl: settings.defaultProxyUrl,
+        defaultProxyUrl: settings.defaultProxyUrl
+          ? redactProxyCredentials(settings.defaultProxyUrl)
+          : null,
         qqDailyQuotaLimit: settings.qqDailyQuotaLimit,
         qqDailyQuotaWarningThreshold: settings.qqDailyQuotaWarningThreshold,
       },
@@ -464,7 +471,7 @@ export function registerAdminOperationRoutes(app: Hono, runtime: ChatGatewayRunt
   // System Settings
   // ---------------------------------------------------------------------------
   app.get('/api/settings', (c) => {
-    const settings = readGatewaySettings(runtime.db);
+    const settings = readGatewaySettings(runtime.db, runtime.secrets.encryptKey);
     return c.json({
       ok: true,
       settings,

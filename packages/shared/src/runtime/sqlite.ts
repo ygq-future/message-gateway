@@ -252,6 +252,7 @@ export function openSqliteDatabase<TSchema extends Record<string, unknown> = Rec
     client.run(`PRAGMA busy_timeout = ${busyTimeoutMs};`);
     client.run('PRAGMA synchronous = NORMAL;');
     client.run('PRAGMA foreign_keys = ON;');
+    client.run('PRAGMA secure_delete = ON;');
 
     const pragmas = readSqlitePragmas(client);
     if (!isMemory && pragmas.journalMode !== 'wal') {

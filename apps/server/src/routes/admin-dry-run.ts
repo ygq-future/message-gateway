@@ -43,7 +43,7 @@ export function registerAdminDryRunRoutes(app: Hono, runtime: WebhookHubRuntime)
           secrets: runtime.secrets,
           now: runtime.now,
           fetchImpl: runtime.fetchImpl,
-          resolveGlobalProxyUrl: () => getDefaultProxyUrl(runtime.db),
+          resolveGlobalProxyUrl: () => getDefaultProxyUrl(runtime.db, runtime.secrets.encryptKey),
           detector: runtime.resolveAiDetector(),
         },
         parsed.data,

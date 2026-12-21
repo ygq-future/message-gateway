@@ -160,7 +160,7 @@ export function registerAdminAiRoutes(app: Hono, runtime: WebhookHubRuntime): vo
   app.get('/api/ai/providers', (c) => {
     return c.json({
       ok: true,
-      providers: listAiProviders(runtime.db),
+      providers: listAiProviders(runtime.db, runtime.secrets.encryptKey),
       readiness: getAiReadiness(runtime.db),
     });
   });
@@ -214,7 +214,7 @@ export function registerAdminAiRoutes(app: Hono, runtime: WebhookHubRuntime): vo
         fetchImpl: runtime.fetchImpl,
         proxyMode: proxy.proxyMode,
         proxyUrl: proxy.proxyUrl,
-        resolveGlobalProxyUrl: () => getDefaultProxyUrl(runtime.db),
+        resolveGlobalProxyUrl: () => getDefaultProxyUrl(runtime.db, runtime.secrets.encryptKey),
       }),
       now: runtime.now,
     });
@@ -251,7 +251,7 @@ export function registerAdminAiRoutes(app: Hono, runtime: WebhookHubRuntime): vo
 
   app.patch('/api/ai/providers/:id', async (c) => {
     const id = c.req.param('id');
-    if (!findAiProviderById(runtime.db, id)) {
+    if (!findAiProviderById(runtime.db, id, runtime.secrets.encryptKey)) {
       return c.json({ ok: false, error: 'AI provider not found' }, 404);
     }
 
@@ -303,7 +303,7 @@ export function registerAdminAiRoutes(app: Hono, runtime: WebhookHubRuntime): vo
         fetchImpl: runtime.fetchImpl,
         proxyMode: provider.proxyMode,
         proxyUrl: provider.proxyUrl,
-        resolveGlobalProxyUrl: () => getDefaultProxyUrl(runtime.db),
+        resolveGlobalProxyUrl: () => getDefaultProxyUrl(runtime.db, runtime.secrets.encryptKey),
       }),
       now: runtime.now,
       onFailure: (failure) => {
@@ -341,7 +341,7 @@ export function registerAdminAiRoutes(app: Hono, runtime: WebhookHubRuntime): vo
     return c.json({
       ...result,
       stale: !recorded.applied,
-      provider: findAiProviderById(runtime.db, id),
+      provider: findAiProviderById(runtime.db, id, runtime.secrets.encryptKey),
       readiness: getAiReadiness(runtime.db),
     });
   });
@@ -363,7 +363,7 @@ export function registerAdminAiRoutes(app: Hono, runtime: WebhookHubRuntime): vo
         400,
       );
     }
-    const allProviders = listAiProviders(runtime.db);
+    const allProviders = listAiProviders(runtime.db, runtime.secrets.encryptKey);
     const targetIds = parsed.data.providerIds
       ? allProviders
           .filter((item) => parsed.data.providerIds?.includes(item.id))
@@ -380,7 +380,7 @@ export function registerAdminAiRoutes(app: Hono, runtime: WebhookHubRuntime): vo
           fetchImpl: runtime.fetchImpl,
           proxyMode: provider.proxyMode,
           proxyUrl: provider.proxyUrl,
-          resolveGlobalProxyUrl: () => getDefaultProxyUrl(runtime.db),
+          resolveGlobalProxyUrl: () => getDefaultProxyUrl(runtime.db, runtime.secrets.encryptKey),
         }),
         now: runtime.now,
         onFailure: (failure) => {
@@ -420,7 +420,7 @@ export function registerAdminAiRoutes(app: Hono, runtime: WebhookHubRuntime): vo
     return c.json({
       ok: true,
       results,
-      providers: listAiProviders(runtime.db),
+      providers: listAiProviders(runtime.db, runtime.secrets.encryptKey),
       readiness: getAiReadiness(runtime.db),
     });
   });

@@ -40,6 +40,8 @@ export interface RawMailMessage {
   source: Buffer;
   internalDate: Date | null;
   size: number | null;
+  /** True when the server-reported message size exceeded the configured fetch cap. */
+  oversized?: boolean;
 }
 
 export interface MailConnection {

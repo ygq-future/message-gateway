@@ -1,5 +1,12 @@
 import { randomUUID } from 'node:crypto';
-import { INTERNAL_MAIL_SOURCE_KEY, formatZodIssues, readJsonBody } from '@mg/shared';
+import {
+  INTERNAL_MAIL_SOURCE_KEY,
+  decryptStoredProxyUrl,
+  encryptStoredProxyUrl,
+  formatZodIssues,
+  preserveRedactedProxyUrl,
+  readJsonBody,
+} from '@mg/shared';
 import { and, eq } from 'drizzle-orm';
 import type { Context } from 'hono';
 import { z } from 'zod';
@@ -7,6 +14,7 @@ import { MAIL_ACCOUNT_DEFAULTS, MAIL_ACCOUNT_LIMITS } from '@mg/shared/defaults'
 import {
   createMailAccountSchema,
   encryptMailAccountSecret,
+  mailAccountProxyAad,
   normalizeMailSecret,
   sanitizeMailAccount,
   updateMailAccountSchema,
@@ -146,7 +154,11 @@ export async function handleCreateAccount(c: Context, runtime: MailCollectorRunt
     bodyMaxChars: input.bodyMaxChars,
     enabled: input.enabled,
     proxyMode: input.proxyMode,
-    proxyUrl: input.proxyUrl,
+    proxyUrl: encryptStoredProxyUrl(
+      input.proxyUrl,
+      runtime.secrets.encryptKey,
+      mailAccountProxyAad(id),
+    ),
     lastPolledAt: null,
     lastPollStatus: null,
     lastError: null,
@@ -156,7 +168,7 @@ export async function handleCreateAccount(c: Context, runtime: MailCollectorRunt
   };
   runtime.db.db.insert(mailAccounts).values(row).run();
   runtime.scheduler.refresh(row.id);
-  return c.json({ ok: true, account: sanitizeMailAccount(row) }, 201);
+  return c.json({ ok: true, account: sanitizeMailAccount(row, runtime.secrets.encryptKey) }, 201);
 }
 
 export async function handleUpdateAccount(c: Context, runtime: MailCollectorRuntime, id: string) {
@@ -185,7 +197,20 @@ export async function handleUpdateAccount(c: Context, runtime: MailCollectorRunt
   }
 
   const incomingPassword = patch.password;
-  const proxy = resolveProxyPatch(existing, patch);
+  const existingProxyPlain = decryptStoredProxyUrl(
+    existing.proxyUrl,
+    runtime.secrets.encryptKey,
+    mailAccountProxyAad(existing.id),
+  );
+  const proxy = resolveProxyPatch(
+    { proxyMode: existing.proxyMode, proxyUrl: existingProxyPlain },
+    {
+      ...patch,
+      ...(patch.proxyUrl !== undefined
+        ? { proxyUrl: preserveRedactedProxyUrl(patch.proxyUrl, existingProxyPlain) }
+        : {}),
+    },
+  );
   if (!proxy.ok) return c.json({ ok: false, error: proxy.error }, 400);
   const nextProviderPreset = patch.providerPreset ?? existing.providerPreset;
   const normalizedPassword =
@@ -219,7 +244,11 @@ export async function handleUpdateAccount(c: Context, runtime: MailCollectorRunt
     bodyMaxChars: patch.bodyMaxChars ?? existing.bodyMaxChars,
     enabled: patch.enabled ?? existing.enabled,
     proxyMode: proxy.proxyMode,
-    proxyUrl: proxy.proxyUrl,
+    proxyUrl: encryptStoredProxyUrl(
+      proxy.proxyUrl,
+      runtime.secrets.encryptKey,
+      mailAccountProxyAad(existing.id),
+    ),
     updatedAt: new Date(runtime.now()).toISOString(),
   };
 
@@ -249,7 +278,7 @@ export async function handleUpdateAccount(c: Context, runtime: MailCollectorRunt
     .run();
 
   runtime.scheduler.refresh(id);
-  return c.json({ ok: true, account: sanitizeMailAccount(updated) });
+  return c.json({ ok: true, account: sanitizeMailAccount(updated, runtime.secrets.encryptKey) });
 }
 
 export function handleDeleteAccount(c: Context, runtime: MailCollectorRuntime, id: string) {
@@ -285,7 +314,7 @@ export async function handleDraftProbe(c: Context, runtime: MailCollectorRuntime
         proxyUrl: resolveMailProxyUrl(
           parsed.data.proxyMode,
           parsed.data.proxyUrl ?? null,
-          getStoredGlobalMailProxyUrl(runtime.db),
+          getStoredGlobalMailProxyUrl(runtime.db, runtime.secrets.encryptKey),
         ),
       },
       { now: runtime.now },
@@ -334,11 +363,16 @@ export async function handleStoredProbe(c: Context, runtime: MailCollectorRuntim
         ? 'custom'
         : MAIL_ACCOUNT_DEFAULTS.proxyMode
       : (account.proxyMode as MailProxyMode));
+  const storedProxyPlain = decryptStoredProxyUrl(
+    account.proxyUrl,
+    runtime.secrets.encryptKey,
+    mailAccountProxyAad(account.id),
+  );
   const proxyUrlInput =
     proxyMode === 'custom'
       ? parsed.data.proxyUrl !== undefined
-        ? parsed.data.proxyUrl
-        : account.proxyUrl
+        ? preserveRedactedProxyUrl(parsed.data.proxyUrl, storedProxyPlain)
+        : storedProxyPlain
       : null;
   if (proxyMode === 'custom' && (!proxyUrlInput || proxyUrlInput.trim().length === 0)) {
     return c.json(
@@ -359,7 +393,7 @@ export async function handleStoredProbe(c: Context, runtime: MailCollectorRuntim
         proxyUrl: resolveMailProxyUrl(
           proxyMode,
           proxyUrlInput,
-          getStoredGlobalMailProxyUrl(runtime.db),
+          getStoredGlobalMailProxyUrl(runtime.db, runtime.secrets.encryptKey),
         ),
       },
       { now: runtime.now },

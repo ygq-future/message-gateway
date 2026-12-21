@@ -3,7 +3,9 @@ import {
   PROXY_URL_MAX_LENGTH,
   formatZodIssues,
   mailDedupSettingsSchema,
+  preserveRedactedProxyUrl,
   readJsonBody,
+  redactProxyCredentials,
 } from '@mg/shared';
 import { INTERNAL_MAIL_RETENTION_DAYS_MAX } from '@mg/shared/contracts';
 import { mailDedupSummary, saveMailDedup, clearMailDedup } from '../ingress/mail-dedup';
@@ -41,8 +43,9 @@ const updateSettingsSchema = z
   );
 
 function readSettings(runtime: WebhookHubRuntime) {
+  const rawProxy = getDefaultProxyUrl(runtime.db, runtime.secrets.encryptKey);
   return {
-    defaultProxyUrl: getDefaultProxyUrl(runtime.db),
+    defaultProxyUrl: rawProxy ? redactProxyCredentials(rawProxy) : null,
     auditRetentionDays: getAuditRetentionDays(runtime.db),
     internalMailRetention: getInternalMailRetention(runtime.db),
   };
@@ -96,9 +99,16 @@ export function registerAdminSettingsRoutes(
     }
     try {
       if (parsed.data.defaultProxyUrl !== undefined) {
-        const previous = getDefaultProxyUrl(runtime.db);
-        setDefaultProxyUrl(runtime.db, parsed.data.defaultProxyUrl, runtime.now());
-        if (previous !== getDefaultProxyUrl(runtime.db)) onProxyChanged?.();
+        const previous = getDefaultProxyUrl(runtime.db, runtime.secrets.encryptKey);
+        const nextCandidate =
+          preserveRedactedProxyUrl(parsed.data.defaultProxyUrl, previous) ?? null;
+        const saved = setDefaultProxyUrl(
+          runtime.db,
+          nextCandidate,
+          runtime.now(),
+          runtime.secrets.encryptKey,
+        );
+        if (previous !== saved) onProxyChanged?.();
       }
       if (parsed.data.auditRetentionDays !== undefined) {
         setAuditRetentionDays(runtime.db, parsed.data.auditRetentionDays, runtime.now());

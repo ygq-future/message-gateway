@@ -12,6 +12,8 @@ import {
   type RawMailMessage,
 } from './types';
 
+export const DEFAULT_IMAP_MAX_MESSAGE_BYTES = 10 * 1024 * 1024;
+
 const TLS_ERROR_CODES: Record<string, true> = {
   DEPTH_ZERO_SELF_SIGNED_CERT: true,
   SELF_SIGNED_CERT_IN_CHAIN: true,
@@ -326,31 +328,82 @@ class ImapFlowConnection implements MailConnection {
       if (this.currentFolder !== path) {
         await this.openFolder(path);
       }
-      const messages = await this.client.fetchAll(
+      const metadata = await this.client.fetchAll(
         `${fromUidInclusive}:${toUidInclusive}`,
-        { uid: true, source: true, internalDate: true, size: true },
+        { uid: true, internalDate: true, size: true, emailId: true },
         { uid: true },
       );
       const result: RawMailMessage[] = [];
-      for (const message of messages) {
-        if (!message.source) continue;
-        if (!Number.isSafeInteger(message.uid) || message.uid < 1) {
+      const fetchUids: number[] = [];
+      for (const meta of metadata) {
+        if (!Number.isSafeInteger(meta.uid) || meta.uid < 1) {
           throw new Error('IMAP server returned a message without a valid UID');
         }
-        if (message.uid < fromUidInclusive || message.uid > toUidInclusive) continue;
-        result.push({
-          uid: message.uid,
-          emailId: message.emailId,
-          source: message.source,
-          internalDate:
-            message.internalDate instanceof Date
-              ? message.internalDate
-              : typeof message.internalDate === 'string'
-                ? new Date(message.internalDate)
-                : null,
-          size: message.size ?? null,
-        });
+        if (meta.uid < fromUidInclusive || meta.uid > toUidInclusive) continue;
+        const size = typeof meta.size === 'number' ? meta.size : null;
+        const internalDate =
+          meta.internalDate instanceof Date
+            ? meta.internalDate
+            : typeof meta.internalDate === 'string'
+              ? new Date(meta.internalDate)
+              : null;
+        if (size !== null && size > DEFAULT_IMAP_MAX_MESSAGE_BYTES) {
+          result.push({
+            uid: meta.uid,
+            emailId: meta.emailId,
+            source: Buffer.alloc(0),
+            internalDate,
+            size,
+            oversized: true,
+          });
+          continue;
+        }
+        fetchUids.push(meta.uid);
       }
+
+      if (fetchUids.length > 0) {
+        const fetched = await this.client.fetchAll(
+          fetchUids.join(','),
+          { uid: true, source: true, internalDate: true, size: true, emailId: true },
+          { uid: true },
+        );
+        for (const message of fetched) {
+          if (!message.source) continue;
+          if (!Number.isSafeInteger(message.uid) || message.uid < 1) {
+            throw new Error('IMAP server returned a message without a valid UID');
+          }
+          if (message.uid < fromUidInclusive || message.uid > toUidInclusive) continue;
+          if (message.source.byteLength > DEFAULT_IMAP_MAX_MESSAGE_BYTES) {
+            result.push({
+              uid: message.uid,
+              emailId: message.emailId,
+              source: Buffer.alloc(0),
+              internalDate:
+                message.internalDate instanceof Date
+                  ? message.internalDate
+                  : typeof message.internalDate === 'string'
+                    ? new Date(message.internalDate)
+                    : null,
+              size: message.size ?? message.source.byteLength,
+              oversized: true,
+            });
+            continue;
+          }
+          result.push({
+            uid: message.uid,
+            emailId: message.emailId,
+            source: message.source,
+            internalDate:
+              message.internalDate instanceof Date
+                ? message.internalDate
+                : typeof message.internalDate === 'string'
+                  ? new Date(message.internalDate)
+                  : null,
+            size: message.size ?? message.source.byteLength,
+          });
+        }
+      }
+      result.sort((a, b) => a.uid - b.uid);
       return result;
     } catch (err) {
       throw toImapConnectionError(err, 'protocol_error');

@@ -98,7 +98,10 @@ function parseSettingJson<T>(raw: string | undefined, schema: z.ZodType<T>, fall
   }
 }
 
-export function readGatewaySettings(handle: ChatGatewayDbHandle): GatewaySettings {
+export function readGatewaySettings(
+  handle: ChatGatewayDbHandle,
+  encryptKey?: string,
+): GatewaySettings {
   const rows = handle.db.select().from(systemSettings).all();
   const byKey = new Map<string, string>();
   for (const row of rows) {
@@ -107,7 +110,7 @@ export function readGatewaySettings(handle: ChatGatewayDbHandle): GatewaySetting
 
   // The global proxy lives in the single Hub-owned setting; the legacy chat-local key is only
   // read during startup convergence and never saved here.
-  const defaultProxyUrl = readGlobalProxyUrl(handle.client);
+  const defaultProxyUrl = readGlobalProxyUrl(handle.client, encryptKey);
   const qqDailyQuotaLimit = parseSettingJson(
     byKey.get(SETTING_KEYS.qqDailyQuotaLimit),
     quotaDailyLimitSchema,

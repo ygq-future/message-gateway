@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
+import { readResponseTextWithLimit } from '@mg/shared';
 import { PROVIDER_DEFAULTS, QUOTA_DEFAULTS } from '../defaults';
 import { quotaDailyLimitSchema, type QuotaRecordInput, type QuotaRecordResult } from '../db';
 import {
@@ -115,7 +116,7 @@ function composeQqPlainText(title: string | undefined, content: string): string 
 async function readJsonSafe<T>(
   res: Response,
 ): Promise<{ ok: true; data: T } | { ok: false; text: string }> {
-  const text = await res.text();
+  const text = await readResponseTextWithLimit(res);
   if (text.trim().length === 0) {
     return { ok: true, data: {} as T };
   }

@@ -1,6 +1,8 @@
 import {
   decryptSecret,
+  decryptStoredProxyUrl,
   pushProviderTypeSchema,
+  redactProxyCredentials,
   pushTargetTypeSchema,
   type PushFormat,
   type PushProviderType,
@@ -185,6 +187,10 @@ export function providerAccountSecretAad(accountId: string): string {
   return `chat-gateway:provider-account:${accountId}`;
 }
 
+export function providerAccountProxyAad(accountId: string): string {
+  return `chat-gateway:provider-proxy:${accountId}`;
+}
+
 /**
  * Type-level provider registry managing protocol drivers (`qq_official`, `telegram`, ...).
  * Individual bot accounts live in `provider_accounts`, allowing unlimited accounts per type.
@@ -256,7 +262,14 @@ export class PushProviderRegistry {
       enabled: row.enabled,
       config,
       proxyMode: row.proxyMode,
-      proxyUrl: row.proxyUrl ?? null,
+      proxyUrl: (() => {
+        const plain = decryptStoredProxyUrl(
+          row.proxyUrl,
+          encryptKey,
+          providerAccountProxyAad(row.id),
+        );
+        return plain ? redactProxyCredentials(plain) : null;
+      })(),
       hasSecret: true,
       ...(bindingCount !== undefined ? { bindingCount } : {}),
       createdAt: row.createdAt,
@@ -297,7 +310,7 @@ export class PushProviderRegistry {
       name: row.name,
       enabled: row.enabled,
       proxyMode: row.proxyMode,
-      proxyUrl: row.proxyUrl ?? null,
+      proxyUrl: decryptStoredProxyUrl(row.proxyUrl, encryptKey, providerAccountProxyAad(row.id)),
       config,
       secret,
     };
@@ -328,9 +341,10 @@ export class PushProviderRegistry {
 }
 
 export function buildFetchInit(init: RequestInit, proxyUrl: string | null): FetchWithProxyInit {
-  if (!proxyUrl) return init;
+  const base: RequestInit = { ...init, redirect: 'manual' };
+  if (!proxyUrl) return base;
   return {
-    ...init,
+    ...base,
     proxy: proxyUrl,
   };
 }

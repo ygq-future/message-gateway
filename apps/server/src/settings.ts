@@ -1,4 +1,10 @@
-import { GLOBAL_PROXY_SETTING_KEY, normalizeHttpProxyUrl } from '@mg/shared/proxy';
+import {
+  GLOBAL_PROXY_AAD,
+  GLOBAL_PROXY_SETTING_KEY,
+  decryptStoredProxyUrl,
+  encryptStoredProxyUrl,
+  normalizeHttpProxyUrl,
+} from '@mg/shared/proxy';
 import { eq } from 'drizzle-orm';
 import {
   AUDIT_RETENTION_OPTIONS,
@@ -64,24 +70,31 @@ export function normalizeProxyUrl(raw: string): string {
 }
 
 /** Persisted global outbound proxy; absent, empty or unreadable rows mean a direct connection. */
-export function getDefaultProxyUrl(handle: WebhookHubDbHandle): string | null {
+export function getDefaultProxyUrl(handle: WebhookHubDbHandle, encryptKey?: string): string | null {
   const value = readSetting(handle, OUTBOUND_PROXY_SETTING_KEY);
   if (typeof value !== 'string' || value.trim().length === 0) return null;
+  const decrypted = decryptStoredProxyUrl(value, encryptKey, GLOBAL_PROXY_AAD);
+  if (!decrypted) return null;
   try {
-    return normalizeProxyUrl(value);
+    return normalizeProxyUrl(decrypted);
   } catch {
     return null;
   }
 }
 
-/** Stores the global proxy; `null` or a blank string clears it. */
+/** Stores the global proxy encrypted when `encryptKey` is provided; `null` or blank clears it. */
 export function setDefaultProxyUrl(
   handle: WebhookHubDbHandle,
   raw: string | null,
   nowMs = Date.now(),
+  encryptKey?: string,
 ): string | null {
   const normalized = raw === null || raw.trim().length === 0 ? null : normalizeProxyUrl(raw);
-  writeSetting(handle, OUTBOUND_PROXY_SETTING_KEY, normalized, nowMs);
+  const stored =
+    normalized && encryptKey
+      ? encryptStoredProxyUrl(normalized, encryptKey, GLOBAL_PROXY_AAD)
+      : normalized;
+  writeSetting(handle, OUTBOUND_PROXY_SETTING_KEY, stored, nowMs);
   return normalized;
 }
 

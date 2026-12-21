@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { decryptSecret, encryptSecret } from './security/crypto';
 
 /** Shared HTTP proxy contract and the single persisted global proxy location. */
 export const PROXY_MODES = ['inherit', 'direct', 'custom'] as const;
@@ -7,8 +8,11 @@ export type ProxyMode = (typeof PROXY_MODES)[number];
 export const PROXY_URL_MAX_LENGTH = 2048;
 export const GLOBAL_PROXY_SETTING_KEY = 'outbound.proxyUrl';
 export const GLOBAL_PROXY_SETTINGS_TABLE = 'webhook_hub_system_settings';
+export const GLOBAL_PROXY_AAD = 'mg:global-proxy:v1';
+export const ENCRYPTED_PROXY_PREFIX = 'enc:';
 
 const URL_CREDENTIALS_RE = /([a-z][a-z0-9+.-]*:\/\/)([^/\s@]+)@/gi;
+const REDACTED_CREDENTIALS_RE = /^[a-z][a-z0-9+.-]*:\/\/\*\*\*@/i;
 
 export const proxyModeSchema = z.enum(PROXY_MODES);
 
@@ -44,6 +48,66 @@ export type ProxyResolution =
 /** Strips URL userinfo so proxy credentials never reach logs, hints, or admin diagnostics. */
 export function redactProxyCredentials(value: string): string {
   return value.replace(URL_CREDENTIALS_RE, '$1***@');
+}
+
+/** True when a proxy URL carries the redacted `***@` userinfo placeholder. */
+export function isRedactedProxyUrl(value: string | null | undefined): boolean {
+  return typeof value === 'string' && REDACTED_CREDENTIALS_RE.test(value.trim());
+}
+
+/**
+ * Encrypts a proxy URL for SQLite storage using AES-256-GCM when it contains credentials or an
+ * explicit key is supplied. Keeps plain `http(s)` strings without userinfo readable when empty.
+ */
+export function encryptStoredProxyUrl(
+  rawUrl: string | null | undefined,
+  encryptKey: string,
+  aad: string,
+): string | null {
+  if (!rawUrl) return null;
+  const trimmed = rawUrl.trim();
+  if (trimmed.length === 0) return null;
+  if (trimmed.startsWith(ENCRYPTED_PROXY_PREFIX)) return trimmed;
+  return `${ENCRYPTED_PROXY_PREFIX}${encryptSecret(trimmed, encryptKey, aad)}`;
+}
+
+/**
+ * Decrypts an `enc:...` proxy URL from SQLite. Plaintext legacy rows pass through unchanged so
+ * existing databases continue working transparently until rewritten.
+ */
+export function decryptStoredProxyUrl(
+  stored: string | null | undefined,
+  encryptKey: string | undefined,
+  aad: string,
+): string | null {
+  if (!stored) return null;
+  const trimmed = stored.trim();
+  if (trimmed.length === 0) return null;
+  if (!trimmed.startsWith(ENCRYPTED_PROXY_PREFIX)) return trimmed;
+  if (!encryptKey) return null;
+  try {
+    return decryptSecret(trimmed.slice(ENCRYPTED_PROXY_PREFIX.length), encryptKey, aad);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Preserves existing stored credentials when a client submits back the redacted `http://***@host`
+ * representation unchanged (e.g. while editing an unrelated account setting).
+ */
+export function preserveRedactedProxyUrl(
+  incoming: string | null | undefined,
+  existingDecrypted: string | null | undefined,
+): string | null | undefined {
+  if (!incoming || !existingDecrypted) return incoming;
+  if (
+    isRedactedProxyUrl(incoming) &&
+    incoming.trim() === redactProxyCredentials(existingDecrypted)
+  ) {
+    return existingDecrypted;
+  }
+  return incoming;
 }
 
 /** Resolves a stored account's proxy mode, tolerating rows written before `proxyMode` existed. */

@@ -26,7 +26,7 @@ export function registerAdminAccountRoutes(app: Hono, runtime: MailCollectorRunt
     c.header('Cache-Control', 'no-store');
     return c.json({
       ok: true,
-      accounts: rows.map(sanitizeMailAccount),
+      accounts: rows.map((row) => sanitizeMailAccount(row, runtime.secrets.encryptKey)),
       monitoring: runtime.scheduler.monitoring(),
     });
   });
@@ -46,7 +46,7 @@ export function registerAdminAccountRoutes(app: Hono, runtime: MailCollectorRunt
       .where(eq(mailAccounts.id, c.req.param('id')))
       .get();
     if (!row) return c.json({ ok: false, error: 'Mail account not found' }, 404);
-    return c.json({ ok: true, account: sanitizeMailAccount(row) });
+    return c.json({ ok: true, account: sanitizeMailAccount(row, runtime.secrets.encryptKey) });
   });
 
   app.post('/api/accounts', (c) => handleCreateAccount(c, runtime));

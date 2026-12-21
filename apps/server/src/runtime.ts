@@ -286,7 +286,7 @@ export function createWebhookHubRuntime(
   const runtimeFetch = options?.fetchImpl ?? fetch;
   const outboundFetch = createOutboundFetch({
     fetchImpl: runtimeFetch,
-    resolveProxyUrl: () => getDefaultProxyUrl(db),
+    resolveProxyUrl: () => getDefaultProxyUrl(db, secrets.encryptKey),
   });
   const gateway = options?.gateway ?? createUnavailableChatGatewayPort();
   const mailSources = options?.mailSources ?? createUnavailableMailSourcePort();
@@ -337,7 +337,7 @@ export function createWebhookHubRuntime(
       promptPolicy: analyzeOptions?.promptPolicy,
       module: analyzeOptions?.module,
       fetchImpl: analyzeOptions?.fetchImpl ?? runtimeFetch,
-      resolveGlobalProxyUrl: () => getDefaultProxyUrl(db),
+      resolveGlobalProxyUrl: () => getDefaultProxyUrl(db, secrets.encryptKey),
       detector: analyzeOptions?.detector ?? resolveAiDetector(),
       now,
       onUsage: analyzeOptions?.onUsage,

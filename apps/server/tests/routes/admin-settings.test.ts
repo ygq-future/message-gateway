@@ -36,7 +36,7 @@ describe('Hub settings proxy API', () => {
       });
       expect(saved.status).toBe(200);
       expect(((await saved.json()) as SettingsEnvelope).defaultProxyUrl).toBe(PROXY);
-      expect(getDefaultProxyUrl(runtime.db)).toBe(PROXY);
+      expect(getDefaultProxyUrl(runtime.db, runtime.secrets.encryptKey)).toBe(PROXY);
 
       const reloaded = (await (
         await app.request('/api/settings', { headers: adminHeaders() })

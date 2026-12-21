@@ -228,6 +228,13 @@ export function loadRuntimeSecrets(options?: LoadRuntimeSecretsOptions): Runtime
     const sessionSecret = readNonEmptyEnv(env, 'SESSION_SECRET') as string;
     const encryptKey = readNonEmptyEnv(env, 'ENCRYPT_KEY') as string;
 
+    if (sessionSecret.length < 32) {
+      throw new Error('SESSION_SECRET must be at least 32 characters in production mode.');
+    }
+    if (encryptKey.length < 32) {
+      throw new Error('ENCRYPT_KEY must be at least 32 characters in production mode.');
+    }
+
     return {
       mode: 'production',
       dataDir,

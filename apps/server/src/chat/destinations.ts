@@ -736,7 +736,7 @@ export async function sendDestinationTestPush(
 
   const decoded = runtime.providers.decodeAccountRow(accountRow, runtime.secrets.encryptKey);
   const targetType = providerTargetTypeSchema.parse(selected.targetType);
-  const settings = readGatewaySettings(runtime.db);
+  const settings = readGatewaySettings(runtime.db, runtime.secrets.encryptKey);
   let effectiveProxy: string | null;
   try {
     effectiveProxy = resolveProviderProxyUrl(
@@ -915,7 +915,7 @@ export async function switchBindingProvider(
     return { ok: true, dryRun: true, bindingId, affectedChannels };
   }
 
-  const settings = readGatewaySettings(runtime.db);
+  const settings = readGatewaySettings(runtime.db, runtime.secrets.encryptKey);
   let effectiveProxy: string | null;
   try {
     effectiveProxy = resolveProviderProxyUrl(

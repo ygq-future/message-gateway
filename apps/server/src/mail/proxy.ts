@@ -35,8 +35,11 @@ export function normalizeOptionalMailProxyUrl(raw: string | null | undefined): s
  * Raw persisted global proxy value from the single Hub-owned source; validated only when a
  * connection resolves it. Legacy mail-local keys are converged at startup.
  */
-export function getStoredGlobalMailProxyUrl(handle: MailCollectorDbHandle): string | null {
-  return readGlobalProxyRaw(handle.client);
+export function getStoredGlobalMailProxyUrl(
+  handle: MailCollectorDbHandle,
+  encryptKey?: string,
+): string | null {
+  return readGlobalProxyRaw(handle.client, encryptKey);
 }
 
 /** Writes the single canonical global proxy source; retained for internal callers/tests. */
@@ -44,8 +47,9 @@ export function setGlobalMailProxyUrl(
   handle: MailCollectorDbHandle,
   raw: string | null,
   nowMs = Date.now(),
+  encryptKey?: string,
 ): string | null {
-  return writeGlobalProxyUrl(handle.client, normalizeOptionalMailProxyUrl(raw), nowMs);
+  return writeGlobalProxyUrl(handle.client, normalizeOptionalMailProxyUrl(raw), nowMs, encryptKey);
 }
 
 /**

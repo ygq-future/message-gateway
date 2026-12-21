@@ -9,6 +9,7 @@
  * not UTF-16 code units), so we map them back to JS UTF-16 offsets before slicing.
  */
 
+import { readResponseJsonWithLimit } from '@mg/shared';
 import { z } from 'zod';
 import { guardEntityByLabel, type GuardRemoteProbeResult } from '@mg/shared/contracts';
 import { PLACEHOLDER_TYPES, type DetectedSpan, type PlaceholderType } from '../types';
@@ -130,12 +131,12 @@ function errorText(error: unknown): string {
 
 async function readRemoteError(response: Response): Promise<string> {
   try {
-    const payload = (await response.json()) as { error?: unknown };
+    const payload = (await readResponseJsonWithLimit(response, 64 * 1024)) as { error?: unknown };
     if (typeof payload.error === 'string' && payload.error.trim().length > 0) {
       return `HTTP ${response.status}: ${payload.error.trim()}`;
     }
   } catch {
-    // Non-JSON error body; fall back to status code.
+    // Non-JSON or oversized error body; fall back to status code.
   }
   return `HTTP ${response.status}`;
 }
@@ -156,6 +157,7 @@ export async function probeRemoteGuard(
   try {
     const healthRes = await fetchImpl(`${baseUrl}/health`, {
       method: 'GET',
+      redirect: 'manual',
       signal: AbortSignal.timeout(timeoutMs),
     });
     if (!healthRes.ok) {
@@ -166,7 +168,9 @@ export async function probeRemoteGuard(
         error: await readRemoteError(healthRes),
       };
     }
-    const healthParsed = healthResponseSchema.safeParse(await healthRes.json());
+    const healthParsed = healthResponseSchema.safeParse(
+      await readResponseJsonWithLimit(healthRes, 64 * 1024),
+    );
     if (!healthParsed.success || healthParsed.data.status.toLowerCase() !== 'ok') {
       return {
         available: false,
@@ -178,6 +182,7 @@ export async function probeRemoteGuard(
 
     const detectRes = await fetchImpl(`${baseUrl}/detect`, {
       method: 'POST',
+      redirect: 'manual',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ text: PROBE_SAMPLE_TEXT, threshold: 0.8 }),
       signal: AbortSignal.timeout(timeoutMs),
@@ -190,7 +195,7 @@ export async function probeRemoteGuard(
         error: await readRemoteError(detectRes),
       };
     }
-    const detectParsed = detectResponseSchema.safeParse(await detectRes.json());
+    const detectParsed = detectResponseSchema.safeParse(await readResponseJsonWithLimit(detectRes));
     if (!detectParsed.success) {
       return {
         available: false,
@@ -233,6 +238,7 @@ export async function detectRemoteGuard(
 
   const response = await fetchImpl(`${baseUrl}/detect`, {
     method: 'POST',
+    redirect: 'manual',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ text, threshold: clampedThreshold }),
     signal: AbortSignal.timeout(timeoutMs),
@@ -241,7 +247,7 @@ export async function detectRemoteGuard(
     throw new Error(`Remote AstrLink Guard ${await readRemoteError(response)}`);
   }
 
-  const parsed = detectResponseSchema.safeParse(await response.json());
+  const parsed = detectResponseSchema.safeParse(await readResponseJsonWithLimit(response));
   if (!parsed.success) {
     throw new Error('Remote AstrLink Guard returned an invalid /detect payload');
   }

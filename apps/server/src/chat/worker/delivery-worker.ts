@@ -389,7 +389,7 @@ export class DeliveryWorker {
   }
 
   private async executeJob(job: DeliveryJobRow): Promise<void> {
-    const settings = readGatewaySettings(this.db);
+    const settings = readGatewaySettings(this.db, this.encryptKey);
     const controller = new AbortController();
     this.activeControllers.add(controller);
     const timeoutId = setTimeout(() => {

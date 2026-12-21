@@ -85,7 +85,7 @@ export function registerAdminBindingRoutes(app: Hono, runtime: ChatGatewayRuntim
       proxyUrl?: string | null;
     },
   ) => {
-    const settings = readGatewaySettings(runtime.db);
+    const settings = readGatewaySettings(runtime.db, runtime.secrets.encryptKey);
     let providerType: z.infer<typeof pushProviderTypeSchema>;
     let validatedConfig: ProviderConfigObject;
     let validatedSecret: ProviderSecretObject;
@@ -329,7 +329,7 @@ export function registerAdminBindingRoutes(app: Hono, runtime: ChatGatewayRuntim
       );
     }
 
-    const settings = readGatewaySettings(runtime.db);
+    const settings = readGatewaySettings(runtime.db, runtime.secrets.encryptKey);
     let effectiveProxy: string | null;
     try {
       effectiveProxy = resolveProviderProxyUrl(
@@ -443,7 +443,7 @@ export function registerAdminBindingRoutes(app: Hono, runtime: ChatGatewayRuntim
     }
 
     const decoded = runtime.providers.decodeAccountRow(existing, runtime.secrets.encryptKey);
-    const settings = readGatewaySettings(runtime.db);
+    const settings = readGatewaySettings(runtime.db, runtime.secrets.encryptKey);
     let effectiveProxy: string | null;
     try {
       effectiveProxy = resolveProviderProxyUrl(

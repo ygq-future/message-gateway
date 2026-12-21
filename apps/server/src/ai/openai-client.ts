@@ -1,3 +1,4 @@
+import { readResponseJsonWithLimit, readResponseTextWithLimit } from '@mg/shared';
 import { AI_DEFAULTS } from '@mg/shared/contracts';
 import { z } from 'zod';
 import {
@@ -92,6 +93,7 @@ export async function requestChatCompletionDetailed(
   try {
     const response = await fetchImpl(buildChatCompletionsUrl(provider.baseUrl), {
       method: 'POST',
+      redirect: 'manual',
       headers: {
         authorization: `Bearer ${provider.apiKey}`,
         'content-type': 'application/json',
@@ -110,7 +112,7 @@ export async function requestChatCompletionDetailed(
     // Reuse the same body for diagnostics and parsing.
     let rawText: string | undefined;
     if (options.onRawResponse) {
-      rawText = await response.text();
+      rawText = await readResponseTextWithLimit(response);
       options.onRawResponse({ status: response.status, body: rawText });
     }
 
@@ -118,7 +120,10 @@ export async function requestChatCompletionDetailed(
 
     let payload: unknown;
     try {
-      payload = rawText !== undefined ? (JSON.parse(rawText) as unknown) : await response.json();
+      payload =
+        rawText !== undefined
+          ? (JSON.parse(rawText) as unknown)
+          : await readResponseJsonWithLimit(response);
     } catch (err) {
       if (timedOut) throw new AiTimeoutError(responseBudgetMs);
       throw new AiParseError('AI provider returned a non-JSON HTTP body', { cause: err });
@@ -179,6 +184,7 @@ export async function requestModelList(options: ModelListOptions): Promise<strin
   try {
     const response = await fetchImpl(buildModelsUrl(options.baseUrl), {
       method: 'GET',
+      redirect: 'manual',
       headers: {
         ...(options.apiKey ? { authorization: `Bearer ${options.apiKey}` } : {}),
         accept: 'application/json',
@@ -190,7 +196,7 @@ export async function requestModelList(options: ModelListOptions): Promise<strin
 
     let payload: unknown;
     try {
-      payload = await response.json();
+      payload = await readResponseJsonWithLimit(response);
     } catch (err) {
       if (timedOut) throw new AiTimeoutError(timeoutMs);
       throw new AiParseError('AI provider returned a non-JSON model list', { cause: err });

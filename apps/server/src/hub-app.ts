@@ -1,7 +1,10 @@
 import { createHmac } from 'node:crypto';
 import {
+  ADMIN_CONSOLE_CSP,
+  createCsrfOriginMiddleware,
   createHealthPayload,
   createRequestLoggerMiddleware,
+  createSecurityHeadersMiddleware,
   createSessionAuthMiddleware,
   type MessageDeliveryQuery,
   registerAdminAuthRoutes,
@@ -32,9 +35,13 @@ function hubSessionSecret(secret: string): string {
  * Public-facing ingress app (:3000): strictly exposes webhook ingress and health probe only.
  * Management APIs, internal APIs and Web UI are never mounted on this server.
  */
-export function createWebhookHubPublicApp(runtime: WebhookHubRuntime): Hono {
+export function createWebhookHubPublicApp(
+  runtime: WebhookHubRuntime,
+  options?: { cookieSecure?: boolean },
+): Hono {
   const app = new Hono();
 
+  app.use('*', createSecurityHeadersMiddleware({ hsts: options?.cookieSecure }));
   app.use('*', createRequestLoggerMiddleware({ logger: runtime.logger, now: runtime.now }));
   app.get('/health', (c) => c.json(createHealthPayload('webhook-hub-public')));
   app.all('/hooks/:sourceKey', createWebhookHookHandler(runtime));
@@ -70,8 +77,16 @@ export function createWebhookHubAdminApp(
   const distRoot = options?.distRoot ?? resolveDistRoot('console');
   const app = new Hono();
 
+  app.use(
+    '*',
+    createSecurityHeadersMiddleware({
+      hsts: options?.cookieSecure,
+      csp: ADMIN_CONSOLE_CSP,
+    }),
+  );
   app.use('*', createRequestLoggerMiddleware({ logger: runtime.logger, now: runtime.now }));
   app.get('/api/health', (c) => c.json(createHealthPayload('webhook-hub')));
+  app.use('/api/*', createCsrfOriginMiddleware());
 
   const cookieName = 'mg_session_webhook-hub';
   const secret = () => hubSessionSecret(runtime.secrets.sessionSecret);

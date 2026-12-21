@@ -1,5 +1,6 @@
 import telegramifyMarkdown from 'telegramify-markdown';
 import { z } from 'zod';
+import { readResponseTextWithLimit } from '@mg/shared';
 import { PROVIDER_DEFAULTS } from '../defaults';
 import {
   PushDeliveryError,
@@ -282,7 +283,7 @@ export class TelegramPushProvider implements PushProvider {
       );
     }
 
-    const rawText = await response.text();
+    const rawText = await readResponseTextWithLimit(response);
     interface TelegramGetMeResponse {
       ok?: unknown;
       result?: {
@@ -401,7 +402,7 @@ export class TelegramPushProvider implements PushProvider {
       );
     }
 
-    const rawText = await response.text();
+    const rawText = await readResponseTextWithLimit(response);
     let body: TelegramApiResponse | null = null;
     if (rawText.trim().length > 0) {
       try {

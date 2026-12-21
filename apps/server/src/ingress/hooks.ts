@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import {
   BodyTooLargeError,
   CANONICAL_EVENT_SCHEMA_VERSION,
+  DEFAULT_HMAC_TOLERANCE_SECONDS,
   DEFAULT_WEBHOOK_MAX_BODY_BYTES,
   canonicalEventSchema,
   readBodyWithLimit,
@@ -141,6 +142,36 @@ export function createWebhookHookHandler(runtime: WebhookHubRuntime) {
       return c.json({ ok: false, error: 'Unauthorized' }, 401);
     }
 
+    // Guard signed HMAC requests against intra-window replays even if dedupWindowSeconds is 0
+    // or a custom dedupHeaderName is excluded from the signature payload.
+    let hmacReplayKey: string | null = null;
+    let hmacClaimAccepted = false;
+    if (source.auth.type === 'hmac') {
+      const sigHeader = source.auth.signatureHeader.toLowerCase();
+      const rawSig = c.req.raw.headers.get(sigHeader) ?? '';
+      const digest = createHash('sha256').update(rawSig).update('\0').update(rawBody).digest('hex');
+      hmacReplayKey = `hmac-replay:${digest}`;
+      const replayWindow = Math.max(
+        source.auth.timestampToleranceSeconds ?? DEFAULT_HMAC_TOLERANCE_SECONDS,
+        source.dedupWindowSeconds,
+        1,
+      );
+      const replayClaim = claimDedupKey(runtime.db, {
+        scope: source.key,
+        key: hmacReplayKey,
+        windowSeconds: replayWindow,
+        nowMs: runtime.now(),
+      });
+      if (replayClaim.status === 'deduplicated') {
+        runtime.logger.warn('ingress', 'Rejected replayed HMAC webhook request', {
+          sourceKey: source.key,
+          clientIp,
+        });
+        return c.json({ ok: false, error: 'Unauthorized' }, 401);
+      }
+      hmacClaimAccepted = true;
+    }
+
     if (source.mode === 'reply') {
       return respondWithReply(source);
     }
@@ -200,6 +231,9 @@ export function createWebhookHookHandler(runtime: WebhookHubRuntime) {
     } catch (err) {
       if (claim?.status === 'accepted') {
         releaseDedupKey(runtime.db, source.key, dedupKey);
+      }
+      if (hmacClaimAccepted && hmacReplayKey) {
+        releaseDedupKey(runtime.db, source.key, hmacReplayKey);
       }
       runtime.logger.error('ingress', 'Downstream event processing failed', {
         sourceKey: source.key,

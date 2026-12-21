@@ -14,9 +14,13 @@ import {
 import { type AiProviderConfig, type AiTokenUsage } from './types';
 import { SettingValidationError, readSetting, writeSetting } from '../settings';
 import {
+  decryptStoredProxyUrl,
+  encryptStoredProxyUrl,
+  preserveRedactedProxyUrl,
   proxyModeOf,
   proxyModeSchema,
   proxyUrlFieldSchema,
+  redactProxyCredentials,
   resolveCreateProxy,
   resolveProxyPatch,
   type ProxyMode,
@@ -124,6 +128,20 @@ function providerAad(id: string): string {
   return `webhook-hub:ai-provider:${id}`;
 }
 
+function providerProxyAad(id: string): string {
+  return `webhook-hub:ai-provider-proxy:${id}`;
+}
+
+function redactStoredProxy(
+  stored: string | null | undefined,
+  encryptKey?: string,
+  aad?: string,
+): string | null {
+  if (!stored) return null;
+  const decrypted = aad ? decryptStoredProxyUrl(stored, encryptKey, aad) : stored;
+  return decrypted ? redactProxyCredentials(decrypted) : null;
+}
+
 export function deriveProviderTestState(row: {
   configVersion: number;
   lastTestStatus: string | null;
@@ -134,7 +152,7 @@ export function deriveProviderTestState(row: {
   return row.lastTestStatus === 'ok' ? 'passed' : 'failed';
 }
 
-function rowToAdminView(row: AiProviderRow): AiProviderAdminView {
+function rowToAdminView(row: AiProviderRow, encryptKey?: string): AiProviderAdminView {
   const testState = deriveProviderTestState(row);
   return {
     id: row.id,
@@ -146,7 +164,10 @@ function rowToAdminView(row: AiProviderRow): AiProviderAdminView {
     priority: row.priority,
     enabled: row.enabled,
     proxyMode: proxyModeOf(row),
-    proxyUrl: row.proxyMode === 'custom' ? row.proxyUrl : null,
+    proxyUrl:
+      row.proxyMode === 'custom'
+        ? redactStoredProxy(row.proxyUrl, encryptKey, providerProxyAad(row.id))
+        : null,
     hasApiKey: row.apiKeyEnc.length > 0,
     configVersion: row.configVersion,
     testState,
@@ -182,7 +203,7 @@ function rowToProviderConfig(row: AiProviderRow, encryptKey: string): AiProvider
     priority: row.priority,
     enabled: row.enabled,
     proxyMode: proxyModeOf(row),
-    proxyUrl: row.proxyUrl ?? null,
+    proxyUrl: decryptStoredProxyUrl(row.proxyUrl, encryptKey, providerProxyAad(row.id)),
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   };
@@ -284,21 +305,25 @@ export function setAiPolicy(
   return next;
 }
 
-export function listAiProviders(handle: WebhookHubDbHandle): AiProviderAdminView[] {
+export function listAiProviders(
+  handle: WebhookHubDbHandle,
+  encryptKey?: string,
+): AiProviderAdminView[] {
   return handle.db
     .select()
     .from(aiProviders)
     .orderBy(asc(aiProviders.priority), asc(aiProviders.createdAt))
     .all()
-    .map(rowToAdminView);
+    .map((row) => rowToAdminView(row, encryptKey));
 }
 
 export function findAiProviderById(
   handle: WebhookHubDbHandle,
   id: string,
+  encryptKey?: string,
 ): AiProviderAdminView | undefined {
   const row = handle.db.select().from(aiProviders).where(eq(aiProviders.id, id)).get();
-  return row ? rowToAdminView(row) : undefined;
+  return row ? rowToAdminView(row, encryptKey) : undefined;
 }
 
 export function loadAiProviderConfig(
@@ -350,12 +375,12 @@ export function createAiProvider(
     priority: input.priority,
     enabled: input.enabled,
     proxyMode: proxy.proxyMode,
-    proxyUrl: proxy.proxyUrl,
+    proxyUrl: encryptStoredProxyUrl(proxy.proxyUrl, encryptKey, providerProxyAad(id)),
     createdAt: nowIso,
     updatedAt: nowIso,
   };
   handle.db.insert(aiProviders).values(values).run();
-  const created = findAiProviderById(handle, id);
+  const created = findAiProviderById(handle, id, encryptKey);
   if (!created) throw new Error('Created AI provider could not be reloaded');
   return created;
 }
@@ -370,7 +395,20 @@ export function updateAiProvider(
   const existing = handle.db.select().from(aiProviders).where(eq(aiProviders.id, id)).get();
   if (!existing) return undefined;
 
-  const proxy = resolveProxyPatch(existing, patch);
+  const existingProxyPlain = decryptStoredProxyUrl(
+    existing.proxyUrl,
+    encryptKey,
+    providerProxyAad(id),
+  );
+  const proxy = resolveProxyPatch(
+    { proxyMode: existing.proxyMode, proxyUrl: existingProxyPlain },
+    {
+      ...patch,
+      ...(patch.proxyUrl !== undefined
+        ? { proxyUrl: preserveRedactedProxyUrl(patch.proxyUrl, existingProxyPlain) }
+        : {}),
+    },
+  );
   if (!proxy.ok) throw new SettingValidationError(proxy.error);
   const trimmedKey = patch.apiKey?.trim();
   const nextBaseUrl = patch.baseUrl ?? existing.baseUrl;
@@ -390,7 +428,7 @@ export function updateAiProvider(
     nextModel !== existing.model ||
     nextTimeoutMs !== existing.timeoutMs ||
     proxy.proxyMode !== existing.proxyMode ||
-    proxy.proxyUrl !== existing.proxyUrl ||
+    proxy.proxyUrl !== existingProxyPlain ||
     apiKeyChanged;
 
   const apiKeyEnc =
@@ -409,13 +447,13 @@ export function updateAiProvider(
       priority: patch.priority ?? existing.priority,
       enabled: patch.enabled ?? existing.enabled,
       proxyMode: proxy.proxyMode,
-      proxyUrl: proxy.proxyUrl,
+      proxyUrl: encryptStoredProxyUrl(proxy.proxyUrl, encryptKey, providerProxyAad(id)),
       configVersion: connectionChanged ? existing.configVersion + 1 : existing.configVersion,
       updatedAt: new Date(nowMs).toISOString(),
     })
     .where(eq(aiProviders.id, id))
     .run();
-  return findAiProviderById(handle, id);
+  return findAiProviderById(handle, id, encryptKey);
 }
 
 export interface StartedAiProbe {

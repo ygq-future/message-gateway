@@ -1,4 +1,4 @@
-import { encryptSecret } from '@mg/shared';
+import { decryptStoredProxyUrl, encryptSecret, redactProxyCredentials } from '@mg/shared';
 import { z } from 'zod';
 import { MAIL_ACCOUNT_DEFAULTS, MAIL_ACCOUNT_LIMITS } from '@mg/shared/defaults';
 import type { MailAccountRow } from './db';
@@ -9,6 +9,10 @@ import {
   normalizeMailProxyUrl,
   type MailProxyMode,
 } from './proxy';
+
+export function mailAccountProxyAad(accountId: string): string {
+  return `mail-collector:account-proxy:${accountId}`;
+}
 
 export const MAIL_AUTH_TYPES = ['password', 'oauth2'] as const;
 export type MailAuthType = (typeof MAIL_AUTH_TYPES)[number];
@@ -201,7 +205,11 @@ export interface SanitizedMailAccount {
   updatedAt: string;
 }
 
-export function sanitizeMailAccount(row: MailAccountRow): SanitizedMailAccount {
+export function sanitizeMailAccount(
+  row: MailAccountRow,
+  encryptKey?: string,
+): SanitizedMailAccount {
+  const plainProxy = decryptStoredProxyUrl(row.proxyUrl, encryptKey, mailAccountProxyAad(row.id));
   return {
     id: row.id,
     name: row.name,
@@ -220,7 +228,7 @@ export function sanitizeMailAccount(row: MailAccountRow): SanitizedMailAccount {
     bodyMaxChars: row.bodyMaxChars,
     enabled: row.enabled,
     proxyMode: row.proxyMode as MailProxyMode,
-    proxyUrl: row.proxyUrl,
+    proxyUrl: plainProxy ? redactProxyCredentials(plainProxy) : null,
     lastPolledAt: row.lastPolledAt,
     lastPollStatus: row.lastPollStatus,
     lastError: row.lastError,

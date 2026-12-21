@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import {
   canonicalEventSchema,
   createSilentLogger,
+  decryptStoredProxyUrl,
   type CanonicalEvent,
   type MailBodyHashes,
   type ServiceLogger,
@@ -9,7 +10,7 @@ import {
 import { and, eq } from 'drizzle-orm';
 import { MAIL_DIAGNOSTICS_LIMITS, MAIL_POLLER_DEFAULTS } from '../defaults';
 import type { AccountWatch } from './scheduler';
-import { type FIRST_SYNC_POLICY_VALUES, parseFoldersJson } from '../accounts';
+import { type FIRST_SYNC_POLICY_VALUES, mailAccountProxyAad, parseFoldersJson } from '../accounts';
 import {
   mailAccounts,
   mailboxCursors,
@@ -248,8 +249,8 @@ export class MailPoller {
       ),
       proxyUrl: resolveMailProxyUrl(
         account.proxyMode,
-        account.proxyUrl,
-        getStoredGlobalMailProxyUrl(this.db),
+        decryptStoredProxyUrl(account.proxyUrl, this.encryptKey, mailAccountProxyAad(account.id)),
+        getStoredGlobalMailProxyUrl(this.db, this.encryptKey),
       ),
     });
   }
@@ -486,31 +487,42 @@ export class MailPoller {
     let parseError: string | null = null;
     let bodyHashes: MailBodyHashes | null = null;
 
-    try {
-      const parsed = await parser.run({
-        source: message.source,
-        maxChars: context.account.bodyMaxChars,
-      });
-      subject = parsed.subject;
-      body = parsed.body;
-      fromName = parsed.fromName;
-      fromAddress = parsed.fromAddress;
-      toName = parsed.toName;
-      toAddress = parsed.toAddress;
-      parsedDate = parsed.date;
-      messageId = parsed.messageId;
-      attachmentCount = parsed.attachmentCount;
-      bodyHashes = parsed.bodyHashes;
-    } catch (err) {
-      // Infrastructure failures leave the cursor in place so the next poll retries the batch.
-      if (!(err instanceof TaskError)) throw err;
-      parseError = errorMessage(err);
-      this.logger.warn('poller', 'Mail body parse failed; enqueueing metadata-only event', {
+    if (message.oversized) {
+      body = { content: '', truncated: true, originalLength: message.size ?? 0 };
+      parseError = 'Message exceeds maximum fetch size limit; skipped raw body download';
+      this.logger.warn('poller', 'Skipped oversized IMAP message body', {
         accountId: context.account.id,
         folder: context.folder,
         uid: message.uid,
-        error: err,
+        size: message.size,
       });
+    } else {
+      try {
+        const parsed = await parser.run({
+          source: message.source,
+          maxChars: context.account.bodyMaxChars,
+        });
+        subject = parsed.subject;
+        body = parsed.body;
+        fromName = parsed.fromName;
+        fromAddress = parsed.fromAddress;
+        toName = parsed.toName;
+        toAddress = parsed.toAddress;
+        parsedDate = parsed.date;
+        messageId = parsed.messageId;
+        attachmentCount = parsed.attachmentCount;
+        bodyHashes = parsed.bodyHashes;
+      } catch (err) {
+        // Infrastructure failures leave the cursor in place so the next poll retries the batch.
+        if (!(err instanceof TaskError)) throw err;
+        parseError = errorMessage(err);
+        this.logger.warn('poller', 'Mail body parse failed; enqueueing metadata-only event', {
+          accountId: context.account.id,
+          folder: context.folder,
+          uid: message.uid,
+          error: err,
+        });
+      }
     }
 
     const sender: { name?: string; address?: string } = {};

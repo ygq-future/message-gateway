@@ -1,8 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import {
   SecretRequiredError,
+  decryptStoredProxyUrl,
   encryptSecret,
+  encryptStoredProxyUrl,
   formatZodIssues,
+  preserveRedactedProxyUrl,
   pushProviderTypeSchema,
   readJsonBody,
   resolveUpdatedSecret,
@@ -13,6 +16,7 @@ import { z } from 'zod';
 import { PAYLOAD_LIMITS, RECORD_DEFAULTS } from '../defaults';
 import { channelBindings, providerAccounts } from '../db';
 import {
+  providerAccountProxyAad,
   providerAccountSecretAad,
   providerProxyModeSchema,
   providerProxyUrlFieldSchema,
@@ -214,7 +218,11 @@ export function registerAdminProviderRoutes(app: Hono, runtime: ChatGatewayRunti
       configJson: JSON.stringify(validatedConfig),
       secretEnc,
       proxyMode: proxy.proxyMode,
-      proxyUrl: proxy.proxyUrl,
+      proxyUrl: encryptStoredProxyUrl(
+        proxy.proxyUrl,
+        runtime.secrets.encryptKey,
+        providerAccountProxyAad(id),
+      ),
       createdAt: nowIso,
       updatedAt: nowIso,
     };
@@ -309,7 +317,20 @@ export function registerAdminProviderRoutes(app: Hono, runtime: ChatGatewayRunti
       throw err;
     }
 
-    const proxy = resolveProviderProxyPatch(existing, patch);
+    const existingProxyPlain = decryptStoredProxyUrl(
+      existing.proxyUrl,
+      runtime.secrets.encryptKey,
+      providerAccountProxyAad(id),
+    );
+    const proxy = resolveProviderProxyPatch(
+      { proxyMode: existing.proxyMode, proxyUrl: existingProxyPlain },
+      {
+        ...patch,
+        ...(patch.proxyUrl !== undefined
+          ? { proxyUrl: preserveRedactedProxyUrl(patch.proxyUrl, existingProxyPlain) }
+          : {}),
+      },
+    );
     if (!proxy.ok) {
       return c.json(
         { ok: false, error: proxy.error, issues: [{ path: 'proxyUrl', message: proxy.error }] },
@@ -325,7 +346,11 @@ export function registerAdminProviderRoutes(app: Hono, runtime: ChatGatewayRunti
       configJson: JSON.stringify(validatedConfig),
       secretEnc: nextSecretEnc,
       proxyMode: proxy.proxyMode,
-      proxyUrl: proxy.proxyUrl,
+      proxyUrl: encryptStoredProxyUrl(
+        proxy.proxyUrl,
+        runtime.secrets.encryptKey,
+        providerAccountProxyAad(id),
+      ),
       updatedAt: nowIso,
     };
 
