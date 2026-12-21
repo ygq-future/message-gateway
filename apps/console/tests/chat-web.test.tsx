@@ -276,7 +276,7 @@ describe('Chat Gateway Slice 04 Web UI contracts', () => {
     expect(auditsHtml).not.toContain('审计日志');
   });
 
-  it('renders compact rows with one result badge, abnormal AI hints only and no recipient', () => {
+  it('renders compact rows with recipient column, one result badge and abnormal AI hints only', () => {
     const html = renderZh(
       <MessageDeliveryList
         items={[
@@ -365,12 +365,10 @@ describe('Chat Gateway Slice 04 Web UI contracts', () => {
     expect(html).toContain('邮件失败');
     expect(html).toContain('处理中');
     expect(html).toContain('超时');
-    expect(html).toContain('collect@example.com');
+    expect(html).toContain('收件人');
+    expect(html).toContain('bob@example.com');
     expect(html).not.toContain('INBOX');
     expect(html).not.toContain('mail-inbox');
-    expect(html).not.toContain('收件人');
-    expect(html).not.toContain('Bob');
-    expect(html).not.toContain('bob@example.com');
     expect(html).not.toContain('未知发件人');
     expect(html).not.toContain('正常');
     expect(html).not.toContain('选择邮件');

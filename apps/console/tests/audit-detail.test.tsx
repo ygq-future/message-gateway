@@ -345,6 +345,71 @@ describe('unified message detail drawer', () => {
     expect(revealed).toContain('隐藏原文');
   });
 
+  it('keeps top receive envelope sender and recipient unmasked even when redaction hits match them', () => {
+    const senderEmail = 'alice@sender.example';
+    const recipientEmail = 'bob@recipient.example';
+    const eventWithAddresses: AuditRecord['normalized']['event'] = {
+      ...EVENT,
+      sender: { name: 'Alice', address: senderEmail },
+      metadata: { recipientName: 'Bob', recipientAddress: recipientEmail },
+    };
+    const addressHits: AuditSpanHit[] = [
+      {
+        field: 'sender.address',
+        placeholder: '{{EMAIL_sender_mask}}',
+        type: 'EMAIL',
+        start: 0,
+        end: senderEmail.length,
+        ruleId: '2',
+        ruleKey: 'email',
+      },
+      HIT,
+    ];
+    const auditWithAddressHits: AuditRecord = {
+      ...AUDIT_RECORD,
+      senderName: 'Alice',
+      senderAddress: senderEmail,
+      recipientName: 'Bob',
+      recipientAddress: recipientEmail,
+      sourceMailbox: 'Aggregator',
+      sourceMailboxAddress: 'agg@mailbox.example',
+      normalized: { event: eventWithAddresses },
+      redaction: {
+        totalHits: addressHits.length,
+        byType: { EMAIL: 1, OTP: 1 },
+        byField: { 'sender.address': 1, content: 1 },
+        hits: addressHits,
+      },
+    };
+    const html = render(
+      <AuditDetailContent
+        {...contentProps({
+          group: makeGroup({
+            audit: {
+              ...AUDIT_LIST_ITEM,
+              senderAddress: senderEmail,
+              recipientAddress: recipientEmail,
+              sourceMailboxAddress: 'agg@mailbox.example',
+            },
+            result: 'ai_should_notify_false',
+            bucket: 'skipped',
+          }),
+          audit: auditWithAddressHits,
+          deliveryOutcome: OUTCOME,
+          revealOriginal: false,
+        })}
+      />,
+    );
+    const jsonSectionIndex = html.indexOf('标准化事件与脱敏');
+    const topSection = html.slice(0, jsonSectionIndex);
+    const jsonSection = html.slice(jsonSectionIndex);
+    expect(topSection).toContain(senderEmail);
+    expect(topSection).toContain(recipientEmail);
+    expect(topSection).not.toContain('{{EMAIL_sender_mask}}');
+    expect(jsonSection).toContain('{{EMAIL_sender_mask}}');
+    expect(jsonSection).not.toContain('482913');
+  });
+
   it('keeps orphan mail details usable without audit stages or invented times', () => {
     const group = makeGroup({
       key: 'event:evt-mail',

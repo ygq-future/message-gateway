@@ -66,7 +66,7 @@ describe('AI policy surfaces', () => {
   it('offers the global prompt card on the AI page without exposing any key material', () => {
     const html = render(<AiPage />);
     expect(html).toContain('全局提示词');
-    expect(html).toContain('编辑全局提示词');
+    expect(html).toContain('编辑提示词');
     expect(html).not.toContain('apiKey');
   });
 });

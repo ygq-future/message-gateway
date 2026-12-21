@@ -52,11 +52,6 @@ import type {
   MailDedupSettingsResponse,
   NetworkUpdateInput,
   OverviewResponse,
-  RedactionMappingAuditResponse,
-  RedactionMappingListResponse,
-  RedactionMappingQuery,
-  RedactionMappingRevealResponse,
-  RedactionMappingSettingsResponse,
   RedactionRule,
   RedactionRuleInput,
   RedactionTestResult,
@@ -142,42 +137,6 @@ export const hubApi = {
       method: 'POST',
       body: JSON.stringify({ text, ...(ruleIds ? { ruleIds } : {}) }),
     }),
-
-  // Redaction history (encrypted, event-scoped mappings)
-  listRedactionMappings: (params: RedactionMappingQuery) =>
-    requestJson<RedactionMappingListResponse>(
-      `/api/redaction/mappings${queryString({ ...params })}`,
-    ),
-  getRedactionMappingAudit: (id: string) =>
-    requestJson<RedactionMappingAuditResponse>(
-      `/api/redaction/mappings/${encodeURIComponent(id)}/audit`,
-    ),
-  deleteRedactionMapping: (id: string) =>
-    requestJson<{ ok: true; deleted: number }>(
-      `/api/redaction/mappings/${encodeURIComponent(id)}`,
-      { method: 'DELETE' },
-    ),
-  deleteRedactionMappings: (payload: {
-    ids?: string[];
-    filter?: Omit<RedactionMappingQuery, 'limit' | 'offset'>;
-  }) =>
-    requestJson<{ ok: true; deleted: number }>('/api/redaction/mappings/delete', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    }),
-  revealRedactionMapping: (id: string) =>
-    requestJson<RedactionMappingRevealResponse>(
-      `/api/redaction/mappings/${encodeURIComponent(id)}/reveal`,
-    ),
-  getRedactionMappingSettings: () =>
-    requestJson<RedactionMappingSettingsResponse>('/api/redaction/mappings/settings'),
-  updateRedactionMappingSettings: (retentionDays: number) =>
-    requestJson<RedactionMappingSettingsResponse>('/api/redaction/mappings/settings', {
-      method: 'PUT',
-      body: JSON.stringify({ retentionDays }),
-    }),
-  clearRedactionMappings: () =>
-    requestJson<{ ok: true; deleted: number }>('/api/redaction/mappings', { method: 'DELETE' }),
 
   // AI
   getAiReadiness: () => requestJson<{ ok: true; readiness: AiReadinessState }>('/api/ai/readiness'),

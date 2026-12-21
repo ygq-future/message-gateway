@@ -71,7 +71,7 @@ export const hubAiZhCn = {
 
   // AI prompt policy
   'ai.policy.title': '全局提示词',
-  'ai.policy.open': '编辑全局提示词',
+  'ai.policy.open': '编辑提示词',
   'ai.policy.description': '适用于所有节点。提示词会发送给模型服务商，请勿填写密钥或私人信息。',
   'ai.policy.fixedTitle': '固定安全约束',
   'ai.policy.fixedHint':
@@ -129,7 +129,6 @@ export const hubAiZhCn = {
   'ai.failures.createdAt': '记录时间',
   'ai.failures.expiresAt': '到期时间',
   'ai.failures.inspect': '查看详情',
-  'ai.failures.hide': '收起详情',
   'ai.failures.systemPrompt': '完整系统提示词',
   'ai.failures.userMessage': '已发送的用户消息（已脱敏）',
   'ai.failures.rawResponse': '原始响应',
@@ -223,7 +222,7 @@ export const hubAiEnUs = {
 
   // AI prompt policy
   'ai.policy.title': 'Global prompt',
-  'ai.policy.open': 'Edit global prompt',
+  'ai.policy.open': 'Edit prompt',
   'ai.policy.description':
     'Sent to the model provider for all nodes. Omit secrets and personal information.',
   'ai.policy.fixedTitle': 'Fixed safety constraints',
@@ -285,7 +284,6 @@ export const hubAiEnUs = {
   'ai.failures.createdAt': 'Recorded at',
   'ai.failures.expiresAt': 'Expires at',
   'ai.failures.inspect': 'Inspect',
-  'ai.failures.hide': 'Hide',
   'ai.failures.systemPrompt': 'Complete system prompt',
   'ai.failures.userMessage': 'Sent user message (redacted)',
   'ai.failures.rawResponse': 'Raw response',

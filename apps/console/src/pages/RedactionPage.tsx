@@ -25,7 +25,6 @@ import {
 import { placeholderSegments } from '../shared/presentation';
 import { RedactionRuleDrawer } from '../features/redaction/RedactionRuleDrawer';
 import { GuardCard } from '../features/guard/GuardCard';
-import { RedactionHistoryPanel } from '../features/redaction/RedactionHistory';
 
 const CATEGORIES: ReadonlyArray<RedactionCategory> = ['gitleaks', 'cn_privacy', 'custom'];
 
@@ -236,16 +235,8 @@ export function RedactionPage() {
     );
   };
 
-  const isHistoryTab = activeTab === 'history';
-
   return (
-    <div
-      className={
-        isHistoryTab
-          ? 'flex max-h-(--mg-main-max-h) flex-col gap-3 overflow-hidden'
-          : 'flex flex-col gap-4'
-      }
-    >
+    <div className="flex flex-col gap-4">
       <div className="shrink-0">
         <PageHeader
           title={t('hub.redaction.title')}
@@ -279,7 +270,7 @@ export function RedactionPage() {
               {t('common.action.refresh')}
             </Button>
           }
-          sticky={!isHistoryTab}
+          sticky
         />
       </div>
 
@@ -290,100 +281,88 @@ export function RedactionPage() {
       ) : null}
 
       <Tabs
-        fill={isHistoryTab}
         value={activeTab}
         onValueChange={(value) => setActiveTab(value)}
-        items={[
-          ...CATEGORIES.map((category) => ({
-            value: category,
-            label: groupTitle[category],
-            badge: rules.filter((rule) => rule.category === category).length,
-            content: loading ? (
-              <div className="mg-fade flex flex-col gap-2">
-                <Skeleton className="h-40 w-full" />
-                <Skeleton className="h-40 w-full" />
-              </div>
-            ) : (
-              renderGroup(category)
-            ),
-          })),
-          {
-            value: 'history',
-            label: t('hub.redaction.tabs.history'),
-            content: <RedactionHistoryPanel />,
-          },
-        ]}
+        items={CATEGORIES.map((category) => ({
+          value: category,
+          label: groupTitle[category],
+          badge: rules.filter((rule) => rule.category === category).length,
+          content: loading ? (
+            <div className="mg-fade flex flex-col gap-2">
+              <Skeleton className="h-40 w-full" />
+              <Skeleton className="h-40 w-full" />
+            </div>
+          ) : (
+            renderGroup(category)
+          ),
+        }))}
       />
 
-      {activeTab === 'history' ? null : (
-        <>
-          <section className="flex flex-col gap-3 rounded-lg border border-border bg-surface p-3.5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h2 className="text-sm font-semibold text-fg">{t('hub.redaction.tester.title')}</h2>
-                <p className="mt-0.5 text-xs text-fg-muted">{t('hub.redaction.tester.hint')}</p>
-              </div>
-              {testResult && testedSample === sample ? (
-                <Badge tone={testResult.matchCount > 0 ? 'warning' : 'neutral'} mono>
-                  {t('hub.redaction.tester.matches', { count: testResult.matchCount })}
-                </Badge>
-              ) : null}
-            </div>
-            <label htmlFor="redaction-sample" className="text-xs font-medium text-fg">
-              {t('hub.redaction.tester.sample')}
-            </label>
-            <Textarea
-              id="redaction-sample"
-              value={sample}
-              onChange={(event) => setSample(event.target.value)}
-              rows={4}
-              placeholder={t('hub.redaction.tester.samplePlaceholder')}
-              className="min-h-24 font-mono text-xs"
-            />
-            {testing ? (
-              <p className="text-xs text-fg-muted">{t('hub.redaction.tester.running')}</p>
-            ) : null}
-            {testError ? (
-              <p role="alert" className="text-xs text-danger">
-                {testError}
-              </p>
-            ) : null}
-            {testResult && testedSample === sample && testResult.matchCount > 0 ? (
-              <div className="mg-enter flex flex-col gap-2">
-                <span className="text-xs font-medium text-fg">
-                  {t('hub.redaction.tester.highlight')}
-                </span>
-                <DiffHighlight segments={placeholderSegments(testResult.text)} />
-                <AutoHeight>
-                  <ul className="flex flex-col divide-y divide-border/70 overflow-hidden rounded-lg border border-border">
-                    <ListPresence>
-                      {testResult.spans.map((span, index) => (
-                        <ListItem
-                          key={`${span.ruleKey}-${index}`}
-                          className="flex items-center justify-between gap-2 px-2.5 py-1.5 text-xs"
-                        >
-                          <span className="truncate font-mono text-fg-muted">{span.ruleKey}</span>
-                          <div className="flex shrink-0 items-center gap-1.5">
-                            <Badge tone="neutral" mono>
-                              {t(`hub.redaction.placeholder.${span.type}`)}
-                            </Badge>
-                            <code className="text-fg">{span.placeholder}</code>
-                          </div>
-                        </ListItem>
-                      ))}
-                    </ListPresence>
-                  </ul>
-                </AutoHeight>
-              </div>
-            ) : null}
-            {testResult && testedSample === sample && testResult.matchCount === 0 ? (
-              <p className="text-xs text-fg-muted">{t('hub.redaction.tester.empty')}</p>
-            ) : null}
-          </section>
+      <section className="flex flex-col gap-3 rounded-lg border border-border bg-surface p-3.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-sm font-semibold text-fg">{t('hub.redaction.tester.title')}</h2>
+            <p className="mt-0.5 text-xs text-fg-muted">{t('hub.redaction.tester.hint')}</p>
+          </div>
+          {testResult && testedSample === sample ? (
+            <Badge tone={testResult.matchCount > 0 ? 'warning' : 'neutral'} mono>
+              {t('hub.redaction.tester.matches', { count: testResult.matchCount })}
+            </Badge>
+          ) : null}
+        </div>
+        <label htmlFor="redaction-sample" className="text-xs font-medium text-fg">
+          {t('hub.redaction.tester.sample')}
+        </label>
+        <Textarea
+          id="redaction-sample"
+          value={sample}
+          onChange={(event) => setSample(event.target.value)}
+          rows={4}
+          placeholder={t('hub.redaction.tester.samplePlaceholder')}
+          className="min-h-24 font-mono text-xs"
+        />
+        {testing ? (
+          <p className="text-xs text-fg-muted">{t('hub.redaction.tester.running')}</p>
+        ) : null}
+        {testError ? (
+          <p role="alert" className="text-xs text-danger">
+            {testError}
+          </p>
+        ) : null}
+        {testResult && testedSample === sample && testResult.matchCount > 0 ? (
+          <div className="mg-enter flex flex-col gap-2">
+            <span className="text-xs font-medium text-fg">
+              {t('hub.redaction.tester.highlight')}
+            </span>
+            <DiffHighlight segments={placeholderSegments(testResult.text)} />
+            <AutoHeight>
+              <ul className="flex flex-col divide-y divide-border/70 overflow-hidden rounded-lg border border-border">
+                <ListPresence>
+                  {testResult.spans.map((span, index) => (
+                    <ListItem
+                      key={`${span.ruleKey}-${index}`}
+                      className="flex items-center justify-between gap-2 px-2.5 py-1.5 text-xs"
+                    >
+                      <span className="truncate font-mono text-fg-muted">{span.ruleKey}</span>
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        <Badge tone="neutral" mono>
+                          {t(`hub.redaction.placeholder.${span.type}`)}
+                        </Badge>
+                        <code className="text-fg">{span.placeholder}</code>
+                      </div>
+                    </ListItem>
+                  ))}
+                </ListPresence>
+              </ul>
+            </AutoHeight>
+          </div>
+        ) : null}
+        {testResult && testedSample === sample && testResult.matchCount === 0 ? (
+          <p className="text-xs text-fg-muted">{t('hub.redaction.tester.empty')}</p>
+        ) : null}
+      </section>
 
-          <GuardCard />
-        </>
-      )}
+      <GuardCard />
 
       <DrawerPresence>
         {drawerOpen ? (

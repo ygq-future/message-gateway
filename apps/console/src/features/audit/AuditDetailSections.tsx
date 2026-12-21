@@ -34,7 +34,7 @@ import { aiTokenTotal, auditMessageDisplay, formatTokenCount } from '../../share
 import { MessageResultBadge } from '../chat/MessageDeliveryList';
 import { AuditDedupSummary, AuditEnvelopeSection, type AuditEnvelopeView } from './AuditEnvelope';
 import { AuditTechnicalDetails, DetailField, DetailFold } from './AuditTechnicalDetails';
-import { maskAiOutput, maskedEnvelope } from './audit-masking';
+import { maskAiOutput } from './audit-masking';
 import { PROVIDER_TYPE_KEYS, URGENCY_KEYS, categoryLabel } from '../routing/model';
 
 const AI_STATUS_TONE: Record<AiPipelineStatus, BadgeTone> = {
@@ -448,11 +448,7 @@ export function AuditDetailContent({
   const sourceKey =
     group.sourceKey || audit?.sourceKey || group.audit?.sourceKey || group.mail?.sourceKey || '';
   const receivedAt = group.receivedAt || audit?.receivedAt || group.mail?.occurredAt || '';
-  const envelopeAudit: AuditEnvelopeView | null = audit
-    ? revealOriginal || audit.redaction.hits.length === 0
-      ? audit
-      : maskedEnvelope(audit)
-    : null;
+  const envelopeAudit: AuditEnvelopeView | null = audit;
   const mailSender = group.audit ? '' : (group.mail?.senderAddress?.trim() ?? '');
   const showReceive = Boolean(group.mail || envelopeAudit || sourceKey || receivedAt || mailSender);
   const outcome = deliveryOutcome ?? group.audit?.deliveryOutcome ?? null;

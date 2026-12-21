@@ -196,7 +196,7 @@ it('drops the retired push-masking column while keeping existing routes', () => 
   }
 });
 
-it('repairs recorded audit migrations while preserving existing encrypted mappings', () => {
+it('backfills archived mail sources on legacy databases', () => {
   const dbPath = createTempDbPath();
   const legacy = openWebhookHubDatabase(dbPath);
   try {
@@ -208,24 +208,21 @@ it('repairs recorded audit migrations while preserving existing encrypted mappin
       retain: true,
       days: 14,
     });
-    legacy.client.run('ALTER TABLE redaction_mappings DROP COLUMN span_start');
-    legacy.client.run('ALTER TABLE redaction_mappings DROP COLUMN span_end');
-    legacy.client.run(`INSERT INTO redaction_mappings
-        (id,event_id,source_key,field,placeholder,placeholder_type,value_enc,created_at,expires_at)
-      VALUES ('m','e','mail','title','{{OTP}}','OTP','sealed',1,2);`);
   } finally {
     legacy.close();
   }
   const hub = openWebhookHubDatabase(dbPath);
   try {
-    expect(
-      hub.client.query('SELECT value_enc,span_start,span_end FROM redaction_mappings').get(),
-    ).toEqual({ value_enc: 'sealed', span_start: -1, span_end: -1 });
     expect(hub.client.query('SELECT id FROM archived_mail_sources').all()).toEqual([
       { id: 'archived' },
     ]);
     expect(hub.db.select().from(sources).all()).toEqual([]);
     expect(getInternalMailRetention(hub, 'legacy-mail').rawRetentionDays).toBe(14);
+    expect(
+      hub.client
+        .query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='redaction_mappings'")
+        .get(),
+    ).toBeNull();
   } finally {
     hub.close();
   }

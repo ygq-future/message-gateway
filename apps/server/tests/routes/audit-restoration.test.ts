@@ -1,10 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import { canonicalEventSchema } from '@mg/shared';
 import type { FetchLike } from '../../src/ai/types';
-import {
-  pruneRedactionMappings,
-  setRedactionMappingRetentionDays,
-} from '../../src/audit/redaction-mappings';
 import { findEventAudit } from '../../src/audit/store';
 import { setInternalMailRetention } from '../../src/settings';
 import type { ChatGatewayPort } from '../../src/runtime';
@@ -20,7 +16,6 @@ import {
 } from '../testing';
 
 const NOW_MS = 1_700_000_000_000;
-const DAY_MS = 24 * 60 * 60 * 1000;
 const OTP = '482913';
 const EMAIL = 'alice@example.com';
 
@@ -125,12 +120,6 @@ function seedRestoreRuntime(now: () => number) {
   seedQualifiedAiProvider(runtime, { timeoutMs: 2000 }, { enableMaster: true, nowMs: NOW_MS });
   return runtime;
 }
-function mappingCount(runtime: ReturnType<typeof createTestRuntime>) {
-  return runtime.db.client
-    .query<{ n: number }, []>('SELECT COUNT(*) AS n FROM redaction_mappings')
-    .get()?.n;
-}
-
 describe('audit data and AI requests', () => {
   for (const retainRawPayload of [false, true]) {
     it(`keeps unrouted mail readable without AI processing (raw storage ${retainRawPayload})`, async () => {
@@ -164,7 +153,6 @@ describe('audit data and AI requests', () => {
           metadata: { nested: { password: '[redacted]', address: EMAIL } },
         });
         expect(record?.ingress.headers.cookie).toBe('[redacted]');
-        expect(mappingCount(runtime)).toBe(0);
         const app = createTestAdminApp(runtime);
         const list = await app.request('/api/audits?limit=5', { headers: headers() });
         expect(await list.json()).toMatchObject({
@@ -177,43 +165,36 @@ describe('audit data and AI requests', () => {
       }
     });
   }
-  for (const retentionDays of [0, 1]) {
-    it(`keeps restored AI output independent of mapping retention (${retentionDays} days)`, async () => {
-      let now = NOW_MS;
-      const runtime = seedRestoreRuntime(() => now);
-      try {
-        setRedactionMappingRetentionDays(runtime.db, retentionDays, now);
-        const event = makeEvent();
-        const result = await runtime.processEvent(event, {
-          origin: 'hook',
-          sourceKey: event.sourceKey,
-          receivedAt: event.receivedAt,
-          headers: { authorization: 'Bearer inbound-secret' },
-        });
-        expect(result.aiStatus).toBe('ok');
-        const stored = findEventAudit(runtime.db, result.auditId);
-        expect(stored?.normalized.event.content).toBe(event.content);
-        expect(stored?.ai.output?.summary).toContain(OTP);
-        expect(stored?.redaction.hits.some((hit) => hit.type === 'OTP')).toBe(true);
-        expect((mappingCount(runtime) ?? 0) > 0).toBe(retentionDays > 0);
-        now += 2 * DAY_MS;
-        pruneRedactionMappings(runtime.db, now);
-        expect(mappingCount(runtime)).toBe(0);
-        const app = createTestAdminApp(runtime);
-        const url = '/api/audits/' + result.auditId;
-        expect((await app.request(url)).status).toBe(401);
-        expect((await app.request('/api/audits')).status).toBe(401);
-        const detail = await app.request(url, { headers: headers(now) });
-        expect(await detail.json()).toMatchObject({
-          audit: {
-            ingress: { headers: { authorization: '[redacted]' } },
-            normalized: { event: { content: event.content, sender: event.sender } },
-            ai: { output: { summary: stored?.ai.output?.summary } },
-          },
-        });
-      } finally {
-        runtime.close();
-      }
-    });
-  }
+  it('stores restored AI output and redacted ingress headers on the audit detail', async () => {
+    const now = NOW_MS;
+    const runtime = seedRestoreRuntime(() => now);
+    try {
+      const event = makeEvent();
+      const result = await runtime.processEvent(event, {
+        origin: 'hook',
+        sourceKey: event.sourceKey,
+        receivedAt: event.receivedAt,
+        headers: { authorization: 'Bearer inbound-secret' },
+      });
+      expect(result.aiStatus).toBe('ok');
+      const stored = findEventAudit(runtime.db, result.auditId);
+      expect(stored?.normalized.event.content).toBe(event.content);
+      expect(stored?.ai.output?.summary).toContain(OTP);
+      expect(stored?.redaction.hits.some((hit) => hit.type === 'OTP')).toBe(true);
+      const app = createTestAdminApp(runtime);
+      const url = '/api/audits/' + result.auditId;
+      expect((await app.request(url)).status).toBe(401);
+      expect((await app.request('/api/audits')).status).toBe(401);
+      const detail = await app.request(url, { headers: headers(now) });
+      expect(await detail.json()).toMatchObject({
+        audit: {
+          ingress: { headers: { authorization: '[redacted]' } },
+          normalized: { event: { content: event.content, sender: event.sender } },
+          ai: { output: { summary: stored?.ai.output?.summary } },
+        },
+      });
+    } finally {
+      runtime.close();
+    }
+  });
 });

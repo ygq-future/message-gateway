@@ -122,12 +122,8 @@ export function AiFailureHistoryPanel() {
     };
   }, [requestKey, filter, offset, t]);
 
-  const toggleDetail = useCallback(
+  const openDetail = useCallback(
     async (item: AiFailureItem) => {
-      if (detail?.id === item.id && !detail.loading) {
-        setDetail(null);
-        return;
-      }
       setDetail({ id: item.id, loading: true });
       try {
         const response = await hubApi.getAiFailure(item.id);
@@ -142,7 +138,7 @@ export function AiFailureHistoryPanel() {
         });
       }
     },
-    [detail, t],
+    [t],
   );
 
   const handleRetentionChange = useCallback(
@@ -224,9 +220,10 @@ export function AiFailureHistoryPanel() {
     error,
     detail,
     deleting,
-    onToggleDetail: (item) => {
-      void toggleDetail(item);
+    onInspectDetail: (item) => {
+      void openDetail(item);
     },
+    onCloseDetail: () => setDetail(null),
     onDeleteOne: (item) => setPendingDelete({ kind: 'one', item }),
     onPageChange: (next) => {
       setOffset(next);

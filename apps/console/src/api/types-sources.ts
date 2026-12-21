@@ -1,7 +1,6 @@
 import type { MailDedupSettings } from '@mg/shared/contracts';
-import type { AuditStatus } from '@mg/shared/contracts';
 import type { PlaceholderType } from '@mg/shared/contracts';
-import type { AiPipelineStatus, AiReadinessState } from './types-ai-routing';
+import type { AiReadinessState } from './types-ai-routing';
 
 export type SourceType = 'email' | 'sms' | 'webhook' | 'custom';
 export type SourceMode = 'pipeline' | 'reply';
@@ -187,78 +186,6 @@ export interface RedactionTestResult {
     ruleKey: string;
   }>;
   matchCount: number;
-}
-
-export type RedactionRestorationStatus = 'not_applied' | 'restored' | 'corrupted';
-
-/** One encrypted, event-scoped placeholder record; the raw value is never part of the list. */
-export interface RedactionMappingItem {
-  id: string;
-  eventId: string;
-  auditId: string | null;
-  sourceKey: string;
-  field: string;
-  placeholder: string;
-  placeholderType: PlaceholderType;
-  ruleId: string;
-  ruleKey: string;
-  spanStart: number;
-  spanEnd: number;
-  context: string;
-  restorationStatus: RedactionRestorationStatus;
-  createdAt: number;
-  expiresAt: number;
-}
-
-export interface RedactionMappingQuery {
-  query?: string;
-  eventId?: string;
-  auditId?: string;
-  sourceKey?: string;
-  placeholderType?: PlaceholderType;
-  ruleKey?: string;
-  restorationStatus?: RedactionRestorationStatus;
-  from?: number;
-  to?: number;
-  limit?: number;
-  offset?: number;
-}
-
-export interface RedactionMappingListResponse {
-  ok: true;
-  items: RedactionMappingItem[];
-  total: number;
-  limit: number;
-  offset: number;
-}
-
-export interface RedactionMappingRevealResponse {
-  ok: true;
-  mapping: RedactionMappingItem;
-  value: string;
-}
-
-export interface RedactionMappingComparison {
-  safeInput: string;
-  auditPlaceholder: string | null;
-  matchedBy: 'span' | 'rule' | 'placeholder' | 'field' | null;
-  rawOutput: string | null;
-  restoredOutput: string | null;
-  outboundStatus: string | null;
-}
-
-export interface RedactionMappingAuditResponse {
-  ok: true;
-  auditId: string | null;
-  auditStatus: AuditStatus | null;
-  aiStatus: AiPipelineStatus | null;
-  comparison: RedactionMappingComparison;
-}
-
-export interface RedactionMappingSettingsResponse {
-  ok: true;
-  retentionDays: number;
-  options: readonly number[];
 }
 
 export interface HubSettings {

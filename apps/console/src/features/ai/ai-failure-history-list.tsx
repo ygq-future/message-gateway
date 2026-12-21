@@ -1,7 +1,17 @@
 import { DEFAULT_PAGE_SIZE } from '@mg/shared/contracts';
-import { Badge, Button, CodeBlock, ScrollArea, Skeleton, useI18n } from '@mg/ui';
-import { ChevronDown, ChevronRight, Trash2 } from 'lucide-react';
-import { ListPresence, ListItem } from '@mg/ui';
+import {
+  Badge,
+  Button,
+  CodeBlock,
+  Drawer,
+  DrawerPresence,
+  ListItem,
+  ListPresence,
+  ScrollArea,
+  Skeleton,
+  useI18n,
+} from '@mg/ui';
+import { Eye, Trash2 } from 'lucide-react';
 import {
   formatTimestamp,
   type AiFailureDetail,
@@ -33,18 +43,95 @@ export interface AiFailureHistoryViewProps {
   offset: number;
   loading: boolean;
   error: string | null;
-  /** Expanded detail for one row; the container owns the request. */
+  /** Active detail drawer state; the container owns the request. */
   detail: AiFailureDetailView | null;
   deleting: boolean;
-  onToggleDetail: (item: AiFailureItem) => void;
+  onInspectDetail: (item: AiFailureItem) => void;
+  onCloseDetail: () => void;
   onDeleteOne: (item: AiFailureItem) => void;
   onPageChange: (offset: number) => void;
 }
 
-function FailureRow({ item, props }: { item: AiFailureItem; props: AiFailureHistoryViewProps }) {
+function FailureMetaLine({ item }: { item: AiFailureItem }) {
   const { t, locale } = useI18n();
-  const open = props.detail?.id === item.id;
-  const detail = open ? props.detail : null;
+  return (
+    <div className="flex min-w-0 flex-wrap items-center gap-2 text-[11px] text-fg-muted">
+      {item.eventId ? (
+        <span className="truncate">
+          {t('hub.ai.failures.field.event')} <code className="font-mono">{item.eventId}</code>
+        </span>
+      ) : null}
+      {item.sourceKey ? (
+        <span className="truncate">
+          {t('hub.ai.failures.field.source')} <code className="font-mono">{item.sourceKey}</code>
+        </span>
+      ) : null}
+      <span title={t('hub.ai.failures.createdAt')}>
+        {formatTimestamp(new Date(item.createdAt).toISOString(), locale)}
+      </span>
+      <span title={t('hub.ai.failures.expiresAt')}>
+        {formatTimestamp(new Date(item.expiresAt).toISOString(), locale)}
+      </span>
+    </div>
+  );
+}
+
+/** Detail body rendered inside the drawer; exported separately for isolated UI tests. */
+export function AiFailureDetailContent({
+  item,
+  detail,
+}: {
+  item: AiFailureItem;
+  detail: AiFailureDetailView;
+}) {
+  const { t } = useI18n();
+  return (
+    <div className="flex min-w-0 flex-col gap-3">
+      <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+        <Badge tone={STATUS_TONE[item.status]}>{t(`hub.audits.aiStatus.${item.status}`)}</Badge>
+        <Badge tone="neutral" mono>
+          {t(`hub.ai.failures.kind.${item.kind}`)}
+        </Badge>
+        <code className="max-w-full truncate font-mono text-[11px] text-fg-muted">
+          {item.model}
+        </code>
+        {item.httpStatus !== null ? (
+          <Badge tone="neutral" mono>
+            HTTP {item.httpStatus}
+          </Badge>
+        ) : null}
+        <span className="ml-auto shrink-0 text-[11px] text-fg-muted tabular-nums">
+          {item.latencyMs}ms
+        </span>
+      </div>
+      <p className="rounded border border-danger/30 bg-danger-soft px-2.5 py-2 font-mono text-[11px] wrap-break-word text-danger">
+        {item.error}
+      </p>
+      <FailureMetaLine item={item} />
+      {detail.loading ? (
+        <Skeleton className="h-32 w-full" />
+      ) : detail.error ? (
+        <p role="alert" className="text-xs text-danger">
+          {detail.error}
+        </p>
+      ) : detail.failure ? (
+        <div className="flex min-w-0 flex-col gap-3">
+          <CodeBlock label={t('hub.ai.failures.systemPrompt')} code={detail.failure.systemPrompt} />
+          <CodeBlock label={t('hub.ai.failures.userMessage')} code={detail.failure.userMessage} />
+          <CodeBlock
+            label={t('hub.ai.failures.rawResponse')}
+            code={detail.failure.rawResponse ?? t('hub.ai.failures.noResponse')}
+            language="json"
+          />
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function FailureRow({ item, props }: { item: AiFailureItem; props: AiFailureHistoryViewProps }) {
+  const { t } = useI18n();
+  const isLoading = props.detail?.id === item.id && props.detail.loading;
 
   return (
     <ListItem className="flex shrink-0 flex-col gap-2 px-3 py-2.5">
@@ -72,36 +159,16 @@ function FailureRow({ item, props }: { item: AiFailureItem; props: AiFailureHist
       <p className="font-mono text-[11px] wrap-break-word text-fg-muted">{item.error}</p>
 
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex min-w-0 flex-wrap items-center gap-2 text-[11px] text-fg-muted">
-          {item.eventId ? (
-            <span className="truncate">
-              {t('hub.ai.failures.field.event')} <code className="font-mono">{item.eventId}</code>
-            </span>
-          ) : null}
-          {item.sourceKey ? (
-            <span className="truncate">
-              {t('hub.ai.failures.field.source')}{' '}
-              <code className="font-mono">{item.sourceKey}</code>
-            </span>
-          ) : null}
-          <span title={t('hub.ai.failures.createdAt')}>
-            {formatTimestamp(new Date(item.createdAt).toISOString(), locale)}
-          </span>
-          <span title={t('hub.ai.failures.expiresAt')}>
-            {formatTimestamp(new Date(item.expiresAt).toISOString(), locale)}
-          </span>
-        </div>
+        <FailureMetaLine item={item} />
         <div className="flex shrink-0 items-center gap-1">
           <Button
             size="sm"
             variant="outline"
-            loading={open && detail?.loading === true}
-            leadingIcon={
-              open ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />
-            }
-            onClick={() => props.onToggleDetail(item)}
+            loading={isLoading}
+            leadingIcon={<Eye className="size-3.5" aria-hidden="true" />}
+            onClick={() => props.onInspectDetail(item)}
           >
-            {open ? t('hub.ai.failures.hide') : t('hub.ai.failures.inspect')}
+            {t('hub.ai.failures.inspect')}
           </Button>
           <Button
             size="sm"
@@ -114,34 +181,6 @@ function FailureRow({ item, props }: { item: AiFailureItem; props: AiFailureHist
           </Button>
         </div>
       </div>
-
-      {detail ? (
-        <section className="flex flex-col gap-2 rounded-lg border border-border bg-subtle/40 p-2.5">
-          {detail.loading ? (
-            <Skeleton className="h-24 w-full" />
-          ) : detail.error ? (
-            <p role="alert" className="text-[11px] text-danger">
-              {detail.error}
-            </p>
-          ) : detail.failure ? (
-            <>
-              <CodeBlock
-                label={t('hub.ai.failures.systemPrompt')}
-                code={detail.failure.systemPrompt}
-              />
-              <CodeBlock
-                label={t('hub.ai.failures.userMessage')}
-                code={detail.failure.userMessage}
-              />
-              <CodeBlock
-                label={t('hub.ai.failures.rawResponse')}
-                code={detail.failure.rawResponse ?? t('hub.ai.failures.noResponse')}
-                language="json"
-              />
-            </>
-          ) : null}
-        </section>
-      ) : null}
     </ListItem>
   );
 }
@@ -149,7 +188,8 @@ function FailureRow({ item, props }: { item: AiFailureItem; props: AiFailureHist
 /** Presentational failure history: every action and fetch is delegated to the container. */
 export function AiFailureHistoryList(props: AiFailureHistoryViewProps) {
   const { t } = useI18n();
-  const { items, total, offset, loading, error } = props;
+  const { items, total, offset, loading, error, detail } = props;
+  const activeItem = detail ? items.find((item) => item.id === detail.id) : undefined;
   return (
     <div className="flex min-h-0 flex-initial flex-col gap-2.5 overflow-hidden">
       {error ? (
@@ -189,6 +229,31 @@ export function AiFailureHistoryList(props: AiFailureHistoryViewProps) {
         loading={loading}
         onOffsetChange={props.onPageChange}
       />
+
+      <DrawerPresence>
+        {detail && activeItem ? (
+          <Drawer
+            key={detail.id}
+            open
+            onOpenChange={(open) => {
+              if (!open) props.onCloseDetail();
+            }}
+            title={activeItem.providerName}
+            footer={
+              <Button
+                variant="outline"
+                leadingIcon={<Trash2 className="size-3.5 text-danger" aria-hidden="true" />}
+                disabled={props.deleting}
+                onClick={() => props.onDeleteOne(activeItem)}
+              >
+                {t('common.action.delete')}
+              </Button>
+            }
+          >
+            <AiFailureDetailContent item={activeItem} detail={detail} />
+          </Drawer>
+        ) : null}
+      </DrawerPresence>
     </div>
   );
 }

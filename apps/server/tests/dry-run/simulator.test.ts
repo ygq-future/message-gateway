@@ -2,7 +2,6 @@ import { describe, expect, it } from 'bun:test';
 import { canonicalEventSchema, type CanonicalEvent } from '@mg/shared';
 import { setAiPolicy } from '../../src/ai/providers';
 import type { FetchLike } from '../../src/ai/types';
-import { countRedactionMappings } from '../../src/audit/redaction-mappings';
 import { listEventAudits } from '../../src/audit/store';
 import { createRoutingRule } from '../../src/routing/store';
 import { routingRuleInputSchema } from '../../src/routing/types';
@@ -198,8 +197,6 @@ describe('Dry-Run simulator', () => {
 
       const after = listEventAudits(runtime.db, { limit: 10, offset: 0 }).total;
       expect(after).toBe(before);
-      // Dry-Run is a simulation: it never persists redaction history either.
-      expect(countRedactionMappings(runtime.db)).toBe(0);
     } finally {
       runtime.close();
     }
@@ -310,8 +307,6 @@ describe('Dry-Run simulator', () => {
       expect(result.stages.routing.previews[0]?.content).toContain('654321');
       const after = listEventAudits(runtime.db, { limit: 10, offset: 0 }).total;
       expect(after).toBe(before);
-      // Dry-Run is a simulation: it never persists redaction history either.
-      expect(countRedactionMappings(runtime.db)).toBe(0);
     } finally {
       runtime.close();
     }
@@ -430,8 +425,6 @@ describe('Dry-Run simulator', () => {
 
       const after = listEventAudits(runtime.db, { limit: 10, offset: 0 }).total;
       expect(after).toBe(before);
-      // Dry-Run is a simulation: it never persists redaction history either.
-      expect(countRedactionMappings(runtime.db)).toBe(0);
     } finally {
       runtime.close();
     }
@@ -561,7 +554,7 @@ describe('Dry-Run simulator', () => {
       expect(preview?.contentPreset).toBe('smart');
       expect(preview?.wouldDispatch).toBe(true);
       expect(preview?.content).toContain('654321');
-      expect(preview?.content).toContain('📥 来源邮箱 · Android SMS');
+      expect(preview?.content).toContain('📥 来源 · Android SMS');
     } finally {
       runtime.close();
     }

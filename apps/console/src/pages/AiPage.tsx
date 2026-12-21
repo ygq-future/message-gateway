@@ -435,33 +435,33 @@ export function AiPage() {
         </p>
       ) : null}
 
-      {readiness && readiness.affectedRuleCount > 0 && !readiness.canEnableMaster ? (
-        <AiAffectedRulesBanner
-          readiness={readiness}
-          providers={providers}
-          testingAll={testingAll}
-          onTestAll={() => {
-            void testAll();
-          }}
-        />
-      ) : null}
+      {!isFailureTab ? (
+        <>
+          {readiness && readiness.affectedRuleCount > 0 && !readiness.canEnableMaster ? (
+            <AiAffectedRulesBanner
+              readiness={readiness}
+              providers={providers}
+              testingAll={testingAll}
+              onTestAll={() => {
+                void testAll();
+              }}
+            />
+          ) : null}
 
-      <AiMasterSwitchCard
-        masterEnabled={masterEnabled}
-        canEnableMaster={canEnableMaster}
-        switching={switching}
-        onToggle={(checked) => {
-          void toggleMaster(checked);
-        }}
-      />
+          <AiMasterSwitchCard
+            masterEnabled={masterEnabled}
+            canEnableMaster={canEnableMaster}
+            switching={switching}
+            onToggle={(checked) => {
+              void toggleMaster(checked);
+            }}
+          />
 
-      <section className="flex shrink-0 flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-surface p-3.5">
-        <div className="flex min-w-0 items-start gap-3">
-          <span className="inline-flex size-9 shrink-0 items-center justify-center rounded-md border border-border bg-subtle text-fg-muted">
-            <Settings2 className="size-4" aria-hidden="true" />
-          </span>
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-2">
+          <section className="grid shrink-0 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1.5 rounded-lg border border-border bg-surface p-3.5">
+            <span className="inline-flex size-9 shrink-0 items-center justify-center rounded-md border border-border bg-subtle text-fg-muted sm:row-span-2">
+              <Settings2 className="size-4" aria-hidden="true" />
+            </span>
+            <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
               <h2 className="text-sm font-semibold text-fg">{t('hub.ai.policy.title')}</h2>
               <Badge tone={policyCustomizedCount > 0 ? 'accent' : 'neutral'}>
                 {policyCustomizedCount > 0
@@ -469,18 +469,21 @@ export function AiPage() {
                   : t('hub.ai.policy.allDefault')}
               </Badge>
             </div>
-            <p className="mt-1 text-xs text-fg-muted">{t('hub.ai.policy.description')}</p>
-          </div>
-        </div>
-        <Button
-          size="sm"
-          variant="outline"
-          disabled={!policy || !policyDefaults}
-          onClick={() => setPolicyOpen(true)}
-        >
-          {t('hub.ai.policy.open')}
-        </Button>
-      </section>
+            <Button
+              size="sm"
+              variant="outline"
+              className="shrink-0 whitespace-nowrap sm:row-span-2 sm:self-center"
+              disabled={!policy || !policyDefaults}
+              onClick={() => setPolicyOpen(true)}
+            >
+              {t('hub.ai.policy.open')}
+            </Button>
+            <p className="col-span-full text-xs text-fg-muted sm:col-span-1 sm:col-start-2">
+              {t('hub.ai.policy.description')}
+            </p>
+          </section>
+        </>
+      ) : null}
 
       <Tabs
         fill={isFailureTab}
@@ -669,31 +672,29 @@ function AiMasterSwitchCard({
 }) {
   const { t } = useI18n();
   return (
-    <section className="flex shrink-0 flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-surface p-3.5">
-      <div className="flex min-w-0 items-start gap-3">
-        <span className="inline-flex size-9 shrink-0 items-center justify-center rounded-md border border-border bg-subtle text-fg-muted">
-          <Bot className="size-4" aria-hidden="true" />
-        </span>
-        <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-2">
-            <h2 className="text-sm font-semibold text-fg">{t('hub.ai.masterTitle')}</h2>
-            <Badge tone={masterEnabled ? 'success' : 'neutral'} dot>
-              {masterEnabled ? t('hub.overview.aiSwitchOn') : t('hub.overview.aiSwitchOff')}
-            </Badge>
-          </div>
-          <p className="mt-1 text-xs text-fg-muted">
-            {!masterEnabled && !canEnableMaster
-              ? t('hub.ai.masterBlockedHint')
-              : t('hub.ai.masterHint')}
-          </p>
-        </div>
+    <section className="grid shrink-0 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1.5 rounded-lg border border-border bg-surface p-3.5">
+      <span className="inline-flex size-9 shrink-0 items-center justify-center rounded-md border border-border bg-subtle text-fg-muted sm:row-span-2">
+        <Bot className="size-4" aria-hidden="true" />
+      </span>
+      <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+        <h2 className="text-sm font-semibold text-fg">{t('hub.ai.masterTitle')}</h2>
+        <Badge tone={masterEnabled ? 'success' : 'neutral'} dot>
+          {masterEnabled ? t('hub.overview.aiSwitchOn') : t('hub.overview.aiSwitchOff')}
+        </Badge>
       </div>
-      <Switch
-        checked={masterEnabled}
-        disabled={switching || (!masterEnabled && !canEnableMaster)}
-        onCheckedChange={onToggle}
-        aria-label={t('hub.overview.aiMasterSwitch')}
-      />
+      <div className="shrink-0 sm:row-span-2 sm:self-center">
+        <Switch
+          checked={masterEnabled}
+          disabled={switching || (!masterEnabled && !canEnableMaster)}
+          onCheckedChange={onToggle}
+          aria-label={t('hub.overview.aiMasterSwitch')}
+        />
+      </div>
+      <p className="col-span-full text-xs text-fg-muted sm:col-span-1 sm:col-start-2">
+        {!masterEnabled && !canEnableMaster
+          ? t('hub.ai.masterBlockedHint')
+          : t('hub.ai.masterHint')}
+      </p>
     </section>
   );
 }

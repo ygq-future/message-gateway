@@ -83,12 +83,6 @@ export const AUDIT_PREVIEW_LIMITS = {
 } as const;
 export const DEFAULT_RETENTION_INTERVAL_MS = 60 * 60 * 1000;
 
-/* --------------------------------------------------------------- redaction */
-
-export const DEFAULT_REDACTION_MAPPING_RETENTION_DAYS = 7;
-/** 0 keeps nothing on disk; every other value is a purge window in days. */
-export const REDACTION_MAPPING_RETENTION_OPTIONS = [0, 1, 3, 7, 14, 30] as const;
-
 /* ------------------------------------------------------- AI failure history */
 
 /**

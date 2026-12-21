@@ -91,13 +91,53 @@ describe('routing preset renderer', () => {
     expect(rendered.content).toContain('- 登录地点：日本东京');
     expect(rendered.content).toContain('**建议操作**');
     expect(rendered.content).toContain('- 如果不是本人操作，请立即检查账户安全设置。');
-    expect(rendered.content).toContain('📧 Example Bank');
-    expect(rendered.content).toContain('alerts@example.com');
-    expect(rendered.content).toContain(`📥 来源邮箱 · 工作邮箱 ${sourceSuffix}`);
+    expect(rendered.content).toContain('📧 发件人 · Example Bank (alerts@example.com)');
+    expect(rendered.content).toContain(`📥 来源 · 工作邮箱 ${sourceSuffix}`);
     // `reason` is an audit-only field.
     expect(rendered.content).not.toContain('internal only');
     // The organizing preset keeps the original body out unless summary_original asks for it.
     expect(rendered.content).not.toContain('你的账户刚刚在一台新设备上完成了登录。');
+  });
+
+  it('shows actual recipient and sender for forwarded mail instead of the collecting source', () => {
+    const event = makeEvent({
+      sender: { name: 'Bank Alert', address: 'alert@bank.example' },
+      metadata: {
+        accountId: 'mailbox-aggregator',
+        accountName: '聚合邮箱',
+        accountAddress: 'aggregator@example.com',
+        recipientName: 'Original Inbox',
+        recipientAddress: 'original@example.com',
+      },
+    });
+    const renderedZh = renderRulePush(makeRule(), event, patch, renderOptions);
+    expect(renderedZh.content).toContain('📧 发件人 · Bank Alert (alert@bank.example)');
+    expect(renderedZh.content).toContain(
+      `📥 收件人 · Original Inbox (original@example.com) ${sourceSuffix}`,
+    );
+    expect(renderedZh.content).not.toContain('聚合邮箱');
+
+    const renderedEn = renderRulePush(makeRule(), event, patch, {
+      ...renderOptions,
+      locale: 'en-US',
+    });
+    expect(renderedEn.content).toContain('📧 From · Bank Alert (alert@bank.example)');
+    expect(renderedEn.content).toContain(
+      `📥 To · Original Inbox (original@example.com) ${sourceSuffix}`,
+    );
+    expect(renderedEn.content).not.toContain('聚合邮箱');
+  });
+
+  it('falls back to accountAddress when recipient metadata is missing', () => {
+    const event = makeEvent({
+      metadata: {
+        accountId: 'mailbox-work',
+        accountName: '工作邮箱',
+        accountAddress: 'work@example.com',
+      },
+    });
+    const rendered = renderRulePush(makeRule(), event, patch, renderOptions);
+    expect(rendered.content).toContain(`📥 收件人 · work@example.com ${sourceSuffix}`);
   });
 
   it('keeps the structured layout when short mail has no verification-code wording', () => {
@@ -118,7 +158,7 @@ describe('routing preset renderer', () => {
 
     expect(rendered.content).toContain('🔵 **普通 · 账号安全**');
     expect(rendered.content).toContain('**`654321`**');
-    expect(rendered.content).toContain('📧 Example Bank');
+    expect(rendered.content).toContain('📧 发件人 · Example Bank');
     expect(rendered.content.indexOf('**`654321`**')).toBeLessThan(
       rendered.content.indexOf('你的账户在一台新设备上完成了登录。'),
     );
@@ -153,7 +193,7 @@ describe('routing preset renderer', () => {
     expect(summaryOriginal.content).toContain('**原文**');
     expect(summaryOriginal.content).toContain('### Login verification');
     expect(summaryOriginal.content).toContain('Your verification code is 654321');
-    expect(summaryOriginal.content).toContain('📧 Example Bank');
+    expect(summaryOriginal.content).toContain('📧 发件人 · Example Bank');
     expect(summaryOriginal.content).toContain(`工作邮箱 ${sourceSuffix}`);
 
     const original = renderRulePush(
@@ -163,7 +203,7 @@ describe('routing preset renderer', () => {
       renderOptions,
     );
     expect(original.content.startsWith('### Login verification')).toBe(true);
-    expect(original.content).toContain(`📥 来源邮箱 · 工作邮箱 ${sourceSuffix}`);
+    expect(original.content).toContain(`📥 来源 · 工作邮箱 ${sourceSuffix}`);
     expect(original.content).not.toContain('新的设备登录');
   });
 
@@ -175,7 +215,7 @@ describe('routing preset renderer', () => {
     expect(rendered.fallbackApplied).toBe(true);
     expect(rendered.urgency).toBe('normal');
     expect(rendered.content).toContain('### Login verification');
-    expect(rendered.content).toContain(`📥 Mailbox · 工作邮箱 ${sourceSuffix}`);
+    expect(rendered.content).toContain(`📥 Source · 工作邮箱 ${sourceSuffix}`);
   });
 
   it('forces the original message on AI failure fallback even with custom or smart presets', () => {
@@ -213,7 +253,7 @@ describe('routing preset renderer', () => {
     );
     expect(englishSmart.content).toContain('🔴 **Critical · security**');
     expect(englishSmart.content).toContain('**Suggested actions**');
-    expect(englishSmart.content).toContain('📥 Mailbox');
+    expect(englishSmart.content).toContain('📥 Source');
   });
 
   it('lets a rule push-locale override the global locale while inherit follows it', () => {
@@ -227,7 +267,7 @@ describe('routing preset renderer', () => {
     const globalEnglish = renderRulePush(makeRule(), makeEvent(), patch, { locale: 'en-US' });
     expect(globalEnglish.content).toContain('🟠 **Important · security**');
     expect(globalEnglish.content).toContain('**Suggested actions**');
-    expect(globalEnglish.content).toContain('📥 Mailbox');
+    expect(globalEnglish.content).toContain('📥 Source');
 
     const ruleEnglish = renderRulePush(makeRule({ pushLocale: 'en-US' }), makeEvent(), patch, {
       locale: 'zh-CN',
@@ -240,7 +280,7 @@ describe('routing preset renderer', () => {
     });
     expect(ruleChinese.content).toContain('🟠 **重要 · 账号安全**');
     expect(ruleChinese.content).toContain('**建议操作**');
-    expect(ruleChinese.content).toContain('📥 来源邮箱');
+    expect(ruleChinese.content).toContain('📥 来源');
   });
 
   it('keeps a source confirmation link usable while escaping unrelated and forged URLs', () => {

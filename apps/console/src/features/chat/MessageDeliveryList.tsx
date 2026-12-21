@@ -7,7 +7,11 @@ import {
   type DeliveryJob,
   type MessageDeliveryGroup,
 } from '../../api/chat';
-import { auditDedupMailboxLabel, auditMessageDisplay } from '../../shared/presentation';
+import {
+  auditDedupMailboxLabel,
+  auditMessageDisplay,
+  auditRecipientLabel,
+} from '../../shared/presentation';
 import { PROVIDER_TYPE_KEYS } from '../routing/model';
 import {
   deliveryGroupTitle as groupTitle,
@@ -118,16 +122,20 @@ export function MessageCell({ group }: { group: MessageDeliveryGroup }) {
   );
 }
 
-function sourceLabel(group: MessageDeliveryGroup): string {
+function recipientDisplay(group: MessageDeliveryGroup): { label: string; title: string } {
   if (group.audit) {
     const audit = group.audit;
+    const recipient = audit.recipientAddress?.trim() || audit.recipientName?.trim() || '';
+    if (recipient) return { label: recipient, title: auditRecipientLabel(audit) || recipient };
     const mailbox = audit.dedupMailbox
       ? auditDedupMailboxLabel(audit.dedupMailbox)
       : audit.sourceMailboxAddress?.trim() || audit.sourceMailbox?.trim() || '';
-    if (mailbox) return mailbox;
-    return audit.sourceKey || group.sourceKey || '—';
+    if (mailbox) return { label: mailbox, title: mailbox };
+    const fallback = audit.sourceKey || group.sourceKey || '—';
+    return { label: fallback, title: fallback };
   }
-  return group.sourceKey || group.mail?.sourceKey || '—';
+  const fallback = group.sourceKey || group.mail?.sourceKey || '—';
+  return { label: fallback, title: fallback };
 }
 
 export function TimeCell({ group }: { group: MessageDeliveryGroup }) {
@@ -135,7 +143,7 @@ export function TimeCell({ group }: { group: MessageDeliveryGroup }) {
   const iso = group.receivedAt;
   return (
     <span
-      className="font-mono text-xs text-fg-muted tabular-nums"
+      className="block font-mono text-xs text-fg-muted tabular-nums"
       title={iso ? formatTimestamp(iso, locale) : undefined}
     >
       {formatShortTimestamp(iso, locale)}
@@ -143,10 +151,10 @@ export function TimeCell({ group }: { group: MessageDeliveryGroup }) {
   );
 }
 
-export function SourceCell({ group }: { group: MessageDeliveryGroup }) {
-  const label = sourceLabel(group);
+export function RecipientCell({ group }: { group: MessageDeliveryGroup }) {
+  const { label, title } = recipientDisplay(group);
   return (
-    <span className="block truncate font-mono text-xs text-fg-muted" title={label}>
+    <span className="block truncate font-mono text-xs text-fg-muted" title={title}>
       {label}
     </span>
   );
@@ -193,12 +201,12 @@ export function DuplicateRow({
       <TreeRail continues={continues} branch />
 
       <div className="flex min-w-0 flex-1 flex-col gap-1.5 md:contents">
-        <div role="cell" className="order-2 flex min-w-0 items-center gap-2 md:contents">
+        <div role="cell" className="order-2 flex min-w-0 items-baseline gap-2 md:contents">
           <div className="shrink-0 whitespace-nowrap md:order-1 md:px-3 md:py-1.5">
             <TimeCell group={child} />
           </div>
           <div className="min-w-0 flex-1 md:order-3 md:px-3 md:py-1.5">
-            <SourceCell group={child} />
+            <RecipientCell group={child} />
           </div>
         </div>
         <div
@@ -444,7 +452,7 @@ export function MessageDeliveryList({
             {t('gateway.deliveries.col.message')}
           </div>
           <div role="columnheader" className="px-3 py-2">
-            {t('gateway.deliveries.col.source')}
+            {t('gateway.deliveries.col.recipient')}
           </div>
           <div role="columnheader" className="px-3 py-2">
             {t('gateway.deliveries.col.result')}
@@ -495,12 +503,15 @@ export function MessageDeliveryList({
                 </div>
 
                 <div className="relative flex min-w-0 flex-1 flex-col gap-1.5 py-2.5 md:contents">
-                  <div role="cell" className="order-2 flex min-w-0 items-center gap-2 md:contents">
+                  <div
+                    role="cell"
+                    className="order-2 flex min-w-0 items-baseline gap-2 md:contents"
+                  >
                     <div className="shrink-0 whitespace-nowrap md:order-0 md:px-3 md:py-1.5">
                       <TimeCell group={group} />
                     </div>
                     <div className="min-w-0 flex-1 md:order-2 md:px-3 md:py-1.5">
-                      <SourceCell group={group} />
+                      <RecipientCell group={group} />
                     </div>
                   </div>
                   <div

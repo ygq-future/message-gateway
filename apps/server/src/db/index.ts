@@ -14,9 +14,9 @@ import aiFailureHistorySql from './migrations/0011_ai_failure_history.sql' with 
 import personalNotificationsSql from './migrations/0012_personal_notifications.sql' with { type: 'text' };
 import routingPushLocaleSql from './migrations/0013_routing_push_locale.sql' with { type: 'text' };
 import aiProviderProxySql from './migrations/0014_ai_provider_proxy.sql' with { type: 'text' };
+import dropRedactionMappingsSql from './migrations/0015_drop_redaction_mappings.sql' with { type: 'text' };
 import journal from './migrations/meta/_journal.json';
 import { aiFailures } from './ai-failures-schema';
-import { redactionMappings } from './redaction-history';
 import {
   aiProviders,
   dedupKeys,
@@ -47,6 +47,7 @@ export const WEBHOOK_HUB_MIGRATIONS = buildEmbeddedMigrations(journal, {
   '0012_personal_notifications': personalNotificationsSql,
   '0013_routing_push_locale': routingPushLocaleSql,
   '0014_ai_provider_proxy': aiProviderProxySql,
+  '0015_drop_redaction_mappings': dropRedactionMappingsSql,
 });
 
 export const webhookHubSchema = {
@@ -54,7 +55,6 @@ export const webhookHubSchema = {
   systemSettings,
   dedupKeys,
   mailBodyClaims,
-  redactionMappings,
   aiFailures,
   redactionRules,
   aiProviders,
@@ -66,25 +66,16 @@ export const webhookHubSchema = {
 export type WebhookHubSchema = typeof webhookHubSchema;
 export type WebhookHubDbHandle = SqliteDatabaseHandle<WebhookHubSchema>;
 
-/** Some installs recorded the migration before the audit span columns were added. */
+/** Backfills the archived mail-source table on installs created before it was added. */
 function reconcileAuditSchema({ client }: WebhookHubDbHandle): void {
-  const columns = client.query<{ name: string }, []>('PRAGMA table_info(redaction_mappings)').all();
-  const missing = ['span_start', 'span_end'].filter(
-    (name) => !columns.some((column) => column.name === name),
-  );
   const archive = client
     .query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='archived_mail_sources'")
     .get();
-  if (!missing.length && archive) return;
+  if (archive) return;
   client
     .transaction(() => {
-      for (const name of missing) {
-        client.run(`ALTER TABLE redaction_mappings ADD COLUMN ${name} INTEGER NOT NULL DEFAULT -1`);
-      }
-      if (!archive) {
-        for (const statement of internalMailSourcesSql.split('--> statement-breakpoint')) {
-          client.run(statement);
-        }
+      for (const statement of internalMailSourcesSql.split('--> statement-breakpoint')) {
+        client.run(statement);
       }
     })
     .immediate();

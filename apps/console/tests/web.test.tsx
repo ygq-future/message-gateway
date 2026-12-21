@@ -5,6 +5,7 @@ import type { AiFailureItem, AuditListItem, DryRunResult, MailDedupMatch } from 
 import { App } from '../src/App';
 import { AuditDedupSummary, AuditEnvelopeSection } from '../src/features/audit/AuditEnvelope';
 import {
+  AiFailureDetailContent,
   AiFailureHistoryList,
   type AiFailureHistoryViewProps,
 } from '../src/features/ai/ai-failure-history-list';
@@ -18,11 +19,6 @@ import { RoutingPage } from '../src/pages/RoutingPage';
 import { SettingsPage } from '../src/pages/SettingsPage';
 import { downloadPercent, formatBytes } from '../src/features/guard/guard-model';
 import { RecentMessageRow, RecentMessagesSection, SourcesPage } from '../src/pages/SourcesPage';
-import {
-  RedactionHistoryList,
-  type RedactionHistoryViewProps,
-} from '../src/features/redaction/redaction-history-list';
-import type { RedactionMappingItem } from '../src/api';
 import {
   aiTokenTotal,
   auditMessageDisplay,
@@ -184,43 +180,6 @@ const SURFACES = [
   <SettingsPage key="settings" />,
 ];
 
-const HISTORY_ITEMS: RedactionMappingItem[] = [
-  {
-    id: 'map-1',
-    eventId: 'evt-1',
-    auditId: 'audit-1',
-    sourceKey: 'inbox',
-    field: 'content',
-    placeholder: '{{OTP_abc123}}',
-    placeholderType: 'OTP',
-    ruleId: 'builtin:cn-otp-context',
-    ruleKey: 'cn-otp-context',
-    spanStart: 4,
-    spanEnd: 16,
-    context: '验证码 {{OTP_abc123}}，5 分钟内有效。',
-    restorationStatus: 'restored',
-    createdAt: 1_700_000_000_000,
-    expiresAt: 1_700_604_800_000,
-  },
-  {
-    id: 'map-2',
-    eventId: 'evt-2',
-    auditId: null,
-    sourceKey: 'inbox',
-    field: 'sender.address',
-    placeholder: '{{EMAIL_def456}}',
-    placeholderType: 'EMAIL',
-    ruleId: 'builtin:email-address',
-    ruleKey: 'email-address',
-    spanStart: 7,
-    spanEnd: 21,
-    context: 'sender {{EMAIL_def456}}',
-    restorationStatus: 'corrupted',
-    createdAt: 1_700_000_100_000,
-    expiresAt: 1_700_604_800_000,
-  },
-];
-
 const FAILURE_ITEMS: AiFailureItem[] = [
   {
     id: 'fail-1',
@@ -267,86 +226,13 @@ function failureProps(
     error: null,
     detail: null,
     deleting: false,
-    onToggleDetail: () => {},
+    onInspectDetail: () => {},
+    onCloseDetail: () => {},
     onDeleteOne: () => {},
     onPageChange: () => {},
     ...overrides,
   };
 }
-
-function historyProps(
-  overrides: Partial<RedactionHistoryViewProps> = {},
-): RedactionHistoryViewProps {
-  return {
-    items: HISTORY_ITEMS,
-    total: 2,
-    offset: 0,
-    loading: false,
-    error: null,
-    reveal: null,
-    revealingId: null,
-    compare: null,
-    selected: new Set<string>(),
-    clearing: false,
-    onToggleRow: () => {},
-    onToggleAll: () => {},
-    onPageChange: () => {},
-    onReveal: () => {},
-    onHide: () => {},
-    onCompareAudit: () => {},
-    onDeleteOne: () => {},
-    onDeleteSelected: () => {},
-    onDeleteFiltered: () => {},
-    ...overrides,
-  };
-}
-
-describe('redaction history view', () => {
-  it('hides originals until an explicit reveal and shows rule, context and restoration status', () => {
-    const html = renderToStaticMarkup(
-      <MgUiProvider defaultLocale="zh-CN" defaultTheme="light">
-        <RedactionHistoryList {...historyProps()} />
-      </MgUiProvider>,
-    );
-
-    expect(html).toContain('{{OTP_abc123}}');
-    expect(html).toContain('cn-otp-context');
-    expect(html).toContain('5 分钟内有效');
-    expect(html).toContain('已还原');
-    expect(html).toContain('占位符损坏');
-    expect(html).toContain('audit-1');
-    expect(html).toContain('尚未关联审计');
-    expect(html).toContain('显示原文');
-    expect(html).toContain('对比审计快照');
-    // The damaged marker only exists for the corrupted row, so the operator notice is visible.
-    expect(html).toContain('占位符损坏');
-    expect(html).not.toContain('482913');
-  });
-
-  it('renders the decrypted original only for the revealed row and hides it again on request', () => {
-    const html = renderToStaticMarkup(
-      <MgUiProvider defaultLocale="zh-CN" defaultTheme="light">
-        <RedactionHistoryList {...historyProps({ reveal: { id: 'map-1', value: '482913' } })} />
-      </MgUiProvider>,
-    );
-    expect(html).toContain('482913');
-    expect(html).toContain('隐藏原文');
-    expect(html).toContain('仅本机可见');
-  });
-
-  it('localizes history labels and keeps retention options readable in English', () => {
-    const html = renderToStaticMarkup(
-      <MgUiProvider defaultLocale="en-US" defaultTheme="dark">
-        <RedactionHistoryList
-          {...historyProps({ items: [], total: 0, reveal: { id: 'map-1', value: '482913' } })}
-        />
-      </MgUiProvider>,
-    );
-    expect(html).toContain('Select this page');
-    expect(html).toContain('No record matches the current filters.');
-    expect(html).toContain('Delete all matching (0)');
-  });
-});
 
 describe('AI failure history view', () => {
   it('shows failure metadata while keeping prompts sealed until a row is opened', () => {
@@ -366,30 +252,35 @@ describe('AI failure history view', () => {
     expect(html).not.toContain('bad gateway');
   });
 
-  it('renders the decrypted prompt, user message and raw response for the opened row', () => {
-    const html = renderToStaticMarkup(
+  it('renders the decrypted prompt, user message and raw response in the drawer content', () => {
+    const listHtml = renderToStaticMarkup(
       <MgUiProvider defaultLocale="zh-CN" defaultTheme="light">
-        <AiFailureHistoryList
-          {...failureProps({
-            detail: {
-              id: 'fail-1',
-              loading: false,
-              failure: {
-                ...FAILURE_ITEMS[0]!,
-                systemPrompt: 'You triage personal notifications.',
-                userMessage: '{"text":"验证码 {{OTP_abc}}"}',
-                rawResponse: '{"error":"upstream exploded"}',
-              },
+        <AiFailureHistoryList {...failureProps()} />
+      </MgUiProvider>,
+    );
+    expect(listHtml).not.toContain('完整系统提示词');
+
+    const drawerHtml = renderToStaticMarkup(
+      <MgUiProvider defaultLocale="zh-CN" defaultTheme="light">
+        <AiFailureDetailContent
+          item={FAILURE_ITEMS[0]!}
+          detail={{
+            id: 'fail-1',
+            loading: false,
+            failure: {
+              ...FAILURE_ITEMS[0]!,
+              systemPrompt: 'You triage personal notifications.',
+              userMessage: '{"text":"验证码 {{OTP_abc}}"}',
+              rawResponse: '{"error":"upstream exploded"}',
             },
-          })}
+          }}
         />
       </MgUiProvider>,
     );
-    expect(html).toContain('完整系统提示词');
-    expect(html).toContain('已发送的用户消息（已脱敏）');
-    expect(html).toContain('{{OTP_abc}}');
-    expect(html).toContain('upstream exploded');
-    expect(html).toContain('收起详情');
+    expect(drawerHtml).toContain('完整系统提示词');
+    expect(drawerHtml).toContain('已发送的用户消息（已脱敏）');
+    expect(drawerHtml).toContain('{{OTP_abc}}');
+    expect(drawerHtml).toContain('upstream exploded');
   });
 
   it('localizes the failure history and hides it behind an explicit empty state', () => {

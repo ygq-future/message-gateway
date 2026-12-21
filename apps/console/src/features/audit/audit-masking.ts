@@ -106,22 +106,6 @@ function maskMetadata(value: unknown, mask: (text: string) => string): unknown {
   return value;
 }
 
-export function maskedEnvelope(audit: AuditRecord) {
-  const mask = auditValueMask(audit.normalized.event, audit.redaction.hits) ?? (() => '…');
-  const safe = (value: string | null) => (value ? mask(value) : value);
-  return {
-    status: audit.status,
-    sourceFolder: safe(audit.sourceFolder),
-    subject: mask(audit.subject),
-    senderName: safe(audit.senderName),
-    senderAddress: safe(audit.senderAddress),
-    recipientName: safe(audit.recipientName),
-    recipientAddress: safe(audit.recipientAddress),
-    sourceMailbox: safe(audit.sourceMailbox),
-    sourceMailboxAddress: safe(audit.sourceMailboxAddress),
-  };
-}
-
 function maskedFieldText(text: string, hits: ReadonlyArray<AuditSpanHit>): string {
   return auditRedactionSegments(text, hits, false)
     .map((segment) => segment.text)

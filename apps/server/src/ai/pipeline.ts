@@ -5,17 +5,13 @@ import { buildAiSafeEvent, type AiSafeEvent } from '../redaction/ai-safe-event';
 import { PlaceholderVault } from '../redaction/placeholder-vault';
 import { RegexDetector, RedactionInputTooLargeError } from '../redaction/regex-detector';
 import { listEnabledRedactionRules } from '../redaction/rules';
-import type { FieldRedactionReport, RedactionDetector, SafeEventField } from '../redaction/types';
+import type { FieldRedactionReport, RedactionDetector } from '../redaction/types';
 import {
   AI_FAILURE_STATUSES,
   getAiFailureRetentionDays,
   recordAiFailure,
   type AiFailureStatus,
 } from '../audit/ai-failures';
-import {
-  markRedactionMappingsRestored,
-  recordRedactionMappings,
-} from '../audit/redaction-mappings';
 import { describeError } from '../errors';
 import { createAiProviderFetch } from '../outbound-proxy';
 import {
@@ -82,18 +78,6 @@ export interface RunAiPipelineOptions {
   /** Effective local detector (regex plus optional AstrLink Guard); defaults to regex-only. */
   detector?: RedactionDetector;
   onUsage?: (usage: AiTokenUsage) => void;
-}
-
-/** Placeholder-safe field text exactly as the external model receives it, keyed by report field. */
-function safeTextByField(event: AiSafeEvent): Map<string, string> {
-  const fields: Record<SafeEventField, string> = {
-    title: event.title,
-    content: event.content,
-    'sender.name': event.sender.name ?? '',
-    'sender.address': event.sender.address ?? '',
-    'sender.platformId': event.sender.platformId ?? '',
-  };
-  return new Map(Object.entries(fields));
 }
 
 /**
@@ -233,27 +217,6 @@ export async function runAiPipeline(
     aiSafeEvent = built.aiSafeEvent;
     reports = built.reports;
 
-    // Operator-facing history is written before the request leaves the box, so the record exists
-    // even if the provider fails. Retention 0 keeps the feature off and writes nothing.
-    let recorded = 0;
-    try {
-      recorded = recordRedactionMappings(handle, {
-        eventId: options.event.eventId,
-        sourceKey: options.event.sourceKey,
-        safeTextByField: safeTextByField(aiSafeEvent),
-        reports: built.reports,
-        vault: activeVault,
-        encryptKey: options.encryptKey,
-        nowMs: now(),
-      });
-    } catch (error) {
-      console.warn(
-        'Unable to store redaction history',
-        options.event.eventId,
-        error instanceof Error ? error.name : 'storage error',
-      );
-    }
-
     const promptPolicy = options.promptPolicy ?? getAiPolicy(handle);
     let lastErrorStatus: AiPipelineStatus = 'provider_error';
     let lastErrorText = 'All qualified AI providers failed';
@@ -299,22 +262,6 @@ export async function runAiPipeline(
       const forDelivery = includeVerificationDetails(patch, built.reports, options.event);
       const restored = restoreAiPatch(activeVault, forDelivery);
       const latencyMs = now() - startedAt;
-      try {
-        if (recorded > 0) {
-          markRedactionMappingsRestored(
-            handle,
-            options.event.eventId,
-            restored.corrupted.length > 0 ? 'corrupted' : 'restored',
-            forDelivery,
-          );
-        }
-      } catch (error) {
-        console.warn(
-          'Unable to update redaction history',
-          options.event.eventId,
-          error instanceof Error ? error.name : 'storage error',
-        );
-      }
       if (restored.corrupted.length > 0) {
         const errorText = `AI corrupted ${restored.corrupted.length} placeholder token(s)`;
         recordCandidateFailure(provider, 'corrupted_placeholder', latencyMs, errorText);

@@ -15,6 +15,8 @@ export interface PushStrings {
   actions: string;
   original: string;
   noSubject: string;
+  sender: string;
+  recipient: string;
   mailbox: string;
 }
 
@@ -24,14 +26,18 @@ const PUSH_STRINGS: Record<PushLocale, PushStrings> = {
     actions: '建议操作',
     original: '原文',
     noSubject: '(无主题)',
-    mailbox: '来源邮箱',
+    sender: '发件人',
+    recipient: '收件人',
+    mailbox: '来源',
   },
   'en-US': {
     urgency: { critical: 'Critical', high: 'Important', normal: 'Normal', low: 'Low priority' },
     actions: 'Suggested actions',
     original: 'Original',
     noSubject: '(no subject)',
-    mailbox: 'Mailbox',
+    sender: 'From',
+    recipient: 'To',
+    mailbox: 'Source',
   },
 };
 
@@ -163,10 +169,29 @@ function urgencyBadge(
   return `${icon} **${escapeMarkdown(heading)}**`;
 }
 
+function formatParty(rawName: string | undefined, rawAddress: string | undefined): string {
+  const nameTrimmed = rawName?.replace(/\s+/g, ' ').trim() ?? '';
+  const addressTrimmed = rawAddress?.replace(/\s+/g, ' ').trim() ?? '';
+  const name = inlineText(nameTrimmed);
+  const address = inlineText(addressTrimmed);
+  if (
+    name.length > 0 &&
+    address.length > 0 &&
+    nameTrimmed.toLowerCase() !== addressTrimmed.toLowerCase()
+  ) {
+    return `${name} (${address})`;
+  }
+  return name || address;
+}
+
 function sourceLines(event: CanonicalEvent, context: PushRenderContext): string[] {
   const strings = stringsFor(context.locale);
-  const name = inlineText(event.sender.name ?? '');
-  const address = inlineText(event.sender.address ?? '');
+  const sender = formatParty(event.sender.name, event.sender.address);
+  const recipient = formatParty(
+    readMetadataString(event, 'recipientName'),
+    readMetadataString(event, 'recipientAddress'),
+  );
+  const accountAddress = inlineText(readMetadataString(event, 'accountAddress') ?? '');
   const mailbox =
     inlineText(readMetadataString(event, 'accountName') ?? '') ||
     inlineText(context.sourceName ?? '') ||
@@ -174,14 +199,11 @@ function sourceLines(event: CanonicalEvent, context: PushRenderContext): string[
   const timestamp = formatPushTimestamp(event.occurredAt);
 
   const lines: string[] = [];
-  if (name.length > 0 && address.length > 0) {
-    lines.push(`📧 ${name}`, address);
-  } else if (address.length > 0) {
-    lines.push(`📧 ${address}`);
-  } else if (name.length > 0) {
-    lines.push(`📧 ${name}`);
-  }
-  if (mailbox.length > 0) lines.push(`📥 ${strings.mailbox} · ${mailbox} · ${timestamp}`);
+  if (sender.length > 0) lines.push(`📧 ${strings.sender} · ${sender}`);
+  if (recipient.length > 0) lines.push(`📥 ${strings.recipient} · ${recipient} · ${timestamp}`);
+  else if (accountAddress.length > 0)
+    lines.push(`📥 ${strings.recipient} · ${accountAddress} · ${timestamp}`);
+  else if (mailbox.length > 0) lines.push(`📥 ${strings.mailbox} · ${mailbox} · ${timestamp}`);
   else lines.push(`📥 ${timestamp}`);
   return lines;
 }

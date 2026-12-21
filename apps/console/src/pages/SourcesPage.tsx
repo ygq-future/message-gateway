@@ -91,6 +91,7 @@ export function SourcesPage({
   const [mailboxLoading, setMailboxLoading] = useState(true);
   const [mailboxError, setMailboxError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [hasLoaded, setHasLoaded] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [rulesError, setRulesError] = useState<string | null>(null);
   const [resumingRef, setResumingRef] = useState<string | null>(null);
@@ -182,22 +183,26 @@ export function SourcesPage({
   useEffect(() => {
     let active = true;
 
-    void refreshMailboxes();
-    void Promise.all([
-      hubApi
-        .listSources()
-        .then((result) => {
-          if (active) {
-            setSources(result.sources);
-            setError(null);
-          }
-        })
-        .catch((err: unknown) => {
-          if (active) setError(err instanceof Error ? err.message : String(err));
-        }),
-      loadRulesAndPaused(),
+    void Promise.allSettled([
+      refreshMailboxes(),
+      Promise.all([
+        hubApi
+          .listSources()
+          .then((result) => {
+            if (active) {
+              setSources(result.sources);
+              setError(null);
+            }
+          })
+          .catch((err: unknown) => {
+            if (active) setError(err instanceof Error ? err.message : String(err));
+          }),
+        loadRulesAndPaused(),
+      ]).finally(() => {
+        if (active) setLoading(false);
+      }),
     ]).finally(() => {
-      if (active) setLoading(false);
+      if (active) setHasLoaded(true);
     });
     void Promise.allSettled([hubApi.getOverview(), hubApi.listAudits({ limit: 5 })]).then(
       ([stats, messages]) => {
@@ -315,7 +320,7 @@ export function SourcesPage({
     const row = rows.find((item) => item.ref === sourceRef);
     return row ? (row.mail?.name ?? row.hook?.name ?? sourceRef) : sourceRef;
   };
-  const empty = !loading && !mailboxLoading && !error && !rows.length;
+  const empty = hasLoaded && !error && !rows.length;
   const openMailboxDrawer = (account: MailAccount | null) => {
     void Promise.all([collectorApi.listPresets(), collectorApi.getSettings()])
       .then(([p, s]) => {
@@ -524,11 +529,11 @@ export function SourcesPage({
             </Button>
           </section>
         ) : null}
-        {loading && !rows.length ? <Skeleton className="mg-fade h-32 w-full" /> : null}
-        {rows.length ? (
+        {!hasLoaded ? <Skeleton className="mg-fade h-32 w-full" /> : null}
+        {hasLoaded && rows.length ? (
           <section
             aria-label={t('hub.nav.sources')}
-            className="@container/sources flex min-h-0 min-w-0 flex-initial flex-col"
+            className="mg-enter @container/sources flex min-h-0 min-w-0 flex-initial flex-col"
           >
             {overview ? (
               <p className="mb-2 shrink-0 text-xs text-fg-muted tabular-nums">
@@ -540,7 +545,7 @@ export function SourcesPage({
                 })}
               </p>
             ) : null}
-            <div className="mg-enter flex min-h-0 flex-initial flex-col overflow-hidden rounded-lg border border-border bg-surface">
+            <div className="flex min-h-0 flex-initial flex-col overflow-hidden rounded-lg border border-border bg-surface">
               <div
                 className={
                   rowLayout +
@@ -552,98 +557,95 @@ export function SourcesPage({
                 <span className="pr-1 text-right">{t('hub.sources.col.actions')}</span>
               </div>
               <ScrollArea contentClassName="divide-y divide-border/80">
-                <ListPresence>
-                  {rows.map((row) => {
-                    const { mail, hook, ref } = row;
-                    const item = mail ?? hook;
-                    const Icon = mail ? Mail : Webhook;
-                    const edit = () => {
-                      if (mail) {
-                        openMailboxDrawer(mail);
-                      } else {
-                        setEditing(hook);
-                        setDrawerOpen(true);
-                      }
-                    };
-                    const problem = mail?.lastPollStatus === 'error';
-                    const identity = mail
-                      ? mailboxListIdentity(mail)
-                      : { primary: item.name, customName: null };
-                    const readOnly = loading || (!!mail && !mailAvailable);
-                    return (
-                      <ListItem
-                        as="div"
-                        key={ref}
-                        className={rowLayout + ' py-2 transition-colors hover:bg-subtle/50'}
+                {rows.map((row) => {
+                  const { mail, hook, ref } = row;
+                  const item = mail ?? hook;
+                  const Icon = mail ? Mail : Webhook;
+                  const edit = () => {
+                    if (mail) {
+                      openMailboxDrawer(mail);
+                    } else {
+                      setEditing(hook);
+                      setDrawerOpen(true);
+                    }
+                  };
+                  const problem = mail?.lastPollStatus === 'error';
+                  const identity = mail
+                    ? mailboxListIdentity(mail)
+                    : { primary: item.name, customName: null };
+                  const readOnly = loading || (!!mail && !mailAvailable);
+                  return (
+                    <div
+                      key={ref}
+                      className={rowLayout + ' py-2 transition-colors hover:bg-subtle/50'}
+                    >
+                      <button
+                        type="button"
+                        className="flex max-w-full min-w-0 items-center gap-2 justify-self-start rounded-md text-left focus-visible:outline-accent"
+                        disabled={readOnly}
+                        onClick={edit}
                       >
-                        <button
-                          type="button"
-                          className="flex max-w-full min-w-0 items-center gap-2 justify-self-start rounded-md text-left focus-visible:outline-accent"
-                          disabled={readOnly}
-                          onClick={edit}
-                        >
-                          <Icon className="size-4 shrink-0 text-fg-muted" />
-                          <span className="min-w-0">
-                            <span
-                              className="block truncate text-[13px] font-medium hover:text-accent"
-                              title={
-                                mail?.lastPolledAt
-                                  ? t('hub.sources.internal.lastPolled', {
-                                      time: formatTimestamp(mail.lastPolledAt, locale),
-                                    })
-                                  : identity.primary
-                              }
-                            >
-                              {identity.primary}
-                            </span>
-                            {mail ? (
-                              identity.customName || mail.enabled ? (
-                                <span className="mt-0.5 flex min-w-0 items-center gap-1.5 text-xs text-fg-muted">
-                                  {identity.customName ? (
-                                    <span className="truncate" title={identity.customName}>
-                                      {identity.customName}
-                                    </span>
-                                  ) : null}
-                                  {mail.enabled ? (
-                                    <MonitoringBadge
-                                      status={mailboxes?.monitoring[mail.id] ?? 'waiting'}
-                                    />
-                                  ) : null}
-                                </span>
-                              ) : null
-                            ) : (
-                              <WebhookSubtitle source={hook} />
-                            )}
-                            {!item.enabled || problem ? (
-                              <span className="block truncate text-xs text-warning">
-                                {!item.enabled
-                                  ? t('common.status.disabled')
-                                  : t('hub.home.pollFailed')}
-                              </span>
-                            ) : null}
-                          </span>
-                        </button>
-                        <SourceRuleLinks
-                          sourceRef={ref}
-                          linkedRules={linkedByRef.get(ref) ?? []}
-                          className="col-span-full @min-[48rem]/sources:col-span-1"
-                        />
-                        <div className="col-start-2 row-start-1 justify-self-end @min-[48rem]/sources:col-start-3">
-                          <SourceActions
-                            row={row}
-                            mailAvailable={mailAvailable}
-                            onReset={setResettingAccount}
-                            onQr={setQrSource}
-                            onUpdate={(saved) =>
-                              setSources((prev) => prev.map((s) => (s.id === saved.id ? saved : s)))
+                        <Icon className="size-4 shrink-0 text-fg-muted" />
+                        <span className="min-w-0">
+                          <span
+                            className="block truncate text-[13px] font-medium hover:text-accent"
+                            title={
+                              mail?.lastPolledAt
+                                ? t('hub.sources.internal.lastPolled', {
+                                    time: formatTimestamp(mail.lastPolledAt, locale),
+                                  })
+                                : identity.primary
                             }
-                            onPoll={refreshMailboxes}
-                          />
-                        </div>
-                      </ListItem>
-                    );
-                  })}
-                </ListPresence>
+                          >
+                            {identity.primary}
+                          </span>
+                          {mail ? (
+                            identity.customName || mail.enabled ? (
+                              <span className="mt-0.5 flex min-w-0 items-center gap-1.5 text-xs text-fg-muted">
+                                {identity.customName ? (
+                                  <span className="truncate" title={identity.customName}>
+                                    {identity.customName}
+                                  </span>
+                                ) : null}
+                                {mail.enabled ? (
+                                  <MonitoringBadge
+                                    status={mailboxes?.monitoring[mail.id] ?? 'waiting'}
+                                  />
+                                ) : null}
+                              </span>
+                            ) : null
+                          ) : (
+                            <WebhookSubtitle source={hook} />
+                          )}
+                          {!item.enabled || problem ? (
+                            <span className="block truncate text-xs text-warning">
+                              {!item.enabled
+                                ? t('common.status.disabled')
+                                : t('hub.home.pollFailed')}
+                            </span>
+                          ) : null}
+                        </span>
+                      </button>
+                      <SourceRuleLinks
+                        sourceRef={ref}
+                        linkedRules={linkedByRef.get(ref) ?? []}
+                        className="col-span-full @min-[48rem]/sources:col-span-1"
+                      />
+                      <div className="col-start-2 row-start-1 justify-self-end @min-[48rem]/sources:col-start-3">
+                        <SourceActions
+                          row={row}
+                          mailAvailable={mailAvailable}
+                          onReset={setResettingAccount}
+                          onQr={setQrSource}
+                          onUpdate={(saved) =>
+                            setSources((prev) => prev.map((s) => (s.id === saved.id ? saved : s)))
+                          }
+                          onPoll={refreshMailboxes}
+                        />
+                      </div>
+                    </div>
+                  );
+                })}
               </ScrollArea>
             </div>
           </section>

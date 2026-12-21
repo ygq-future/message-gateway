@@ -19,7 +19,6 @@ import {
 } from '../audit/types';
 import { auditSnapshot, sanitizeAuditHeaders, summarizeRedactionHits } from '../audit/privacy';
 import { auditRawPayloadAad, insertEventAudit } from '../audit/store';
-import { linkRedactionMappings } from '../audit/redaction-mappings';
 import { RAW_PAYLOAD_BODY_CAP_BYTES } from '@mg/shared/contracts';
 import { describeError } from '../errors';
 import type { WebhookHubDbHandle } from '../db';
@@ -391,15 +390,6 @@ export async function processEvent(
     createdAt: nowMs,
   });
 
-  if (aiResult.externalRequestMade && aiResult.reports?.some((report) => report.spans.length)) {
-    try {
-      linkRedactionMappings(deps.db, event.eventId, auditId);
-    } catch (err) {
-      deps.logger.warn('audit', 'Failed to link redaction mappings to the audit record', {
-        error: err,
-      });
-    }
-  }
   deps.logger.info('routing', 'Processed event through hub pipeline', {
     auditId,
     eventId: event.eventId,
