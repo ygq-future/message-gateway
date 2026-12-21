@@ -29,7 +29,7 @@ export function resolveDistRoot(serviceDirName: string): string {
   if (Bun.isStandaloneExecutable) {
     return path.join(import.meta.dir, 'dist', serviceDirName);
   }
-  return path.resolve(import.meta.dir, '../../../out/dist', serviceDirName);
+  return path.resolve(import.meta.dir, '../../../../out/dist', serviceDirName);
 }
 
 /**

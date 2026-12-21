@@ -27,7 +27,6 @@ export {
   type VerifyInboundHmacOptions,
 } from './hmac';
 export {
-  AdminSetupConflictError,
   InvalidCredentialsError,
   createSessionAuthMiddleware,
   getAdminSession,

@@ -1,7 +1,6 @@
 export {
   LOCAL_SECRETS_FILENAME,
   MissingSecretsError,
-  REQUIRED_PRODUCTION_SECRET_ENV_VARS,
   isLocalMode,
   loadRuntimeSecrets,
   resolveDataDir,
@@ -25,12 +24,9 @@ export {
   type SqlitePragmaState,
 } from './sqlite';
 export {
-  createLogFileSink,
   createRequestLoggerMiddleware,
   createServiceLogger,
   createSilentLogger,
-  formatLogLine,
-  parseLogLevel,
   type CreateServiceLoggerOptions,
   type LogFields,
   type LogFilePersistOptions,
@@ -42,8 +38,6 @@ export {
 } from './logger';
 export { readGlobalProxyRaw, readGlobalProxyUrl, writeGlobalProxyUrl } from './global-proxy';
 export {
-  DEFAULT_LOG_MAX_BYTES,
-  DEFAULT_LOG_MAX_FILES,
   appendLogChunk,
   resolveLogRotationFromEnv,
   rotateLogFileIfNeeded,

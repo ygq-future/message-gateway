@@ -5,10 +5,9 @@ import {
   createSessionAuthMiddleware,
   type MessageDeliveryQuery,
   registerAdminAuthRoutes,
-  resolveDistRoot,
-  serveSpaAsset,
 } from '@mg/shared';
 import { Hono } from 'hono';
+import { resolveDistRoot, serveSpaAsset } from './static';
 import { createWebhookHookHandler } from './ingress/hooks';
 import { registerAdminAiRoutes } from './routes/admin-ai';
 import { registerAdminAuditRoutes, historyQuerySchema } from './routes/admin-audits';

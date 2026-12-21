@@ -12,7 +12,6 @@ import {
 import path from 'node:path';
 import { z } from 'zod';
 import {
-  AdminSetupConflictError,
   InvalidCredentialsError,
   constantTimeEqual,
   generateRandomHex,
@@ -20,6 +19,7 @@ import {
   verifyPassword,
   type AdminAuthProvider,
 } from '../security';
+import { AdminSetupConflictError } from '../security/auth';
 
 export const REQUIRED_PRODUCTION_SECRET_ENV_VARS = [
   'ADMIN_PASSWORD',
