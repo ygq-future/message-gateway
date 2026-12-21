@@ -181,4 +181,10 @@ export {
 
 export { MgUiProvider, type MgUiProviderProps } from './provider';
 
-export { resolveSection, sectionPath, useSectionRoute, type SectionRoute } from './router';
+export {
+  readHistoryIndex,
+  resolveSection,
+  sectionPath,
+  useSectionRoute,
+  type SectionRoute,
+} from './router';

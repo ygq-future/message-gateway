@@ -39,7 +39,7 @@ import { DryRunPage } from './pages/DryRunPage';
 import { RedactionPage } from './pages/RedactionPage';
 import { RoutingPage } from './pages/RoutingPage';
 import { SettingsPage } from './pages/SettingsPage';
-import { RecentMessageRow, SourcesPage } from './pages/SourcesPage';
+import { RecentMessageRow, RecentMessagesSection, SourcesPage } from './pages/SourcesPage';
 import {
   RedactionHistoryList,
   type RedactionHistoryViewProps,
@@ -837,6 +837,30 @@ describe('Webhook Hub Slice 08 Web UI contracts', () => {
     expect(zhRecent).not.toContain('First Mailbox');
     expect(zhRecent).not.toContain('→');
     expect(zhRecent).toContain('已去重');
+
+    const expandedRecent = renderToStaticMarkup(
+      <MgUiProvider defaultLocale="zh-CN" defaultTheme="light">
+        <RecentMessagesSection
+          recent={[historical]}
+          sources={[]}
+          summaryError={false}
+          collapsed={false}
+        />
+      </MgUiProvider>,
+    );
+    expect(expandedRecent).toContain('aria-expanded="true"');
+    expect(expandedRecent).toContain('title="收起最近消息"');
+    expect(expandedRecent).toContain('查看全部');
+    expect(expandedRecent).not.toMatch(/class="mg-disclosure"[^>]*inert/);
+
+    const collapsedRecent = renderToStaticMarkup(
+      <MgUiProvider defaultLocale="zh-CN" defaultTheme="light">
+        <RecentMessagesSection recent={[historical]} sources={[]} summaryError={false} collapsed />
+      </MgUiProvider>,
+    );
+    expect(collapsedRecent).toContain('aria-expanded="false"');
+    expect(collapsedRecent).toContain('title="展开最近消息"');
+    expect(collapsedRecent).toMatch(/class="mg-disclosure"[^>]*inert=""/);
 
     const match: MailDedupMatch = {
       firstEventId: 'evt-first',

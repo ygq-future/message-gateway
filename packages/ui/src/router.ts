@@ -1,8 +1,17 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   hasActiveDirtyDrawerDrafts,
   resolveDrawerDraftsForNavigation,
 } from './components/drawer-drafts';
+
+const HISTORY_INDEX_KEY = 'mgIdx';
+
+/** Reads the in-app history depth stored on `window.history.state`. */
+export function readHistoryIndex(state: unknown): number | null {
+  if (!state || typeof state !== 'object') return null;
+  const value = (state as Record<string, unknown>)[HISTORY_INDEX_KEY];
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0 ? value : null;
+}
 
 /**
  * Resolves the active section from a pathname.
@@ -31,6 +40,10 @@ export interface SectionRoute<Section extends string> {
   section: Section;
   /** Pushes `/<section>` onto browser history and activates it. */
   navigate: (next: Section) => void;
+  /** Whether the back action can return to a previous in-app page or the fallback section. */
+  canGoBack: boolean;
+  /** Returns to the previous in-app page via history, or replaces with the fallback section on a deep link. */
+  goBack: () => void;
 }
 
 /**
@@ -56,23 +69,36 @@ export function useSectionRoute<Section extends string>(
   const [section, setSection] = useState<Section>(() =>
     typeof window === 'undefined' ? fallback : resolve(window.location.pathname),
   );
+  const [historyIndex, setHistoryIndex] = useState<number>(() =>
+    typeof window === 'undefined' ? 0 : (readHistoryIndex(window.history.state) ?? 0),
+  );
+  const historyIndexRef = useRef(historyIndex);
 
   useEffect(() => {
     const onPopState = () => {
       const next = resolve(window.location.pathname);
+      const nextIdx = readHistoryIndex(window.history.state) ?? 0;
       if (!hasActiveDirtyDrawerDrafts()) {
+        historyIndexRef.current = nextIdx;
+        setHistoryIndex(nextIdx);
         setSection(next);
         return;
       }
       void resolveDrawerDraftsForNavigation().then((proceed) => {
         if (proceed) {
+          historyIndexRef.current = nextIdx;
+          setHistoryIndex(nextIdx);
           setSection(next);
           return;
         }
         // The browser already moved the address bar; put the active section back.
         const canonical = sectionPath(section);
         if (window.location.pathname !== canonical) {
-          window.history.pushState({ section }, '', canonical);
+          window.history.pushState(
+            { section, [HISTORY_INDEX_KEY]: historyIndexRef.current },
+            '',
+            canonical,
+          );
         }
       });
     };
@@ -81,10 +107,12 @@ export function useSectionRoute<Section extends string>(
   }, [resolve, section]);
 
   useEffect(() => {
-    // Keep the address bar canonical for `/`, unknown deep links and restored sessions.
+    // Keep the address bar canonical and stamp the initial in-app history depth.
     const canonical = sectionPath(section);
-    if (window.location.pathname !== canonical) {
-      window.history.replaceState({ section }, '', canonical);
+    const existingIdx = readHistoryIndex(window.history.state);
+    if (window.location.pathname !== canonical || existingIdx === null) {
+      const idx = existingIdx ?? historyIndexRef.current;
+      window.history.replaceState({ section, [HISTORY_INDEX_KEY]: idx }, '', canonical);
     }
   }, [section]);
 
@@ -92,7 +120,10 @@ export function useSectionRoute<Section extends string>(
     const apply = () => {
       const nextPath = sectionPath(next);
       if (window.location.pathname !== nextPath) {
-        window.history.pushState({ section: next }, '', nextPath);
+        const nextIdx = historyIndexRef.current + 1;
+        window.history.pushState({ section: next, [HISTORY_INDEX_KEY]: nextIdx }, '', nextPath);
+        historyIndexRef.current = nextIdx;
+        setHistoryIndex(nextIdx);
       }
       setSection(next);
     };
@@ -105,5 +136,29 @@ export function useSectionRoute<Section extends string>(
     });
   }, []);
 
-  return { section, navigate };
+  const goBack = useCallback(() => {
+    if (historyIndexRef.current > 0) {
+      window.history.back();
+      return;
+    }
+    if (section === fallback) return;
+    const applyFallback = () => {
+      const nextPath = sectionPath(fallback);
+      window.history.replaceState({ section: fallback, [HISTORY_INDEX_KEY]: 0 }, '', nextPath);
+      historyIndexRef.current = 0;
+      setHistoryIndex(0);
+      setSection(fallback);
+    };
+    if (!hasActiveDirtyDrawerDrafts()) {
+      applyFallback();
+      return;
+    }
+    void resolveDrawerDraftsForNavigation().then((proceed) => {
+      if (proceed) applyFallback();
+    });
+  }, [fallback, section]);
+
+  const canGoBack = historyIndex > 0 || section !== fallback;
+
+  return { section, navigate, canGoBack, goBack };
 }

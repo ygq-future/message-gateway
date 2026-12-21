@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import {
   DrawerPresence,
   Badge,
@@ -51,6 +51,26 @@ import {
 } from '../mail/api';
 import { AccountDrawer, MonitoringBadge } from '../mail/AccountDrawer';
 
+const RECENT_COLLAPSED_STORAGE_KEY = 'mg-sources-recent-collapsed';
+
+function readRecentCollapsed(): boolean {
+  try {
+    if (typeof window === 'undefined') return false;
+    return window.localStorage.getItem(RECENT_COLLAPSED_STORAGE_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function writeRecentCollapsed(collapsed: boolean): void {
+  try {
+    if (typeof window === 'undefined') return;
+    window.localStorage.setItem(RECENT_COLLAPSED_STORAGE_KEY, collapsed ? '1' : '0');
+  } catch {
+    // Ignore storage quota/privacy-mode errors.
+  }
+}
+
 const rowLayout =
   'grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 px-3 @min-[48rem]/sources:grid-cols-[minmax(0,1fr)_minmax(0,1.25fr)_7.5rem] @min-[64rem]/sources:grid-cols-[minmax(0,1fr)_minmax(0,1.35fr)_18rem]';
 
@@ -98,6 +118,85 @@ export function RecentMessageRow({ message, source }: { message: AuditListItem; 
   );
 }
 
+export interface RecentMessagesSectionProps {
+  recent: AuditListItem[];
+  sources: AdminSource[];
+  summaryError: boolean;
+  collapsed?: boolean;
+  onToggleCollapsed?: () => void;
+  onViewAll?: () => void;
+}
+
+export function RecentMessagesSection({
+  recent,
+  sources,
+  summaryError,
+  collapsed = false,
+  onToggleCollapsed,
+  onViewAll,
+}: RecentMessagesSectionProps) {
+  const { t } = useI18n();
+  const panelId = useId();
+  const toggleLabel = collapsed ? t('hub.home.expandRecent') : t('hub.home.collapseRecent');
+
+  return (
+    <section className="mg-enter min-w-0 shrink-0">
+      <div
+        className={
+          collapsed ? 'flex items-center justify-between' : 'mb-1 flex items-center justify-between'
+        }
+      >
+        <h2 className="min-w-0 text-sm font-semibold">
+          <button
+            type="button"
+            aria-expanded={!collapsed}
+            aria-controls={panelId}
+            title={toggleLabel}
+            onClick={onToggleCollapsed}
+            className="group -ml-1 flex min-h-7 cursor-pointer items-center gap-1.5 rounded-md px-1 text-left text-sm font-semibold text-fg transition-colors hover:bg-subtle focus-visible:outline-2 focus-visible:outline-accent"
+          >
+            <ChevronDown
+              className="size-3.5 shrink-0 text-fg-muted transition-transform duration-150 group-aria-expanded:rotate-180"
+              aria-hidden="true"
+            />
+            <span className="truncate">{t('hub.home.recent')}</span>
+            {recent.length > 0 ? (
+              <span className="font-mono text-[11px] font-normal text-fg-muted tabular-nums">
+                {recent.length}
+              </span>
+            ) : null}
+          </button>
+        </h2>
+        <Button size="sm" variant="ghost" className="text-accent" onClick={onViewAll}>
+          {t('hub.home.all')}
+        </Button>
+      </div>
+      <div id={panelId} className="mg-disclosure" inert={collapsed}>
+        <div>
+          {summaryError ? (
+            <p role="alert" className="text-xs text-warning">
+              {t('common.form.unavailable')}
+            </p>
+          ) : null}
+          <ListPresence>
+            {recent.map((message) => {
+              const source =
+                auditSourceDetail(message) ||
+                sources.find((s) => s.key === message.sourceKey)?.name ||
+                message.sourceKey;
+              return (
+                <ListItem as="div" key={message.id}>
+                  <RecentMessageRow message={message} source={source} />
+                </ListItem>
+              );
+            })}
+          </ListPresence>
+        </div>
+      </div>
+    </section>
+  );
+}
+
 export function SourcesPage({
   onNavigate,
 }: {
@@ -119,6 +218,14 @@ export function SourcesPage({
   const [overview, setOverview] = useState<OverviewResponse | null>(null);
   const [recent, setRecent] = useState<AuditListItem[]>([]);
   const [summaryError, setSummaryError] = useState(false);
+  const [recentCollapsed, setRecentCollapsed] = useState<boolean>(() => readRecentCollapsed());
+  const toggleRecentCollapsed = useCallback(() => {
+    setRecentCollapsed((prev) => {
+      const next = !prev;
+      writeRecentCollapsed(next);
+      return next;
+    });
+  }, []);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [editing, setEditing] = useState<AdminSource | null>(null);
   const [mailboxDrawer, setMailboxDrawer] = useState<{
@@ -663,37 +770,14 @@ export function SourcesPage({
           </section>
         ) : null}
         {!empty && (recent.length || summaryError) ? (
-          <section className="mg-enter min-w-0 shrink-0">
-            <div className="mb-1 flex items-center justify-between">
-              <h2 className="text-sm font-semibold">{t('hub.home.recent')}</h2>
-              <Button
-                size="sm"
-                variant="ghost"
-                className="text-accent"
-                onClick={() => onNavigate?.('audits')}
-              >
-                {t('hub.home.all')}
-              </Button>
-            </div>
-            {summaryError ? (
-              <p role="alert" className="text-xs text-warning">
-                {t('common.form.unavailable')}
-              </p>
-            ) : null}
-            <ListPresence>
-              {recent.map((message) => {
-                const source =
-                  auditSourceDetail(message) ||
-                  sources.find((s) => s.key === message.sourceKey)?.name ||
-                  message.sourceKey;
-                return (
-                  <ListItem as="div" key={message.id}>
-                    <RecentMessageRow message={message} source={source} />
-                  </ListItem>
-                );
-              })}
-            </ListPresence>
-          </section>
+          <RecentMessagesSection
+            recent={recent}
+            sources={sources}
+            summaryError={summaryError}
+            collapsed={recentCollapsed}
+            onToggleCollapsed={toggleRecentCollapsed}
+            onViewAll={() => onNavigate?.('audits')}
+          />
         ) : null}
         <DrawerPresence>
           {drawerOpen ? (

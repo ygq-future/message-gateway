@@ -39,7 +39,7 @@ type HubSection = (typeof HUB_SECTIONS)[number];
 
 function HubConsole() {
   const { t } = useI18n();
-  const { section, navigate } = useSectionRoute(HUB_SECTIONS, 'sources');
+  const { section, navigate, canGoBack, goBack } = useSectionRoute(HUB_SECTIONS, 'sources');
   const [authStatus, setAuthStatus] = useState<AuthStatus | null>(null);
   const [authSubmitting, setAuthSubmitting] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
@@ -187,6 +187,8 @@ function HubConsole() {
         pageKey={section}
         activeNavId={section === 'redaction' || section === 'dryRun' ? 'settings' : section}
         onSelectNav={(id) => navigate(id as HubSection)}
+        onBack={goBack}
+        canGoBack={canGoBack}
         onLogout={handleLogout}
       >
         {section === 'sources' ? <SourcesPage onNavigate={navigate} /> : null}

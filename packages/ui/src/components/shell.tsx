@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react';
-import { ChevronLeft, ChevronRight, LogOut, Menu } from 'lucide-react';
+import { ArrowLeft, ChevronLeft, ChevronRight, LogOut, Menu } from 'lucide-react';
 import { m } from 'motion/react';
 import { cn } from '../cn';
 import { LocaleToggle, useI18n } from '../i18n';
@@ -71,6 +71,8 @@ export interface AppShellProps {
   activeNavId: string;
   pageKey?: string;
   onSelectNav: (id: string) => void;
+  onBack?: () => void;
+  canGoBack?: boolean;
   headerExtra?: ReactNode;
   onLogout?: () => void;
   children: ReactNode;
@@ -84,6 +86,8 @@ export function AppShell({
   activeNavId,
   pageKey = activeNavId,
   onSelectNav,
+  onBack,
+  canGoBack = true,
   headerExtra,
   onLogout,
   children,
@@ -320,6 +324,19 @@ export function AppShell({
             >
               <Menu className="size-4" aria-hidden="true" />
             </button>
+            {onBack ? (
+              <button
+                type="button"
+                onClick={onBack}
+                disabled={!canGoBack}
+                aria-label={t('common.app.goBack')}
+                title={t('common.app.goBack')}
+                className="inline-flex min-h-8 min-w-8 shrink-0 cursor-pointer items-center justify-center gap-1 rounded-md border border-border bg-surface text-fg-muted transition-colors hover:border-border-strong hover:bg-subtle hover:text-fg focus-visible:outline-2 focus-visible:outline-accent active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-45 disabled:hover:border-border disabled:hover:bg-surface disabled:hover:text-fg-muted disabled:active:scale-100 md:min-w-0 md:px-2"
+              >
+                <ArrowLeft className="size-3.5 shrink-0" aria-hidden="true" />
+                <span className="hidden text-xs font-medium md:inline">{t('common.app.back')}</span>
+              </button>
+            ) : null}
             <div className="min-w-0">
               <span className="block truncate text-sm font-semibold text-fg md:hidden">
                 {activeNav?.label ?? serviceName}
