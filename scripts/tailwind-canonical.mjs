@@ -4,9 +4,9 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 
 const ROOT_DIR = path.resolve(import.meta.dirname, '..');
-const CSS_ENTRY = path.join(ROOT_DIR, 'apps', 'webhook-hub', 'src', 'web', 'src', 'index.css');
+const CSS_ENTRY = path.join(ROOT_DIR, 'apps', 'console', 'src', 'index.css');
 const SCAN_ROOTS = [
-  path.join(ROOT_DIR, 'apps', 'webhook-hub', 'src', 'web', 'src'),
+  path.join(ROOT_DIR, 'apps', 'console', 'src'),
   path.join(ROOT_DIR, 'packages', 'ui', 'src'),
 ];
 

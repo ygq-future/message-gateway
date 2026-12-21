@@ -8,6 +8,8 @@
     "packages/*/src/**/*.tsx",
     "apps/*/src/**/*.ts",
     "apps/*/src/**/*.tsx",
+    "apps/*/tests/**/*.ts",
+    "apps/*/tests/**/*.tsx",
     "apps/*/vite.config.ts"
   ],
   "exclude": ["node_modules", "out"]

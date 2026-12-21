@@ -28,14 +28,15 @@
 | 脱敏与隐私保护         | 自研零依赖确定性引擎 + 可选 AstrLink Guard (WASM)     | MVP 内置 Gitleaks 精选密钥 + 中文个人隐私规则（含 GB 11643 / Luhn 校验）与 `HMAC-SHA256` 确定性可逆占位符还原；M2.5 扩展可选 `QuantumNous/astrlink-guard`（39M） |
 | AI 接入                | 原生 `fetch` 薄封装（OpenAI 兼容协议）+ Zod 容错提取  | 零重型 SDK 体积负担，支持多节点、`AbortController` 限时降级、自动剥离 Markdown 代码块；预留 `AiModule` 与自定义 `SearchProvider` 扩展位                          |
 | 推送通道               | 原生 `fetch` + `telegramify-markdown`                 | 腾讯官方 QQ Bot HTTP API（单聊/群聊主动推送 1000 条/天，默认 `msg_type: 2` Markdown 并自动降级纯文本）+ Telegram Bot API（3800 字分片降级）；OneBot 可选         |
-| 前端与共享 UI          | React 19 + Vite 8 + Tailwind CSS v4 + `@mg/ui`        | `@base-ui/react` + `lucide-react` + `tw-animate-css` + 按需 `motion`，统一构建至 `out/dist/webhook-hub/`                                                         |
+| 前端与共享 UI          | React 19 + Vite 8 + Tailwind CSS v4 + `@mg/ui`        | `@base-ui/react` + `lucide-react` + `tw-animate-css` + 按需 `motion`，独立于 `apps/console/` 并统一构建至 `out/dist/console/`                                    |
 
 ### Workspace 结构
 
 - `packages/shared` (`@mg/shared`)：共享 HTTP 契约、版本 SSOT、安全/加解密/HMAC/dot-path/运行时工具（零业务耦合）
 - `packages/ui` (`@mg/ui`)：共享前端设计系统（OKLCH 明暗三态、强类型 `zh-CN`/`en-US` i18n、响应式 `AppShell` 与 Base UI 基础组件库）
 - `apps/mail-collector` 负责邮箱采集。
-- `apps/webhook-hub` 负责消息处理、管理后台和 Webhook 入口。
+- `apps/console` 负责统一 Web 管理后台（独立 Vite + React 应用，无后端代码）。
+- `apps/webhook-hub` 负责消息处理、管理 API 与公网 Webhook 入口。
 - `apps/chat-gateway` 负责多平台投递。
 - `apps/launcher` 装配应用、初始化数据库并管理生命周期。
 - `scripts/ctl.mjs`：根目录原生运维与质量门禁入口

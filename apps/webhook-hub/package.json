@@ -4,18 +4,18 @@
   "private": true,
   "type": "module",
   "exports": {
-    ".": "./src/server/index.ts"
+    ".": "./src/server/index.ts",
+    "./ai-config": "./src/ai-config.ts",
+    "./ai-policy": "./src/ai-policy.ts",
+    "./defaults": "./src/defaults.ts",
+    "./guard": "./src/guard.ts",
+    "./types": "./src/types.ts"
   },
   "dependencies": {
     "@mg/shared": "workspace:*",
-    "@mg/ui": "workspace:*",
     "drizzle-orm": "^0.45.4",
     "hono": "^5.0.0",
-    "lucide-react": "^1.89.0",
     "onnxruntime-web": "^1.31.1",
-    "react": "^19.3.1",
-    "react-dom": "^19.3.1",
-    "uqr": "^0.1.3",
     "zod": "^4.6.7"
   }
 }

@@ -1,0 +1,368 @@
+import { describe, expect, it } from 'bun:test';
+import { MgUiProvider } from '@mg/ui';
+import type { ReactNode } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import type { RoutingRule, SourceAdapter } from '../src/api';
+import { SourceIdentityFields } from '../src/features/source/SourceDrawer';
+import { AdapterSection, WebhookSubtitle } from '../src/features/source/AdapterSection';
+import { WebhookSettings } from '../src/features/source/WebhookSettings';
+import {
+  createSourceDraft,
+  generateSourceKey,
+  sourceAuthInfo,
+  shoutrrrUrl,
+  sourceKeyIsValid,
+  type SourceDraft,
+} from '../src/features/source/model';
+import {
+  SourceRuleContext,
+  linkedRulesForSource,
+  makeSourceRef,
+  toggleRuleSource,
+} from '../src/features/source/rules';
+import { SourceRuleLinks } from '../src/features/source/SourceRuleLinks';
+import { buildSourcePayload } from '../src/features/source/model';
+
+const baseRule: RoutingRule = {
+  id: 'rule-1',
+  name: 'Repo alerts',
+  enabled: true,
+  priority: 10,
+  stopOnMatch: true,
+  conditions: {},
+  mode: 'direct',
+  contentPreset: 'original',
+  pushLocale: 'inherit',
+  aiPolicy: 'inherit',
+  aiFailureFallback: 'forward_original',
+  aiFailureFallbackExplicit: true,
+  targetChannelAlias: 'tg',
+  targetChannelAliases: ['tg'],
+  messageTemplate: '',
+  version: 1,
+  createdAt: '2026-12-15T00:00:00.000Z',
+  updatedAt: '2026-12-15T00:00:00.000Z',
+};
+
+describe('Personal source setup', () => {
+  it('accepts names without Latin letters and generates a distinct authenticated JSON endpoint', () => {
+    const key = generateSourceKey('服务器监控', [], 'deadbeef');
+    const second = generateSourceKey('服务器监控', [key], 'deadbeef');
+    expect(sourceKeyIsValid(second)).toBe(true);
+    expect(second).not.toBe(key);
+    const payload = buildSourcePayload(
+      { ...createSourceDraft(), key, name: '服务器监控', secret: 'test-credential' },
+      {},
+    );
+    expect(payload.auth.type).toBe('bearer');
+    expect(payload.adapter.type).toBe('generic_json');
+    expect(sourceAuthInfo(payload.auth, 'test-credential')).toBe(
+      'Authorization: Bearer test-credential',
+    );
+    expect(sourceAuthInfo({ type: 'none' }, null)).toBeNull();
+  });
+
+  it('links every associated rule, including disabled, shared and all-sources rules', () => {
+    const context = new Map([
+      ['repo', 'webhook'],
+      ['sms', 'sms'],
+    ]);
+    const rules: RoutingRule[] = [
+      { ...baseRule, id: 'own', name: 'Own rule', conditions: { sourceKeys: ['repo'] } },
+      {
+        ...baseRule,
+        id: 'off',
+        name: 'Disabled rule',
+        enabled: false,
+        conditions: { sourceKeys: ['repo'] },
+      },
+      {
+        ...baseRule,
+        id: 'shared',
+        name: 'Shared rule',
+        conditions: { sourceKeys: ['repo', 'sms'] },
+      },
+      { ...baseRule, id: 'all', name: 'All sources', conditions: {} },
+      { ...baseRule, id: 'mail', name: 'Mailbox rule', conditions: { mailboxIds: ['mbx-1'] } },
+    ];
+    const linked = linkedRulesForSource(rules, makeSourceRef('webhook', 'repo'), context);
+    expect(linked.map((item) => item.rule.id)).toEqual(['own', 'off', 'shared', 'all']);
+    expect(linked.find((item) => item.rule.id === 'off')?.disabled).toBe(true);
+    expect(linked.find((item) => item.rule.id === 'shared')?.shared).toBe(true);
+    expect(linked.find((item) => item.rule.id === 'all')).toMatchObject({
+      shared: true,
+      allSources: true,
+    });
+  });
+
+  it('adds and removes a mailbox while preserving all other conditions', () => {
+    const source = { kind: 'mailbox' as const, id: 'second', ref: 'mailbox:second' };
+    const rule = {
+      ...baseRule,
+      conditions: { mailboxIds: ['first'], sourceTypes: ['email' as const] },
+    };
+    const conditions = toggleRuleSource(rule, source, undefined);
+    expect(conditions).toEqual({ mailboxIds: ['first', 'second'], sourceTypes: ['email'] });
+    if (!conditions) throw Error('Expected mailbox link');
+    expect(toggleRuleSource({ ...rule, conditions }, source, undefined)).toEqual(rule.conditions);
+    expect(toggleRuleSource(rule, { ...source, id: 'first' }, undefined)).toBeNull();
+    expect(toggleRuleSource(baseRule, source, undefined)).toBeNull();
+    expect(
+      toggleRuleSource({ ...baseRule, conditions: { sourceKeys: ['repo'] } }, source, undefined),
+    ).toEqual({ sourceKeys: ['repo'], mailboxIds: ['second'], sourceMatch: 'any' });
+  });
+  it('preserves webhook type restrictions and refuses implicit all-source edits', () => {
+    const source = { kind: 'webhook' as const, key: 'build', ref: 'webhook:build' };
+    const rule = {
+      ...baseRule,
+      conditions: { sourceKeys: ['repo'], sourceTypes: ['webhook' as const] },
+    };
+    expect(toggleRuleSource(rule, source, 'webhook')).toEqual({
+      sourceKeys: ['repo', 'build'],
+      sourceTypes: ['webhook'],
+    });
+    expect(toggleRuleSource(rule, source, 'sms')).toBeNull();
+    const mailRule = { ...baseRule, conditions: { mailboxIds: ['first'] } };
+    const conditions = toggleRuleSource(mailRule, source, 'webhook');
+    if (!conditions) throw Error('Missing shared conditions');
+    const shared = { ...baseRule, conditions };
+    for (const ref of ['mailbox:first', 'webhook:build']) {
+      expect(linkedRulesForSource([shared], ref, new Map([['build', 'webhook']]))[0]?.shared).toBe(
+        true,
+      );
+    }
+    expect(toggleRuleSource(shared, source, 'webhook')).toEqual(mailRule.conditions);
+    expect(
+      toggleRuleSource(shared, { kind: 'mailbox', id: 'first', ref: 'mailbox:first' }, undefined),
+    ).toEqual({ sourceKeys: ['build'] });
+  });
+  for (const ref of ['mailbox:first', 'webhook:repo']) {
+    it(`offers existing rules and creation until ${ref} has a rule`, () => {
+      const sourceTypes = new Map([['repo', 'webhook']]);
+      const render = (rules: RoutingRule[]) =>
+        renderZh(
+          <SourceRuleContext
+            value={{ rules, sourceTypes, destinations: new Map(), busy: false, save: () => {} }}
+          >
+            <SourceRuleLinks
+              sourceRef={ref}
+              linkedRules={linkedRulesForSource(rules, ref, sourceTypes)}
+            />
+          </SourceRuleContext>,
+        );
+      const empty = render([]);
+      expect(empty).toContain('新建通知规则');
+      expect(empty).not.toContain('role="combobox"');
+      const unlinked = render([
+        {
+          ...baseRule,
+          conditions: ref.startsWith('mailbox')
+            ? { sourceKeys: ['repo'] }
+            : { mailboxIds: ['first'] },
+        },
+      ]);
+      expect(unlinked).toContain('role="combobox"');
+      expect(unlinked).toContain('新建通知规则');
+      const linked = render([
+        {
+          ...baseRule,
+          conditions: { mailboxIds: ['first'], sourceKeys: ['repo'], sourceMatch: 'any' },
+        },
+      ]);
+      expect(linked).toContain('role="combobox"');
+      expect(linked).toContain('Repo alerts');
+      expect(linked).not.toContain('新建通知规则');
+    });
+  }
+  it('shows the linked rule editor as the action for configured sources', () => {
+    const html = renderToStaticMarkup(
+      <MgUiProvider defaultLocale="en-US" defaultTheme="light">
+        <SourceRuleLinks
+          sourceRef="webhook:repo"
+          linkedRules={[
+            {
+              rule: { ...baseRule, id: 'rule/1', name: 'Repo alerts' },
+              disabled: false,
+              shared: false,
+              allSources: false,
+            },
+          ]}
+        />
+      </MgUiProvider>,
+    );
+    expect(html).toContain('/routing?ruleId=rule%2F1');
+    expect(html).not.toContain('/routing?sourceRef=webhook%3Arepo');
+    expect(html).toContain('Repo alerts');
+  });
+
+  it('renders an explicit new-rule link when no rule is linked', () => {
+    const html = renderToStaticMarkup(
+      <MgUiProvider defaultLocale="zh-CN" defaultTheme="light">
+        <SourceRuleLinks sourceRef="mailbox:mbx-1" linkedRules={[]} />
+      </MgUiProvider>,
+    );
+    expect(html).toContain('/routing?sourceRef=mailbox%3Ambx-1');
+    expect(html).not.toContain('role="combobox"');
+    expect(html).toContain('新建通知规则');
+  });
+});
+
+function renderZh(node: ReactNode) {
+  return renderToStaticMarkup(
+    <MgUiProvider defaultLocale="zh-CN" defaultTheme="light">
+      {node}
+    </MgUiProvider>,
+  );
+}
+
+function renderWebhookSettings(draft: SourceDraft) {
+  return renderZh(
+    <WebhookSettings
+      draft={draft}
+      patch={() => {}}
+      source={null}
+      hookUrl="https://hooks.example.test/demo"
+      setKeyTouched={() => {}}
+      regenerateKey={() => {}}
+      setQrOpen={() => {}}
+    />,
+  );
+}
+
+function splitAdvanced(html: string) {
+  const index = html.indexOf('<details');
+  expect(index).toBeGreaterThan(-1);
+  return { basic: html.slice(0, index), advanced: html.slice(index) };
+}
+
+describe('Webhook list subtitles', () => {
+  const cases: [SourceAdapter, string][] = [
+    [{ type: 'generic_json', mapping: { titlePath: 'title', contentPath: 'message' } }, 'Shoutrrr'],
+    [{ type: 'android_income_sms_gateway_webhook' }, '短信转发'],
+    [{ type: 'generic_json', mapping: { contentPath: 'message' } }, 'JSON'],
+    [
+      {
+        type: 'generic_json',
+        mapping: { titlePath: 'title', contentPath: 'message', tagsPath: 'tags' },
+      },
+      'JSON',
+    ],
+    [{ type: 'generic_form', mapping: { contentPath: 'message' } }, '表单'],
+    [{ type: 'generic_text' }, '纯文本'],
+  ];
+  for (const [adapter, label] of cases) {
+    it(`shows Webhook · ${label} for ${JSON.stringify(adapter)}`, () => {
+      const html = renderZh(<WebhookSubtitle source={{ adapter, auth: { type: 'bearer' } }} />);
+      expect(html).toContain(`>Webhook · ${label}</span>`);
+      expect(html).toContain(`title="Webhook · ${label}"`);
+    });
+  }
+});
+
+describe('Source drawer configuration layout', () => {
+  it('provides a Shoutrrr sender address for HTTP listeners and HTTPS reverse proxies', () => {
+    expect(shoutrrrUrl('http://192.168.1.10:3000/hooks/nas', 'a+b&c')).toBe(
+      'generic://192.168.1.10:3000/hooks/nas?template=json&disabletls=yes&@Authorization=Bearer%20a%2Bb%26c',
+    );
+    expect(shoutrrrUrl('https://notify.example/base/hooks/monitor', 'key')).toBe(
+      'generic://notify.example/base/hooks/monitor?template=json&@Authorization=Bearer%20key',
+    );
+    const html = renderWebhookSettings({ ...createSourceDraft(), adapterType: 'shoutrrr' });
+    expect(html).toContain('Beszel');
+    expect(html).not.toContain('source-mapping-content');
+  });
+
+  it('places the enabled switch beside the name input outside advanced settings', () => {
+    const html = renderZh(
+      <SourceIdentityFields
+        name="Android relay"
+        enabled
+        adapterType="generic_json"
+        onNameChange={() => {}}
+        onEnabledChange={() => {}}
+        onAdapterTypeChange={() => {}}
+      />,
+    );
+    expect(html).toContain('id="source-name"');
+    expect(html).toContain('id="source-enabled"');
+    expect(html).toContain('启用此接入源');
+    expect(html.indexOf('id="source-name"')).toBeLessThan(html.indexOf('id="source-enabled"'));
+    expect(html.indexOf('id="source-enabled"')).toBeLessThan(html.indexOf('接收格式'));
+    expect(html).not.toContain('<details');
+  });
+
+  it('keeps required format mapping and common settings in the basic area', () => {
+    const replyDraft = {
+      ...createSourceDraft(),
+      adapterType: 'generic_form',
+      mode: 'reply',
+    } as const;
+    const html = renderWebhookSettings(replyDraft);
+    const { basic, advanced } = splitAdvanced(html);
+
+    for (const content of [
+      '字段映射',
+      'id="source-mapping-content"',
+      '事件类型',
+      '处理模式',
+      '同步应答',
+      'id="source-reply-status"',
+      'id="source-reply-body"',
+      '公网接入地址',
+    ]) {
+      expect(basic).toContain(content);
+    }
+    for (const content of ['id="source-key"', '鉴权', '限流', '去重', '原始报文']) {
+      expect(advanced).toContain(content);
+    }
+    expect(advanced).not.toContain('source-mapping-content');
+    expect(advanced).not.toContain('source-reply-status');
+    expect(advanced).not.toContain('source-reply-body');
+    expect(html).not.toContain('启用此接入源');
+  });
+
+  it('shows format-specific mapping or guides without hiding them in advanced settings', () => {
+    const mapping = renderZh(
+      <AdapterSection
+        draft={{ ...createSourceDraft(), adapterType: 'generic_json' }}
+        patch={() => {}}
+        patchMapping={() => {}}
+        hookUrl="https://hooks.example.test/demo"
+      />,
+    );
+    expect(mapping).toContain('id="source-mapping-content"');
+    expect(mapping).not.toContain('App 配置指引');
+
+    const guide = renderZh(
+      <AdapterSection
+        draft={{ ...createSourceDraft(), adapterType: 'android_income_sms_gateway_webhook' }}
+        patch={() => {}}
+        patchMapping={() => {}}
+        hookUrl="https://hooks.example.test/demo"
+      />,
+    );
+    expect(guide).toContain('App 配置指引');
+    expect(guide).not.toContain('source-mapping-content');
+
+    const plain = renderZh(
+      <AdapterSection
+        draft={{ ...createSourceDraft(), adapterType: 'generic_text' }}
+        patch={() => {}}
+        patchMapping={() => {}}
+        hookUrl="https://hooks.example.test/demo"
+      />,
+    );
+    expect(plain).not.toContain('source-mapping-content');
+    expect(plain).not.toContain('App 配置指引');
+  });
+
+  it('keeps signature parameters in a separate disclosure inside advanced settings', () => {
+    const html = renderWebhookSettings({ ...createSourceDraft(), authType: 'hmac' });
+    const { advanced } = splitAdvanced(html);
+    expect(advanced).toMatch(
+      /<details[^>]*><summary[^>]*>.*高级设置.*<details[^>]*><summary[^>]*>.*签名参数/s,
+    );
+    expect(advanced).not.toMatch(/<details[^>]*\bopen[ =>]/);
+    expect(advanced).toContain('source-hmac-tolerance');
+  });
+});

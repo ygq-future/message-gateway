@@ -67,7 +67,7 @@ export function createWebhookHubAdminApp(
   runtime: WebhookHubRuntime,
   options?: CreateWebhookHubAdminAppOptions,
 ): Hono {
-  const distRoot = options?.distRoot ?? resolveDistRoot('webhook-hub');
+  const distRoot = options?.distRoot ?? resolveDistRoot('console');
   const app = new Hono();
 
   app.use('*', createRequestLoggerMiddleware({ logger: runtime.logger, now: runtime.now }));

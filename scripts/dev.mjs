@@ -29,12 +29,12 @@ const HOP_BY_HOP_HEADERS = new Set([
 const serviceName = 'message-gateway';
 const service = {
   entry: 'apps/launcher/src/index.ts',
-  viteConfig: 'apps/webhook-hub/vite.config.ts',
+  viteConfig: 'apps/console/vite.config.ts',
   hostEnv: 'WEBHOOK_HUB_ADMIN_HOST',
   defaultHost: DEFAULT_LISTEN_HOST,
   portEnv: 'WEBHOOK_HUB_ADMIN_PORT',
   defaultPort: DEFAULT_PORTS.webhookHubAdmin,
-  webDir: 'apps/webhook-hub/src/web',
+  webDir: 'apps/console',
   watch: [
     'apps/launcher/src',
     'apps/webhook-hub/src',

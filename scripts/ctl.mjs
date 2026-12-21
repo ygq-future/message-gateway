@@ -47,6 +47,7 @@ const WORKSPACE_MANIFESTS = [
   'apps/webhook-hub/package.json',
   'apps/chat-gateway/package.json',
   'apps/launcher/package.json',
+  'apps/console/package.json',
 ];
 const WORKSPACE_TSCONFIGS = [
   'tsconfig.json',
@@ -56,6 +57,7 @@ const WORKSPACE_TSCONFIGS = [
   'apps/webhook-hub/tsconfig.json',
   'apps/chat-gateway/tsconfig.json',
   'apps/launcher/tsconfig.json',
+  'apps/console/tsconfig.json',
 ];
 
 function sleep(ms) {
@@ -439,7 +441,7 @@ function checkTopologyAndVersion() {
 
 function buildWebBundle() {
   const logs = [];
-  const app = 'webhook-hub';
+  const app = 'console';
   const configPath = path.join(ROOT_DIR, 'apps', app, 'vite.config.ts');
   const res = runCommand('bunx', ['vite', 'build', '--config', configPath]);
   logs.push(`=== vite build (${app}) ===\n${res.stdout}${res.stderr}`);
@@ -637,7 +639,7 @@ async function main() {
         if (res.stderr) process.stderr.write(res.stderr);
         process.exit(res.status);
       }
-      console.log('[OK] Built Message Gateway into out/dist/webhook-hub/');
+      console.log('[OK] Built Message Gateway into out/dist/console/');
       break;
     }
     case 'quality':

@@ -59,7 +59,7 @@ export default tseslint.config(
     },
   },
   {
-    files: ['apps/*/src/web/**/*.{ts,tsx}'],
+    files: ['apps/console/**/*.{ts,tsx}'],
     plugins: {
       'react-hooks': reactHooks,
       'react-refresh': reactRefresh,

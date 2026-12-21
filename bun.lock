@@ -34,6 +34,19 @@
         "zod": "^4.6.7",
       },
     },
+    "apps/console": {
+      "name": "@mg/console",
+      "version": "0.1.0",
+      "dependencies": {
+        "@mg/shared": "workspace:*",
+        "@mg/ui": "workspace:*",
+        "@mg/webhook-hub": "workspace:*",
+        "lucide-react": "^1.89.0",
+        "react": "^19.3.1",
+        "react-dom": "^19.3.1",
+        "uqr": "^0.1.3",
+      },
+    },
     "apps/launcher": {
       "name": "@mg/launcher",
       "version": "0.1.0",
@@ -61,14 +74,9 @@
       "version": "0.1.0",
       "dependencies": {
         "@mg/shared": "workspace:*",
-        "@mg/ui": "workspace:*",
         "drizzle-orm": "^0.45.4",
         "hono": "^5.0.0",
-        "lucide-react": "^1.89.0",
         "onnxruntime-web": "^1.31.1",
-        "react": "^19.3.1",
-        "react-dom": "^19.3.1",
-        "uqr": "^0.1.3",
         "zod": "^4.6.7",
       },
     },
@@ -191,6 +199,8 @@
     "@keyv/serialize": ["@keyv/serialize@1.1.1", "", {}, "sha512-dXn3FZhPv0US+7dtJsIi2R+c7qWYiReoEh5zUntWCf4oSpMNib8FDhSoed6m3QyZdx5hK7iLFkYk3rNxwt8vTA=="],
 
     "@mg/chat-gateway": ["@mg/chat-gateway@workspace:apps/chat-gateway"],
+
+    "@mg/console": ["@mg/console@workspace:apps/console"],
 
     "@mg/launcher": ["@mg/launcher@workspace:apps/launcher"],
 

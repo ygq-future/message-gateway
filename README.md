@@ -38,7 +38,7 @@ bun run status
 bun run stop
 bun run restart -- --daemon
 
-# 构建管理后台至 out/dist/webhook-hub/
+# 构建管理后台至 out/dist/console/
 bun run build
 
 # 运行单元测试

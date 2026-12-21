@@ -6,7 +6,7 @@ import {
   buildSourcePayload,
   createSourceDraft,
   shoutrrrUrl,
-} from '../../web/src/components/source/model';
+} from '../../../../console/src/features/source/model';
 
 const NOW_MS = 1_700_000_000_000;
 

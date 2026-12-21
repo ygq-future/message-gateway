@@ -188,15 +188,12 @@ describe('theme-core', () => {
   });
 
   test('the console injects the canonical anti-FOUC script at build/dev time', () => {
-    const htmlPath = path.resolve(import.meta.dir, '../../../apps/webhook-hub/src/web/index.html');
+    const htmlPath = path.resolve(import.meta.dir, '../../../apps/console/index.html');
     const html = readFileSync(htmlPath, 'utf8');
     expect(html).toContain('<meta name="color-scheme" content="light dark" />');
     expect(html).toContain('<!--MG_THEME_ANTI_FOUC-->');
 
-    const viteConfigPath = path.resolve(
-      import.meta.dir,
-      '../../../apps/webhook-hub/vite.config.ts',
-    );
+    const viteConfigPath = path.resolve(import.meta.dir, '../../../apps/console/vite.config.ts');
     const viteConfig = readFileSync(viteConfigPath, 'utf8');
     expect(viteConfig).toContain('@mg/ui/theme-core');
     expect(viteConfig).toContain('THEME_ANTI_FOUC_SCRIPT');
@@ -243,7 +240,7 @@ describe('theme-core', () => {
 
   test('forbids hardcoded colors and non-token Tailwind color utilities across UI and web sources', () => {
     const repoRoot = path.resolve(import.meta.dir, '../../..');
-    const scanRoots = ['packages/ui/src', 'apps/webhook-hub/src/web'];
+    const scanRoots = ['packages/ui/src', 'apps/console/src'];
     const forbiddenColorPattern =
       /(#[0-9a-fA-F]{3,8}\b|\b(?:rgb|rgba|hsl|hsla|oklch)\(|\b(?:bg|text|border|ring|fill|stroke|outline|shadow|from|to|via)-(?:black|white|slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose)\b)/;
 
