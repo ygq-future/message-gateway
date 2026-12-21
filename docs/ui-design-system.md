@@ -55,9 +55,8 @@
 
 1. **CSS / `tw-animate-css`（覆盖 ~90% 交互）**：
    - 按钮悬停/按压态、Switch 滑动、Badge 状态变化、Dialog / Drawer / Popover / Toast 的淡入缩放与侧滑入退场、骨架屏微光。
-2. **`motion`（`LazyMotion` 按需加载，覆盖 ~10% 布局过渡）**：
-   - 导航 / Tab 选中态滑动指示器（`layoutId`）；
-   - 列表项新增/移除的轻量平滑位移动画。
+2. **`motion`（`LazyMotion` + `domMax`，覆盖 ~10% 布局过渡）**：
+   - 导航 / Tab 选中态滑动指示器（`layoutId`）与列表平滑位移动画（`layout`）；`layout` / `layoutId` 需要 `domMax` 特性集，不能降级为 `domAnimation`。
 3. **内容切换与高度**
    - 页面、标签内容和绑定向导步骤淡入并轻微上移，导航保持原位。试运行各阶段默认展开，可独立收起。
    - `AutoHeight` 跟随普通文档流内容的高度变化。固定高度的滚动区保留原有尺寸。快速切换从当前可见高度继续，减少动态效果时直接显示最终布局。
@@ -68,7 +67,7 @@
 
 - **首批语言**：简体中文（`zh-CN`，默认）与英文（`en-US`）。
 - **实现架构**：`packages/ui` 内置零依赖强类型 i18n 模块：
-  - 按领域拆分 4 个词典命名空间：`common`（通用控件/状态/主题/语言）、`collector`、`hub`（可按子功能拆分为 `hub-*.ts` 并由 `hub.ts` 汇总）、`gateway`；
+  - 按领域拆分 4 个词典命名空间：`common`（通用控件/状态/主题/语言）、`collector`、`hub`（按子功能拆分为 `hub-sources.ts`、`hub-redaction.ts`、`hub-ai.ts`、`hub-routing.ts`、`hub-ops.ts`、`hub-notifications.ts`，由 `hub.ts` 汇总）、`gateway`；
   - 通过 TypeScript 类型推导约束 `t(key, params)` 的 key 存在性与插值变量类型，任何漏翻或拼写错误在 `bun run quality` 的 `typecheck` 阶段直接报错；
   - 语言偏好持久化在 `localStorage`（键 `mg-locale`）并实时同步 `<html lang>`。
 
@@ -77,6 +76,6 @@
 ## 6. `@mg/ui` 首批共享组件清单
 
 - **布局与导航**：`AppShell`（响应式侧栏 + 移动端抽屉 + 顶栏）、`PageHeader`、`ThemeToggle`、`LocaleToggle`
-- **数据展示**：`ResponsiveTable`（桌面表格 + 移动端卡片双视图）、`StatCard`、`Badge`、`CodeBlock`（等宽 + 一键复制）、`DiffHighlight`（字符级脱敏/还原高亮）、`EmptyState`、`Skeleton`
-- **表单与操作**：`Button`、`Input`、`SecretInput`（显隐切换 + 编辑留空占位）、`Textarea`、`Select`、`Switch`、`Checkbox`、`RadioGroup`、`Tabs`、`FormField`
-- **反馈与浮层**：`Dialog`、`Drawer`（桌面右抽屉 / 移动底抽屉）、`ConfirmDialog`、`Popover`、`Tooltip`、`Toast`、`StepWizard`
+- **数据展示**：`ResponsiveTable`（桌面表格 + 移动端卡片双视图）、`Badge`、`CodeBlock`（等宽 + 一键复制）、`DiffHighlight`（字符级脱敏/还原高亮）、`EmptyState`、`Skeleton`
+- **表单与操作**：`Button`、`Input`、`SecretInput`（显隐切换 + 编辑留空占位）、`Textarea`、`Select`、`Switch`、`Checkbox`、`RadioGroup`、`Tabs`、`FormField`、`StickyFormActions`
+- **反馈与浮层**：`Dialog`、`Drawer`（桌面右抽屉 / 移动底抽屉）、`ConfirmDialog`、`Popover`、`Tooltip`、`Toast`

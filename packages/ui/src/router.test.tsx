@@ -1,13 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { renderToStaticMarkup } from 'react-dom/server';
-import {
-  AppShell,
-  MgUiProvider,
-  readHistoryIndex,
-  resolveSection,
-  sectionPath,
-  useSectionRoute,
-} from './index';
+import { AppShell, MgUiProvider, sectionPath, useSectionRoute } from './index';
+import { readHistoryIndex, resolveSection } from './router';
 
 const SECTIONS = ['overview', 'providers', 'dryRun'] as const;
 

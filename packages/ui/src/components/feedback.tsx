@@ -11,6 +11,7 @@ export interface UiMotionProviderProps {
 }
 
 export function UiMotionProvider({ children }: UiMotionProviderProps) {
+  // domMax is required for shared layout / layoutId animations used in motion, shell, forms, and data-display.
   return (
     <MotionConfig reducedMotion="user">
       <LazyMotion features={domMax} strict>

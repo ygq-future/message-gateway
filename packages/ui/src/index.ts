@@ -8,20 +8,7 @@ export {
 } from './components/motion';
 
 export {
-  THEME_ANTI_FOUC_SCRIPT,
-  THEME_STORAGE_KEY,
-  ThemeProvider,
   ThemeToggle,
-  applyThemeToDocument,
-  colorSchemeMetaContent,
-  getSystemPrefersDark,
-  isThemeMode,
-  nextThemeMode,
-  parseThemeMode,
-  readStoredTheme,
-  resolveTheme,
-  useTheme,
-  writeStoredTheme,
   type ResolvedTheme,
   type StorageLike,
   type ThemeContextValue,
@@ -31,22 +18,9 @@ export {
 } from './theme';
 
 export {
-  DEFAULT_LOCALE,
-  DICTIONARY_NAMESPACES,
-  I18nProvider,
-  LOCALE_STORAGE_KEY,
   LocaleToggle,
-  SUPPORTED_LOCALES,
-  applyLocaleToDocument,
   createTranslator,
-  getCatalogKeys,
-  interpolate,
-  isLocale,
-  parseLocale,
-  readStoredLocale,
-  translateRaw,
   useI18n,
-  writeStoredLocale,
   type ExtractPlaceholders,
   type I18nContextValue,
   type I18nNamespace,
@@ -93,7 +67,6 @@ export {
   DrawerPresence,
   Popover,
   Tooltip,
-  TooltipProvider,
   type ConfirmDialogProps,
   type DialogProps,
   type DrawerProps,
@@ -103,22 +76,12 @@ export {
   type TooltipProviderProps,
 } from './components/overlays';
 
-export { DrawerDraftGuard } from './components/drawer-draft-dialog';
-
 export {
   clearDrawerDrafts,
-  confirmDiscardDrawerDrafts,
-  discardDrawerDraft,
   drawerDraftsEqual,
   focusDrawerField,
   focusFirstInvalid,
-  hasActiveDirtyDrawerDrafts,
-  hasDirtyDrawerDrafts,
   readDrawerDraft,
-  registerActiveDrawerDraft,
-  requestDrawerDraftResolution,
-  resolveDrawerDraftsForNavigation,
-  retainDrawerDraft,
   useDrawerCloseGuard,
   useDrawerDraft,
   type DrawerCloseGuardOptions,
@@ -129,8 +92,6 @@ export {
 
 export {
   Tabs,
-  ToastProvider,
-  UiMotionProvider,
   useToast,
   type TabItem,
   type TabsProps,
@@ -181,10 +142,4 @@ export {
 
 export { MgUiProvider, type MgUiProviderProps } from './provider';
 
-export {
-  readHistoryIndex,
-  resolveSection,
-  sectionPath,
-  useSectionRoute,
-  type SectionRoute,
-} from './router';
+export { sectionPath, useSectionRoute, type SectionRoute } from './router';
