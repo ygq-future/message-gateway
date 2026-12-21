@@ -3,7 +3,7 @@ import {
   AI_LIMITS,
   isAiResponseLanguagePreset,
   type AiResponseLanguagePreset,
-} from '@mg/webhook-hub/ai-config';
+} from '@mg/shared/contracts';
 import type { ProxyMode } from '@mg/shared';
 import type { TranslationKey } from '@mg/ui';
 import type { AiProviderAdmin, AiProviderInput } from '../../api';

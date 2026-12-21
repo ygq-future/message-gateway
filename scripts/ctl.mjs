@@ -33,7 +33,7 @@ const CONVENTIONAL_RE =
 
 const svc = {
   name: 'message-gateway',
-  entry: 'apps/launcher/src/index.ts',
+  entry: 'apps/server/src/index.ts',
   healthPath: '/api/health',
   port: Number(process.env.WEBHOOK_HUB_ADMIN_PORT ?? DEFAULT_PORTS.webhookHubAdmin),
   host: process.env.WEBHOOK_HUB_ADMIN_HOST ?? DEFAULT_LISTEN_HOST,
@@ -43,20 +43,14 @@ const svc = {
 const WORKSPACE_MANIFESTS = [
   'packages/shared/package.json',
   'packages/ui/package.json',
-  'apps/mail-collector/package.json',
-  'apps/webhook-hub/package.json',
-  'apps/chat-gateway/package.json',
-  'apps/launcher/package.json',
+  'apps/server/package.json',
   'apps/console/package.json',
 ];
 const WORKSPACE_TSCONFIGS = [
   'tsconfig.json',
   'packages/shared/tsconfig.json',
   'packages/ui/tsconfig.json',
-  'apps/mail-collector/tsconfig.json',
-  'apps/webhook-hub/tsconfig.json',
-  'apps/chat-gateway/tsconfig.json',
-  'apps/launcher/tsconfig.json',
+  'apps/server/tsconfig.json',
   'apps/console/tsconfig.json',
 ];
 
@@ -176,7 +170,7 @@ async function startApplication(args) {
   mkdirSync(LOG_DIR, { recursive: true });
   if (!args.includes('--daemon')) {
     process.env.MG_LOG_DIR = LOG_DIR;
-    const launcher = await import('../apps/launcher/src/index.ts');
+    const launcher = await import('../apps/server/src/index.ts');
     await launcher.runLauncher(args);
     return;
   }

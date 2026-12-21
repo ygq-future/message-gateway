@@ -1,0 +1,419 @@
+import { DEFAULT_PUSH } from '@mg/shared/defaults';
+import { randomUUID } from 'node:crypto';
+import {
+  encryptSecret,
+  pushDispatchRequestSchema,
+  type CanonicalEvent,
+  type RuntimeSecrets,
+  type ServiceLogger,
+} from '@mg/shared';
+import type { AiPipelineResult } from '../ai/pipeline';
+import { ignoreTerms, type AiPolicy } from '@mg/shared/contracts';
+import { getAiPolicy } from '../ai/providers';
+import type { AnalyzeEventOptions } from '../runtime';
+import {
+  auditStatusForSuppressionReason,
+  type AuditAiStage,
+  type AuditRouteOutcome,
+  type AuditStatus,
+} from '../audit/types';
+import { auditSnapshot, sanitizeAuditHeaders, summarizeRedactionHits } from '../audit/privacy';
+import { auditRawPayloadAad, insertEventAudit } from '../audit/store';
+import { linkRedactionMappings } from '../audit/redaction-mappings';
+import { RAW_PAYLOAD_BODY_CAP_BYTES } from '@mg/shared/contracts';
+import { describeError } from '../errors';
+import type { WebhookHubDbHandle } from '../db';
+import type { ChatGatewayPort } from '../runtime';
+import {
+  describeMatchedRule,
+  deterministicDispatchId,
+  matchesStaticConditions,
+  renderRulePush,
+  resolveRoutingAiPolicy,
+  resolveRuleDeliveryAction,
+  selectRoutes,
+} from '../routing/engine';
+import { getPushLocale } from '../routing/locale';
+import { isSourceNotificationPaused, sourceRefFromEvent } from '../routing/source-binding';
+import { listEnabledRoutingRules } from '../routing/store';
+import type { RoutingAiPolicy } from '../routing/types';
+import { findSourceByKey } from '../sources/repository';
+import { getInternalMailRetention } from '../settings';
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+export interface EventProcessingContext {
+  origin: 'hook' | 'internal';
+  sourceKey: string;
+  sourceId?: string;
+  receivedAt: string;
+  clientIp?: string;
+  dedupKey?: string;
+  rawBody?: Buffer;
+  contentType?: string | null;
+  headers?: Record<string, string>;
+}
+
+export interface EventProcessorDeps {
+  db: WebhookHubDbHandle;
+  secrets: RuntimeSecrets;
+  logger: ServiceLogger;
+  now: () => number;
+  gateway: ChatGatewayPort;
+  analyzeEvent(event: CanonicalEvent, options?: AnalyzeEventOptions): Promise<AiPipelineResult>;
+}
+
+export interface EventProcessingResult {
+  auditId: string;
+  status: AuditStatus;
+  aiStatus: AiPipelineResult['status'];
+  matchedRuleCount: number;
+  routeCount: number;
+}
+
+async function analyzeSafely(
+  deps: EventProcessorDeps,
+  event: CanonicalEvent,
+  policy: RoutingAiPolicy,
+  promptPolicy: AiPolicy,
+): Promise<AiPipelineResult> {
+  try {
+    return await deps.analyzeEvent(event, { policy, promptPolicy });
+  } catch (err) {
+    deps.logger.error('routing', 'AI analysis threw unexpectedly; forwarding original', {
+      sourceKey: event.sourceKey,
+      eventId: event.eventId,
+      error: err,
+    });
+    return {
+      status: 'request_error',
+      policy,
+      aiEnabled: true,
+      externalRequestMade: false,
+      latencyMs: 0,
+      error: describeError(err),
+    };
+  }
+}
+
+function buildAiStage(result: AiPipelineResult, aiFailure: boolean): AuditAiStage {
+  return {
+    status: result.status,
+    policy: result.policy,
+    aiEnabled: result.aiEnabled,
+    externalRequestMade: result.externalRequestMade,
+    latencyMs: result.latencyMs,
+    ...(result.providerId ? { providerId: result.providerId } : {}),
+    ...(result.tokenUsage ? { tokenUsage: result.tokenUsage } : {}),
+    ...(result.patch ? { output: result.patch } : {}),
+    ...(result.rawPatch &&
+    result.externalRequestMade &&
+    result.reports?.some((report) => report.spans.length)
+      ? { providerOutput: result.rawPatch }
+      : {}),
+    fallbackApplied: aiFailure,
+    ...(aiFailure ? { fallbackReason: result.error ?? `AI status: ${result.status}` } : {}),
+    ...(result.error ? { error: result.error } : {}),
+  };
+}
+
+/**
+ * Resolves the final audit status. Any delivered route wins over filtered, dropped or failed
+ * routes; a specific filter reason keeps its own status, and `unrouted` is reserved for events
+ * that matched no rule at all (selectRoutes marks every post-rule filter as suppressed).
+ */
+function resolveAuditStatus(
+  suppressed: boolean,
+  suppressionReason: string | undefined,
+  outcomes: readonly AuditRouteOutcome[],
+): AuditStatus {
+  if (
+    outcomes.some((outcome) => outcome.status === 'dispatched' || outcome.status === 'deduplicated')
+  ) {
+    return 'dispatched';
+  }
+  if (outcomes.some((outcome) => outcome.status === 'failed')) return 'dispatch_failed';
+  if (outcomes.some((outcome) => outcome.status === 'dropped')) return 'dropped';
+  if (suppressed) return auditStatusForSuppressionReason(suppressionReason);
+  return 'unrouted';
+}
+
+export async function processEvent(
+  deps: EventProcessorDeps,
+  event: CanonicalEvent,
+  context: EventProcessingContext,
+): Promise<EventProcessingResult> {
+  const nowMs = deps.now();
+  const auditId = randomUUID();
+  const source =
+    context.origin === 'internal' ? undefined : findSourceByKey(deps.db, context.sourceKey);
+  const retention =
+    context.origin === 'internal'
+      ? getInternalMailRetention(deps.db, context.sourceKey)
+      : source
+        ? { retainRawPayload: source.retainRawPayload, rawRetentionDays: source.rawRetentionDays }
+        : undefined;
+  const bodyBytes = context.rawBody?.byteLength ?? 0;
+  const rawPayloadTruncated = bodyBytes > RAW_PAYLOAD_BODY_CAP_BYTES;
+  let rawPayloadEnc: string | null = null;
+  let rawPayloadExpiresAt: number | null = null;
+  let rawPayloadState: 'retained' | 'disabled' | 'omitted' = 'disabled';
+  if (retention?.retainRawPayload && context.rawBody) {
+    const capped = context.rawBody.subarray(0, RAW_PAYLOAD_BODY_CAP_BYTES);
+    rawPayloadEnc = encryptSecret(
+      capped.toString('base64'),
+      deps.secrets.encryptKey,
+      auditRawPayloadAad(auditId),
+    );
+    rawPayloadExpiresAt = nowMs + retention.rawRetentionDays * DAY_MS;
+    rawPayloadState = 'retained';
+  } else if (context.rawBody) {
+    rawPayloadState = 'omitted';
+  }
+
+  const sourceRef = sourceRefFromEvent(event, context.origin);
+  if (isSourceNotificationPaused(deps.db, sourceRef)) {
+    insertEventAudit(deps.db, {
+      id: auditId,
+      eventId: event.eventId,
+      sourceKey: event.sourceKey,
+      sourceType: event.sourceType,
+      origin: context.origin,
+      status: 'suppressed',
+      aiStatus: 'skipped',
+      occurredAt: event.occurredAt,
+      receivedAt: event.receivedAt,
+      ingress: {
+        origin: context.origin,
+        sourceKey: context.sourceKey,
+        ...(context.sourceId ? { sourceId: context.sourceId } : {}),
+        ...(context.clientIp ? { clientIp: context.clientIp } : {}),
+        contentType: context.contentType ?? null,
+        ...(context.dedupKey ? { dedupKey: context.dedupKey } : {}),
+        receivedAt: context.receivedAt,
+        bodyBytes,
+        headers: sanitizeAuditHeaders(context.headers),
+        rawPayload: rawPayloadState,
+        rawPayloadTruncated,
+      },
+      normalized: { event: auditSnapshot(event) },
+      redaction: summarizeRedactionHits(),
+      ai: buildAiStage(
+        {
+          status: 'skipped',
+          policy: 'skip_fast_path',
+          aiEnabled: false,
+          externalRequestMade: false,
+          latencyMs: 0,
+        },
+        false,
+      ),
+      routing: {
+        suppressed: true,
+        suppressionReason: 'source_notifications_paused',
+        matchedRules: [],
+        routes: [],
+      },
+      rawPayloadEnc,
+      rawPayloadExpiresAt,
+      createdAt: nowMs,
+    });
+    return {
+      auditId,
+      status: 'suppressed',
+      aiStatus: 'skipped',
+      matchedRuleCount: 0,
+      routeCount: 0,
+    };
+  }
+
+  const rules = listEnabledRoutingRules(deps.db);
+  const matchOptions = { internal: context.origin === 'internal' };
+  const pushLocale = getPushLocale(deps.db);
+  const renderContext = { locale: pushLocale, ...(source ? { sourceName: source.name } : {}) };
+  const candidates = rules.filter((rule) =>
+    matchesStaticConditions(event, rule.conditions, matchOptions),
+  );
+  const promptPolicy = candidates.length ? getAiPolicy(deps.db) : undefined;
+  const terms = promptPolicy ? ignoreTerms(promptPolicy.ignoreWords) : [];
+  const aiPolicy = resolveRoutingAiPolicy(candidates);
+  const aiResult =
+    !promptPolicy || aiPolicy === 'skip_fast_path'
+      ? {
+          status: 'skipped' as const,
+          policy: aiPolicy,
+          aiEnabled: false,
+          externalRequestMade: false,
+          latencyMs: 0,
+        }
+      : await analyzeSafely(deps, event, aiPolicy, promptPolicy);
+
+  const patch = aiResult.status === 'ok' ? aiResult.patch : undefined;
+  const aiSucceeded = aiResult.status === 'ok';
+  const aiFailed = !aiSucceeded && aiResult.status !== 'skipped';
+  const { suppressed, suppressionReason, matchedRules } = selectRoutes(
+    candidates,
+    event,
+    aiSucceeded ? 'ok' : aiResult.status === 'skipped' ? 'skipped' : 'failed',
+    patch ?? aiResult.rawPatch,
+    { ...matchOptions, hasIgnoreTerms: terms.length > 0 },
+  );
+
+  const outcomes: AuditRouteOutcome[] = [];
+  const dispatchedRuleKeys = new Set<string>();
+  let aiFallbackTriggered = false;
+  for (const rule of matchedRules) {
+    const action = resolveRuleDeliveryAction(rule, aiSucceeded);
+    if (action === 'drop' || action === 'pause') {
+      outcomes.push({
+        ruleId: rule.id,
+        ruleName: rule.name,
+        channelAlias: rule.targetChannelAlias,
+        channelAliases: rule.targetChannelAliases,
+        status: 'dropped',
+        reason: action === 'drop' ? 'ai_failure_fallback_drop' : 'ai_unavailable_paused',
+      });
+      continue;
+    }
+
+    const aliasKey = [...rule.targetChannelAliases].sort().join(',');
+    if (dispatchedRuleKeys.has(aliasKey)) continue;
+    dispatchedRuleKeys.add(aliasKey);
+
+    if (action === 'fallback_original') aiFallbackTriggered = true;
+
+    // Forward the original event (never the placeholder-redacted AI-safe copy) on fallback.
+    const rendered = renderRulePush(rule, event, patch, {
+      ...renderContext,
+      ...(action === 'fallback_original' ? { forceOriginal: true } : {}),
+    });
+    const dispatchId =
+      rule.targetChannelAliases.length <= 1
+        ? deterministicDispatchId(event.idempotencyKey, rule.targetChannelAlias)
+        : deterministicDispatchId(event.idempotencyKey, `${rule.id}:${aliasKey}`);
+    const request = pushDispatchRequestSchema.parse({
+      dispatchId,
+      eventId: event.eventId,
+      channelAlias: rule.targetChannelAlias,
+      ...(rule.targetChannelAliases.length > 1
+        ? { channelAliases: rule.targetChannelAliases }
+        : {}),
+      content: rendered.content,
+      format: DEFAULT_PUSH.format,
+      urgency: rendered.urgency,
+      metadata: {
+        sourceKey: event.sourceKey,
+        sourceType: event.sourceType,
+        ruleId: rule.id,
+        aiStatus: aiResult.status,
+        ...(patch ? { aiCategory: patch.category, aiUrgency: patch.urgency } : {}),
+        ...(action === 'fallback_original' ? { aiFallback: rule.aiFailureFallback } : {}),
+      },
+    });
+
+    try {
+      const response = await deps.gateway.dispatch(request, dispatchId);
+      outcomes.push({
+        ruleId: rule.id,
+        ruleName: rule.name,
+        channelAlias: rule.targetChannelAlias,
+        channelAliases: rule.targetChannelAliases,
+        status:
+          response.acceptedCount > 0
+            ? 'dispatched'
+            : response.deduplicatedCount > 0
+              ? 'deduplicated'
+              : 'failed',
+        dispatchId,
+        acceptedCount: response.acceptedCount,
+        deduplicatedCount: response.deduplicatedCount,
+        urgency: rendered.urgency,
+        ...(response.acceptedCount === 0 && response.deduplicatedCount === 0
+          ? { reason: 'Gateway queued no deliveries for this alias' }
+          : {}),
+      });
+    } catch (err) {
+      outcomes.push({
+        ruleId: rule.id,
+        ruleName: rule.name,
+        channelAlias: rule.targetChannelAlias,
+        channelAliases: rule.targetChannelAliases,
+        status: 'failed',
+        dispatchId,
+        urgency: rendered.urgency,
+        reason: describeError(err),
+      });
+      deps.logger.warn('dispatch', 'Gateway dispatch failed', {
+        sourceKey: event.sourceKey,
+        eventId: event.eventId,
+        channelAlias: rule.targetChannelAlias,
+        error: err,
+      });
+    }
+  }
+
+  const status = resolveAuditStatus(suppressed, suppressionReason, outcomes);
+
+  insertEventAudit(deps.db, {
+    id: auditId,
+    eventId: event.eventId,
+    sourceKey: event.sourceKey,
+    sourceType: event.sourceType,
+    origin: context.origin,
+    status,
+    aiStatus: aiResult.status,
+    occurredAt: event.occurredAt,
+    receivedAt: event.receivedAt,
+    ingress: {
+      origin: context.origin,
+      sourceKey: context.sourceKey,
+      ...(context.sourceId ? { sourceId: context.sourceId } : {}),
+      ...(context.clientIp ? { clientIp: context.clientIp } : {}),
+      contentType: context.contentType ?? null,
+      ...(context.dedupKey ? { dedupKey: context.dedupKey } : {}),
+      receivedAt: context.receivedAt,
+      bodyBytes,
+      headers: sanitizeAuditHeaders(context.headers),
+      rawPayload: rawPayloadState,
+      rawPayloadTruncated,
+    },
+    normalized: { event: auditSnapshot(event) },
+    redaction: summarizeRedactionHits(aiResult.externalRequestMade ? aiResult.reports : undefined),
+    ai: buildAiStage(aiResult, (aiFailed || aiFallbackTriggered) && !suppressed),
+    routing: {
+      suppressed,
+      ...(suppressionReason ? { suppressionReason } : {}),
+      matchedRules: matchedRules.map(describeMatchedRule),
+      routes: outcomes,
+    },
+    rawPayloadEnc,
+    rawPayloadExpiresAt,
+    createdAt: nowMs,
+  });
+
+  if (aiResult.externalRequestMade && aiResult.reports?.some((report) => report.spans.length)) {
+    try {
+      linkRedactionMappings(deps.db, event.eventId, auditId);
+    } catch (err) {
+      deps.logger.warn('audit', 'Failed to link redaction mappings to the audit record', {
+        error: err,
+      });
+    }
+  }
+  deps.logger.info('routing', 'Processed event through hub pipeline', {
+    auditId,
+    eventId: event.eventId,
+    sourceKey: event.sourceKey,
+    status,
+    aiStatus: aiResult.status,
+    routes: outcomes.length,
+  });
+
+  return {
+    auditId,
+    status,
+    aiStatus: aiResult.status,
+    matchedRuleCount: matchedRules.length,
+    routeCount: outcomes.length,
+  };
+}

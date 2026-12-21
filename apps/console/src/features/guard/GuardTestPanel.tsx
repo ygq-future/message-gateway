@@ -1,7 +1,7 @@
 import { useReducer } from 'react';
 import { Badge, Button, FormField, Textarea, useI18n } from '@mg/ui';
-import { GUARD_TEST_LIMIT } from '@mg/webhook-hub/defaults';
-import type { GuardTestResult } from '@mg/webhook-hub/guard';
+import { GUARD_TEST_LIMIT } from '@mg/shared/contracts';
+import type { GuardTestResult } from '@mg/shared/contracts';
 import { hubApi } from '../../api';
 import { INITIAL_GUARD_TEST_STATE, guardTestReducer } from './guard-model';
 

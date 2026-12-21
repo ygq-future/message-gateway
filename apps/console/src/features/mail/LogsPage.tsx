@@ -9,7 +9,7 @@ import {
   type TableColumn,
 } from '@mg/ui';
 import { RefreshCw } from 'lucide-react';
-import { DEFAULT_PAGE_SIZE as PAGE_SIZE } from '@mg/webhook-hub/defaults';
+import { DEFAULT_PAGE_SIZE as PAGE_SIZE } from '@mg/shared/contracts';
 import {
   collectorApi,
   formatTimestamp,

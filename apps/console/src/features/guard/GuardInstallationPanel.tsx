@@ -1,6 +1,6 @@
 import { Button, Skeleton, useI18n } from '@mg/ui';
 import { ChevronDown, Copy, Download, ExternalLink } from 'lucide-react';
-import type { GuardInstallation } from '@mg/webhook-hub/guard';
+import type { GuardInstallation } from '@mg/shared/contracts';
 import { formatBytes, type GuardBusy } from './guard-model';
 
 export interface GuardInstallationPanelProps {

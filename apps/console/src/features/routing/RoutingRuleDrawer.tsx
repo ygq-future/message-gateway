@@ -12,7 +12,7 @@ import {
   type TranslateFn,
 } from '@mg/ui';
 import type { ChannelAliasSummary } from '@mg/shared/contracts';
-import { DEFAULT_PAGE_SIZE } from '@mg/webhook-hub/defaults';
+import { DEFAULT_PAGE_SIZE } from '@mg/shared/contracts';
 import {
   HubApiError,
   hubApi,

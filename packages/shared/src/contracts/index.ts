@@ -5,6 +5,11 @@ import { CANONICAL_EVENT_SCHEMA_VERSION } from './mail-jobs';
 export * from './deliveries';
 export * from './internal';
 export * from './mail-jobs';
+export * from './ai-config';
+export * from './ai-policy';
+export * from './guard';
+export * from './hub-defaults';
+export * from './hub-types';
 
 const bodyDigest = z.string().regex(/^[a-f0-9]{64}$/);
 export const mailBodyHashesSchema = z.object({

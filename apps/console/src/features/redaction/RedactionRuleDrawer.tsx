@@ -15,7 +15,7 @@ import {
   useI18n,
   useToast,
 } from '@mg/ui';
-import { REDACTION_RULE_DEFAULTS } from '@mg/webhook-hub/defaults';
+import { REDACTION_RULE_DEFAULTS } from '@mg/shared/contracts';
 import {
   hubApi,
   type PlaceholderType,

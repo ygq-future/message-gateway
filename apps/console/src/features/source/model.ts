@@ -3,7 +3,7 @@ import {
   SOURCE_AUTH_DEFAULTS,
   SOURCE_DEFAULTS,
   SOURCE_REPLY_DEFAULTS,
-} from '@mg/webhook-hub/defaults';
+} from '@mg/shared/contracts';
 import type {
   AdminSource,
   GenericMapping,

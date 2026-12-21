@@ -6,16 +6,16 @@ import type {
   PushProviderType,
   PushTargetType,
 } from '@mg/shared/contracts';
-import type { AiPolicy } from '@mg/webhook-hub/ai-policy';
+import type { AiPolicy } from '@mg/shared/contracts';
 import type {
   GuardInstallation,
   GuardRemoteProbeResult,
   GuardSettings,
   GuardStatus,
   GuardTestResult,
-} from '@mg/webhook-hub/guard';
-import type { MessageDeliveryOutcomeSummary, MessageOutcome } from '@mg/webhook-hub/types';
-import type { PlaceholderType } from '@mg/webhook-hub/types';
+} from '@mg/shared/contracts';
+import type { MessageDeliveryOutcomeSummary, MessageOutcome } from '@mg/shared/contracts';
+import type { PlaceholderType } from '@mg/shared/contracts';
 import { queryString, requestJson } from './http';
 import type {
   AiFailureDetailResponse,

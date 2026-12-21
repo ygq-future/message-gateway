@@ -5,8 +5,8 @@ import type { ChannelAliasSummary } from '@mg/shared/contracts';
 import { AiReadinessProvider } from '../src/features/ai/ai-readiness';
 import type { AiReadinessState, RoutingRule } from '../src/api';
 import { RoutingRuleForm } from '../src/features/routing/RoutingRuleForm';
-import { AI_CATEGORIES } from '@mg/webhook-hub/ai-policy';
-import { DEFAULT_MESSAGE_TEMPLATE } from '@mg/webhook-hub/defaults';
+import { AI_CATEGORIES } from '@mg/shared/contracts';
+import { DEFAULT_MESSAGE_TEMPLATE } from '@mg/shared/contracts';
 import {
   addCategoryValue,
   buildConditions,

@@ -5,8 +5,8 @@ import type {
   PushProviderType,
   PushTargetType,
 } from '@mg/shared/contracts';
-import { DEFAULT_MESSAGE_TEMPLATE, ROUTING_RULE_DEFAULTS } from '@mg/webhook-hub/defaults';
-import { knownAiCategory, type AiCategory } from '@mg/webhook-hub/ai-policy';
+import { DEFAULT_MESSAGE_TEMPLATE, ROUTING_RULE_DEFAULTS } from '@mg/shared/contracts';
+import { knownAiCategory, type AiCategory } from '@mg/shared/contracts';
 import type {
   AiFailureFallback,
   AiPipelinePolicy,

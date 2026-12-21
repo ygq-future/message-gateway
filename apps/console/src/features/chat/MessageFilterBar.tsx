@@ -9,7 +9,7 @@ import {
   type SelectOption,
 } from '@mg/ui';
 import { ChevronDown, RefreshCw, Search } from 'lucide-react';
-import { AUDIT_STATUSES } from '@mg/webhook-hub/defaults';
+import { AUDIT_STATUSES } from '@mg/shared/contracts';
 import {
   DELIVERY_STATUS_ORDER,
   formatDeliveryChannelOption,

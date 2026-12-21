@@ -4,23 +4,6 @@ import reactHooks from 'eslint-plugin-react-hooks';
 import reactRefresh from 'eslint-plugin-react-refresh';
 import tseslint from 'typescript-eslint';
 
-const SERVICE_NAMES = ['mail-collector', 'webhook-hub', 'chat-gateway'];
-
-const crossServiceRules = SERVICE_NAMES.map((service) => ({
-  files: [`apps/${service}/**/*.{ts,tsx}`],
-  rules: {
-    'no-restricted-imports': [
-      'error',
-      {
-        patterns: SERVICE_NAMES.filter((other) => other !== service).map((other) => ({
-          group: [`@mg/${other}`, `@mg/${other}/*`, `**/${other}/**`],
-          message: `Cross-service import from ${other} is forbidden; communicate via HTTP contracts in @mg/shared.`,
-        })),
-      },
-    ],
-  },
-}));
-
 export default tseslint.config(
   {
     ignores: ['out/**', 'node_modules/**', 'data/**'],
@@ -81,7 +64,6 @@ export default tseslint.config(
       ],
     },
   },
-  ...crossServiceRules,
   {
     files: ['**/*.mjs'],
     ...tseslint.configs.disableTypeChecked,

@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'bun:test';
 import { MgUiProvider } from '@mg/ui';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { GUARD_FAST_POLL_MS, GUARD_IDLE_POLL_MS, GUARD_TEST_LIMIT } from '@mg/webhook-hub/defaults';
-import type { GuardInstallation, GuardStatus, GuardTestResult } from '@mg/webhook-hub/guard';
+import { GUARD_FAST_POLL_MS, GUARD_IDLE_POLL_MS, GUARD_TEST_LIMIT } from '@mg/shared/contracts';
+import type { GuardInstallation, GuardStatus, GuardTestResult } from '@mg/shared/contracts';
 import {
   GuardCardView,
   type GuardCardHandlers,

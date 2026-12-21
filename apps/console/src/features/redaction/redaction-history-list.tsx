@@ -1,4 +1,4 @@
-import { DEFAULT_PAGE_SIZE } from '@mg/webhook-hub/defaults';
+import { DEFAULT_PAGE_SIZE } from '@mg/shared/contracts';
 import { Badge, Button, Checkbox, ScrollArea, Skeleton, useI18n } from '@mg/ui';
 import { Eye, EyeOff, Link2, Trash2 } from 'lucide-react';
 import { ListPresence, ListItem } from '@mg/ui';

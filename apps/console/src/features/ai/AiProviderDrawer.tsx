@@ -1,4 +1,4 @@
-import { AI_RESPONSE_LANGUAGE_PRESETS, AI_LIMITS } from '@mg/webhook-hub/ai-config';
+import { AI_RESPONSE_LANGUAGE_PRESETS, AI_LIMITS } from '@mg/shared/contracts';
 import { useEffect, useMemo, useRef, useState, type SubmitEvent } from 'react';
 import {
   Button,

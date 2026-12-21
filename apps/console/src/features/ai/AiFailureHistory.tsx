@@ -1,4 +1,4 @@
-import { DEFAULT_PAGE_SIZE } from '@mg/webhook-hub/defaults';
+import { DEFAULT_PAGE_SIZE } from '@mg/shared/contracts';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Badge, Button, ConfirmDialog, Input, Select, useI18n, useToast } from '@mg/ui';
 import { RefreshCw, Trash2 } from 'lucide-react';

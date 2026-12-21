@@ -1,15 +1,11 @@
 import type { BadgeTone, TranslationKey } from '@mg/ui';
-import {
-  defaultGuardSettings,
-  GUARD_FAST_POLL_MS,
-  GUARD_IDLE_POLL_MS,
-} from '@mg/webhook-hub/defaults';
+import { defaultGuardSettings, GUARD_FAST_POLL_MS, GUARD_IDLE_POLL_MS } from '@mg/shared/contracts';
 import {
   guardSettingsSchema,
   type GuardSettings,
   type GuardStatus,
   type GuardTestResult,
-} from '@mg/webhook-hub/guard';
+} from '@mg/shared/contracts';
 
 /** Editable text state for the Guard card; parsed back into `GuardSettings` on save. */
 export interface GuardDraft {

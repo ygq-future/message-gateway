@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Badge, Button, Checkbox, RadioGroup, Select, useI18n } from '@mg/ui';
-import { AI_CATEGORIES, knownAiCategory, type AiCategory } from '@mg/webhook-hub/ai-policy';
+import { AI_CATEGORIES, knownAiCategory, type AiCategory } from '@mg/shared/contracts';
 import type { AiUrgency } from '../../api';
 import {
   effectiveUrgencyLevels,

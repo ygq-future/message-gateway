@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import { MgUiProvider } from '@mg/ui';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { AI_POLICY_DEFAULTS, AI_POLICY_MAX_CHARS } from '@mg/webhook-hub/ai-policy';
+import { AI_POLICY_DEFAULTS, AI_POLICY_MAX_CHARS } from '@mg/shared/contracts';
 import {
   AI_POLICY_SECTIONS,
   customizedPolicySections,

@@ -1,4 +1,4 @@
-import { AI_POLICY_DEFAULTS, AI_POLICY_MAX_CHARS, type AiPolicy } from '@mg/webhook-hub/ai-policy';
+import { AI_POLICY_DEFAULTS, AI_POLICY_MAX_CHARS, type AiPolicy } from '@mg/shared/contracts';
 import type { TranslationKey } from '@mg/ui';
 
 export const AI_POLICY_SECTIONS = [

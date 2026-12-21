@@ -1,13 +1,13 @@
 import type { PushProviderType, PushTargetType, PushUrgency } from '@mg/shared/contracts';
-import type { AiPolicy } from '@mg/webhook-hub/ai-policy';
-import type { AuditStatus } from '@mg/webhook-hub/defaults';
+import type { AiPolicy } from '@mg/shared/contracts';
+import type { AuditStatus } from '@mg/shared/contracts';
 import type {
   AiFailureDetail,
   AiFailureFilter,
   AiFailureKind,
   AiFailureListItem as AiFailureItem,
   AiFailureStatus,
-} from '@mg/webhook-hub/types';
+} from '@mg/shared/contracts';
 import type { SourceType } from './types-sources';
 
 export type AiPipelineStatus =

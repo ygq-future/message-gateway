@@ -1,0 +1,19 @@
+{
+  "name": "@mg/server",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@mg/shared": "workspace:*",
+    "drizzle-orm": "^0.45.4",
+    "hono": "^5.0.0",
+    "imapflow": "^2.12.2",
+    "mailparser": "^3.15.4",
+    "onnxruntime-web": "^1.31.1",
+    "telegramify-markdown": "^1.3.4",
+    "zod": "^4.6.7"
+  }
+}

@@ -1,4 +1,4 @@
-import { DEFAULT_DRY_RUN_AI_MODE } from '@mg/webhook-hub/defaults';
+import { DEFAULT_DRY_RUN_AI_MODE } from '@mg/shared/contracts';
 import { useEffect, useRef, useState } from 'react';
 import {
   AutoHeight,

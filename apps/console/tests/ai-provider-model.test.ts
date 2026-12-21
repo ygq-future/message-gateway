@@ -1,4 +1,4 @@
-import { AI_DEFAULTS } from '@mg/webhook-hub/ai-config';
+import { AI_DEFAULTS } from '@mg/shared/contracts';
 import { describe, expect, it } from 'bun:test';
 import {
   canFetchProviderModels,

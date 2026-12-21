@@ -6,7 +6,7 @@ import {
   type GuardRemoteProbeResult,
   type GuardSettings,
   type GuardStatus,
-} from '@mg/webhook-hub/guard';
+} from '@mg/shared/contracts';
 import { hubApi } from '../../api';
 import {
   EMPTY_GUARD_DRAFT,

@@ -1,4 +1,4 @@
-import { AI_POLICY_MAX_CHARS } from '@mg/webhook-hub/ai-policy';
+import { AI_POLICY_MAX_CHARS } from '@mg/shared/contracts';
 import { useEffect, useMemo, useRef, useState, type SubmitEvent } from 'react';
 import {
   Badge,

@@ -1,6 +1,6 @@
 import type { MailDedupSettings } from '@mg/shared/contracts';
-import type { AuditStatus } from '@mg/webhook-hub/defaults';
-import type { PlaceholderType } from '@mg/webhook-hub/types';
+import type { AuditStatus } from '@mg/shared/contracts';
+import type { PlaceholderType } from '@mg/shared/contracts';
 import type { AiPipelineStatus, AiReadinessState } from './types-ai-routing';
 
 export type SourceType = 'email' | 'sms' | 'webhook' | 'custom';

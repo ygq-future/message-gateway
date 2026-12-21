@@ -4,7 +4,7 @@ import {
   AUDIT_RETENTION_OPTIONS,
   DEFAULT_AUDIT_RETENTION_DAYS,
   INTERNAL_MAIL_RETENTION_DAYS_MAX,
-} from '@mg/webhook-hub/defaults';
+} from '@mg/shared/contracts';
 import {
   Button,
   FormField,

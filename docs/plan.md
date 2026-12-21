@@ -34,11 +34,8 @@
 
 - `packages/shared` (`@mg/shared`)：共享 HTTP 契约、版本 SSOT、安全/加解密/HMAC/dot-path/运行时工具（零业务耦合）
 - `packages/ui` (`@mg/ui`)：共享前端设计系统（OKLCH 明暗三态、强类型 `zh-CN`/`en-US` i18n、响应式 `AppShell` 与 Base UI 基础组件库）
-- `apps/mail-collector` 负责邮箱采集。
-- `apps/console` 负责统一 Web 管理后台（独立 Vite + React 应用，无后端代码）。
-- `apps/webhook-hub` 负责消息处理、管理 API 与公网 Webhook 入口。
-- `apps/chat-gateway` 负责多平台投递。
-- `apps/launcher` 装配应用、初始化数据库并管理生命周期。
+- `apps/console` 负责统一 Web 管理后台（独立 Vite + React 应用，仅依赖 `@mg/shared` 和 `@mg/ui`）。
+- `apps/server` 负责统一后端服务（邮件采集 `mail/`、消息处理与公网 Webhook 入口、多平台投递 `chat/` 及应用装配 `index.ts`/`database.ts`）。
 - `scripts/ctl.mjs`：根目录原生运维与质量门禁入口
 
 ---

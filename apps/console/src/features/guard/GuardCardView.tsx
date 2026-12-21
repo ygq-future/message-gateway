@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 import { useId } from 'react';
 import { AutoHeight, Badge, Button, ConfirmDialog, Input, Switch, cn, useI18n } from '@mg/ui';
 import { CheckCircle2, FlaskConical, Globe, RefreshCw, ShieldCheck, Trash2, X } from 'lucide-react';
-import type { GuardInstallation, GuardRemoteProbeResult, GuardStatus } from '@mg/webhook-hub/guard';
+import type { GuardInstallation, GuardRemoteProbeResult, GuardStatus } from '@mg/shared/contracts';
 import {
   GUARD_STATE_LABELS,
   GUARD_STATE_TONES,

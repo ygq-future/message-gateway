@@ -1,7 +1,7 @@
 import type { CanonicalEvent, MailDedupMatch } from '@mg/shared/contracts';
-import type { AuditStatus } from '@mg/webhook-hub/defaults';
-import type { MessageDeliveryOutcomeSummary } from '@mg/webhook-hub/types';
-import type { PlaceholderType } from '@mg/webhook-hub/types';
+import type { AuditStatus } from '@mg/shared/contracts';
+import type { MessageDeliveryOutcomeSummary } from '@mg/shared/contracts';
+import type { PlaceholderType } from '@mg/shared/contracts';
 import type {
   AiFailureFallback,
   AiMode,

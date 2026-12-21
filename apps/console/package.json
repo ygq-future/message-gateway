@@ -6,7 +6,6 @@
   "dependencies": {
     "@mg/shared": "workspace:*",
     "@mg/ui": "workspace:*",
-    "@mg/webhook-hub": "workspace:*",
     "lucide-react": "^1.89.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",

@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { LOOPBACK_BIND_HOST } from '@mg/webhook-hub/defaults';
+import { LOOPBACK_BIND_HOST } from '@mg/shared/contracts';
 import { hubApi, type HubNetworkState, type NetworkMode } from '../../api';
 import { fallbackIngressBaseUrl, setIngressBaseUrl } from '../../shared/presentation';
 

@@ -1,4 +1,4 @@
-import { FILTER_URGENCIES } from '@mg/webhook-hub/defaults';
+import { FILTER_URGENCIES } from '@mg/shared/contracts';
 import type { AiUrgency, RoutingContentPreset, RoutingMode } from '../../api';
 import type { RoutingDraft } from './model';
 

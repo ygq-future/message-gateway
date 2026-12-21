@@ -10,7 +10,7 @@ import {
   useToast,
 } from '@mg/ui';
 import { PlayCircle, RotateCcw, Trash2 } from 'lucide-react';
-import { DEFAULT_PAGE_SIZE as PAGE_SIZE } from '@mg/webhook-hub/defaults';
+import { DEFAULT_PAGE_SIZE as PAGE_SIZE } from '@mg/shared/contracts';
 import type { OutboxEntry } from '../../api';
 import { collectorApi } from '../../api/mail';
 import { Pager } from '../../shared/Pager';

@@ -6,7 +6,7 @@ import {
   guardLabels,
   guardLabelSchema,
   type GuardLabel,
-} from '@mg/webhook-hub/guard';
+} from '@mg/shared/contracts';
 import type { GuardBusy, GuardDraft } from './guard-model';
 
 export interface GuardAdvancedSettingsProps {
