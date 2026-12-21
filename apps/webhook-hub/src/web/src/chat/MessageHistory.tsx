@@ -3,9 +3,9 @@ import { AnimatedNotice, ConfirmDialog, DrawerPresence, useI18n, useToast } from
 import { DEFAULT_PAGE_SIZE as PAGE_SIZE } from '../../../defaults';
 import type { OutboxEntry } from '../api';
 import { collectorApi } from '../mail/api';
-import { normalizeListOffset } from '../pagination';
+import { normalizeListOffset } from '../lib/pagination';
 import { Pager } from '../components/Pager';
-import { AuditDetailDrawer } from '../components/AuditDetailDrawer';
+import { AuditDetailDrawer } from '../components/audit/AuditDetailDrawer';
 import {
   deliveryChannelNames,
   gatewayApi,

@@ -1,9 +1,7 @@
-import { ProxyFields } from '../components/ProxyFields';
+import { AccountDrawerAdvanced } from './AccountDrawerAdvanced';
 import { useEffect, useMemo, useRef, useState, type ReactNode, type SubmitEvent } from 'react';
 import {
-  Badge,
   Button,
-  Checkbox,
   Drawer,
   FormField,
   Input,
@@ -18,15 +16,12 @@ import {
   useI18n,
   useToast,
 } from '@mg/ui';
-import { PlugZap, Trash2, X } from 'lucide-react';
+import { Trash2 } from 'lucide-react';
 import { MAIL_ACCOUNT_LIMITS } from '@mg/shared/defaults';
-import {
-  type MailMonitoring,
-  collectorApi,
-  type MailAccount,
-  type MailProviderPreset,
-  type ProbeFolder,
-} from './api';
+import { collectorApi, type MailAccount, type MailProviderPreset, type ProbeFolder } from './api';
+import { AccountDrawerFolders, MonitoringBadge } from './AccountDrawerFolders';
+
+export { MonitoringBadge };
 import {
   accountToForm,
   applyEmailToForm,
@@ -412,204 +407,36 @@ export function AccountDrawer({
           </FormField>
         </div>
 
-        <details
+        <AccountDrawerAdvanced
           open={advancedOpen}
-          onToggle={(event) => setAdvancedOpen(event.currentTarget.open)}
-          className="rounded-md border border-border bg-canvas/40"
-        >
-          <summary className="flex cursor-pointer list-none flex-wrap items-center justify-between gap-x-3 gap-y-1 px-3 py-2 [&::-webkit-details-marker]:hidden">
-            <span className="text-xs font-medium text-fg">
-              {t('collector.accounts.form.advanced')}
-            </span>
-            <span className="text-[11px] text-fg-muted">
-              {t('collector.accounts.form.advancedHint')}
-            </span>
-          </summary>
-          <div className="flex flex-col gap-3 border-t border-border p-3">
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <FormField
-                label={t('collector.accounts.form.name')}
-                htmlFor="account-name"
-                hint={t('collector.accounts.form.nameHint')}
-              >
-                {({ id }) => (
-                  <Input
-                    id={id}
-                    value={form.name}
-                    onChange={(event) => setForm((prev) => ({ ...prev, name: event.target.value }))}
-                  />
-                )}
-              </FormField>
-              <FormField
-                label={t('collector.accounts.form.username')}
-                htmlFor="account-username"
-                hint={t('collector.accounts.form.usernameHint')}
-              >
-                {({ id }) => (
-                  <Input
-                    id={id}
-                    autoComplete="off"
-                    data-bwignore="true"
-                    data-1p-ignore="true"
-                    data-lpignore="true"
-                    value={form.username}
-                    mono
-                    onChange={(event) =>
-                      setForm((prev) => ({ ...prev, username: event.target.value }))
-                    }
-                  />
-                )}
-              </FormField>
-            </div>
+          onToggle={setAdvancedOpen}
+          form={form}
+          globalProxyUrl={globalProxyUrl}
+          onChange={setForm}
+        />
 
-            <FormField
-              label={t('collector.accounts.form.imapHost')}
-              htmlFor="account-imap-host"
-              required={form.providerPreset === 'custom'}
-              hint={t('collector.accounts.form.imapHostHint')}
-            >
-              {({ id }) => (
-                <Input
-                  id={id}
-                  value={form.imapHost}
-                  mono
-                  onChange={(event) =>
-                    setForm((prev) => ({ ...prev, imapHost: event.target.value }))
-                  }
-                />
-              )}
-            </FormField>
-
-            <div className="grid grid-cols-1 items-end gap-3 sm:grid-cols-[120px_1fr]">
-              <FormField
-                label={t('collector.accounts.form.imapPort')}
-                htmlFor="account-imap-port"
-                required
-              >
-                {({ id }) => (
-                  <Input
-                    id={id}
-                    value={form.imapPort}
-                    inputMode="numeric"
-                    mono
-                    onChange={(event) =>
-                      setForm((prev) => ({ ...prev, imapPort: event.target.value }))
-                    }
-                  />
-                )}
-              </FormField>
-              <div className="flex min-h-8 items-center pb-0.5">
-                <Switch
-                  checked={form.imapSecure}
-                  label={t('collector.accounts.form.imapSecure')}
-                  onCheckedChange={(checked) =>
-                    setForm((prev) => ({ ...prev, imapSecure: checked }))
-                  }
-                />
-              </div>
-            </div>
-
-            <ProxyFields
-              mode={form.proxyMode}
-              url={form.proxyUrl}
-              onModeChange={(proxyMode) => setForm((prev) => ({ ...prev, proxyMode }))}
-              onUrlChange={(proxyUrl) => setForm((prev) => ({ ...prev, proxyUrl }))}
-              globalUrl={globalProxyUrl}
-              fieldId="account-proxy-url"
-            />
-          </div>
-        </details>
-
-        <section className="flex flex-col gap-2 rounded-md border border-border bg-canvas/40 p-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="text-xs font-medium text-fg">
-              {t('collector.accounts.form.folders')}
-            </span>
-            <Button
-              id="account-probe-folders"
-              type="button"
-              size="sm"
-              variant="outline"
-              leadingIcon={<PlugZap className="size-3.5" />}
-              loading={probing}
-              onClick={() => {
-                void handleProbe();
-              }}
-            >
-              {probing ? t('collector.accounts.form.probing') : t('collector.accounts.form.probe')}
-            </Button>
-          </div>
-          <p className="text-[11px] leading-snug text-fg-muted">
-            {t('collector.accounts.form.foldersHint')}
-          </p>
-
-          <div className="flex flex-wrap gap-1.5">
-            {form.folders.map((folder) => (
-              <span
-                key={folder}
-                className="inline-flex items-center gap-1 rounded border border-border bg-surface py-0.5 pr-1 pl-2 font-mono text-[11px] text-fg"
-              >
-                {folder}
-                <button
-                  type="button"
-                  aria-label={t('collector.accounts.form.removeFolder', { folder })}
-                  className="inline-flex size-4 items-center justify-center rounded text-fg-muted transition-colors hover:bg-subtle hover:text-fg"
-                  onClick={() =>
-                    setForm((prev) => ({
-                      ...prev,
-                      folders: prev.folders.filter((item) => item !== folder),
-                    }))
-                  }
-                >
-                  <X className="size-3" aria-hidden="true" />
-                </button>
-              </span>
-            ))}
-          </div>
-
-          {probeLatency !== null ? (
-            <Badge tone="success" mono>
-              {t('collector.accounts.form.probeLatency', { ms: probeLatency })}
-            </Badge>
-          ) : null}
-
-          {probeFolders ? (
-            probeFolders.length === 0 ? (
-              <p className="text-xs text-fg-muted">{t('collector.accounts.form.probeEmpty')}</p>
-            ) : (
-              <div className="flex flex-col gap-1">
-                <span className="text-[11px] font-medium tracking-wide text-fg-muted uppercase">
-                  {t('collector.accounts.form.probeFolders')}
-                </span>
-                <div className="grid max-h-56 grid-cols-1 gap-0.5 overflow-y-auto sm:grid-cols-2">
-                  {probeFolders.map((folder) => (
-                    <Checkbox
-                      key={folder.path}
-                      checked={form.folders.includes(folder.path)}
-                      label={folder.path}
-                      description={t('collector.accounts.form.folderMeta', {
-                        exists: folder.exists,
-                        uidNext: folder.uidNext,
-                      })}
-                      onCheckedChange={(checked) =>
-                        setForm((prev) => ({
-                          ...prev,
-                          folders: toggleFolder(prev.folders, folder.path, checked),
-                        }))
-                      }
-                    />
-                  ))}
-                </div>
-              </div>
-            )
-          ) : null}
-
-          {probeError ? (
-            <p role="alert" className="text-xs text-danger">
-              {probeError}
-            </p>
-          ) : null}
-        </section>
+        <AccountDrawerFolders
+          folders={form.folders}
+          probing={probing}
+          probeLatency={probeLatency}
+          probeFolders={probeFolders}
+          probeError={probeError}
+          onProbe={() => {
+            void handleProbe();
+          }}
+          onRemoveFolder={(folder) =>
+            setForm((prev) => ({
+              ...prev,
+              folders: prev.folders.filter((item) => item !== folder),
+            }))
+          }
+          onToggleFolder={(folderPath, checked) =>
+            setForm((prev) => ({
+              ...prev,
+              folders: toggleFolder(prev.folders, folderPath, checked),
+            }))
+          }
+        />
 
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <FormField
@@ -696,39 +523,5 @@ export function AccountDrawer({
         ) : null}
       </form>
     </Drawer>
-  );
-}
-
-export function MonitoringBadge({
-  status,
-}: {
-  status: MailMonitoring | 'disabled' | 'unavailable' | 'waiting';
-}) {
-  const { t } = useI18n();
-  if (typeof status !== 'string' && status.mode === 'idle') {
-    return (
-      <span title={status.folders.join(', ')}>
-        <Badge tone="success" dot>
-          {status.total === 1
-            ? t('collector.accounts.monitoring.idle')
-            : t('collector.accounts.monitoring.coverage', {
-                count: status.folders.length,
-                total: status.total,
-              })}
-        </Badge>
-      </span>
-    );
-  }
-  const mode = typeof status === 'string' ? status : status.mode;
-  const tone =
-    mode === 'error'
-      ? 'danger'
-      : mode === 'reconnecting' || mode === 'unavailable'
-        ? 'warning'
-        : 'neutral';
-  return (
-    <Badge tone={tone} dot>
-      {t(`collector.accounts.monitoring.${mode}`)}
-    </Badge>
   );
 }

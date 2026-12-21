@@ -1,7 +1,7 @@
 import { useContext } from 'react';
 import { Badge, Select, sectionPath, useI18n } from '@mg/ui';
 import { Plus, Pencil } from 'lucide-react';
-import { useAiReadiness } from '../../ai-readiness-context';
+import { useAiReadiness } from '../ai/ai-readiness-context';
 import { parseRoutingSourceRef } from '../routing/selection';
 import {
   SourceRuleContext,

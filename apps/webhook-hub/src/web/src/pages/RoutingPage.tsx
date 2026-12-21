@@ -29,9 +29,9 @@ import {
   type RoutingPushLocale,
   type RoutingRule,
 } from '../api';
-import { AiDisabledNotice } from '../ai-readiness';
-import { useAiReadiness } from '../ai-readiness-context';
-import { RoutingRuleDrawer } from '../components/RoutingRuleDrawer';
+import { AiDisabledNotice } from '../components/ai/ai-readiness';
+import { useAiReadiness } from '../components/ai/ai-readiness-context';
+import { RoutingRuleDrawer } from '../components/routing/RoutingRuleDrawer';
 import { channelSyncNotice, countUpgradableRules } from '../components/routing/model';
 
 const PUSH_LOCALE_OPTIONS: ReadonlyArray<{ value: RoutingPushLocale; label: string }> = [

@@ -1,7 +1,7 @@
 import { Select, sectionPath, useI18n, type SelectOption } from '@mg/ui';
 import { BellRing, Forward, TextQuote } from 'lucide-react';
 import type { RoutingMode } from '../../api';
-import { useAiReadiness } from '../../ai-readiness-context';
+import { useAiReadiness } from '../ai/ai-readiness-context';
 import { ROUTING_MODE_DESC_KEYS, ROUTING_MODES } from './model';
 
 export function NotificationModePicker({

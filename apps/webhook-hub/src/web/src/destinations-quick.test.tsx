@@ -3,14 +3,14 @@ import { MgUiProvider, createTranslator } from '@mg/ui';
 import type { ChannelAliasSummary } from '@mg/shared/contracts';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { GatewayProviderAccount } from './api';
-import { DestinationQuickForm } from './components/DestinationQuickWizard';
+import { DestinationQuickForm } from './components/destination/DestinationQuickWizard';
 import {
   deriveDestinationName,
   inferManualTarget,
   resolveCapturedTarget,
   resolvePlatformDefaults,
   validateDestinationDraft,
-} from './components/destination-model';
+} from './components/destination/destination-model';
 import {
   buildDestinationOptions,
   resolveAutoPreselect,

@@ -14,7 +14,7 @@ import {
   useToast,
   type TableColumn,
 } from '@mg/ui';
-import { Bot, FlaskConical, Pencil, Plus, RefreshCw, Settings2, Trash2 } from 'lucide-react';
+import { FlaskConical, Pencil, Plus, RefreshCw, Settings2, Trash2 } from 'lucide-react';
 import {
   formatTimestamp,
   hubApi,
@@ -22,12 +22,13 @@ import {
   type AiProviderAdmin,
   type AiProviderTestResult,
 } from '../api';
-import { useAiReadiness } from '../ai-readiness-context';
-import { providerStatsView } from '../presentation';
-import { AiProviderDrawer } from '../components/AiProviderDrawer';
-import { AiPolicyDrawer } from '../components/AiPolicyDrawer';
-import { AiFailureHistoryPanel } from '../components/AiFailureHistory';
-import { customizedPolicySections } from '../ai-policy-model';
+import { useAiReadiness } from '../components/ai/ai-readiness-context';
+import { providerStatsView } from '../lib/presentation';
+import { AiProviderDrawer } from '../components/ai/AiProviderDrawer';
+import { AiPolicyDrawer } from '../components/ai/AiPolicyDrawer';
+import { AiFailureHistoryPanel } from '../components/ai/AiFailureHistory';
+import { AiAffectedRulesBanner, AiMasterSwitchCard } from '../components/ai/AiPageSections';
+import type { TranslateFn } from '@mg/ui';
 
 const EXPECTED_JSON = `{
   "shouldNotify": true,
@@ -42,7 +43,7 @@ const EXPECTED_JSON = `{
 }`;
 
 /** Preset labels come from the typed dictionary; anything else is the operator's own guidance. */
-function languageLabel(responseLanguage: string, t: ReturnType<typeof useI18n>['t']): string {
+function languageLabel(responseLanguage: string, t: TranslateFn): string {
   switch (responseLanguage) {
     case 'zh-CN':
       return t('hub.ai.language.zh-CN');
@@ -60,6 +61,7 @@ function languageLabel(responseLanguage: string, t: ReturnType<typeof useI18n>['
       return responseLanguage;
   }
 }
+import { customizedPolicySections } from '../components/ai/ai-policy-model';
 
 export function AiPage() {
   const { t, locale } = useI18n();
@@ -434,65 +436,24 @@ export function AiPage() {
       ) : null}
 
       {readiness && readiness.affectedRuleCount > 0 && !readiness.canEnableMaster ? (
-        <section
-          role="status"
-          className="flex flex-col gap-1.5 rounded-lg border border-warning/40 bg-warning-soft/45 p-3.5 text-xs"
-        >
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="font-semibold text-fg">
-              {t('hub.ai.affectedRulesTitle', { count: readiness.affectedRuleCount })}
-            </span>
-            <Button
-              size="sm"
-              variant="outline"
-              loading={testingAll}
-              disabled={providers.every((p) => !p.enabled)}
-              onClick={() => {
-                void testAll();
-              }}
-            >
-              {t('hub.ai.testAll')}
-            </Button>
-          </div>
-          <p className="text-[11px] text-fg-muted">{t('hub.ai.affectedRulesDesc')}</p>
-          <div className="flex flex-wrap gap-1.5 pt-0.5">
-            {readiness.affectedRules.map((rule) => (
-              <Badge key={rule.id} tone="warning">
-                {rule.name}
-              </Badge>
-            ))}
-          </div>
-        </section>
+        <AiAffectedRulesBanner
+          readiness={readiness}
+          providers={providers}
+          testingAll={testingAll}
+          onTestAll={() => {
+            void testAll();
+          }}
+        />
       ) : null}
 
-      <section className="flex shrink-0 flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-surface p-3.5">
-        <div className="flex min-w-0 items-start gap-3">
-          <span className="inline-flex size-9 shrink-0 items-center justify-center rounded-md border border-border bg-subtle text-fg-muted">
-            <Bot className="size-4" aria-hidden="true" />
-          </span>
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-2">
-              <h2 className="text-sm font-semibold text-fg">{t('hub.ai.masterTitle')}</h2>
-              <Badge tone={masterEnabled ? 'success' : 'neutral'} dot>
-                {masterEnabled ? t('hub.overview.aiSwitchOn') : t('hub.overview.aiSwitchOff')}
-              </Badge>
-            </div>
-            <p className="mt-1 text-xs text-fg-muted">
-              {!masterEnabled && !canEnableMaster
-                ? t('hub.ai.masterBlockedHint')
-                : t('hub.ai.masterHint')}
-            </p>
-          </div>
-        </div>
-        <Switch
-          checked={masterEnabled}
-          disabled={switching || (!masterEnabled && !canEnableMaster)}
-          onCheckedChange={(checked) => {
-            void toggleMaster(checked);
-          }}
-          aria-label={t('hub.overview.aiMasterSwitch')}
-        />
-      </section>
+      <AiMasterSwitchCard
+        masterEnabled={masterEnabled}
+        canEnableMaster={canEnableMaster}
+        switching={switching}
+        onToggle={(checked) => {
+          void toggleMaster(checked);
+        }}
+      />
 
       <section className="flex shrink-0 flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-surface p-3.5">
         <div className="flex min-w-0 items-start gap-3">

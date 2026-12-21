@@ -3,7 +3,7 @@ import { Button, useI18n, useToast } from '@mg/ui';
 import { Copy, Power, PowerOff, QrCode, RefreshCw, RotateCcw } from 'lucide-react';
 import { hubApi, type AdminSource } from '../../api';
 import type { MailAccount } from '../../mail/api';
-import { copyText, publicHookUrl } from '../../presentation';
+import { copyText, publicHookUrl } from '../../lib/presentation';
 import type { ActionMenuItem } from './action-menu-model';
 
 type SourceItem = { mail: MailAccount; hook: null } | { mail: null; hook: AdminSource };

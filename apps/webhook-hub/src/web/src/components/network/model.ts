@@ -1,7 +1,7 @@
 import { useEffect } from 'react';
 import { LOOPBACK_BIND_HOST } from '../../../../defaults';
 import { hubApi, type HubNetworkState, type NetworkMode } from '../../api';
-import { fallbackIngressBaseUrl, setIngressBaseUrl } from '../../presentation';
+import { fallbackIngressBaseUrl, setIngressBaseUrl } from '../../lib/presentation';
 
 export interface NetworkDraft {
   mode: NetworkMode;

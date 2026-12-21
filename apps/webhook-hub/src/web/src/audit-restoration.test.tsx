@@ -1,13 +1,13 @@
 import { describe, it, expect } from 'bun:test';
 import { CodeBlock, MgUiProvider } from '@mg/ui';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { AuditEventJson, AuditOriginalToggle } from './components/AuditRedaction';
+import { AuditEventJson, AuditOriginalToggle } from './components/audit/AuditRedaction';
 import {
   auditEventJson,
   auditRedactionSegments,
   maskAiOutput,
   maskAuditEvent,
-} from './components/audit-masking';
+} from './components/audit/audit-masking';
 import type { AiPatch, AuditRecord, AuditSpanHit } from './api';
 
 const contentText = 'Verify 482913 now';

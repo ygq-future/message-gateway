@@ -22,10 +22,10 @@ import {
   type RedactionRule,
   type RedactionTestResult,
 } from '../api';
-import { placeholderSegments } from '../presentation';
-import { RedactionRuleDrawer } from '../components/RedactionRuleDrawer';
-import { GuardCard } from '../components/GuardCard';
-import { RedactionHistoryPanel } from '../components/RedactionHistory';
+import { placeholderSegments } from '../lib/presentation';
+import { RedactionRuleDrawer } from '../components/redaction/RedactionRuleDrawer';
+import { GuardCard } from '../components/guard/GuardCard';
+import { RedactionHistoryPanel } from '../components/redaction/RedactionHistory';
 
 const CATEGORIES: ReadonlyArray<RedactionCategory> = ['gitleaks', 'cn_privacy', 'custom'];
 

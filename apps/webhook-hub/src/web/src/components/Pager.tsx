@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Button, cn, useI18n } from '@mg/ui';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
-import { parseJumpPage } from '../pagination';
+import { parseJumpPage } from '../lib/pagination';
 
 export interface PagerProps {
   total: number;

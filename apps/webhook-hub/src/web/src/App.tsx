@@ -14,7 +14,7 @@ import {
 } from '@mg/ui';
 import { Bot, FileSearch, GitBranch, MapPin, Settings, Webhook } from 'lucide-react';
 import { hubApi, setUnauthorizedListener, type AuthStatus } from './api';
-import { AiReadinessProvider } from './ai-readiness';
+import { AiReadinessProvider } from './components/ai/ai-readiness';
 import { AiPage } from './pages/AiPage';
 import { AuditsPage } from './pages/AuditsPage';
 import { DestinationsPage } from './pages/DestinationsPage';

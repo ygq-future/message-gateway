@@ -13,13 +13,16 @@ import type {
 import type { DeliveryJob, MessageDeliveryGroup } from './chat/api';
 import type { OutboxEntry } from './mail/api';
 import { formatTimestamp } from './mail/api';
-import { AuditDetailContent, type AuditDetailContentProps } from './components/AuditDetailSections';
+import {
+  AuditDetailContent,
+  type AuditDetailContentProps,
+} from './components/audit/AuditDetailSections';
 import {
   buildDetailTargets,
   detailPayloads,
   messageDetailTitle,
-} from './components/audit-detail-model';
-import { AuditEnvelopeSection } from './components/AuditEnvelope';
+} from './components/audit/audit-detail-model';
+import { AuditEnvelopeSection } from './components/audit/AuditEnvelope';
 
 const noop = () => {};
 

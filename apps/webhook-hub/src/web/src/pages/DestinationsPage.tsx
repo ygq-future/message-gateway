@@ -21,7 +21,7 @@ import {
 } from '@mg/ui';
 import { Plus, RefreshCw, Users } from 'lucide-react';
 import { hubApi, type GatewayProviderAccount } from '../api';
-import { DestinationQuickWizard } from '../components/DestinationQuickWizard';
+import { DestinationQuickWizard } from '../components/destination/DestinationQuickWizard';
 import { buildDestinationOptions } from '../components/routing/selection';
 import { ProvidersPanel } from '../chat/ProvidersPage';
 

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import type { ChannelAliasSummary } from '@mg/shared/contracts';
 import { isSinglePersonalDestinationAutoSelectable } from './components/routing/model';
-import { OUTCOME_TONE } from './presentation';
+import { OUTCOME_TONE } from './lib/presentation';
 
 const PERSONAL_DEST: ChannelAliasSummary = {
   id: 'dest-p1',

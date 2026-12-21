@@ -19,7 +19,7 @@ import {
 } from './api';
 import { localizedImapError, pollStatusTone } from './presentation';
 import { Pager } from '../components/Pager';
-import { normalizeListOffset } from '../pagination';
+import { normalizeListOffset } from '../lib/pagination';
 
 const ALL = '__all__';
 

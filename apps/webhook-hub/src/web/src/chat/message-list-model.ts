@@ -1,12 +1,34 @@
 import type { BadgeTone, TranslateFn } from '@mg/ui';
 import type { AiPipelineStatus, AuditStatus, MessageOutcome, OutboxStatus } from '../api';
-import { auditStatusBadge } from '../presentation';
-import type {
-  DeliveryJobStatus,
-  MessageDeliveryBucket,
-  MessageDeliveryResult,
-  MessageDeliverySummary,
+import { auditMessageDisplay, auditStatusBadge } from '../lib/presentation';
+import {
+  isRedrivableDelivery,
+  type DeliveryJob,
+  type DeliveryJobStatus,
+  type MessageDeliveryBucket,
+  type MessageDeliveryGroup,
+  type MessageDeliveryResult,
+  type MessageDeliverySummary,
 } from './api';
+
+export function deliveryGroupTitle(group: MessageDeliveryGroup, t: TranslateFn): string {
+  if (group.audit) {
+    const display = auditMessageDisplay(group.audit);
+    if (!display.subject) return t('hub.audits.noSubject');
+    return display.subjectIsReference
+      ? t('hub.audits.dedup.referenceSubjectValue', { subject: display.subject })
+      : display.subject;
+  }
+  return (
+    group.mail?.title?.trim() ||
+    group.deliveries[0]?.title?.trim() ||
+    t('gateway.deliveries.eventFallback')
+  );
+}
+
+export function retryableDeliveryJobs(group: MessageDeliveryGroup): DeliveryJob[] {
+  return group.deliveries.filter((job) => isRedrivableDelivery(job.status));
+}
 
 export const ALL_FILTER = '__all__';
 

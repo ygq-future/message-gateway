@@ -20,7 +20,7 @@ import {
   suppressionLabel,
   summarizeAdvancedSettings,
 } from './model';
-import type { RoutingRuleFormProps } from '../RoutingRuleForm';
+import type { RoutingRuleFormProps } from './RoutingRuleForm';
 export function RoutingOptions({
   draft,
   patch,

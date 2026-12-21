@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ChannelAliasSummary } from '@mg/shared/contracts';
 import { Badge, Button, Select, ConfirmDialog, Tooltip, useI18n } from '@mg/ui';
 import { Plus } from 'lucide-react';
-import { DestinationQuickForm } from '../DestinationQuickWizard';
+import { DestinationQuickForm } from '../destination/DestinationQuickWizard';
 import {
   describeChannelTarget,
   isGroupDestination,

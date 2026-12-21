@@ -3,7 +3,7 @@ import { MgUiProvider } from '@mg/ui';
 import type { ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { RoutingRule, SourceAdapter } from './api';
-import { SourceIdentityFields } from './components/SourceDrawer';
+import { SourceIdentityFields } from './components/source/SourceDrawer';
 import { AdapterSection, WebhookSubtitle } from './components/source/AdapterSection';
 import { WebhookSettings } from './components/source/WebhookSettings';
 import {

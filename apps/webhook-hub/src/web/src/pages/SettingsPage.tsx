@@ -23,7 +23,7 @@ import {
 import { FlaskConical, KeyRound, Network, Palette, ShieldCheck } from 'lucide-react';
 import { hubApi, type HubSettings } from '../api';
 import { gatewayApi, type GatewaySettings } from '../chat/api';
-import { MailDedupSettings } from '../components/MailDedupSettings';
+import { MailDedupSettings } from '../components/source/MailDedupSettings';
 import { NetworkSettings } from '../components/network/NetworkSettings';
 import { RedactionPage } from './RedactionPage';
 

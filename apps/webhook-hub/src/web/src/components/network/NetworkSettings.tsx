@@ -22,7 +22,7 @@ import {
 } from 'lucide-react';
 import { sectionPath } from '@mg/ui';
 import { hubApi, type HubNetworkState, type NetworkMode, type NetworkUpdateInput } from '../../api';
-import { copyText, hookUrlFor, setIngressBaseUrl } from '../../presentation';
+import { copyText, hookUrlFor, setIngressBaseUrl } from '../../lib/presentation';
 import { IngressQrDialog } from './IngressQr';
 import {
   decodeInterface,

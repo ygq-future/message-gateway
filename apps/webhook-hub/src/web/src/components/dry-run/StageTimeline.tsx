@@ -7,8 +7,8 @@ import {
   formatTokenCount,
   placeholderSegments,
   restorationSegments,
-} from '../../presentation';
-import { AuditEventJson } from '../AuditRedaction';
+} from '../../lib/presentation';
+import { AuditEventJson } from '../audit/AuditRedaction';
 import { categoryLabel, suppressionLabel } from '../routing/model';
 
 const AI_STATUS_TONE: Record<

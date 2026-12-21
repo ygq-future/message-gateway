@@ -2,7 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import { MgUiProvider } from '@mg/ui';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { Pager } from './components/Pager';
-import { normalizeListOffset, parseJumpPage } from './pagination';
+import { normalizeListOffset, parseJumpPage } from './lib/pagination';
 
 describe('list pagination helpers', () => {
   it('clamps an offset onto the last non-empty page', () => {

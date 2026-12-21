@@ -13,7 +13,7 @@ import {
   hookUrlFor,
   publicHookUrl,
   setIngressBaseUrl,
-} from './presentation';
+} from './lib/presentation';
 
 const INTERFACES: NetworkInterfaceAddress[] = [
   { name: 'Ethernet', address: '192.168.1.108' },

@@ -21,8 +21,8 @@ import {
   type DryRunResult,
   type SourceAdapterType,
 } from '../api';
-import { AiDisabledNotice } from '../ai-readiness';
-import { useAiReadiness } from '../ai-readiness-context';
+import { AiDisabledNotice } from '../components/ai/ai-readiness';
+import { useAiReadiness } from '../components/ai/ai-readiness-context';
 import { StageTimeline } from '../components/dry-run/StageTimeline';
 
 const SAMPLES: Partial<Record<SourceAdapterType, string>> = {
