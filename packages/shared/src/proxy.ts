@@ -105,6 +105,23 @@ export function resolveProxyPatch(
   return selectProxy(mode, candidate);
 }
 
+/** Validates and trims a configured http(s) proxy URL using the canonical length limit. */
+export function validateHttpProxyUrl(
+  raw: string,
+  options: { maxLength?: number; label?: string } = {},
+): { ok: true; url: string } | { ok: false; error: string } {
+  const maxLength = options.maxLength ?? PROXY_URL_MAX_LENGTH;
+  const label = options.label ?? 'Proxy URL';
+  const trimmed = raw.trim();
+  if (trimmed.length === 0) return { ok: false, error: `${label} is empty` };
+  if (trimmed.length > maxLength) return { ok: false, error: `${label} is too long` };
+  const normalized = normalizeHttpProxyUrl(trimmed);
+  if (!normalized) {
+    return { ok: false, error: `${label} must be a valid http:// or https:// URL` };
+  }
+  return { ok: true, url: normalized };
+}
+
 /**
  * Fail-closed runtime proxy URL resolver shared across Mail Collector and Chat Gateway.
  */
@@ -114,32 +131,20 @@ export function resolveEffectiveProxyUrl(
   globalProxyUrl: string | null,
   options: { maxLength?: number; label?: string; modeNoun?: string } = {},
 ): { ok: true; url: string | null } | { ok: false; error: string } {
-  const maxLength = options.maxLength ?? PROXY_URL_MAX_LENGTH;
-  const label = options.label ?? 'Proxy URL';
   const modeNoun = options.modeNoun ?? 'proxy';
-  const validate = (raw: string): { ok: true; url: string } | { ok: false; error: string } => {
-    const trimmed = raw.trim();
-    if (trimmed.length === 0) return { ok: false, error: `${label} is empty` };
-    if (trimmed.length > maxLength) return { ok: false, error: `${label} is too long` };
-    const normalized = normalizeHttpProxyUrl(trimmed);
-    if (!normalized) {
-      return { ok: false, error: `${label} must be a valid http:// or https:// URL` };
-    }
-    return { ok: true, url: normalized };
-  };
 
   switch (mode) {
     case 'inherit':
       return globalProxyUrl === null || globalProxyUrl.trim().length === 0
         ? { ok: true, url: null }
-        : validate(globalProxyUrl);
+        : validateHttpProxyUrl(globalProxyUrl, options);
     case 'direct':
       return { ok: true, url: null };
     case 'custom':
       if (accountProxyUrl === null || accountProxyUrl === undefined || !accountProxyUrl.trim()) {
         return { ok: false, error: 'A custom proxy is selected but no proxy URL is stored' };
       }
-      return validate(accountProxyUrl);
+      return validateHttpProxyUrl(accountProxyUrl, options);
     default:
       return { ok: false, error: `Unsupported ${modeNoun} mode "${mode}"` };
   }

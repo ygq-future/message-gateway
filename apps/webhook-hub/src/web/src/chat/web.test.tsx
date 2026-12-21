@@ -2,8 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import { MgUiProvider } from '@mg/ui';
 import type { ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import type { AuditListItem } from '../api';
-import type { OutboxEntry } from '../mail/api';
+import type { AuditListItem, OutboxEntry } from '../api';
 import {
   deliveryChannelNames,
   formatDeliveryChannelOption,

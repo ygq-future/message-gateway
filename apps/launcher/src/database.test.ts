@@ -19,16 +19,14 @@ import {
   updateGatewaySettings,
 } from '@mg/chat-gateway';
 import {
+  GUARD_SETTINGS_SETTING_KEY,
+  OUTBOUND_PROXY_SETTING_KEY,
   WEBHOOK_HUB_MIGRATIONS_TABLE,
   WEBHOOK_HUB_SYSTEM_SETTINGS_TABLE,
   openWebhookHubDatabase,
-  systemSettings as hubSystemSettings,
-} from '../../webhook-hub/src/server/db';
-import {
-  GUARD_SETTINGS_SETTING_KEY,
-  OUTBOUND_PROXY_SETTING_KEY,
   setGuardSettings,
-} from '../../webhook-hub/src/server/settings';
+  webhookHubSystemSettings as hubSystemSettings,
+} from '@mg/webhook-hub';
 import { UNIFIED_DATABASE_FILENAME, prepareDatabase } from './database';
 
 const ENCRYPT_KEY = 'k'.repeat(64);

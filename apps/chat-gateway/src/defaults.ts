@@ -46,11 +46,6 @@ export const PROVIDER_ACCOUNT_DEFAULTS = {
   proxyMode: 'inherit',
 } as const;
 
-/** Accepted bounds for global and per-account proxy URLs. */
-export const PROXY_DEFAULTS = {
-  maxUrlLength: 2048,
-} as const;
-
 /** Provider driver endpoints, token lifetimes and message-shaping budgets. */
 export const PROVIDER_DEFAULTS = {
   qqApiBaseUrl: 'https://api.bot.qq.com',

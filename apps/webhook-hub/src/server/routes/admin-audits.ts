@@ -1,4 +1,8 @@
-import { messageDeliveryQuerySchema, type GatewayDeliveryStatusItem } from '@mg/shared';
+import {
+  formatZodIssues,
+  messageDeliveryQuerySchema,
+  type GatewayDeliveryStatusItem,
+} from '@mg/shared';
 import type { Hono } from 'hono';
 import { z } from 'zod';
 import { DEFAULT_PAGE_SIZE, MAX_PAGE_OFFSET, MAX_PAGE_SIZE } from '../../defaults';
@@ -20,7 +24,6 @@ import {
 } from '../audit/store';
 import { AUDIT_STATUSES, type AuditRoutingStage, type EventAuditListItem } from '../audit/types';
 import type { WebhookHubRuntime } from '../runtime';
-import { formatZodIssues } from './validation';
 
 const auditQuerySchema = z.object({
   sourceKey: z.string().trim().min(1).max(128).optional(),

@@ -2,12 +2,8 @@ import { MAIL_ACCOUNT_DEFAULTS } from '@mg/shared/defaults';
 import { describe, expect, it } from 'bun:test';
 import { createTranslator, drawerDraftsEqual, MgUiProvider } from '@mg/ui';
 import { renderToStaticMarkup } from 'react-dom/server';
-import {
-  CollectorApiError,
-  type MailAccount,
-  type MailProviderPreset,
-  type OutboxEntry,
-} from './api';
+import { HubApiError } from '../api';
+import type { MailAccount, MailProviderPreset, OutboxEntry } from './api';
 import { MonitoringBadge } from './AccountDrawer';
 import { planAccountFormInit } from './presentation';
 import { LogsPage } from './LogsPage';
@@ -390,7 +386,7 @@ describe('Mail management', () => {
     expect(isValidProxyUrl('socks5://proxy:1080')).toBe(false);
     expect(redactProxyUrlCredentials('http://user:pass@proxy:8080')).toBe('http://***@proxy:8080');
 
-    const timeout = new CollectorApiError(
+    const timeout = new HubApiError(
       'Failed to establish connection in required time',
       502,
       undefined,

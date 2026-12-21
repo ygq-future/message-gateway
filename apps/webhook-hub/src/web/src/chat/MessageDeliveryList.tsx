@@ -16,8 +16,7 @@ import {
   type DeliveryJob,
   type MessageDeliveryGroup,
 } from './api';
-import type { AiPipelineStatus, AuditListItem } from '../api';
-import { formatTimestamp } from '../mail/api';
+import { formatTimestamp, type AiPipelineStatus, type AuditListItem } from '../api';
 import { PROVIDER_TYPE_KEYS } from '../components/routing/model';
 import { auditDedupMailboxLabel, auditMessageDisplay } from '../presentation';
 import { isAbnormalAiStatus, messageResultView } from './message-list-model';

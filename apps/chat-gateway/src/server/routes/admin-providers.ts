@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import {
   SecretRequiredError,
   encryptSecret,
+  formatZodIssues,
   pushProviderTypeSchema,
   resolveUpdatedSecret,
 } from '@mg/shared';
@@ -48,13 +49,6 @@ const updateProviderAccountSchema = z.object({
   proxyMode: providerProxyModeSchema.optional(),
   proxyUrl: providerProxyUrlFieldSchema.optional(),
 });
-
-function formatIssues(err: z.ZodError) {
-  return err.issues.map((issue) => ({
-    path: issue.path.join('.'),
-    message: issue.message,
-  }));
-}
 
 export function registerAdminProviderRoutes(app: Hono, runtime: ChatGatewayRuntime): void {
   // Type-level abstraction catalog: each registered type supports unlimited accounts.
@@ -163,7 +157,7 @@ export function registerAdminProviderRoutes(app: Hono, runtime: ChatGatewayRunti
         {
           ok: false,
           error: 'Invalid provider account payload',
-          issues: formatIssues(parsed.error),
+          issues: formatZodIssues(parsed.error),
         },
         400,
       );
@@ -189,7 +183,7 @@ export function registerAdminProviderRoutes(app: Hono, runtime: ChatGatewayRunti
           {
             ok: false,
             error: `Invalid "${input.providerType}" provider configuration or credentials`,
-            issues: formatIssues(err),
+            issues: formatZodIssues(err),
           },
           400,
         );
@@ -262,7 +256,7 @@ export function registerAdminProviderRoutes(app: Hono, runtime: ChatGatewayRunti
         {
           ok: false,
           error: 'Invalid provider account update payload',
-          issues: formatIssues(parsed.error),
+          issues: formatZodIssues(parsed.error),
         },
         400,
       );
@@ -295,7 +289,7 @@ export function registerAdminProviderRoutes(app: Hono, runtime: ChatGatewayRunti
           {
             ok: false,
             error: 'Invalid provider account config or credentials',
-            issues: formatIssues(err),
+            issues: formatZodIssues(err),
           },
           400,
         );

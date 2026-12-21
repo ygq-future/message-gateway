@@ -1,3 +1,4 @@
+import { formatZodIssues } from '@mg/shared';
 import type { Hono } from 'hono';
 import { z } from 'zod';
 import {
@@ -6,7 +7,6 @@ import {
   resumeSourceNotification,
 } from '../routing/source-binding';
 import type { WebhookHubRuntime } from '../runtime';
-import { formatZodIssues } from './validation';
 
 const resumeSchema = z.object({
   sourceRef: z.string().trim().min(1).max(200),

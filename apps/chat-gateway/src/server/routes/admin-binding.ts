@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { pushFormatSchema, pushProviderTypeSchema } from '@mg/shared';
+import { formatZodIssues, pushFormatSchema, pushProviderTypeSchema } from '@mg/shared';
 import { DEFAULT_PUSH } from '@mg/shared/defaults';
 import { eq } from 'drizzle-orm';
 import type { Context, Hono } from 'hono';
@@ -54,13 +54,6 @@ const testPushSchema = z.object({
   content: z.string().trim().min(1).max(PAYLOAD_LIMITS.testContentChars).optional(),
   format: pushFormatSchema.default(DEFAULT_PUSH.format),
 });
-
-function formatZodIssues(err: z.ZodError) {
-  return err.issues.map((issue) => ({
-    path: issue.path.join('.'),
-    message: issue.message,
-  }));
-}
 
 async function readOptionalJsonBody(
   c: Context,

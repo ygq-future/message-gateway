@@ -13,8 +13,7 @@ import { extractJsonObject, parseAiPatch, stripMarkdownFence } from './parsing';
 import { runAiPipeline } from './pipeline';
 import { listAiProviders, setAiMasterSwitch, updateAiProvider } from './providers';
 import { requestChatCompletion } from './openai-client';
-import { truncateForAi } from './text';
-import { triageModule } from './triage';
+import { triageModule, truncateForAi } from './triage';
 import {
   AiHttpError,
   AiParseError,

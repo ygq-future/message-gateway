@@ -14,8 +14,7 @@ import {
   openMailCollectorDatabase,
 } from '@mg/mail-collector';
 import { openChatGatewayDatabase } from '@mg/chat-gateway';
-import { openWebhookHubDatabase } from '../../webhook-hub/src/server/db';
-import { OUTBOUND_PROXY_SETTING_KEY } from '../../webhook-hub/src/server/settings';
+import { OUTBOUND_PROXY_SETTING_KEY, openWebhookHubDatabase } from '@mg/webhook-hub';
 
 export const UNIFIED_DATABASE_FILENAME = 'message-gateway.db';
 

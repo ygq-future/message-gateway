@@ -1,3 +1,4 @@
+import { formatZodIssues } from '@mg/shared';
 import type { Hono } from 'hono';
 import { z } from 'zod';
 import {
@@ -61,13 +62,6 @@ const mappingRetentionSchema = z.object({
   retentionDays: z.number().int(),
 });
 
-function formatIssues(error: z.ZodError) {
-  return error.issues.map((issue) => ({
-    path: issue.path.join('.'),
-    message: issue.message,
-  }));
-}
-
 export function registerAdminRedactionRoutes(app: Hono, runtime: WebhookHubRuntime): void {
   app.get('/api/redaction/rules', (c) => {
     return c.json({ ok: true, rules: listRedactionRules(runtime.db) });
@@ -84,7 +78,11 @@ export function registerAdminRedactionRoutes(app: Hono, runtime: WebhookHubRunti
     const parsed = customRedactionRuleSchema.safeParse(rawBody);
     if (!parsed.success) {
       return c.json(
-        { ok: false, error: 'Invalid redaction rule payload', issues: formatIssues(parsed.error) },
+        {
+          ok: false,
+          error: 'Invalid redaction rule payload',
+          issues: formatZodIssues(parsed.error),
+        },
         400,
       );
     }
@@ -115,7 +113,11 @@ export function registerAdminRedactionRoutes(app: Hono, runtime: WebhookHubRunti
     const parsed = updateRedactionRuleSchema.safeParse(rawBody);
     if (!parsed.success) {
       return c.json(
-        { ok: false, error: 'Invalid redaction rule payload', issues: formatIssues(parsed.error) },
+        {
+          ok: false,
+          error: 'Invalid redaction rule payload',
+          issues: formatZodIssues(parsed.error),
+        },
         400,
       );
     }
@@ -156,7 +158,11 @@ export function registerAdminRedactionRoutes(app: Hono, runtime: WebhookHubRunti
     const parsed = liveTestSchema.safeParse(rawBody);
     if (!parsed.success) {
       return c.json(
-        { ok: false, error: 'Invalid redaction test payload', issues: formatIssues(parsed.error) },
+        {
+          ok: false,
+          error: 'Invalid redaction test payload',
+          issues: formatZodIssues(parsed.error),
+        },
         400,
       );
     }
@@ -214,7 +220,7 @@ export function registerAdminRedactionRoutes(app: Hono, runtime: WebhookHubRunti
         {
           ok: false,
           error: 'Invalid redaction history payload',
-          issues: formatIssues(parsed.error),
+          issues: formatZodIssues(parsed.error),
         },
         400,
       );
@@ -239,7 +245,11 @@ export function registerAdminRedactionRoutes(app: Hono, runtime: WebhookHubRunti
     const parsed = mappingQuerySchema.safeParse(c.req.query());
     if (!parsed.success) {
       return c.json(
-        { ok: false, error: 'Invalid redaction history query', issues: formatIssues(parsed.error) },
+        {
+          ok: false,
+          error: 'Invalid redaction history query',
+          issues: formatZodIssues(parsed.error),
+        },
         400,
       );
     }
@@ -301,7 +311,7 @@ export function registerAdminRedactionRoutes(app: Hono, runtime: WebhookHubRunti
         {
           ok: false,
           error: 'Invalid redaction history delete payload',
-          issues: formatIssues(parsed.error),
+          issues: formatZodIssues(parsed.error),
         },
         400,
       );

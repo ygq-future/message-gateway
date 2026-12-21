@@ -1,19 +1,20 @@
 import { drawerDraftsEqual } from '@mg/ui';
 import type { TranslateFn, TranslationKey } from '@mg/ui';
 import { MAIL_ACCOUNT_DEFAULTS, MAIL_ACCOUNT_LIMITS } from '@mg/shared/defaults';
-import {
-  CollectorApiError,
-  type FirstSyncPolicy,
-  type MailAccount,
-  type MailAccountInput,
-  type MailAccountUpdate,
-  type MailProviderPreset,
-  type MailProviderPresetId,
-  type MailProxyMode,
-  type OutboxEntry,
-  type OutboxHubStatus,
-  type OutboxStatus,
-  type PollLogStatus,
+import { normalizeHttpProxyUrl } from '@mg/shared/proxy';
+import { HubApiError } from '../api';
+import type {
+  FirstSyncPolicy,
+  MailAccount,
+  MailAccountInput,
+  MailAccountUpdate,
+  MailProviderPreset,
+  MailProviderPresetId,
+  MailProxyMode,
+  OutboxEntry,
+  OutboxHubStatus,
+  OutboxStatus,
+  PollLogStatus,
 } from './api';
 
 export interface AccountFormState {
@@ -181,21 +182,11 @@ function parseInteger(raw: string): number | null {
   return Number.isInteger(value) ? value : null;
 }
 
+export { redactProxyCredentials as redactProxyUrlCredentials } from '@mg/shared/proxy';
+
 /** Same HTTP/HTTPS contract the server enforces for global and account proxy URLs. */
 export function isValidProxyUrl(raw: string): boolean {
-  const trimmed = raw.trim();
-  if (trimmed.length === 0) return false;
-  try {
-    const parsed = new URL(trimmed);
-    return parsed.protocol === 'http:' || parsed.protocol === 'https:';
-  } catch {
-    return false;
-  }
-}
-
-/** Hides userinfo so a proxy hint never exposes credentials embedded in the URL. */
-export function redactProxyUrlCredentials(value: string): string {
-  return value.replace(/([a-z][a-z0-9+.-]*:\/\/)([^/\s@]+)@/gi, '$1***@');
+  return normalizeHttpProxyUrl(raw) !== null;
 }
 
 export function validateAccountForm(
@@ -318,7 +309,7 @@ const IMAP_FAILURE_KEYS: Record<string, CollectorErrorKey> = {
 };
 
 export function imapFailureText(t: TranslateFn, err: unknown): string {
-  const code = err instanceof CollectorApiError ? err.code : undefined;
+  const code = err instanceof HubApiError ? err.code : undefined;
   const key = code ? IMAP_FAILURE_KEYS[code] : undefined;
   if (key) return t(key);
   return err instanceof Error ? err.message : String(err);

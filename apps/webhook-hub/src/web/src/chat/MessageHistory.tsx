@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { AnimatedNotice, ConfirmDialog, DrawerPresence, useI18n, useToast } from '@mg/ui';
 import { DEFAULT_PAGE_SIZE as PAGE_SIZE } from '../../../defaults';
-import { collectorApi, type OutboxEntry } from '../mail/api';
+import type { OutboxEntry } from '../api';
+import { collectorApi } from '../mail/api';
 import { normalizeListOffset } from '../pagination';
 import { Pager } from '../components/Pager';
 import { AuditDetailDrawer } from '../components/AuditDetailDrawer';

@@ -1,10 +1,9 @@
 import {
-  normalizeHttpProxyUrl,
   readGlobalProxyRaw,
   resolveEffectiveProxyUrl,
+  validateHttpProxyUrl,
   writeGlobalProxyUrl,
 } from '@mg/shared';
-import { MAIL_PROXY_DEFAULTS } from '../defaults';
 import type { MailCollectorDbHandle } from './db';
 import { ImapConnectionError } from './imap/types';
 
@@ -19,21 +18,11 @@ export const MAIL_PROXY_URL_SETTING_KEY = 'imap.proxyUrl';
 
 /** Normalizes a configured proxy URL, failing closed when it cannot be used. */
 export function normalizeMailProxyUrl(raw: string): string {
-  const trimmed = raw.trim();
-  if (trimmed.length === 0) {
-    throw new ImapConnectionError('Mail proxy URL is empty', 'proxy_error');
+  const result = validateHttpProxyUrl(raw, { label: 'Mail proxy URL' });
+  if (!result.ok) {
+    throw new ImapConnectionError(result.error, 'proxy_error');
   }
-  if (trimmed.length > MAIL_PROXY_DEFAULTS.maxUrlLength) {
-    throw new ImapConnectionError('Mail proxy URL is too long', 'proxy_error');
-  }
-  const normalized = normalizeHttpProxyUrl(trimmed);
-  if (!normalized) {
-    throw new ImapConnectionError(
-      'Mail proxy URL must be a valid http:// or https:// URL',
-      'proxy_error',
-    );
-  }
-  return normalized;
+  return result.url;
 }
 
 export function normalizeOptionalMailProxyUrl(raw: string | null | undefined): string | null {
@@ -72,7 +61,6 @@ export function resolveMailProxyUrl(
     throw new ImapConnectionError('Mail proxy URL is empty', 'proxy_error');
   }
   const result = resolveEffectiveProxyUrl(mode, accountProxyUrl, globalProxyUrl, {
-    maxLength: MAIL_PROXY_DEFAULTS.maxUrlLength,
     label: 'Mail proxy URL',
     modeNoun: 'mailbox proxy',
   });

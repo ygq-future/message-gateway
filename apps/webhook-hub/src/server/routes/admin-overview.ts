@@ -1,3 +1,4 @@
+import { formatZodIssues } from '@mg/shared';
 import { count, eq, gte } from 'drizzle-orm';
 import type { Hono } from 'hono';
 import { z } from 'zod';
@@ -8,7 +9,6 @@ import { getAiReadiness } from '../ai/readiness';
 import { aiProviders, eventAudits, redactionRules, routingRules, sources } from '../db/schema';
 import type { WebhookHubRuntime } from '../runtime';
 import { getAuditRetentionDays } from '../settings';
-import { formatZodIssues } from './validation';
 
 const overviewQuerySchema = z.object({
   hours: z.coerce.number().int().min(1).max(MAX_OVERVIEW_HOURS).default(DEFAULT_OVERVIEW_HOURS),

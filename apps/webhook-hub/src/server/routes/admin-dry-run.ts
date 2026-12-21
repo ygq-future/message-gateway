@@ -1,9 +1,9 @@
+import { formatZodIssues } from '@mg/shared';
 import type { Hono } from 'hono';
 import { aiNotReadyErrorMessage, getAiReadiness } from '../ai/readiness';
 import { DryRunError, dryRunRequestSchema, runDryRun } from '../dry-run/simulator';
 import type { WebhookHubRuntime } from '../runtime';
 import { getDefaultProxyUrl } from '../settings';
-import { formatZodIssues } from './validation';
 
 export function registerAdminDryRunRoutes(app: Hono, runtime: WebhookHubRuntime): void {
   app.post('/api/dry-run', async (c) => {

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { INTERNAL_MAIL_SOURCE_KEY } from '@mg/shared';
+import { INTERNAL_MAIL_SOURCE_KEY, formatZodIssues, readJsonBody } from '@mg/shared';
 import { and, eq } from 'drizzle-orm';
 import type { Context } from 'hono';
 import { z } from 'zod';
@@ -25,7 +25,6 @@ import {
   type MailProxyMode,
 } from '../proxy';
 import type { MailCollectorRuntime } from '../runtime';
-import { formatIssues, readJsonBody } from './http';
 
 const probeSchema = z
   .object({
@@ -108,7 +107,7 @@ export async function handleCreateAccount(c: Context, runtime: MailCollectorRunt
   const parsed = createMailAccountSchema.safeParse(raw);
   if (!parsed.success) {
     return c.json(
-      { ok: false, error: 'Invalid mail account payload', issues: formatIssues(parsed.error) },
+      { ok: false, error: 'Invalid mail account payload', issues: formatZodIssues(parsed.error) },
       400,
     );
   }
@@ -172,7 +171,7 @@ export async function handleUpdateAccount(c: Context, runtime: MailCollectorRunt
       {
         ok: false,
         error: 'Invalid mail account update payload',
-        issues: formatIssues(parsed.error),
+        issues: formatZodIssues(parsed.error),
       },
       400,
     );
@@ -270,7 +269,7 @@ export async function handleDraftProbe(c: Context, runtime: MailCollectorRuntime
   const parsed = probeSchema.safeParse(raw);
   if (!parsed.success) {
     return c.json(
-      { ok: false, error: 'Invalid probe payload', issues: formatIssues(parsed.error) },
+      { ok: false, error: 'Invalid probe payload', issues: formatZodIssues(parsed.error) },
       400,
     );
   }
@@ -311,7 +310,7 @@ export async function handleStoredProbe(c: Context, runtime: MailCollectorRuntim
   const parsed = storedProbeSchema.safeParse(raw ?? {});
   if (!parsed.success) {
     return c.json(
-      { ok: false, error: 'Invalid probe payload', issues: formatIssues(parsed.error) },
+      { ok: false, error: 'Invalid probe payload', issues: formatZodIssues(parsed.error) },
       400,
     );
   }
@@ -382,7 +381,7 @@ export async function handlePollAccount(c: Context, runtime: MailCollectorRuntim
   const parsed = pollSchema.safeParse(raw ?? {});
   if (!parsed.success) {
     return c.json(
-      { ok: false, error: 'Invalid poll payload', issues: formatIssues(parsed.error) },
+      { ok: false, error: 'Invalid poll payload', issues: formatZodIssues(parsed.error) },
       400,
     );
   }
@@ -411,7 +410,7 @@ export async function handleResetCursors(c: Context, runtime: MailCollectorRunti
   const parsed = cursorResetSchema.safeParse(raw ?? {});
   if (!parsed.success) {
     return c.json(
-      { ok: false, error: 'Invalid cursor reset payload', issues: formatIssues(parsed.error) },
+      { ok: false, error: 'Invalid cursor reset payload', issues: formatZodIssues(parsed.error) },
       400,
     );
   }

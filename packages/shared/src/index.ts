@@ -12,4 +12,5 @@ export * from './contracts';
 export * from './security';
 export * from './runtime';
 export * from './expr';
+export * from './http';
 export * from './proxy';

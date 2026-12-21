@@ -1,21 +1,20 @@
-import { HubApiError, formatTimestamp, queryString, requestJson as hubRequestJson } from '../api';
+import {
+  formatTimestamp,
+  queryString,
+  requestJson as hubRequestJson,
+  type OutboxEntry,
+  type OutboxHubStatus,
+  type OutboxPendingPhase,
+  type OutboxRetryMode,
+  type OutboxStatus,
+} from '../api';
 
-export { HubApiError as CollectorApiError };
+export type { OutboxEntry, OutboxHubStatus, OutboxPendingPhase, OutboxRetryMode, OutboxStatus };
 
 export type MailProviderPresetId = 'qq' | 'mail_163' | 'gmail' | 'icloud' | 'outlook' | 'custom';
 export type FirstSyncPolicy = 'future_only' | 'latest_n';
 export type MailProxyMode = 'inherit' | 'direct' | 'custom';
 export type PollLogStatus = 'success' | 'baseline' | 'uidvalidity_reset' | 'error';
-export type OutboxStatus = 'pending' | 'processing' | 'delivered' | 'failed';
-export type OutboxHubStatus =
-  | 'processing'
-  | 'dispatched'
-  | 'partial'
-  | 'suppressed'
-  | 'deduplicated'
-  | 'unrouted'
-  | 'failed'
-  | 'legacy';
 
 export interface AuthStatus {
   ok: true;
@@ -141,42 +140,6 @@ export interface PollLogListResponse {
   offset: number;
 }
 
-/** How an operator retry acts: pull a queued row forward, or replay a settled one. */
-export type OutboxRetryMode = 'immediate' | 'replay';
-
-/** For a queued row: never sent yet vs waiting out a backoff before the next automatic attempt. */
-export type OutboxPendingPhase = 'first' | 'retry';
-
-export interface OutboxEntry {
-  id: string;
-  eventId: string;
-  idempotencyKey: string;
-  sourceKey: string;
-  status: OutboxStatus;
-  attemptCount: number;
-  /** Automatic attempts allowed before the row parks as `failed`. */
-  maxAttemptCount: number;
-  nextAttemptAt: number;
-  lastError: string | null;
-  lastStatusCode: number | null;
-  createdAt: string;
-  updatedAt: string;
-  deliveredAt: string | null;
-  /** Hub processing outcome reported asynchronously after transport acceptance. */
-  hubStatus: OutboxHubStatus | null;
-  hubStatusReason: string | null;
-  hubUpdatedAt: string | null;
-  hubAttempt: number | null;
-  /** Server-computed eligibility for batch/single retry and delete actions. */
-  retryable: boolean;
-  retryMode: OutboxRetryMode | null;
-  pendingPhase: OutboxPendingPhase | null;
-  purgeable: boolean;
-  title?: string;
-  senderAddress?: string;
-  occurredAt?: string;
-}
-
 export interface CollectorSettings {
   proxyUrl: string | null;
 }
@@ -205,8 +168,6 @@ function requestJson<T>(
 ): Promise<T> {
   return hubRequestJson<T>(path.replace(/^\/api/, '/api/mail'), init);
 }
-
-export { HubApiError };
 
 export const collectorApi = {
   // Mail accounts

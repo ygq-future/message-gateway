@@ -39,6 +39,46 @@ export type {
   PushProviderType,
   PushTargetType,
 };
+export type OutboxStatus = 'pending' | 'processing' | 'delivered' | 'failed';
+export type OutboxHubStatus =
+  | 'processing'
+  | 'dispatched'
+  | 'partial'
+  | 'suppressed'
+  | 'deduplicated'
+  | 'unrouted'
+  | 'failed'
+  | 'legacy';
+export type OutboxRetryMode = 'immediate' | 'replay';
+export type OutboxPendingPhase = 'first' | 'retry';
+
+export interface OutboxEntry {
+  id: string;
+  eventId: string;
+  idempotencyKey: string;
+  sourceKey: string;
+  status: OutboxStatus;
+  attemptCount: number;
+  maxAttemptCount: number;
+  nextAttemptAt: number;
+  lastError: string | null;
+  lastStatusCode: number | null;
+  createdAt: string;
+  updatedAt: string;
+  deliveredAt: string | null;
+  hubStatus: OutboxHubStatus | null;
+  hubStatusReason: string | null;
+  hubUpdatedAt: string | null;
+  hubAttempt: number | null;
+  retryable: boolean;
+  retryMode: OutboxRetryMode | null;
+  pendingPhase: OutboxPendingPhase | null;
+  purgeable: boolean;
+  title?: string;
+  senderAddress?: string;
+  occurredAt?: string;
+}
+
 export type SourceType = 'email' | 'sms' | 'webhook' | 'custom';
 export type SourceMode = 'pipeline' | 'reply';
 export type RedactionCategory = 'gitleaks' | 'cn_privacy' | 'custom';

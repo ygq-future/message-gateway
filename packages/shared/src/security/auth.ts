@@ -7,6 +7,7 @@ import { createHmac } from 'node:crypto';
 import type { Context, Hono, MiddlewareHandler } from 'hono';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import { z } from 'zod';
+import { readJsonBody } from '../http';
 import { constantTimeEqual } from './crypto';
 
 export class AdminSetupConflictError extends Error {
@@ -201,14 +202,6 @@ const changePasswordBodySchema = z.object({
   newPassword: z.string().min(MIN_ADMIN_PASSWORD_LENGTH),
 });
 
-async function readJsonBody(c: Context): Promise<{ ok: true; data: unknown } | { ok: false }> {
-  try {
-    return { ok: true, data: await c.req.json() };
-  } catch {
-    return { ok: false };
-  }
-}
-
 /**
  * Registers standardized admin authentication endpoints on a Hono admin server:
  * - `GET  <basePath>/status`
@@ -257,11 +250,11 @@ export function registerAdminAuthRoutes(app: Hono, options: AdminAuthRoutesOptio
     if (!options.provider.needsPasswordSetup || !options.provider.setupAdminPassword) {
       return c.json({ ok: false, error: 'Admin password is already configured' }, 409);
     }
-    const body = await readJsonBody(c);
-    if (!body.ok) {
+    const raw = await readJsonBody(c);
+    if (raw === undefined) {
       return c.json({ ok: false, error: 'Invalid JSON request body' }, 400);
     }
-    const parsed = setupPasswordBodySchema.safeParse(body.data);
+    const parsed = setupPasswordBodySchema.safeParse(raw);
     if (!parsed.success) {
       return c.json(
         {
@@ -288,11 +281,11 @@ export function registerAdminAuthRoutes(app: Hono, options: AdminAuthRoutesOptio
     if (options.provider.needsPasswordSetup) {
       return c.json({ ok: false, error: 'Initial admin password setup required' }, 409);
     }
-    const body = await readJsonBody(c);
-    if (!body.ok) {
+    const raw = await readJsonBody(c);
+    if (raw === undefined) {
       return c.json({ ok: false, error: 'Invalid JSON request body' }, 400);
     }
-    const parsed = passwordBodySchema.safeParse(body.data);
+    const parsed = passwordBodySchema.safeParse(raw);
     if (!parsed.success) {
       return c.json({ ok: false, error: 'Password is required' }, 400);
     }
@@ -328,11 +321,11 @@ export function registerAdminAuthRoutes(app: Hono, options: AdminAuthRoutesOptio
         400,
       );
     }
-    const body = await readJsonBody(c);
-    if (!body.ok) {
+    const raw = await readJsonBody(c);
+    if (raw === undefined) {
       return c.json({ ok: false, error: 'Invalid JSON request body' }, 400);
     }
-    const parsed = changePasswordBodySchema.safeParse(body.data);
+    const parsed = changePasswordBodySchema.safeParse(raw);
     if (!parsed.success) {
       return c.json(
         {

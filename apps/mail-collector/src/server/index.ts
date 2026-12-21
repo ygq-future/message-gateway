@@ -2,7 +2,6 @@ import { createHealthPayload } from '@mg/shared';
 import { Hono } from 'hono';
 import { registerAdminAccountRoutes } from './routes/admin-accounts';
 import { registerAdminOperationRoutes } from './routes/admin-operations';
-import { registerAdminSettingsRoutes } from './routes/admin-settings';
 import type { MailCollectorRuntime } from './runtime';
 
 /**
@@ -16,7 +15,6 @@ export function createMailCollectorApp(runtime: MailCollectorRuntime): Hono {
 
   registerAdminAccountRoutes(app, runtime);
   registerAdminOperationRoutes(app, runtime);
-  registerAdminSettingsRoutes(app, runtime);
 
   app.all('*', (c) => c.json({ ok: false, error: 'Not Found' }, 404));
 

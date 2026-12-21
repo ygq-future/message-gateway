@@ -132,4 +132,15 @@ export function createWebhookHubAdminApp(
 export type { ChatGatewayPort, ChannelsSyncResult } from './gateway/client';
 export type { MailboxDiscovery, MailSourcePort } from './sources/internal';
 export type { InternalMailIngestInput, InternalMailIngestResult } from './ingress/internal-mail';
+export {
+  WEBHOOK_HUB_MIGRATIONS_TABLE,
+  WEBHOOK_HUB_SYSTEM_SETTINGS_TABLE,
+  openWebhookHubDatabase,
+  systemSettings as webhookHubSystemSettings,
+} from './db';
+export {
+  GUARD_SETTINGS_SETTING_KEY,
+  OUTBOUND_PROXY_SETTING_KEY,
+  setGuardSettings,
+} from './settings';
 export * from './runtime';

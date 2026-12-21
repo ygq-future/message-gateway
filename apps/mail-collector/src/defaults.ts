@@ -38,11 +38,6 @@ export const MAIL_CONSOLE_QUERY_LIMITS = {
   maxOffset: 100_000,
 } as const;
 
-/** Global and per-account IMAP proxy defaults. */
-export const MAIL_PROXY_DEFAULTS = {
-  maxUrlLength: 2048,
-} as const;
-
 /** Truncation applied to error text persisted or shown to operators. */
 export const MAIL_DIAGNOSTICS_LIMITS = {
   errorMessageMaxChars: 500,

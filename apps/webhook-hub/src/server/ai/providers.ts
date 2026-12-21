@@ -14,13 +14,13 @@ import {
 import { type AiProviderConfig, type AiTokenUsage } from './types';
 import { SettingValidationError, readSetting, writeSetting } from '../settings';
 import {
-  aiProxyModeOf,
-  aiProxyModeSchema,
-  aiProxyUrlFieldSchema,
-  resolveAiProviderProxyPatch,
-  resolveCreateAiProviderProxy,
-  type AiProxyMode,
-} from './proxy';
+  proxyModeOf,
+  proxyModeSchema,
+  proxyUrlFieldSchema,
+  resolveCreateProxy,
+  resolveProxyPatch,
+  type ProxyMode,
+} from '@mg/shared/proxy';
 
 export const AI_MASTER_SWITCH_SETTING_KEY = 'ai.master.enabled';
 /** One JSON row holding the operator-editable prompt policy; absent means built-in defaults. */
@@ -47,8 +47,8 @@ export const createAiProviderSchema = z
       .max(AI_LIMITS.maxPriority)
       .default(AI_DEFAULTS.priority),
     enabled: z.boolean().default(AI_DEFAULTS.enabled),
-    proxyMode: aiProxyModeSchema.optional(),
-    proxyUrl: aiProxyUrlFieldSchema.optional(),
+    proxyMode: proxyModeSchema.optional(),
+    proxyUrl: proxyUrlFieldSchema.optional(),
   })
   .superRefine((value, ctx) => {
     if (value.proxyMode === 'custom' && !value.proxyUrl) {
@@ -76,8 +76,8 @@ export const updateAiProviderSchema = z.object({
   timeoutMs: timeoutMsSchema.optional(),
   priority: z.number().int().min(AI_LIMITS.minPriority).max(AI_LIMITS.maxPriority).optional(),
   enabled: z.boolean().optional(),
-  proxyMode: aiProxyModeSchema.optional(),
-  proxyUrl: aiProxyUrlFieldSchema.optional(),
+  proxyMode: proxyModeSchema.optional(),
+  proxyUrl: proxyUrlFieldSchema.optional(),
 });
 export type UpdateAiProviderInput = z.infer<typeof updateAiProviderSchema>;
 
@@ -104,7 +104,7 @@ export interface AiProviderAdminView {
   timeoutMs: number;
   priority: number;
   enabled: boolean;
-  proxyMode: AiProxyMode;
+  proxyMode: ProxyMode;
   proxyUrl: string | null;
   hasApiKey: boolean;
   configVersion: number;
@@ -145,7 +145,7 @@ function rowToAdminView(row: AiProviderRow): AiProviderAdminView {
     timeoutMs: row.timeoutMs,
     priority: row.priority,
     enabled: row.enabled,
-    proxyMode: aiProxyModeOf(row),
+    proxyMode: proxyModeOf(row),
     proxyUrl: row.proxyMode === 'custom' ? row.proxyUrl : null,
     hasApiKey: row.apiKeyEnc.length > 0,
     configVersion: row.configVersion,
@@ -181,7 +181,7 @@ function rowToProviderConfig(row: AiProviderRow, encryptKey: string): AiProvider
     timeoutMs: row.timeoutMs,
     priority: row.priority,
     enabled: row.enabled,
-    proxyMode: aiProxyModeOf(row),
+    proxyMode: proxyModeOf(row),
     proxyUrl: row.proxyUrl ?? null,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
@@ -335,7 +335,7 @@ export function createAiProvider(
   encryptKey: string,
   nowMs = Date.now(),
 ): AiProviderAdminView {
-  const proxy = resolveCreateAiProviderProxy(input.proxyMode, input.proxyUrl);
+  const proxy = resolveCreateProxy(input.proxyMode, input.proxyUrl);
   if (!proxy.ok) throw new SettingValidationError(proxy.error);
   const id = randomUUID();
   const nowIso = new Date(nowMs).toISOString();
@@ -370,7 +370,7 @@ export function updateAiProvider(
   const existing = handle.db.select().from(aiProviders).where(eq(aiProviders.id, id)).get();
   if (!existing) return undefined;
 
-  const proxy = resolveAiProviderProxyPatch(existing, patch);
+  const proxy = resolveProxyPatch(existing, patch);
   if (!proxy.ok) throw new SettingValidationError(proxy.error);
   const trimmedKey = patch.apiKey?.trim();
   const nextBaseUrl = patch.baseUrl ?? existing.baseUrl;

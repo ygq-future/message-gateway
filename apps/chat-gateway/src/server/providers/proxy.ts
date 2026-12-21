@@ -1,5 +1,4 @@
-import { normalizeHttpProxyUrl, resolveEffectiveProxyUrl } from '@mg/shared/proxy';
-import { PROXY_DEFAULTS } from '../../defaults';
+import { resolveEffectiveProxyUrl, validateHttpProxyUrl } from '@mg/shared/proxy';
 import { PushDeliveryError } from './types';
 
 export {
@@ -14,27 +13,14 @@ export {
 
 /** Validates a configured proxy URL, failing closed when it cannot be used. */
 export function normalizeProviderProxyUrl(raw: string): string {
-  const trimmed = raw.trim();
-  if (trimmed.length === 0) {
-    throw new PushDeliveryError('Proxy URL is empty', {
+  const result = validateHttpProxyUrl(raw, { label: 'Proxy URL' });
+  if (!result.ok) {
+    throw new PushDeliveryError(result.error, {
       code: 'PROXY_CONFIG_ERROR',
       retryable: false,
     });
   }
-  if (trimmed.length > PROXY_DEFAULTS.maxUrlLength) {
-    throw new PushDeliveryError('Proxy URL is too long', {
-      code: 'PROXY_CONFIG_ERROR',
-      retryable: false,
-    });
-  }
-  const normalized = normalizeHttpProxyUrl(trimmed);
-  if (!normalized) {
-    throw new PushDeliveryError('Proxy URL must be a valid http:// or https:// URL', {
-      code: 'PROXY_CONFIG_ERROR',
-      retryable: false,
-    });
-  }
-  return normalized;
+  return result.url;
 }
 
 /**
@@ -48,7 +34,6 @@ export function resolveProviderProxyUrl(
   globalProxyUrl: string | null,
 ): string | null {
   const result = resolveEffectiveProxyUrl(mode, accountProxyUrl, globalProxyUrl, {
-    maxLength: PROXY_DEFAULTS.maxUrlLength,
     label: 'Proxy URL',
     modeNoun: 'provider proxy',
   });

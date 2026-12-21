@@ -1,4 +1,4 @@
-import { generateRandomHex } from '@mg/shared';
+import { formatZodIssues, generateRandomHex } from '@mg/shared';
 import type { Hono } from 'hono';
 import { z } from 'zod';
 import type { WebhookHubRuntime } from '../runtime';
@@ -12,13 +12,6 @@ import {
   SourceValidationError,
   updateSource,
 } from '../sources/repository';
-
-function formatIssues(error: z.ZodError) {
-  return error.issues.map((issue) => ({
-    path: issue.path.join('.'),
-    message: issue.message,
-  }));
-}
 
 export function registerAdminSourceRoutes(app: Hono, runtime: WebhookHubRuntime): void {
   app.get('/api/discovery/mailboxes', async (c) => {
@@ -55,7 +48,7 @@ export function registerAdminSourceRoutes(app: Hono, runtime: WebhookHubRuntime)
     const parsed = createSourceSchema.safeParse(rawBody);
     if (!parsed.success) {
       return c.json(
-        { ok: false, error: 'Invalid source payload', issues: formatIssues(parsed.error) },
+        { ok: false, error: 'Invalid source payload', issues: formatZodIssues(parsed.error) },
         400,
       );
     }
@@ -94,7 +87,7 @@ export function registerAdminSourceRoutes(app: Hono, runtime: WebhookHubRuntime)
     const parsed = updateSourceSchema.safeParse(rawBody);
     if (!parsed.success) {
       return c.json(
-        { ok: false, error: 'Invalid source payload', issues: formatIssues(parsed.error) },
+        { ok: false, error: 'Invalid source payload', issues: formatZodIssues(parsed.error) },
         400,
       );
     }
@@ -115,7 +108,7 @@ export function registerAdminSourceRoutes(app: Hono, runtime: WebhookHubRuntime)
       }
       if (err instanceof z.ZodError) {
         return c.json(
-          { ok: false, error: 'Invalid source payload', issues: formatIssues(err) },
+          { ok: false, error: 'Invalid source payload', issues: formatZodIssues(err) },
           400,
         );
       }

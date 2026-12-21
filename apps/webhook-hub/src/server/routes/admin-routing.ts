@@ -1,3 +1,4 @@
+import { formatZodIssues } from '@mg/shared';
 import type { Hono } from 'hono';
 import type { WebhookHubRuntime } from '../runtime';
 import { getAiReadiness, validateRuleAiChange } from '../ai/readiness';
@@ -18,7 +19,6 @@ import {
   routingRuleOrderSchema,
   routingRulePatchSchema,
 } from '../routing/types';
-import { formatZodIssues } from './validation';
 
 export function registerAdminRoutingRoutes(app: Hono, runtime: WebhookHubRuntime): void {
   app.get('/api/routing/rules', (c) => {

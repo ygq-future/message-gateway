@@ -1,4 +1,4 @@
-import { canonicalEventSchema } from '@mg/shared';
+import { canonicalEventSchema, formatZodIssues, readJsonBody } from '@mg/shared';
 import { and, desc, eq, gte, inArray, sql } from 'drizzle-orm';
 import type { Context, Hono } from 'hono';
 import { z } from 'zod';
@@ -13,8 +13,8 @@ import {
   retryModeFor,
 } from '../outbox/status';
 import { OUTBOX_STATUSES } from '../outbox/worker';
+import { getStoredGlobalMailProxyUrl } from '../proxy';
 import type { MailCollectorRuntime } from '../runtime';
-import { formatIssues, readJsonBody } from './http';
 
 const listQuerySchema = z.object({
   accountId: z.string().trim().min(1).optional(),
@@ -121,6 +121,10 @@ export function readOutboxEntries(runtime: MailCollectorRuntime, ids: string[]) 
 }
 
 export function registerAdminOperationRoutes(app: Hono, runtime: MailCollectorRuntime): void {
+  // Read-only proxy view for mailbox editors; global proxy writes go through Hub settings.
+  app.get('/api/settings', (c) =>
+    c.json({ ok: true, settings: { proxyUrl: getStoredGlobalMailProxyUrl(runtime.db) } }),
+  );
   app.get('/api/overview', (c) => {
     const nowMs = runtime.now();
     const sinceIso = new Date(nowMs - MAIL_CONSOLE_DEFAULTS.overviewWindowMs).toISOString();
@@ -187,7 +191,7 @@ export function registerAdminOperationRoutes(app: Hono, runtime: MailCollectorRu
     const parsed = listQuerySchema.safeParse(c.req.query());
     if (!parsed.success) {
       return c.json(
-        { ok: false, error: 'Invalid poll log query', issues: formatIssues(parsed.error) },
+        { ok: false, error: 'Invalid poll log query', issues: formatZodIssues(parsed.error) },
         400,
       );
     }
@@ -221,7 +225,7 @@ export function registerAdminOperationRoutes(app: Hono, runtime: MailCollectorRu
     const parsed = outboxQuerySchema.safeParse(c.req.query());
     if (!parsed.success) {
       return c.json(
-        { ok: false, error: 'Invalid outbox query', issues: formatIssues(parsed.error) },
+        { ok: false, error: 'Invalid outbox query', issues: formatZodIssues(parsed.error) },
         400,
       );
     }
@@ -253,7 +257,7 @@ export function registerAdminOperationRoutes(app: Hono, runtime: MailCollectorRu
     const parsed = batchFilterSchema.safeParse(raw);
     if (!parsed.success) {
       return c.json(
-        { ok: false, error: 'Invalid retry payload', issues: formatIssues(parsed.error) },
+        { ok: false, error: 'Invalid retry payload', issues: formatZodIssues(parsed.error) },
         400,
       );
     }
@@ -288,7 +292,7 @@ export function registerAdminOperationRoutes(app: Hono, runtime: MailCollectorRu
     const parsed = batchFilterSchema.safeParse(raw);
     if (!parsed.success) {
       return c.json(
-        { ok: false, error: 'Invalid purge payload', issues: formatIssues(parsed.error) },
+        { ok: false, error: 'Invalid purge payload', issues: formatZodIssues(parsed.error) },
         400,
       );
     }

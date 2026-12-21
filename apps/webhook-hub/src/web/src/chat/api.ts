@@ -1,6 +1,5 @@
 import type { PushFormat, PushProviderType } from '@mg/shared/contracts';
 import {
-  HubApiError,
   formatTimestamp as formatShortTimestamp,
   queryString,
   requestJson as hubRequestJson,
@@ -8,10 +7,9 @@ import {
   type AuditListItem,
   type AuditStatus,
   type MessageOutcome,
+  type OutboxEntry,
+  type OutboxStatus,
 } from '../api';
-import type { OutboxEntry, OutboxStatus } from '../mail/api';
-
-export { HubApiError as GatewayApiError };
 
 export type ProviderProxyMode = 'inherit' | 'direct' | 'custom';
 export type ProviderTargetType = 'c2c' | 'group' | 'chat';
@@ -246,8 +244,6 @@ function requestJson<T>(
 ): Promise<T> {
   return hubRequestJson<T>(path.replace(/^\/api/, '/api/chat'), init);
 }
-
-export { HubApiError };
 
 export const gatewayApi = {
   // Providers

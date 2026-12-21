@@ -10,6 +10,7 @@
     ".": "./src/index.ts",
     "./tokens.css": "./src/tokens.css",
     "./theme": "./src/theme.tsx",
+    "./theme-core": "./src/theme-core.ts",
     "./i18n": "./src/i18n/index.tsx"
   },
   "dependencies": {

@@ -187,14 +187,20 @@ describe('theme-core', () => {
     expect(metaContent).toBe('light dark');
   });
 
-  test('the console embeds an anti-FOUC script matching canonical behavior', () => {
+  test('the console injects the canonical anti-FOUC script at build/dev time', () => {
     const htmlPath = path.resolve(import.meta.dir, '../../../apps/webhook-hub/src/web/index.html');
     const html = readFileSync(htmlPath, 'utf8');
     expect(html).toContain('<meta name="color-scheme" content="light dark" />');
+    expect(html).toContain('<!--MG_THEME_ANTI_FOUC-->');
 
-    const match = html.match(/<script>([\s\S]*?)<\/script>/);
-    expect(match).not.toBeNull();
-    const scriptBody = match?.[1] ?? '';
+    const viteConfigPath = path.resolve(
+      import.meta.dir,
+      '../../../apps/webhook-hub/vite.config.ts',
+    );
+    const viteConfig = readFileSync(viteConfigPath, 'utf8');
+    expect(viteConfig).toContain('@mg/ui/theme-core');
+    expect(viteConfig).toContain('THEME_ANTI_FOUC_SCRIPT');
+    expect(viteConfig).toContain('<!--MG_THEME_ANTI_FOUC-->');
 
     const classes = new Set<string>();
     const dataset: Record<string, string> = {};
@@ -224,7 +230,7 @@ describe('theme-core', () => {
       }),
     };
 
-    vm.runInNewContext(scriptBody, {
+    vm.runInNewContext(THEME_ANTI_FOUC_SCRIPT, {
       window: { matchMedia: () => ({ matches: false }) },
       document: fakeDoc,
       localStorage: createMemoryStorage({ 'mg-theme': 'dark', 'mg-locale': 'en-US' }),

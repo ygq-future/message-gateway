@@ -1,6 +1,6 @@
 import type { ProxyMode } from '@mg/shared';
+import { redactProxyCredentials } from '@mg/shared/proxy';
 import { FormField, Input, RadioGroup, useI18n } from '@mg/ui';
-import { redactProxyUrlCredentials } from '../mail/presentation';
 
 interface ProxyFieldsProps {
   mode: ProxyMode;
@@ -38,7 +38,7 @@ export function ProxyFields({
       </div>
       {mode === 'inherit' && globalUrl ? (
         <span className="truncate font-mono text-xs text-fg-muted">
-          {redactProxyUrlCredentials(globalUrl)}
+          {redactProxyCredentials(globalUrl)}
         </span>
       ) : null}
       {mode === 'custom' ? (

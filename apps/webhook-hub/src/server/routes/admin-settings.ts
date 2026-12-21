@@ -1,5 +1,10 @@
 import type { Hono } from 'hono';
-import { mailDedupSettingsSchema } from '@mg/shared';
+import {
+  PROXY_URL_MAX_LENGTH,
+  formatZodIssues,
+  mailDedupSettingsSchema,
+  readJsonBody,
+} from '@mg/shared';
 import { INTERNAL_MAIL_RETENTION_DAYS_MAX } from '../../defaults';
 import { mailDedupSummary, saveMailDedup, clearMailDedup } from '../ingress/mail-dedup';
 import {
@@ -13,7 +18,6 @@ import {
 } from '../settings';
 import { z } from 'zod';
 import type { WebhookHubRuntime } from '../runtime';
-import { formatZodIssues } from './validation';
 
 const internalMailRetentionSchema = z.object({
   retainRawPayload: z.boolean(),
@@ -22,7 +26,7 @@ const internalMailRetentionSchema = z.object({
 
 const updateSettingsSchema = z
   .object({
-    defaultProxyUrl: z.union([z.string().trim().max(2048), z.null()]).optional(),
+    defaultProxyUrl: z.union([z.string().trim().max(PROXY_URL_MAX_LENGTH), z.null()]).optional(),
     auditRetentionDays: z.number().int().optional(),
     internalMailRetention: internalMailRetentionSchema.optional(),
   })
@@ -52,10 +56,8 @@ export function registerAdminSettingsRoutes(
   const summary = () => mailDedupSummary(runtime.db, runtime.now());
   app.get('/api/settings/mail-dedup', (c) => c.json(summary()));
   app.put('/api/settings/mail-dedup', async (c) => {
-    let raw: unknown;
-    try {
-      raw = await c.req.json();
-    } catch {
+    const raw = await readJsonBody(c);
+    if (raw === undefined) {
       return c.json({ ok: false, error: 'Invalid JSON request body' }, 400);
     }
     const result = mailDedupSettingsSchema.safeParse(raw);
@@ -81,10 +83,8 @@ export function registerAdminSettingsRoutes(
   });
 
   app.put('/api/settings', async (c) => {
-    let rawBody: unknown;
-    try {
-      rawBody = await c.req.json();
-    } catch {
+    const rawBody = await readJsonBody(c);
+    if (rawBody === undefined) {
       return c.json({ ok: false, error: 'Invalid JSON request body' }, 400);
     }
     const parsed = updateSettingsSchema.safeParse(rawBody);

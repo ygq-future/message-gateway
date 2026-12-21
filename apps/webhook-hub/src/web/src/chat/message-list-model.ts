@@ -1,6 +1,5 @@
 import type { BadgeTone, TranslateFn } from '@mg/ui';
-import type { AiPipelineStatus, AuditStatus, MessageOutcome } from '../api';
-import type { OutboxStatus } from '../mail/api';
+import type { AiPipelineStatus, AuditStatus, MessageOutcome, OutboxStatus } from '../api';
 import { auditStatusBadge } from '../presentation';
 import type {
   DeliveryJobStatus,

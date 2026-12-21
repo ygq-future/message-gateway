@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { pushProviderTypeSchema } from '@mg/shared';
+import { formatZodIssues, pushProviderTypeSchema } from '@mg/shared';
 import { and, asc, eq } from 'drizzle-orm';
 import type { Context, Hono } from 'hono';
 import { z } from 'zod';
@@ -61,13 +61,6 @@ const updateChannelBindingSchema = z.object({
   targetLabel: z.string().trim().max(PAYLOAD_LIMITS.targetLabelChars).nullable().optional(),
   enabled: z.boolean().optional(),
 });
-
-function formatIssues(err: z.ZodError) {
-  return err.issues.map((issue) => ({
-    path: issue.path.join('.'),
-    message: issue.message,
-  }));
-}
 
 export function registerAdminChannelRoutes(app: Hono, runtime: ChatGatewayRuntime): void {
   // ---------------------------------------------------------------------------
@@ -177,7 +170,7 @@ export function registerAdminChannelRoutes(app: Hono, runtime: ChatGatewayRuntim
         {
           ok: false,
           error: 'Invalid channel alias payload',
-          issues: formatIssues(parsed.error),
+          issues: formatZodIssues(parsed.error),
         },
         400,
       );
@@ -234,7 +227,7 @@ export function registerAdminChannelRoutes(app: Hono, runtime: ChatGatewayRuntim
         {
           ok: false,
           error: 'Invalid channel alias update payload',
-          issues: formatIssues(parsed.error),
+          issues: formatZodIssues(parsed.error),
         },
         400,
       );
@@ -421,7 +414,7 @@ export function registerAdminChannelRoutes(app: Hono, runtime: ChatGatewayRuntim
         {
           ok: false,
           error: 'Invalid channel binding payload',
-          issues: formatIssues(parsed.error),
+          issues: formatZodIssues(parsed.error),
         },
         400,
       );
@@ -445,7 +438,7 @@ export function registerAdminChannelRoutes(app: Hono, runtime: ChatGatewayRuntim
         {
           ok: false,
           error: 'Invalid channel binding payload',
-          issues: formatIssues(parsed.error),
+          issues: formatZodIssues(parsed.error),
         },
         400,
       );
@@ -479,7 +472,7 @@ export function registerAdminChannelRoutes(app: Hono, runtime: ChatGatewayRuntim
         {
           ok: false,
           error: 'Invalid channel binding update payload',
-          issues: formatIssues(parsed.error),
+          issues: formatZodIssues(parsed.error),
         },
         400,
       );
@@ -572,7 +565,7 @@ export function registerAdminChannelRoutes(app: Hono, runtime: ChatGatewayRuntim
     const parsed = createDestinationSchema.safeParse(rawBody);
     if (!parsed.success) {
       return c.json(
-        { ok: false, error: 'Invalid destination payload', issues: formatIssues(parsed.error) },
+        { ok: false, error: 'Invalid destination payload', issues: formatZodIssues(parsed.error) },
         400,
       );
     }
@@ -606,7 +599,7 @@ export function registerAdminChannelRoutes(app: Hono, runtime: ChatGatewayRuntim
     const parsed = updateDestinationSchema.safeParse(rawBody);
     if (!parsed.success) {
       return c.json(
-        { ok: false, error: 'Invalid destination payload', issues: formatIssues(parsed.error) },
+        { ok: false, error: 'Invalid destination payload', issues: formatZodIssues(parsed.error) },
         400,
       );
     }
@@ -629,7 +622,7 @@ export function registerAdminChannelRoutes(app: Hono, runtime: ChatGatewayRuntim
     const parsed = destinationTestPushSchema.safeParse(rawBody);
     if (!parsed.success) {
       return c.json(
-        { ok: false, error: 'Invalid test push payload', issues: formatIssues(parsed.error) },
+        { ok: false, error: 'Invalid test push payload', issues: formatZodIssues(parsed.error) },
         400,
       );
     }
@@ -660,7 +653,7 @@ export function registerAdminChannelRoutes(app: Hono, runtime: ChatGatewayRuntim
         {
           ok: false,
           error: 'Invalid destination group payload',
-          issues: formatIssues(parsed.error),
+          issues: formatZodIssues(parsed.error),
         },
         400,
       );
@@ -684,7 +677,7 @@ export function registerAdminChannelRoutes(app: Hono, runtime: ChatGatewayRuntim
         {
           ok: false,
           error: 'Invalid destination group payload',
-          issues: formatIssues(parsed.error),
+          issues: formatZodIssues(parsed.error),
         },
         400,
       );
@@ -708,7 +701,7 @@ export function registerAdminChannelRoutes(app: Hono, runtime: ChatGatewayRuntim
         {
           ok: false,
           error: 'Invalid switch provider payload',
-          issues: formatIssues(parsed.error),
+          issues: formatZodIssues(parsed.error),
         },
         400,
       );
