@@ -34,6 +34,6 @@ export * from './outbox/worker';
 export * from './presets';
 export * from './proxy';
 export { readOutboxEntries } from './routes/admin-operations';
-export * from './routes/internal';
+export * from './mailbox-summaries';
 export * from './runtime';
 export * from './settings';

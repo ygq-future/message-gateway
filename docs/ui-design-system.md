@@ -1,10 +1,10 @@
 # UI Design System & Frontend Foundation Contract (`@mg/ui`)
 
-本文档定义 Message Gateway 三个独立 Web 管理后台（Mail Collector、Webhook Hub、Chat Gateway）共享的前端底座规范，将在业务开发前作为第一个前端切片落地到 `packages/ui`（`@mg/ui`）。
+本文档定义 Message Gateway 统一管理控制台（Webhook Hub `:3001`，内含邮件采集、中枢处理与消息推送视图）共享的前端底座规范，落地于 `packages/ui`（`@mg/ui`）。
 
 ## 1. 包定位与依赖选型
 
-- **共享包**：`packages/ui`（`@mg/ui`），仅供三个应用的 `src/web` 消费，禁止包含业务接口调用或服务特有状态。
+- **共享包**：`packages/ui`（`@mg/ui`），供统一管理后台消费，禁止包含业务接口调用或服务特有状态。
 - **核心依赖**：
   - 无头交互原语：`@base-ui/react`（React 19 原生，统一封装 Select / Switch / Checkbox / Dialog / Drawer / Popover / Tabs / Tooltip / Toast，**禁止在业务页面直接使用浏览器原生 `<select>`、裸 `<input type="checkbox">` 或数字微调框**）
   - 图标：`lucide-react`
@@ -68,7 +68,7 @@
 
 - **首批语言**：简体中文（`zh-CN`，默认）与英文（`en-US`）。
 - **实现架构**：`packages/ui` 内置零依赖强类型 i18n 模块：
-  - 按领域拆分 4 个词典命名空间：`common`（通用控件/状态/主题/语言）、`collector`、`hub`、`gateway`；
+  - 按领域拆分 4 个词典命名空间：`common`（通用控件/状态/主题/语言）、`collector`、`hub`（可按子功能拆分为 `hub-*.ts` 并由 `hub.ts` 汇总）、`gateway`；
   - 通过 TypeScript 类型推导约束 `t(key, params)` 的 key 存在性与插值变量类型，任何漏翻或拼写错误在 `bun run quality` 的 `typecheck` 阶段直接报错；
   - 语言偏好持久化在 `localStorage`（键 `mg-locale`）并实时同步 `<html lang>`。
 
@@ -76,7 +76,7 @@
 
 ## 6. `@mg/ui` 首批共享组件清单
 
-- **布局与导航**：`AppShell`（响应式侧栏 + 移动端抽屉 + 顶栏）、`PageHeader`、`ModuleSwitcher`（可选跨模块跳转器）、`ThemeToggle`、`LocaleToggle`
+- **布局与导航**：`AppShell`（响应式侧栏 + 移动端抽屉 + 顶栏）、`PageHeader`、`ThemeToggle`、`LocaleToggle`
 - **数据展示**：`ResponsiveTable`（桌面表格 + 移动端卡片双视图）、`StatCard`、`Badge`、`CodeBlock`（等宽 + 一键复制）、`DiffHighlight`（字符级脱敏/还原高亮）、`EmptyState`、`Skeleton`
 - **表单与操作**：`Button`、`Input`、`SecretInput`（显隐切换 + 编辑留空占位）、`Textarea`、`Select`、`Switch`、`Checkbox`、`RadioGroup`、`Tabs`、`FormField`
 - **反馈与浮层**：`Dialog`、`Drawer`（桌面右抽屉 / 移动底抽屉）、`ConfirmDialog`、`Popover`、`Tooltip`、`Toast`、`StepWizard`

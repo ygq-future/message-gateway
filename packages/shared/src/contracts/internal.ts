@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-/** Internal Mail Collector → Webhook Hub mailbox discovery contract (`GET /internal/v1/mailboxes`). */
+/** In-process Mail Collector → Webhook Hub mailbox discovery contract. */
 export const mailboxSummarySchema = z.object({
   id: z.string().min(1),
   name: z.string().min(1),

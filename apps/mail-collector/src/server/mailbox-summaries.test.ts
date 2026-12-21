@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { INTERNAL_MAIL_SOURCE_KEY, mailboxListResponseSchema } from '@mg/shared';
-import { mailAccounts } from '../db';
-import type { MailCollectorRuntime } from '../runtime';
-import { createTestApp, createTestRuntime } from '../testing';
-import { getMailboxListPayload, listMailboxSummaries } from './internal';
+import { mailAccounts } from './db';
+import type { MailCollectorRuntime } from './runtime';
+import { createTestApp, createTestRuntime } from './testing';
+import { listMailboxSummaries } from './mailbox-summaries';
 
 const runtimes: MailCollectorRuntime[] = [];
 const NOW_ISO = '2026-12-12T02:00:00.000Z';
@@ -53,7 +53,8 @@ describe('mail-collector in-process mailbox discovery', () => {
     seedMailbox(runtime, 'mailbox-work', 'work@example.test');
     const app = createTestApp(runtime);
 
-    const payload = mailboxListResponseSchema.parse(getMailboxListPayload(runtime));
+    const summaries = listMailboxSummaries(runtime.db);
+    const payload = mailboxListResponseSchema.parse({ ok: true, mailboxes: summaries });
     expect(payload.mailboxes).toHaveLength(1);
     expect(payload.mailboxes[0]).toMatchObject({
       id: 'mailbox-work',
@@ -62,7 +63,6 @@ describe('mail-collector in-process mailbox discovery', () => {
       enabled: true,
       lastPollStatus: 'success',
     });
-    expect(listMailboxSummaries(runtime.db)).toHaveLength(1);
     expect(JSON.stringify(payload)).not.toContain('secretEnc');
 
     for (const path of ['/internal/v1/mailboxes', '/api/mailboxes']) {

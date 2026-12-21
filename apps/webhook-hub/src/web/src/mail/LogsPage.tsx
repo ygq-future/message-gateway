@@ -209,9 +209,11 @@ export function LogsPage({ embedded = false }: { embedded?: boolean } = {}) {
           <PageHeader
             title={t('collector.logs.title')}
             meta={
-              <Badge tone="neutral" mono>
-                {typeof window === 'undefined' ? t('collector.service.port') : window.location.host}
-              </Badge>
+              typeof window === 'undefined' ? undefined : (
+                <Badge tone="neutral" mono>
+                  {window.location.host}
+                </Badge>
+              )
             }
           />
         </div>

@@ -16,7 +16,7 @@ export const healthPayloadSchema = z.object({
   ok: z.literal(true),
   service: serviceNameSchema,
   version: z.string().regex(/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/),
-  status: z.literal('skeleton'),
+  status: z.literal('ok'),
 });
 export type HealthPayload = z.infer<typeof healthPayloadSchema>;
 
@@ -25,6 +25,6 @@ export function createHealthPayload(service: ServiceName): HealthPayload {
     ok: true,
     service,
     version: APP_VERSION,
-    status: 'skeleton',
+    status: 'ok',
   };
 }

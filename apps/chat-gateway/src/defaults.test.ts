@@ -6,7 +6,7 @@ import {
   HTTP_LIMITS,
   QUOTA_DEFAULTS,
   QUOTA_LIMITS,
-} from '../defaults';
+} from './defaults';
 import {
   DEFAULT_GATEWAY_SETTINGS,
   deliveryJobs,
@@ -15,9 +15,9 @@ import {
   readGatewaySettings,
   updateGatewaySettings,
   type ChatGatewayDbHandle,
-} from './db';
-import { createDefaultProviderRegistry } from './providers';
-import { DeliveryWorker } from './worker/delivery-worker';
+} from './server/db';
+import { createDefaultProviderRegistry } from './server/providers';
+import { DeliveryWorker } from './server/worker/delivery-worker';
 
 let handle: ChatGatewayDbHandle | null = null;
 

@@ -1,10 +1,7 @@
-import { DEFAULT_PORTS } from '@mg/shared/defaults';
 import { defineDictionary } from './types';
 
 export const collectorDictionary = defineDictionary({
   'zh-CN': {
-    'service.port': `:${DEFAULT_PORTS.mailCollector}`,
-
     'accounts.createTitle': '新增邮箱账号',
     'accounts.editTitle': '编辑邮箱账号',
     'accounts.monitoring.idle': 'IDLE 监听中',
@@ -154,8 +151,6 @@ export const collectorDictionary = defineDictionary({
     'errors.proxyError': '代理连接失败，请检查代理地址或网络。',
   },
   'en-US': {
-    'service.port': `:${DEFAULT_PORTS.mailCollector}`,
-
     'accounts.createTitle': 'Add Mail Account',
     'accounts.editTitle': 'Edit Mail Account',
     'accounts.monitoring.idle': 'IDLE active',

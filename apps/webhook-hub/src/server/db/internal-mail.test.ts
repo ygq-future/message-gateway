@@ -8,11 +8,11 @@ import {
   openWebhookHubDatabase,
   WEBHOOK_HUB_MIGRATIONS,
   WEBHOOK_HUB_MIGRATIONS_TABLE,
-} from '../index';
-import { sources, systemSettings } from '../schema';
-import { getInternalMailRetention, setInternalMailRetention } from '../../settings';
-import { listAiProviders } from '../../ai/providers';
-import { listRoutingRules } from '../../routing/store';
+} from './index';
+import { sources, systemSettings } from './schema';
+import { getInternalMailRetention, setInternalMailRetention } from '../settings';
+import { listAiProviders } from '../ai/providers';
+import { listRoutingRules } from '../routing/store';
 
 const tempDatabases: string[] = [];
 

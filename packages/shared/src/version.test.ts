@@ -8,6 +8,7 @@ describe('@mg/shared health & version contract', () => {
     expect(parsed.version).toBe(APP_VERSION);
     expect(parsed.service).toBe('webhook-hub');
     expect(parsed.ok).toBe(true);
+    expect(parsed.status).toBe('ok');
   });
 
   it('rejects malformed version strings in health payloads', () => {
@@ -15,7 +16,7 @@ describe('@mg/shared health & version contract', () => {
       ok: true,
       service: 'chat-gateway',
       version: 'not-a-semver',
-      status: 'skeleton',
+      status: 'ok',
     });
     expect(result.success).toBe(false);
   });

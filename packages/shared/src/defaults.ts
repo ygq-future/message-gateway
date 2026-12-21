@@ -1,10 +1,8 @@
 /** Browser-safe defaults shared by the service listeners, launch scripts and consoles. */
 export const DEFAULT_LISTEN_HOST = '127.0.0.1';
 export const DEFAULT_PORTS = {
-  mailCollector: 3100,
   webhookHubPublic: 3000,
   webhookHubAdmin: 3001,
-  chatGateway: 3200,
 } as const;
 
 export const MIN_ADMIN_PASSWORD_LENGTH = 8;
