@@ -133,8 +133,7 @@ export function AiPolicyDrawer({
     setValidation(undefined);
     setSaving(true);
     try {
-      const payload = aiReady ? toPolicyPayload(draft) : { ignoreWords: draft.ignoreWords.trim() };
-      const response = await hubApi.updateAiPolicy(payload);
+      const response = await hubApi.updateAiPolicy(toPolicyPayload(draft));
       toast.notify({ tone: 'success', title: t('hub.ai.policy.savedToast') });
       formDraft.markSaved(toPolicyDraft(response.policy));
       onSaved(response.policy);
@@ -172,7 +171,7 @@ export function AiPolicyDrawer({
 
         {AI_POLICY_SECTIONS.map((section) => {
           const value = draft[section];
-          const sectionLocked = !aiReady && section !== 'ignoreWords';
+          const sectionLocked = !aiReady;
           const sectionError =
             validation?.section === section
               ? t(validation.errorKey, { max: AI_POLICY_MAX_CHARS })
@@ -243,7 +242,7 @@ export function AiPolicyDrawer({
           <Button type="button" variant="outline" onClick={close} disabled={saving}>
             {t('common.action.cancel')}
           </Button>
-          <Button type="submit" loading={saving}>
+          <Button type="submit" loading={saving} disabled={!aiReady}>
             {t('common.action.save')}
           </Button>
         </StickyFormActions>

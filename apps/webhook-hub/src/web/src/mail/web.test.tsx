@@ -514,7 +514,7 @@ describe('Mail management', () => {
       'AI judged the category out of notification scope',
     );
     expect(hubStatusReasonText(tZh, 'ai_should_notify_false')).toBe('AI 判断无需通知');
-    expect(hubStatusReasonText(tZh, 'ignored_topic')).toBe('命中忽略词或相关主题');
+    expect(hubStatusReasonText(tZh, 'ignored_topic')).toBe('AI 判定命中忽略主题');
     expect(hubStatusReasonText(tEn, 'ai_should_notify_false')).toBe(
       'AI judged no notification was needed',
     );

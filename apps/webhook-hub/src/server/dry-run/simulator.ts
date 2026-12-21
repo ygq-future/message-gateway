@@ -34,7 +34,6 @@ import {
   deterministicDispatchId,
   matchesStaticConditions,
   renderRulePush,
-  matchesIgnoreTerms,
   resolveRuleDeliveryAction,
   selectRoutes,
   type MatchedRuleSummary,
@@ -273,8 +272,7 @@ export async function runDryRun(deps: DryRunDeps, input: DryRunRequest) {
   const skipDraft = draftRule && (!ruleUsesAi(draftRule) || candidates.length === 0);
   const promptPolicy = getAiPolicy(deps.db);
   const terms = candidates.length ? ignoreTerms(promptPolicy.ignoreWords) : [];
-  const literalMatch = matchesIgnoreTerms(event, terms);
-  const aiPlan = planAiSimulation(deps, literalMatch || skipDraft ? 'skip' : input.aiMode);
+  const aiPlan = planAiSimulation(deps, skipDraft ? 'skip' : input.aiMode);
   const simulation = await runAiSimulation(deps, event, aiPlan, promptPolicy, input.mockPatch);
   const { ai, built } = simulation;
 
@@ -284,7 +282,7 @@ export async function runDryRun(deps: DryRunDeps, input: DryRunRequest) {
     event,
     aiSucceeded ? 'ok' : ai.status === 'skipped' ? 'skipped' : 'failed',
     ai.output ?? ai.rawOutput,
-    { ...matchOptions, literalMatch, hasIgnoreTerms: terms.length > 0 },
+    { ...matchOptions, hasIgnoreTerms: terms.length > 0 },
   );
 
   const renderContext = {

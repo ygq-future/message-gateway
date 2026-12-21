@@ -348,8 +348,17 @@ describe('hub event processor', () => {
     }
   });
 
-  it('ignores literal sender, title and body matches before AI or direct delivery', async () => {
-    const harness = createHarness();
+  it('evaluates ignore terms strictly through AI contextual analysis', async () => {
+    const harness = createHarness({
+      aiContent: () =>
+        JSON.stringify({
+          shouldNotify: true,
+          ignoredTopic: false,
+          urgency: 'high',
+          category: 'security',
+          summary: 'Security alert mentioning a promo phishing attempt',
+        }),
+    });
     const runtime = createTestRuntime({
       now: () => NOW_MS,
       fetchImpl: harness.fetchImpl,
@@ -360,19 +369,34 @@ describe('hub event processor', () => {
       seedRule(runtime, { mode: 'direct' });
       seedAi(runtime);
       setAiPolicy(runtime.db, { ignoreWords: '团购，\n  promo ,优惠券' }, NOW_MS);
-      for (const [index, fields] of [
-        { sender: { name: 'PROMO Team' } },
-        { title: '限时团购' },
-        { content: '新优惠券' },
-      ].entries()) {
-        const result = await process(runtime, makeEvent({ ...fields, eventId: `ignore-${index}` }));
-        expect(result.status).toBe('ignored_topic');
-        expect(findEventAudit(runtime.db, result.auditId)?.routing.suppressionReason).toBe(
-          'ignored_topic',
-        );
-      }
+      const directResult = await process(
+        runtime,
+        makeEvent({
+          eventId: 'direct-literal-mention',
+          sender: { name: 'PROMO Team' },
+          title: '限时团购',
+          content: '新优惠券',
+        }),
+      );
+      expect(directResult.status).toBe('dispatched');
       expect(harness.aiCalls).toHaveLength(0);
-      expect(harness.dispatchCalls).toHaveLength(0);
+      expect(harness.dispatchCalls).toHaveLength(1);
+
+      // Even when the text literally contains an ignore term, AI evaluates full context.
+      seedRule(runtime, { name: 'AI Rule', priority: 1, mode: 'ai_organize' });
+      const contextualResult = await process(
+        runtime,
+        makeEvent({
+          eventId: 'ai-contextual-allow',
+          title: 'Beware of fake promo phishing',
+          content: 'Your account received a suspicious 优惠券 phishing alert.',
+        }),
+      );
+      expect(contextualResult.status).toBe('dispatched');
+      expect(harness.aiCalls).toHaveLength(1);
+      expect(JSON.stringify(harness.aiCalls[0])).toContain('promo');
+      expect(JSON.stringify(harness.aiCalls[0])).toContain('优惠券');
+      expect(harness.dispatchCalls).toHaveLength(2);
     } finally {
       runtime.close();
     }

@@ -154,29 +154,18 @@ export function registerAdminAiRoutes(app: Hono, runtime: WebhookHubRuntime): vo
         400,
       );
     }
-    const currentPolicy = getAiPolicy(runtime.db);
-    const promptChanged =
-      (parsed.data.urgency !== undefined && parsed.data.urgency !== currentPolicy.urgency) ||
-      (parsed.data.notification !== undefined &&
-        parsed.data.notification !== currentPolicy.notification) ||
-      (parsed.data.classification !== undefined &&
-        parsed.data.classification !== currentPolicy.classification) ||
-      (parsed.data.summary !== undefined && parsed.data.summary !== currentPolicy.summary) ||
-      (parsed.data.extra !== undefined && parsed.data.extra !== currentPolicy.extra);
-    if (promptChanged) {
-      const readiness = getAiReadiness(runtime.db);
-      if (!readiness.ready) {
-        return c.json(
-          {
-            ok: false,
-            code: 'ai_not_ready',
-            reason: readiness.reason,
-            error: aiNotReadyErrorMessage(readiness),
-            readiness,
-          },
-          409,
-        );
-      }
+    const readiness = getAiReadiness(runtime.db);
+    if (!readiness.ready) {
+      return c.json(
+        {
+          ok: false,
+          code: 'ai_not_ready',
+          reason: readiness.reason,
+          error: aiNotReadyErrorMessage(readiness),
+          readiness,
+        },
+        409,
+      );
     }
     const policy = setAiPolicy(runtime.db, parsed.data, runtime.now());
     return c.json({ ok: true, policy, defaults: AI_POLICY_DEFAULTS });

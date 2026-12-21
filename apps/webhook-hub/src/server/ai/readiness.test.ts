@@ -150,7 +150,7 @@ describe('AI readiness & probe lifecycle', () => {
     }
   });
 
-  it('returns 409 ai_not_ready on every AI-dependent admin API while allowing direct forwarding & ignoreWords', async () => {
+  it('returns 409 ai_not_ready on every AI-dependent admin API while allowing direct forwarding', async () => {
     const runtime = createTestRuntime({ now: () => NOW_MS });
     try {
       seedSource(runtime, {
@@ -172,7 +172,7 @@ describe('AI readiness & probe lifecycle', () => {
       expect(masterRes.status).toBe(409);
       expect((await masterRes.json()) as { code: string }).toMatchObject({ code: 'ai_not_ready' });
 
-      // 2. AI prompt policy blocked, ignoreWords allowed!
+      // 2. AI prompt policy (including ignoreWords) blocked until AI is ready.
       const promptRes = await app.request('/api/ai/policy', {
         method: 'PUT',
         headers: headers(),
@@ -185,7 +185,7 @@ describe('AI readiness & probe lifecycle', () => {
         headers: headers(),
         body: JSON.stringify({ ignoreWords: 'newsletter\npromo' }),
       });
-      expect(ignoreRes.status).toBe(200);
+      expect(ignoreRes.status).toBe(409);
 
       // 3. Creating AI routing rule blocked, creating direct rule allowed!
       const aiRuleRes = await app.request('/api/routing/rules', {

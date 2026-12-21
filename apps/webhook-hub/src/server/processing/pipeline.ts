@@ -27,7 +27,6 @@ import type { ChatGatewayPort } from '../gateway/client';
 import {
   describeMatchedRule,
   deterministicDispatchId,
-  matchesIgnoreTerms,
   matchesStaticConditions,
   renderRulePush,
   resolveRoutingAiPolicy,
@@ -237,10 +236,9 @@ export async function processEvent(
   );
   const promptPolicy = candidates.length ? getAiPolicy(deps.db) : undefined;
   const terms = promptPolicy ? ignoreTerms(promptPolicy.ignoreWords) : [];
-  const literalMatch = matchesIgnoreTerms(event, terms);
   const aiPolicy = resolveRoutingAiPolicy(candidates);
   const aiResult =
-    literalMatch || !promptPolicy || aiPolicy === 'skip_fast_path'
+    !promptPolicy || aiPolicy === 'skip_fast_path'
       ? {
           status: 'skipped' as const,
           policy: aiPolicy,
@@ -258,7 +256,7 @@ export async function processEvent(
     event,
     aiSucceeded ? 'ok' : aiResult.status === 'skipped' ? 'skipped' : 'failed',
     patch ?? aiResult.rawPatch,
-    { ...matchOptions, literalMatch, hasIgnoreTerms: terms.length > 0 },
+    { ...matchOptions, hasIgnoreTerms: terms.length > 0 },
   );
 
   const outcomes: AuditRouteOutcome[] = [];

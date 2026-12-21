@@ -412,7 +412,7 @@ export const hubDictionary = defineDictionary({
     'ai.policy.section.summary': '摘要写法',
     'ai.policy.section.ignoreWords': '忽略词（可选）',
     'ai.policy.hint.ignoreWords':
-      '用换行或逗号分隔。发件人、标题或正文包含任一词时直接忽略。AI 分析时也会识别相关主题。',
+      '用换行或逗号分隔。交由 AI 结合上下文语义判断是否属于这些忽略主题。',
     'ai.policy.section.extra': '额外指令（可选）',
     'ai.policy.hint.urgency': '说明 critical / high / normal / low 的判定依据。',
     'ai.policy.hint.notification': '说明哪些消息应通知、哪些应静默，以及 reason 的写法。',
@@ -648,7 +648,7 @@ export const hubDictionary = defineDictionary({
     'dryRun.ai.reason': 'AI 判断依据',
     'dryRun.ai.rawOutput': '模型原始回复',
     'dryRun.ai.output': '本地还原输出',
-    'dryRun.routing.ignoredTopic': '命中忽略词或相关主题',
+    'dryRun.routing.ignoredTopic': 'AI 判定命中忽略主题',
     'dryRun.routing.suppressed': 'AI 建议不通知，已忽略该事件',
     'dryRun.routing.urgencyFiltered': '紧急度不符合推送条件，已忽略',
     'dryRun.routing.categoryFiltered': '命中忽略分类，已忽略',
@@ -1324,7 +1324,7 @@ export const hubDictionary = defineDictionary({
     'ai.policy.section.summary': 'Summary style',
     'ai.policy.section.ignoreWords': 'Ignore terms (optional)',
     'ai.policy.hint.ignoreWords':
-      'Separate terms with commas or line breaks. Matches in the sender, subject or body block delivery. AI analysis also checks related topics.',
+      'Separate terms with commas or line breaks. AI evaluates message context and intent against these ignored topics.',
     'ai.policy.section.extra': 'Extra instructions (optional)',
     'ai.policy.hint.urgency': 'Explain how critical / high / normal / low are decided.',
     'ai.policy.hint.notification':
@@ -1570,7 +1570,7 @@ export const hubDictionary = defineDictionary({
     'dryRun.ai.reason': 'AI rationale',
     'dryRun.ai.rawOutput': 'Model response',
     'dryRun.ai.output': 'Locally restored output',
-    'dryRun.routing.ignoredTopic': 'Matched an ignore term or related topic',
+    'dryRun.routing.ignoredTopic': 'Matched an AI-ignored topic',
     'dryRun.routing.suppressed': 'Ignored on AI recommendation',
     'dryRun.routing.urgencyFiltered': 'Skipped by urgency filter',
     'dryRun.routing.categoryFiltered': 'Skipped by category filter',

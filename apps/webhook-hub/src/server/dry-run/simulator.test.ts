@@ -317,21 +317,53 @@ describe('Dry-Run simulator', () => {
     }
   });
 
-  it('previews local ignore terms with no outgoing request or dispatch preview', async () => {
-    const runtime = createTestRuntime({ now: () => NOW_MS });
+  it('evaluates ignore terms via live AI contextual judgment during dry-run', async () => {
+    let aiIgnored = false;
+    const fetchImpl: FetchLike = () =>
+      Promise.resolve(
+        jsonResponse({
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({
+                  shouldNotify: !aiIgnored,
+                  ignoredTopic: aiIgnored,
+                  urgency: 'normal',
+                  category: 'general',
+                  summary: 'Contextual analysis',
+                  reason: aiIgnored ? 'promo topic' : 'genuine account notice',
+                  tags: [],
+                }),
+              },
+            },
+          ],
+        }),
+      );
+    const runtime = createTestRuntime({ now: () => NOW_MS, fetchImpl });
     try {
       seedSourceWith(runtime);
-      seedRule(runtime, { mode: 'direct' });
+      seedRule(runtime, { mode: 'ai_organize' });
       seedQualifiedAiProvider(runtime, {}, { enableMaster: true, nowMs: NOW_MS });
       setAiPolicy(runtime.db, { ignoreWords: '团购' }, NOW_MS);
-      const result = await requestDryRun(createTestAdminApp(runtime), {
+
+      const allowed = await requestDryRun(createTestAdminApp(runtime), {
         sourceKey: 'android-sms',
-        rawBody: JSON.stringify({ text: '团购优惠' }),
+        rawBody: JSON.stringify({ text: '警惕假冒团购退款诈骗' }),
         aiMode: 'live',
       });
-      expect(result.stages.ai.externalRequestMade).toBe(false);
-      expect(result.stages.routing.suppressionReason).toBe('ignored_topic');
-      expect(result.stages.routing.previews).toEqual([]);
+      expect(allowed.stages.ai.externalRequestMade).toBe(true);
+      expect(allowed.stages.routing.suppressionReason).toBeNull();
+      expect(allowed.stages.routing.previews).toHaveLength(1);
+
+      aiIgnored = true;
+      const blocked = await requestDryRun(createTestAdminApp(runtime), {
+        sourceKey: 'android-sms',
+        rawBody: JSON.stringify({ text: '限时特惠抢购' }),
+        aiMode: 'live',
+      });
+      expect(blocked.stages.ai.externalRequestMade).toBe(true);
+      expect(blocked.stages.routing.suppressionReason).toBe('ignored_topic');
+      expect(blocked.stages.routing.previews).toEqual([]);
     } finally {
       runtime.close();
     }
