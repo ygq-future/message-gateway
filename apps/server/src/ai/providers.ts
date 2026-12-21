@@ -1,7 +1,13 @@
 import { AI_DEFAULTS, AI_LIMITS } from '@mg/shared/contracts';
 import { AI_POLICY_DEFAULTS, AI_POLICY_MAX_CHARS, type AiPolicy } from '@mg/shared/contracts';
 import { randomUUID } from 'node:crypto';
-import { decryptSecret, encryptSecret, resolveOptionalUpdatedSecret } from '@mg/shared';
+import {
+  decryptSecret,
+  decryptStoredProxyUrl,
+  encryptSecret,
+  encryptStoredProxyUrl,
+  resolveOptionalUpdatedSecret,
+} from '@mg/shared';
 import { asc, eq, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import type { WebhookHubDbHandle } from '../db';
@@ -14,8 +20,6 @@ import {
 import { type AiProviderConfig, type AiTokenUsage } from './types';
 import { SettingValidationError, readSetting, writeSetting } from '../settings';
 import {
-  decryptStoredProxyUrl,
-  encryptStoredProxyUrl,
   preserveRedactedProxyUrl,
   proxyModeOf,
   proxyModeSchema,

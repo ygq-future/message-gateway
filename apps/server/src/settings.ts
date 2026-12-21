@@ -1,10 +1,5 @@
-import {
-  GLOBAL_PROXY_AAD,
-  GLOBAL_PROXY_SETTING_KEY,
-  decryptStoredProxyUrl,
-  encryptStoredProxyUrl,
-  normalizeHttpProxyUrl,
-} from '@mg/shared/proxy';
+import { GLOBAL_PROXY_AAD, decryptStoredProxyUrl, encryptStoredProxyUrl } from '@mg/shared';
+import { GLOBAL_PROXY_SETTING_KEY, normalizeHttpProxyUrl } from '@mg/shared/proxy';
 import { eq } from 'drizzle-orm';
 import {
   AUDIT_RETENTION_OPTIONS,

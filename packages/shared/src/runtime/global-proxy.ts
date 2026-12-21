@@ -1,12 +1,50 @@
 import type { Database } from 'bun:sqlite';
 import {
-  GLOBAL_PROXY_AAD,
   GLOBAL_PROXY_SETTING_KEY,
   GLOBAL_PROXY_SETTINGS_TABLE,
-  decryptStoredProxyUrl,
-  encryptStoredProxyUrl,
   normalizeHttpProxyUrl,
 } from '../proxy';
+import { decryptSecret, encryptSecret } from '../security/crypto';
+
+export const GLOBAL_PROXY_AAD = 'mg:global-proxy:v1';
+export const ENCRYPTED_PROXY_PREFIX = 'enc:';
+
+/**
+ * Encrypts a proxy URL for SQLite storage using AES-256-GCM. Already-encrypted `enc:...` values
+ * pass through unchanged.
+ */
+export function encryptStoredProxyUrl(
+  rawUrl: string | null | undefined,
+  encryptKey: string,
+  aad: string,
+): string | null {
+  if (!rawUrl) return null;
+  const trimmed = rawUrl.trim();
+  if (trimmed.length === 0) return null;
+  if (trimmed.startsWith(ENCRYPTED_PROXY_PREFIX)) return trimmed;
+  return `${ENCRYPTED_PROXY_PREFIX}${encryptSecret(trimmed, encryptKey, aad)}`;
+}
+
+/**
+ * Decrypts an `enc:...` proxy URL from SQLite. Plaintext legacy rows pass through unchanged so
+ * existing databases continue working transparently until rewritten.
+ */
+export function decryptStoredProxyUrl(
+  stored: string | null | undefined,
+  encryptKey: string | undefined,
+  aad: string,
+): string | null {
+  if (!stored) return null;
+  const trimmed = stored.trim();
+  if (trimmed.length === 0) return null;
+  if (!trimmed.startsWith(ENCRYPTED_PROXY_PREFIX)) return trimmed;
+  if (!encryptKey) return null;
+  try {
+    return decryptSecret(trimmed.slice(ENCRYPTED_PROXY_PREFIX.length), encryptKey, aad);
+  } catch {
+    return null;
+  }
+}
 
 function tableExists(client: Database, table: string): boolean {
   const row = client

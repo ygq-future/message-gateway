@@ -36,7 +36,15 @@ export {
   type RequestLoggerOptions,
   type ServiceLogger,
 } from './logger';
-export { readGlobalProxyRaw, readGlobalProxyUrl, writeGlobalProxyUrl } from './global-proxy';
+export {
+  ENCRYPTED_PROXY_PREFIX,
+  GLOBAL_PROXY_AAD,
+  decryptStoredProxyUrl,
+  encryptStoredProxyUrl,
+  readGlobalProxyRaw,
+  readGlobalProxyUrl,
+  writeGlobalProxyUrl,
+} from './global-proxy';
 export {
   appendLogChunk,
   resolveLogRotationFromEnv,
