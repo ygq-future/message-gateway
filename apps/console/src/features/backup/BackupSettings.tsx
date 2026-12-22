@@ -21,6 +21,7 @@ import {
   ConfirmDialog,
   Dialog,
   FormField,
+  PASSWORD_MANAGER_IGNORE,
   RadioGroup,
   SecretInput,
   Skeleton,
@@ -735,6 +736,7 @@ export function BackupSettings() {
       >
         <form
           id="backup-decrypt-form"
+          {...PASSWORD_MANAGER_IGNORE}
           className="flex flex-col gap-3"
           onSubmit={(event) => {
             event.preventDefault();

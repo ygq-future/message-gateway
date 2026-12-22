@@ -255,6 +255,8 @@ export function TwoFactorSection({ onSignedOutAll }: { onSignedOutAll?: () => vo
             {({ id }) => (
               <SecretInput
                 id={id}
+                allowPasswordManager
+                autoComplete="current-password"
                 value={currentPassword}
                 onChange={(event) => setCurrentPassword(event.target.value)}
                 required
@@ -348,6 +350,8 @@ export function TwoFactorSection({ onSignedOutAll }: { onSignedOutAll?: () => vo
               {({ id }) => (
                 <SecretInput
                   id={id}
+                  allowPasswordManager
+                  autoComplete="current-password"
                   value={currentPassword}
                   onChange={(event) => setCurrentPassword(event.target.value)}
                   required

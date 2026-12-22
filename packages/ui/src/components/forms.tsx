@@ -178,32 +178,54 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(function Input(
   );
 });
 
+/** Keeps password managers (Bitwarden, 1Password, LastPass, Proton Pass) off non-login config fields. */
+export const PASSWORD_MANAGER_IGNORE = {
+  autoComplete: 'off',
+  'data-bwignore': 'true',
+  'data-1p-ignore': 'true',
+  'data-lpignore': 'true',
+  'data-protonpass-ignore': 'true',
+  'data-form-type': 'other',
+} as const;
+
 export interface SecretInputProps extends Omit<InputHTMLAttributes<HTMLInputElement>, 'type'> {
   invalid?: boolean;
   preserveExisting?: boolean;
   mono?: boolean;
+  /** Opt in to native `type="password"` ONLY for admin login, password change, and 2FA verification. */
+  allowPasswordManager?: boolean;
 }
 
 export const SecretInput = forwardRef<HTMLInputElement, SecretInputProps>(function SecretInput(
-  { invalid = false, preserveExisting = false, mono = true, placeholder, className, ...rest },
+  {
+    invalid = false,
+    preserveExisting = false,
+    mono = true,
+    allowPasswordManager = false,
+    placeholder,
+    className,
+    ...rest
+  },
   ref,
 ) {
   const [visible, setVisible] = useState(false);
   const { t } = useI18n();
   const effectivePlaceholder =
     placeholder ?? (preserveExisting ? t('common.form.leaveBlankToKeep') : undefined);
+  const inputType = allowPasswordManager ? (visible ? 'text' : 'password') : 'text';
+  const ignoreProps = allowPasswordManager ? undefined : PASSWORD_MANAGER_IGNORE;
 
   return (
     <Input
       ref={ref}
-      type={visible ? 'text' : 'password'}
+      type={inputType}
       mono={mono}
       invalid={invalid}
       placeholder={effectivePlaceholder}
       autoCorrect="off"
       autoCapitalize="none"
       spellCheck={false}
-      className={className}
+      className={cn(!allowPasswordManager && !visible && '[&_input]:mg-secret-mask', className)}
       trailing={
         <button
           type="button"
@@ -219,6 +241,7 @@ export const SecretInput = forwardRef<HTMLInputElement, SecretInputProps>(functi
           )}
         </button>
       }
+      {...ignoreProps}
       {...rest}
     />
   );
@@ -442,26 +465,26 @@ export function RadioGroup<T extends string = string>({
           value={option.value}
           disabled={option.disabled}
           className={cn(
-            'relative inline-flex min-h-8 max-w-full min-w-0 cursor-pointer items-center gap-1.5 rounded px-2.5 text-left text-[13px] font-medium text-fg-muted transition-colors duration-150 ease-out hover:text-fg focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-1 focus-visible:ring-offset-surface data-checked:text-fg data-disabled:cursor-not-allowed data-disabled:opacity-45 data-unchecked:hover:bg-subtle',
+            'group relative inline-flex min-h-8 max-w-full min-w-0 cursor-pointer items-center gap-1.5 rounded px-2.5 text-left text-[13px] font-medium text-fg-muted transition-colors duration-150 ease-out hover:text-fg focus-visible:ring-2 focus-visible:ring-border-strong focus-visible:ring-offset-1 focus-visible:ring-offset-surface data-checked:text-fg data-disabled:cursor-not-allowed data-disabled:opacity-45 data-unchecked:hover:bg-subtle/70',
             option.description && 'items-start py-1.5',
           )}
         >
           <BaseRadio.Indicator aria-hidden="true" className="pointer-events-none absolute inset-0">
             <m.span
               layoutId={highlightId}
-              className="absolute inset-0 rounded border border-accent/70 bg-accent/20 dark:bg-accent/25"
+              className="absolute inset-0 rounded border border-border-strong bg-elevated shadow-xs"
               transition={{ duration: 0.19, ease: 'easeOut' }}
             />
           </BaseRadio.Indicator>
           <span
             aria-hidden="true"
             className={cn(
-              'relative inline-flex size-3.5 shrink-0 items-center justify-center rounded-full border border-border-strong transition-colors duration-150',
+              'relative inline-flex size-3.5 shrink-0 items-center justify-center rounded-full border border-border-strong transition-colors duration-150 group-data-checked:border-fg',
               option.description && 'mt-0.5',
             )}
           >
             <BaseRadio.Indicator className="flex items-center justify-center">
-              <span className="mg-fade size-1.5 rounded-full bg-accent" />
+              <span className="mg-fade size-1.5 rounded-full bg-fg" />
             </BaseRadio.Indicator>
           </span>
           <span className="relative min-w-0 flex-1">

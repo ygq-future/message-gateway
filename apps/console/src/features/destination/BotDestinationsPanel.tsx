@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import type { ChannelAliasSummary } from '@mg/shared/contracts';
 import { Badge, Button, ConfirmDialog, EmptyState, Switch, cn, useI18n, useToast } from '@mg/ui';
-import { Bot, Link2, Pencil, Send, ShieldCheck, Trash2 } from 'lucide-react';
+import { Bot, Link2, Pencil, Send, Settings2, ShieldCheck, Trash2 } from 'lucide-react';
 import {
   gatewayApi,
   providerProxyModeOf,
@@ -178,14 +178,16 @@ export function BotDestinationsPanel({
           </div>
         </div>
         <div className="flex shrink-0 items-center gap-1">
-          <Switch
-            checked={row.enabled}
-            disabled={busyDestId === row.id}
-            onCheckedChange={(checked) => {
-              void onToggleDestEnabled(row, checked);
-            }}
-            aria-label={row.displayName}
-          />
+          <span title={t('hub.dest.location.toggleLabel')} className="inline-flex">
+            <Switch
+              checked={row.enabled}
+              disabled={busyDestId === row.id}
+              onCheckedChange={(checked) => {
+                void onToggleDestEnabled(row, checked);
+              }}
+              aria-label={`${t('hub.dest.location.toggleLabel')} · ${row.displayName}`}
+            />
+          </span>
           <Button
             type="button"
             size="icon"
@@ -275,35 +277,37 @@ export function BotDestinationsPanel({
               key={provider.id}
               className="flex flex-col overflow-hidden rounded-lg border border-border bg-surface"
             >
-              <div className="flex flex-col gap-2 border-b border-border/80 bg-subtle/30 px-3.5 py-2.5">
+              <div className="flex flex-col gap-2 border-b border-border/80 bg-subtle/35 px-3.5 py-2.5">
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex min-w-0 items-center gap-2">
                     <Bot className="size-4 shrink-0 text-fg-muted" aria-hidden="true" />
                     <span className="truncate text-sm font-semibold text-fg">{provider.name}</span>
-                    <Badge tone="accent">
-                      {provider.providerType === 'qq_official'
-                        ? t('gateway.providers.type.qq_official')
-                        : t('gateway.providers.type.telegram')}
+                    <Badge tone="neutral">
+                      {provider.providerType === 'qq_official' ? 'QQ' : 'TG'}
                     </Badge>
                     {provider.config.sandbox === true ? (
                       <Badge tone="warning">{t('gateway.providers.badge.sandbox')}</Badge>
                     ) : null}
                   </div>
                   <div className="flex shrink-0 items-center gap-0.5">
-                    <Switch
-                      checked={provider.enabled}
-                      disabled={busyProviderId === provider.id}
-                      aria-label={`${provider.name} ${t('gateway.providers.col.status')}`}
-                      onCheckedChange={(checked) => {
-                        void handleToggleProvider(provider, checked);
-                      }}
-                    />
+                    {bound.length !== 1 || !provider.enabled ? (
+                      <span title={t('hub.dest.bot.toggleLabel')} className="inline-flex">
+                        <Switch
+                          checked={provider.enabled}
+                          disabled={busyProviderId === provider.id}
+                          aria-label={`${t('hub.dest.bot.toggleLabel')} · ${provider.name}`}
+                          onCheckedChange={(checked) => {
+                            void handleToggleProvider(provider, checked);
+                          }}
+                        />
+                      </span>
+                    ) : null}
                     <Button
                       type="button"
                       size="icon"
                       variant="ghost"
-                      title={t('gateway.providers.action.verify')}
-                      aria-label={`${t('gateway.providers.action.verify')} ${provider.name}`}
+                      title={t('hub.dest.bot.verify')}
+                      aria-label={`${t('hub.dest.bot.verify')} · ${provider.name}`}
                       loading={verifyingId === provider.id}
                       leadingIcon={<ShieldCheck className="size-3.5" />}
                       onClick={() => {
@@ -314,18 +318,18 @@ export function BotDestinationsPanel({
                       type="button"
                       size="icon"
                       variant="ghost"
-                      title={t('common.action.edit')}
-                      aria-label={`${t('common.action.edit')} ${provider.name}`}
+                      title={t('hub.dest.bot.edit')}
+                      aria-label={`${t('hub.dest.bot.edit')} · ${provider.name}`}
                       onClick={() => onEditProvider(provider)}
                     >
-                      <Pencil className="size-3.5 text-fg-muted" />
+                      <Settings2 className="size-3.5 text-fg-muted" />
                     </Button>
                     <Button
                       type="button"
                       size="icon"
                       variant="ghost"
                       title={t('common.action.delete')}
-                      aria-label={`${t('common.action.delete')} ${provider.name}`}
+                      aria-label={`${t('common.action.delete')} · ${provider.name}`}
                       onClick={() => setDeletingAccount(provider)}
                     >
                       <Trash2 className="size-3.5 text-danger" />
@@ -363,8 +367,17 @@ export function BotDestinationsPanel({
               </div>
 
               {bound.length > 0 ? (
-                <div className="divide-y divide-border/70">
-                  {bound.map((dest) => renderDestinationRow(dest))}
+                <div className="flex flex-col">
+                  {bound.length > 1 ? (
+                    <div className="flex items-center justify-between border-b border-border/50 bg-canvas/40 px-3.5 py-1">
+                      <span className="font-mono text-[10px] font-medium text-fg-subtle tabular-nums">
+                        {t('hub.dest.bot.boundCount', { count: bound.length })}
+                      </span>
+                    </div>
+                  ) : null}
+                  <div className="divide-y divide-border/70 border-l-2 border-border-strong/50">
+                    {bound.map((dest) => renderDestinationRow(dest))}
+                  </div>
                 </div>
               ) : (
                 <div className="flex items-center justify-between gap-2 px-3.5 py-3 text-xs text-fg-muted">

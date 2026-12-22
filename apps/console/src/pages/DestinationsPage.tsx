@@ -360,26 +360,19 @@ export function DestinationsPage() {
         onValueChange={setActiveTab}
         actions={
           activeTab === 'locations' ? (
-            <>
-              {(['telegram', 'qq_official'] as const).map((platform) => (
-                <Button
-                  key={platform}
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  leadingIcon={<Plus className="size-3.5" />}
-                  onClick={() => {
-                    setEditingProvider(null);
-                    setProviderDrawerType(platform);
-                    setProviderDrawerOpen(true);
-                  }}
-                >
-                  {platform === 'telegram'
-                    ? t('hub.dest.bot.addTelegram')
-                    : t('hub.dest.bot.addQq')}
-                </Button>
-              ))}
-            </>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              leadingIcon={<Plus className="size-3.5" />}
+              onClick={() => {
+                setEditingProvider(null);
+                setProviderDrawerType('telegram');
+                setProviderDrawerOpen(true);
+              }}
+            >
+              {t('gateway.providers.addAccount')}
+            </Button>
           ) : null
         }
         items={[

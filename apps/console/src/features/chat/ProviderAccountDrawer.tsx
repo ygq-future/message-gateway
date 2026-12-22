@@ -6,6 +6,7 @@ import {
   Drawer,
   FormField,
   Input,
+  PASSWORD_MANAGER_IGNORE,
   SecretInput,
   Select,
   StickyFormActions,
@@ -16,6 +17,7 @@ import {
   useDrawerDraft,
   useI18n,
 } from '@mg/ui';
+import { hubApi } from '../../api';
 import { gatewayApi, type ProviderAccount, type ProviderProxyMode } from '../../api/chat';
 import {
   buildProviderProxyPayload,
@@ -52,6 +54,8 @@ export function ProviderAccountDrawer({
   const [formProxyUrl, setFormProxyUrl] = useState('');
   const [formEnabled, setFormEnabled] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [verifying, setVerifying] = useState(false);
+  const [verifyMessage, setVerifyMessage] = useState<{ ok: boolean; text: string } | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const formRef = useRef<HTMLFormElement>(null);
   const initializedKeyRef = useRef<string | null>(null);
@@ -146,7 +150,92 @@ export function ProviderAccountDrawer({
     setFormProxyUrl(restored?.proxyUrl ?? formDraft.baselineValue.proxyUrl);
     setFormEnabled(restored?.enabled ?? formDraft.baselineValue.enabled);
     setFormError(null);
+    setVerifyMessage(null);
   }, [open, draftKey, formDraft.baselineValue, formDraft.restoredValue]);
+
+  const handleVerifyBeforeSave = async () => {
+    if (verifying || saving) return;
+    setFormError(null);
+    setVerifyMessage(null);
+    if (formType === 'qq_official' && !formAppId.trim()) {
+      focusDrawerField(formRef.current, 'provider-account-app-id');
+      return;
+    }
+    if (formProxyMode === 'custom' && !isValidProviderProxyUrl(formProxyUrl)) {
+      setFormError(t('gateway.providers.proxyUrlInvalid'));
+      focusDrawerField(formRef.current, 'provider-account-proxy-url');
+      return;
+    }
+    setVerifying(true);
+    try {
+      const config: Record<string, unknown> =
+        formType === 'qq_official'
+          ? {
+              appId: formAppId.trim(),
+              sandbox: formSandbox,
+              ...(formApiBaseUrl.trim() ? { apiBaseUrl: formApiBaseUrl.trim() } : {}),
+            }
+          : {
+              ...(formApiBaseUrl.trim() ? { apiBaseUrl: formApiBaseUrl.trim() } : {}),
+            };
+      const secret: Record<string, unknown> =
+        formType === 'qq_official'
+          ? { appSecret: formAppSecret.trim() }
+          : { botToken: formBotToken.trim() };
+      const proxy = buildProviderProxyPayload(formProxyMode, formProxyUrl);
+      const res = editingAccount
+        ? await gatewayApi.verifySavedProvider(editingAccount.id, { config, secret, ...proxy })
+        : await hubApi.verifyGatewayProvider({
+            providerType: formType,
+            config,
+            secret,
+            ...proxy,
+          });
+      if (res.ok && res.result) {
+        const identity = res.result.identity as {
+          id?: string;
+          name?: string;
+          username?: string;
+          tokenExpiresInSec?: number;
+        };
+        const detail =
+          res.result.providerType === 'qq_official'
+            ? t('gateway.providers.verifyIdentityQq', {
+                id: identity.id ?? '—',
+                ttl: identity.tokenExpiresInSec ?? 0,
+              })
+            : t('gateway.providers.verifyIdentityTg', {
+                name: identity.name ?? 'Bot',
+                username: identity.username ?? 'unknown',
+                id: identity.id ?? '—',
+              });
+        setVerifyMessage({
+          ok: true,
+          text: `${t('gateway.providers.verifySuccess', { latencyMs: res.result.latencyMs })} · ${detail}`,
+        });
+      } else {
+        const diagnosticTitle =
+          'diagnostic' in res &&
+          res.diagnostic &&
+          typeof res.diagnostic === 'object' &&
+          'title' in res.diagnostic &&
+          typeof res.diagnostic.title === 'string'
+            ? res.diagnostic.title
+            : undefined;
+        setVerifyMessage({
+          ok: false,
+          text:
+            res.error ??
+            diagnosticTitle ??
+            t('gateway.error.requestFailed', { message: 'verification failed' }),
+        });
+      }
+    } catch (err) {
+      setVerifyMessage({ ok: false, text: err instanceof Error ? err.message : String(err) });
+    } finally {
+      setVerifying(false);
+    }
+  };
 
   const handleSubmit = async (e: SubmitEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -244,6 +333,7 @@ export function ProviderAccountDrawer({
     >
       <form
         ref={formRef}
+        {...PASSWORD_MANAGER_IGNORE}
         onSubmit={(e) => {
           void handleSubmit(e);
         }}
@@ -278,6 +368,7 @@ export function ProviderAccountDrawer({
             <Input
               id={id}
               required
+              {...PASSWORD_MANAGER_IGNORE}
               value={formName}
               onChange={(e) => setFormName(e.target.value)}
               placeholder={t('gateway.providers.field.namePlaceholder')}
@@ -298,6 +389,7 @@ export function ProviderAccountDrawer({
                   required
                   mono
                   inputMode="numeric"
+                  {...PASSWORD_MANAGER_IGNORE}
                   value={formAppId}
                   onChange={(e) => setFormAppId(e.target.value)}
                   placeholder={t('gateway.providers.field.appIdPlaceholder')}
@@ -382,6 +474,15 @@ export function ProviderAccountDrawer({
           label={t('gateway.providers.field.enabled')}
         />
 
+        {verifyMessage ? (
+          <p
+            role="status"
+            className={verifyMessage.ok ? 'text-xs text-success' : 'text-xs text-danger'}
+          >
+            {verifyMessage.text}
+          </p>
+        ) : null}
+
         {formError ? (
           <p role="alert" className="text-xs text-danger">
             {formError}
@@ -389,6 +490,17 @@ export function ProviderAccountDrawer({
         ) : null}
 
         <StickyFormActions>
+          <Button
+            type="button"
+            variant="outline"
+            loading={verifying}
+            disabled={saving}
+            onClick={() => {
+              void handleVerifyBeforeSave();
+            }}
+          >
+            {t('gateway.providers.action.verify')}
+          </Button>
           <Button variant="outline" onClick={close} disabled={saving}>
             {t('common.action.cancel')}
           </Button>

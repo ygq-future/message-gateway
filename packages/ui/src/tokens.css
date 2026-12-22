@@ -396,3 +396,9 @@
     animation-duration: 0.9s;
   }
 }
+
+/* Masks non-login secret fields via text-security so password managers skip them. */
+.mg-secret-mask {
+  -webkit-text-security: disc;
+  text-security: disc;
+}

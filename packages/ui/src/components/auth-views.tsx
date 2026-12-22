@@ -277,6 +277,7 @@ export function LoginView({
               ref={inputRef}
               id={id}
               name="password"
+              allowPasswordManager
               autoComplete="current-password"
               enterKeyHint="done"
               value={password}
@@ -364,6 +365,7 @@ export function FirstRunSetupView({
               ref={passwordRef}
               id={id}
               name="new-password"
+              allowPasswordManager
               autoComplete="new-password"
               enterKeyHint="next"
               minLength={minLength}
@@ -389,6 +391,7 @@ export function FirstRunSetupView({
               ref={confirmRef}
               id={id}
               name="confirm-password"
+              allowPasswordManager
               autoComplete="new-password"
               enterKeyHint="done"
               minLength={minLength}

@@ -4,6 +4,7 @@ import {
   Button,
   FormField,
   Input,
+  PASSWORD_MANAGER_IGNORE,
   SecretInput,
   Select,
   Skeleton,
@@ -43,15 +44,6 @@ import {
 function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
-
-/** Keeps password managers (Bitwarden, 1Password, LastPass) from treating API config fields as login credentials. */
-const PASSWORD_MANAGER_IGNORE = {
-  autoComplete: 'off',
-  'data-bwignore': 'true',
-  'data-1p-ignore': 'true',
-  'data-lpignore': 'true',
-  'data-form-type': 'other',
-} as const;
 
 export interface SystemOneTestState {
   sourceType: SystemOneTestRequest['sourceType'];

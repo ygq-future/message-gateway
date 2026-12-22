@@ -9,6 +9,7 @@ import {
   Drawer,
   FormField,
   Input,
+  PASSWORD_MANAGER_IGNORE,
   RadioGroup,
   SecretInput,
   Select,
@@ -18,6 +19,8 @@ import {
   useI18n,
   useToast,
 } from '@mg/ui';
+import { Check, Copy } from 'lucide-react';
+import { copyText } from '../../shared/presentation';
 import {
   hubApi,
   type BindingSessionSnapshot,
@@ -514,10 +517,14 @@ export function DestinationQuickForm({
         setError(verifyRes.error ?? t('hub.dest.wizard.credentialRequired'));
         return null;
       }
+      const telegramUsername = verifyRes.result?.identity?.username?.trim();
+      const telegramName = verifyRes.result?.identity?.name?.trim();
       const telegramUserId = verifyRes.result?.identity?.id?.trim();
       const fallbackName =
         platform === 'telegram'
-          ? `Telegram Bot${telegramUserId ? ` (${telegramUserId})` : ''}`
+          ? telegramUsername
+            ? `@${telegramUsername}`
+            : telegramName || `TG Bot${telegramUserId ? ` (${telegramUserId})` : ''}`
           : `QQ Bot (${qqAppId.trim().slice(0, 8)})`;
       const created = await hubApi.createGatewayProvider({
         providerType: platform,
@@ -854,7 +861,11 @@ function DestinationCredentialSection({
             <Select
               id={id}
               value={selectedProviderId || null}
-              options={matchingProviders.map((p) => ({ value: p.id, label: p.name }))}
+              options={matchingProviders.map((p) => {
+                const suffix =
+                  p.providerType === 'qq_official' && p.appId ? ` (AppID ${p.appId})` : '';
+                return { value: p.id, label: `${p.name}${suffix}` };
+              })}
               onValueChange={onProviderChange}
             />
           )}
@@ -878,6 +889,7 @@ function DestinationCredentialSection({
                   <Input
                     id={id}
                     inputMode="numeric"
+                    {...PASSWORD_MANAGER_IGNORE}
                     value={qqAppId}
                     onChange={(e) => onQqAppIdChange(e.target.value)}
                   />
@@ -963,6 +975,23 @@ function DestinationTargetSection({
   onStopSession,
 }: DestinationTargetSectionProps) {
   const { t } = useI18n();
+  const toast = useToast();
+  const [copiedCode, setCopiedCode] = useState(false);
+  const bindCommand = session ? (session.command || session.commandText || '').trim() : '';
+
+  const handleCopyCommand = () => {
+    if (!bindCommand) return;
+    void copyText(bindCommand).then((ok) => {
+      if (ok) {
+        setCopiedCode(true);
+        toast.notify({ tone: 'success', title: t('hub.dest.wizard.bindCodeCopied') });
+        window.setTimeout(() => setCopiedCode(false), 1800);
+      } else {
+        toast.notify({ tone: 'error', title: t('hub.dest.wizard.bindCodeCopyFailed') });
+      }
+    });
+  };
+
   if (target) {
     return (
       <div className="mg-enter flex flex-col gap-2">
@@ -1094,11 +1123,30 @@ function DestinationTargetSection({
           <p className="text-[11px] text-fg-muted">{t('hub.dest.wizard.bindCodeHint')}</p>
           <div className="flex items-center justify-between gap-2 rounded border border-border bg-surface px-2.5 py-1.5">
             <code className="truncate font-mono text-sm font-semibold text-fg select-all">
-              {session.command || session.commandText || '—'}
+              {bindCommand || '—'}
             </code>
-            <Badge tone="accent" mono>
-              {t('hub.dest.wizard.bindCountdown', { seconds: countdownSeconds })}
-            </Badge>
+            <div className="flex shrink-0 items-center gap-1.5">
+              {bindCommand ? (
+                <Button
+                  type="button"
+                  size="icon"
+                  variant="ghost"
+                  aria-label={t('common.action.copy')}
+                  title={t('common.action.copy')}
+                  onClick={handleCopyCommand}
+                  leadingIcon={
+                    copiedCode ? (
+                      <Check className="size-3.5 text-success" />
+                    ) : (
+                      <Copy className="size-3.5" />
+                    )
+                  }
+                />
+              ) : null}
+              <Badge tone="accent" mono>
+                {t('hub.dest.wizard.bindCountdown', { seconds: countdownSeconds })}
+              </Badge>
+            </div>
           </div>
           <div
             role="progressbar"

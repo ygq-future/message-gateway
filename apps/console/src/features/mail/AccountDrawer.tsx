@@ -6,6 +6,7 @@ import {
   Drawer,
   FormField,
   Input,
+  PASSWORD_MANAGER_IGNORE,
   RadioGroup,
   SecretInput,
   Select,
@@ -326,10 +327,7 @@ export function AccountDrawer({
       }
     >
       <form
-        autoComplete="off"
-        data-bwignore="true"
-        data-1p-ignore="true"
-        data-lpignore="true"
+        {...PASSWORD_MANAGER_IGNORE}
         id="mail-account-form"
         ref={formRef}
         className="flex flex-col gap-4"
@@ -369,10 +367,7 @@ export function AccountDrawer({
               <Input
                 id={id}
                 type="email"
-                autoComplete="off"
-                data-bwignore="true"
-                data-1p-ignore="true"
-                data-lpignore="true"
+                {...PASSWORD_MANAGER_IGNORE}
                 value={form.emailAddress}
                 onChange={(event) =>
                   setForm((prev) => applyEmailToForm(prev, event.target.value, presets))
@@ -399,10 +394,6 @@ export function AccountDrawer({
             {({ id }) => (
               <SecretInput
                 id={id}
-                autoComplete="off"
-                data-bwignore="true"
-                data-1p-ignore="true"
-                data-lpignore="true"
                 value={form.password}
                 preserveExisting={Boolean(editingAccount)}
                 placeholder={isGmail && !editingAccount ? 'xxxx xxxx xxxx xxxx' : undefined}
@@ -718,10 +709,7 @@ function AccountDrawerAdvanced({
             {({ id }) => (
               <Input
                 id={id}
-                autoComplete="off"
-                data-bwignore="true"
-                data-1p-ignore="true"
-                data-lpignore="true"
+                {...PASSWORD_MANAGER_IGNORE}
                 value={form.username}
                 mono
                 onChange={(event) =>

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { FormField, MgUiProvider } from '@mg/ui';
+import { FormField, MgUiProvider, SecretInput } from '@mg/ui';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { BotDestinationsPanel } from '../src/features/destination/BotDestinationsPanel';
 import { RedactionPage } from '../src/pages/RedactionPage';
@@ -96,7 +96,7 @@ describe('embedded RedactionPage and merged BotDestinationsPanel', () => {
     );
     expect(html).toContain('Ops TG Bot');
     expect(html).toContain('我的 Telegram');
-    expect(html).toContain('绑定位置');
+    expect(html).toContain('追加私聊/群聊');
   });
 
   test('FormField renders role="group" without dangling label[for] when asGroup is true', () => {
@@ -110,5 +110,34 @@ describe('embedded RedactionPage and merged BotDestinationsPanel', () => {
     expect(html).toContain('role="group"');
     expect(html).toContain('aria-labelledby=');
     expect(html).not.toContain('<label');
+  });
+
+  test('SecretInput suppresses password managers by default and opts in only when requested', () => {
+    const configSecret = renderToStaticMarkup(
+      <MgUiProvider defaultLocale="zh-CN" defaultTheme="light">
+        <SecretInput value="sk-test" onChange={() => {}} />
+      </MgUiProvider>,
+    );
+    expect(configSecret).toContain('type="text"');
+    expect(configSecret).toContain('mg-secret-mask');
+    expect(configSecret).toContain('data-bwignore="true"');
+    expect(configSecret).toContain('data-1p-ignore="true"');
+    expect(configSecret).toContain('data-lpignore="true"');
+    expect(configSecret).toContain('data-protonpass-ignore="true"');
+    expect(configSecret).toContain('data-form-type="other"');
+
+    const loginPassword = renderToStaticMarkup(
+      <MgUiProvider defaultLocale="zh-CN" defaultTheme="light">
+        <SecretInput
+          allowPasswordManager
+          autoComplete="current-password"
+          value="pw"
+          onChange={() => {}}
+        />
+      </MgUiProvider>,
+    );
+    expect(loginPassword).toContain('type="password"');
+    expect(loginPassword).not.toContain('data-bwignore');
+    expect(loginPassword).not.toContain('mg-secret-mask');
   });
 });
