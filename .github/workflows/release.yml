@@ -168,6 +168,12 @@ jobs:
 
       - uses: actions/download-artifact@v4
         with:
+          name: web-bundle
+          path: out/release
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: binary-*
           path: out/release
           merge-multiple: true
 
