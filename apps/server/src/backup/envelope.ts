@@ -3,6 +3,7 @@ import {
   BACKUP_FORMAT,
   BACKUP_VERSION,
   MIN_BACKUP_PASSPHRASE_LENGTH,
+  isStrongBackupPassphrase,
   type BackupErrorCode,
   type BackupSectionId,
 } from '@mg/shared/contracts';
@@ -99,10 +100,10 @@ export async function sealBackupEnvelope(
   data: BackupArchiveData,
   passphrase: string,
 ): Promise<EncryptedBackupEnvelope> {
-  if (passphrase.length < MIN_BACKUP_PASSPHRASE_LENGTH) {
+  if (!isStrongBackupPassphrase(passphrase)) {
     throw new BackupError(
       'invalid_request',
-      `Backup passphrase must be at least ${MIN_BACKUP_PASSPHRASE_LENGTH} characters`,
+      `Backup passphrase must be at least ${MIN_BACKUP_PASSPHRASE_LENGTH} characters and include uppercase, lowercase, digit, and special character`,
       400,
     );
   }

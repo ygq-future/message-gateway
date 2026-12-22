@@ -118,6 +118,21 @@ export const DEFAULT_EXPORT_SECTION_IDS: readonly BackupSectionId[] = BACKUP_SEC
 
 export const MIN_BACKUP_PASSPHRASE_LENGTH = 8;
 
+export function getBackupPassphraseChecks(value: string) {
+  return {
+    length: value.length >= MIN_BACKUP_PASSPHRASE_LENGTH,
+    upper: /[A-Z]/.test(value),
+    lower: /[a-z]/.test(value),
+    digit: /\d/.test(value),
+    symbol: /[^A-Za-z0-9\s]/.test(value),
+  };
+}
+
+export function isStrongBackupPassphrase(value: string): boolean {
+  const checks = getBackupPassphraseChecks(value);
+  return checks.length && checks.upper && checks.lower && checks.digit && checks.symbol;
+}
+
 export const backupImportModeSchema = z.enum(['merge', 'replace']);
 export type BackupImportMode = z.infer<typeof backupImportModeSchema>;
 
@@ -127,7 +142,14 @@ export const backupPassphraseSchema = z
   .transform((value) => (value.length > 0 ? value : undefined))
   .optional();
 
-export const backupRequiredPassphraseSchema = z.string().min(MIN_BACKUP_PASSPHRASE_LENGTH).max(512);
+export const backupRequiredPassphraseSchema = z
+  .string()
+  .min(MIN_BACKUP_PASSPHRASE_LENGTH)
+  .max(512)
+  .refine(
+    isStrongBackupPassphrase,
+    'Backup passphrase must include uppercase, lowercase, digit, and special character',
+  );
 
 export const backupExportRequestSchema = z.object({
   sections: z

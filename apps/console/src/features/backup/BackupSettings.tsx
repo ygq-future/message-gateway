@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } fro
 import {
   DEFAULT_EXPORT_SECTION_IDS,
   MIN_BACKUP_PASSPHRASE_LENGTH,
+  getBackupPassphraseChecks,
   type BackupCompatibilitySkipReason,
   type BackupImportMode,
   type BackupImportResponse,
@@ -123,6 +124,16 @@ export function BackupSettings() {
 
   const exportGroups = useMemo(() => groupItems(summary), [summary]);
   const previewGroups = useMemo(() => groupItems(preview?.sections ?? []), [preview]);
+  const passphraseChecks = useMemo(
+    () => getBackupPassphraseChecks(exportPassphrase),
+    [exportPassphrase],
+  );
+  const passphraseValid =
+    passphraseChecks.length &&
+    passphraseChecks.upper &&
+    passphraseChecks.lower &&
+    passphraseChecks.digit &&
+    passphraseChecks.symbol;
 
   const toggleExport = (id: BackupSectionId, checked: boolean) => {
     setExportSelected((prev) => {
@@ -148,8 +159,8 @@ export function BackupSettings() {
       setExportError(t('hub.backup.emptySelection'));
       return;
     }
-    if (exportPassphrase.length < MIN_BACKUP_PASSPHRASE_LENGTH) {
-      setExportError(t('hub.backup.passphrase.tooShort'));
+    if (!passphraseValid) {
+      setExportError(t('hub.backup.passphrase.weak'));
       return;
     }
     setExportError(null);
@@ -360,18 +371,41 @@ export function BackupSettings() {
           required
         >
           {({ id, describedBy }) => (
-            <SecretInput
-              id={id}
-              aria-describedby={describedBy}
-              minLength={MIN_BACKUP_PASSPHRASE_LENGTH}
-              value={exportPassphrase}
-              onChange={(event) => {
-                setExportPassphrase(event.target.value);
-                setExportError(null);
-              }}
-              placeholder={t('hub.backup.passphrase.placeholder')}
-              className="max-w-md"
-            />
+            <div className="flex flex-col gap-1.5">
+              <SecretInput
+                id={id}
+                aria-describedby={describedBy}
+                minLength={MIN_BACKUP_PASSPHRASE_LENGTH}
+                value={exportPassphrase}
+                onChange={(event) => {
+                  setExportPassphrase(event.target.value);
+                  setExportError(null);
+                }}
+                placeholder={t('hub.backup.passphrase.placeholder')}
+                className="max-w-md"
+              />
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px]">
+                {(
+                  [
+                    ['length', passphraseChecks.length],
+                    ['upper', passphraseChecks.upper],
+                    ['lower', passphraseChecks.lower],
+                    ['digit', passphraseChecks.digit],
+                    ['symbol', passphraseChecks.symbol],
+                  ] as const
+                ).map(([key, met]) => (
+                  <span
+                    key={key}
+                    className={
+                      met ? 'inline-flex items-center gap-1 text-success' : 'text-fg-muted'
+                    }
+                  >
+                    <span aria-hidden="true">{met ? '✓' : '○'}</span>
+                    {t(`hub.backup.passphrase.req.${key}`)}
+                  </span>
+                ))}
+              </div>
+            </div>
           )}
         </FormField>
 
@@ -385,11 +419,7 @@ export function BackupSettings() {
           <Button
             size="sm"
             loading={exporting}
-            disabled={
-              loadingSummary ||
-              exportSelected.size === 0 ||
-              exportPassphrase.length < MIN_BACKUP_PASSPHRASE_LENGTH
-            }
+            disabled={loadingSummary || exportSelected.size === 0 || !passphraseValid}
             leadingIcon={<Download className="size-3.5" />}
             onClick={() => void handleExport()}
           >

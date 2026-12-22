@@ -45,7 +45,7 @@ import { openChatGatewayDatabase, updateGatewaySettings } from '../src/chat/db';
 const SOURCE_KEY = 's'.repeat(64);
 const TARGET_KEY = 't'.repeat(64);
 const SESSION_SECRET = 'x'.repeat(64);
-const TEST_PASSPHRASE = 'backup-test-passphrase';
+const TEST_PASSPHRASE = 'BackupTest!2026';
 const PASSWORD_HASH = 'scrypt$N=16384,r=8,p=1$aaaaaaaaaaaaaaaaaaaaaa$bbbbbbbbbbbbbbbbbbbbbb';
 
 function createTestEnv(
@@ -510,7 +510,7 @@ describe('backup & restore', () => {
 
       const envelope = await exportBackup(src.runtime, {
         sections: ['sources'],
-        passphrase: 'correct-horse-battery',
+        passphrase: 'Correct-Horse!1',
       });
       expect(envelope.encrypted).toBe(true);
       const rawJson = JSON.stringify(envelope);
@@ -526,20 +526,20 @@ describe('backup & restore', () => {
 
       let wrongErr: unknown;
       try {
-        await previewBackup(dst.runtime, rawJson, 'wrong-password');
+        await previewBackup(dst.runtime, rawJson, 'Wrong-Password!1');
       } catch (err) {
         wrongErr = err;
       }
       expect(wrongErr).toMatchObject({ code: 'invalid_passphrase' });
 
-      const preview = await previewBackup(dst.runtime, rawJson, 'correct-horse-battery');
+      const preview = await previewBackup(dst.runtime, rawJson, 'Correct-Horse!1');
       expect(preview.encrypted).toBe(true);
       expect(preview.sections.map((s) => s.id)).toEqual(['sources']);
 
       await importBackup(dst.runtime, rawJson, {
         sections: ['sources'],
         mode: 'merge',
-        passphrase: 'correct-horse-battery',
+        passphrase: 'Correct-Horse!1',
       });
       expect(decryptSourceSecret(findSourceByKey(dst.runtime.db, 'vault-src')!, TARGET_KEY)).toBe(
         'super-secret-bearer',
@@ -654,12 +654,33 @@ describe('backup & restore', () => {
       });
       expect(missingPassRes.status).toBe(400);
 
-      const shortPassRes = await app.request('/api/backup/export', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', cookie },
-        body: JSON.stringify({ sections: ['system_settings'], passphrase: 'short' }),
-      });
-      expect(shortPassRes.status).toBe(400);
+      const weakPassphrases = [
+        'Ab1!abc', // fewer than 8 chars
+        'backup!2026', // missing uppercase
+        'BACKUP!2026', // missing lowercase
+        'BackupTest!', // missing digit
+        'BackupTest2026', // missing symbol
+        'BackupTest 2026', // whitespace is not a symbol
+      ];
+      for (const weak of weakPassphrases) {
+        const res = await app.request('/api/backup/export', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', cookie },
+          body: JSON.stringify({ sections: ['system_settings'], passphrase: weak }),
+        });
+        expect(res.status).toBe(400);
+      }
+
+      let weakErr: unknown;
+      try {
+        await exportBackup(env.runtime, {
+          sections: ['system_settings'],
+          passphrase: 'weakpassword',
+        });
+      } catch (err) {
+        weakErr = err;
+      }
+      expect(weakErr).toMatchObject({ code: 'invalid_request' });
 
       const exportRes = await app.request('/api/backup/export', {
         method: 'POST',
