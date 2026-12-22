@@ -129,7 +129,13 @@ describe('built-in redaction rules', () => {
         `身份证 ${VALID_CN_ID}，卡号 ${VALID_BANK_CARD}。`,
         '手机号 13800138000。',
         'key=sk-abcdefghijklmnopqrstuvwxyz012345',
-        ['https://hooks.slack.com', 'services', 'T00000000', 'B00000000', 'XXXXXXXXXXXXXXXXXXXXXXXX'].join('/'),
+        [
+          'https://hooks.slack.com',
+          'services',
+          'T00000000',
+          'B00000000',
+          'XXXXXXXXXXXXXXXXXXXXXXXX',
+        ].join('/'),
       ].join(' ');
 
       const spans = detector.detect(text);
@@ -140,7 +146,13 @@ describe('built-in redaction rules', () => {
       expect(values).toContain('13800138000');
       expect(values).toContain('sk-abcdefghijklmnopqrstuvwxyz012345');
       expect(values).toContain(
-        ['https://hooks.slack.com', 'services', 'T00000000', 'B00000000', 'XXXXXXXXXXXXXXXXXXXXXXXX'].join('/'),
+        [
+          'https://hooks.slack.com',
+          'services',
+          'T00000000',
+          'B00000000',
+          'XXXXXXXXXXXXXXXXXXXXXXXX',
+        ].join('/'),
       );
       expect(values).not.toContain('2026121100012345');
       expect(spans.find((span) => span.value === '482913')?.type).toBe('OTP');
