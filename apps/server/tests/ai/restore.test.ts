@@ -4,6 +4,7 @@ import {
   confirmationUrlsInText,
   includeConfirmationLinks,
   includeVerificationCode,
+  messageUrls,
   restoreAiPatch,
 } from '../../src/ai/restore';
 import { aiPatchSchema, type AiPatch } from '../../src/ai/types';
@@ -132,6 +133,10 @@ describe('restoreAiPatch', () => {
       { title: '', content: `Confirm email address:\n${CONFIRM_URL}\nhttps://example.org/other` },
     );
     expect(adjacentUnrelated.summary).toBe(`Please confirm.\n${CONFIRM_URL}`);
+
+    const wikiUrl = 'https://en.wikipedia.org/wiki/Markdown_(markup_language)';
+    const extracted = [...messageUrls(`See (ref: ${wikiUrl}).`)].map((entry) => entry.url);
+    expect(extracted).toEqual([wikiUrl]);
   });
 
   it('appends a redacted confirmation link as a placeholder and restores it locally', () => {

@@ -6,6 +6,7 @@ import { quotaDailyLimitSchema, type QuotaRecordInput, type QuotaRecordResult } 
 import {
   PushDeliveryError,
   buildFetchInit,
+  flattenMarkdownLinks,
   httpUrlSchema,
   isAbortOrTimeoutError,
   type FetchLike,
@@ -551,6 +552,10 @@ export class QqOfficialPushProvider implements PushProvider {
       if (primary.ok) {
         providerMessageId = primary.messageId;
       } else if (shouldFallbackToPlainText(primary.status, primary.providerCode, primary.message)) {
+        const fallbackText = composeQqPlainText(
+          message.title,
+          flattenMarkdownLinks(message.content),
+        );
         const fallback = await this.postMessageWithAuthRetry(
           account.id,
           config,
@@ -560,7 +565,7 @@ export class QqOfficialPushProvider implements PushProvider {
           endpoint,
           {
             msg_type: 0,
-            content: plainText,
+            content: fallbackText,
           },
         );
         if (!fallback.ok) {

@@ -5,6 +5,8 @@ import { PROVIDER_DEFAULTS } from '../defaults';
 import {
   PushDeliveryError,
   buildFetchInit,
+  countTrailingBackslashes,
+  flattenMarkdownLinks,
   httpUrlSchema,
   isAbortOrTimeoutError,
   type FetchLike,
@@ -51,14 +53,6 @@ export interface TelegramProviderOptions {
 
 export function redactTelegramSecrets(text: string): string {
   return text.replace(/\/bot[^/\s]+/gi, '/bot<redacted>');
-}
-
-function countTrailingBackslashes(text: string, endExclusive: number): number {
-  let count = 0;
-  for (let i = endExclusive - 1; i >= 0 && text.charCodeAt(i) === 92; i -= 1) {
-    count += 1;
-  }
-  return count;
 }
 
 /**
@@ -185,12 +179,13 @@ function buildMarkdownChunkPairs(
   for (const rawChunk of rawChunks) {
     const converted = telegramifyMarkdown(rawChunk, 'escape').trim();
     if (converted.length === 0) continue;
+    const flattenedChunk = flattenMarkdownLinks(rawChunk);
     if (converted.length <= maxChunkLength) {
-      pairs.push({ markdownV2: converted, plainFallback: rawChunk });
+      pairs.push({ markdownV2: converted, plainFallback: flattenedChunk });
       continue;
     }
     const escapedPieces = splitTelegramMessage(converted, maxChunkLength, true);
-    const plainPieces = splitTelegramMessage(rawChunk, maxChunkLength);
+    const plainPieces = splitTelegramMessage(flattenedChunk, maxChunkLength);
     for (let i = 0; i < escapedPieces.length; i += 1) {
       const mdPiece = escapedPieces[i];
       if (!mdPiece) continue;
@@ -515,9 +510,13 @@ export class TelegramPushProvider implements PushProvider {
     }
 
     const rawMarkdown = composeTelegramMarkdown(input.message.title, input.message.content);
+    const markdownPlainFallback = composeTelegramPlainText(
+      input.message.title,
+      flattenMarkdownLinks(input.message.content),
+    );
     let pairs: MarkdownChunkPair[];
     try {
-      pairs = buildMarkdownChunkPairs(rawMarkdown, plainText, this.maxChunkLength);
+      pairs = buildMarkdownChunkPairs(rawMarkdown, markdownPlainFallback, this.maxChunkLength);
     } catch {
       totalSentChunks = await this.sendPlainChunks(
         config,
@@ -525,7 +524,7 @@ export class TelegramPushProvider implements PushProvider {
         input.targetId,
         input.proxyUrl,
         input.signal,
-        plainText,
+        markdownPlainFallback,
         messageIds,
       );
       return {

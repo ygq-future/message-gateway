@@ -45,17 +45,80 @@ const HTML_ENTITIES: Record<string, string> = {
   '&#39;': "'",
 };
 
+const HTML_ANCHOR_RE =
+  /<a\b[^>]*\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>"']+))[^>]*>([\s\S]*?)<\/a>/gi;
+
+function decodeHtmlEntities(value: string): string {
+  return value.replace(/&[a-z#0-9]+;/gi, (entity) => {
+    const lower = entity.toLowerCase();
+    if (lower in HTML_ENTITIES) return HTML_ENTITIES[lower] ?? ' ';
+    if (lower.startsWith('&#x')) {
+      const code = Number.parseInt(lower.slice(3, -1), 16);
+      return Number.isFinite(code) && code > 0 && code <= 0x10ffff
+        ? String.fromCodePoint(code)
+        : ' ';
+    }
+    if (lower.startsWith('&#')) {
+      const code = Number.parseInt(lower.slice(2, -1), 10);
+      return Number.isFinite(code) && code > 0 && code <= 0x10ffff
+        ? String.fromCodePoint(code)
+        : ' ';
+    }
+    return ' ';
+  });
+}
+
+function extractAnchors(html: string, sentinelPrefix: string): { html: string; anchors: string[] } {
+  const anchors: string[] = [];
+  const replaced = html.replace(
+    HTML_ANCHOR_RE,
+    (
+      _full,
+      doubleQuoted: string | undefined,
+      singleQuoted: string | undefined,
+      bare: string | undefined,
+      innerHtml: string,
+    ) => {
+      const rawHref = (doubleQuoted ?? singleQuoted ?? bare ?? '').trim();
+      const href = decodeHtmlEntities(rawHref).trim();
+      const visibleText = decodeHtmlEntities(innerHtml.replace(/<[^>]+>/g, ' '))
+        .replace(/\s+/g, ' ')
+        .trim();
+      let output: string;
+      if (!/^https?:\/\/\S+$/i.test(href)) {
+        output = visibleText;
+      } else if (visibleText.length === 0) {
+        output = '';
+      } else if (visibleText === href || visibleText.includes(href)) {
+        output = visibleText;
+      } else {
+        output = `${visibleText}: ${href}`;
+      }
+      const token = `${sentinelPrefix}${anchors.length}__`;
+      anchors.push(output);
+      return token;
+    },
+  );
+  return { html: replaced, anchors };
+}
+
 /**
  * Minimal HTML-to-text fallback used only when a message has no plain-text part.
- * Keeps the parser dependency-free and deterministic.
+ * Keeps the parser dependency-free and deterministic while preserving http(s) anchor targets.
  */
 export function htmlToPlainText(html: string): string {
-  return html
-    .replace(/<(script|style)[^>]*>[\s\S]*?<\/\1>/gi, ' ')
-    .replace(/<br\s*\/?>/gi, '\n')
-    .replace(/<\/(p|div|li|tr|h[1-6])>/gi, '\n')
-    .replace(/<[^>]+>/g, ' ')
-    .replace(/&[a-z#0-9]+;/gi, (entity) => HTML_ENTITIES[entity.toLowerCase()] ?? ' ')
+  const withoutScripts = html.replace(/<(script|style)[^>]*>[\s\S]*?<\/\1>/gi, ' ');
+  let sentinelPrefix = 'MGANCHOR';
+  while (withoutScripts.includes(sentinelPrefix)) sentinelPrefix += 'X';
+  const { html: withPlaceholders, anchors } = extractAnchors(withoutScripts, sentinelPrefix);
+  const sentinelRe = new RegExp(`${sentinelPrefix}(\\d+)__`, 'g');
+  return decodeHtmlEntities(
+    withPlaceholders
+      .replace(/<br\s*\/?>/gi, '\n')
+      .replace(/<\/(p|div|li|tr|h[1-6])>/gi, '\n')
+      .replace(/<[^>]+>/g, ' '),
+  )
+    .replace(sentinelRe, (_m, idx: string) => anchors[Number(idx)] ?? '')
     .replace(/[ \t\f\v]+/g, ' ')
     .replace(/\n{3,}/g, '\n\n')
     .trim();

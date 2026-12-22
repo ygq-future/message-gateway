@@ -1,7 +1,7 @@
 import { DEFAULT_PUSH, renderTemplate, type CanonicalEvent } from '@mg/shared';
 import { aiCategoryZh, knownAiCategory } from '@mg/shared/contracts';
 import { DEFAULT_PUSH_LOCALE, PUSH_LOCALES, type PushLocale } from '@mg/shared/contracts';
-import { confirmationUrlsInText, messageUrls } from '../ai/restore';
+import { allowedSourceUrlsInText, isUnrelatedLink, messageUrls } from '../ai/restore';
 import type { AiPatch, AiUrgency } from '../ai/types';
 import { detectTrustedOtpCode } from './otp-detection';
 import type { RoutingRule } from './types';
@@ -19,6 +19,11 @@ export interface PushStrings {
   sender: string;
   recipient: string;
   mailbox: string;
+  openLink: string;
+  confirmLink: string;
+  resetPasswordLink: string;
+  signInLink: string;
+  acceptInviteLink: string;
 }
 
 const PUSH_STRINGS: Record<PushLocale, PushStrings> = {
@@ -30,6 +35,11 @@ const PUSH_STRINGS: Record<PushLocale, PushStrings> = {
     sender: '发件人',
     recipient: '收件人',
     mailbox: '来源',
+    openLink: '打开链接',
+    confirmLink: '确认验证',
+    resetPasswordLink: '重置密码',
+    signInLink: '登录链接',
+    acceptInviteLink: '接受邀请',
   },
   'en-US': {
     urgency: { critical: 'Critical', high: 'Important', normal: 'Normal', low: 'Low priority' },
@@ -39,8 +49,19 @@ const PUSH_STRINGS: Record<PushLocale, PushStrings> = {
     sender: 'From',
     recipient: 'To',
     mailbox: 'Source',
+    openLink: 'Open link',
+    confirmLink: 'Verify & confirm',
+    resetPasswordLink: 'Reset password',
+    signInLink: 'Sign in',
+    acceptInviteLink: 'Accept invitation',
   },
 };
+
+const ORIGINAL_LONG_URL_THRESHOLD = 60;
+const RESET_PASSWORD_URL_RE = /reset[-_]?password|set[-_]?password|重置密码|重设密码/i;
+const ACCEPT_INVITE_URL_RE = /accept[-_]?invit|邀请/i;
+const SIGN_IN_URL_RE = /sign[-_\s]?in|log[-_\s]?in|magic[-_]?link|登录/i;
+const CONFIRM_URL_RE = /confirm|verif|activat|validat|确认|验证|激活|绑定/i;
 
 const URGENCY_ICONS: Record<AiUrgency, string> = {
   critical: '🔴',
@@ -74,18 +95,97 @@ export function escapeMarkdown(value: string): string {
     .replace(AUTOLINK_WWW, 'www.\u200B');
 }
 
+function escapeMarkdownLinkUrl(url: string): string {
+  return url
+    .replace(/\(/g, '%28')
+    .replace(/\)/g, '%29')
+    .replace(/ /g, '%20')
+    .replace(/</g, '%3C')
+    .replace(/>/g, '%3E');
+}
+
+function linkHost(url: string): string {
+  try {
+    return new URL(url).hostname.replace(/^www\./i, '');
+  } catch {
+    return '';
+  }
+}
+
+function linkLabelForUrl(url: string, locale: PushLocale | undefined, contextText = ''): string {
+  const strings = stringsFor(locale);
+  const pathAndQuery = url.replace(/^https?:\/\/[^/?#]+/i, '');
+  const isGeneric = isUnrelatedLink(pathAndQuery, contextText);
+  const probe = `${pathAndQuery}\n${contextText}`;
+  let action = strings.openLink;
+  if (!isGeneric) {
+    if (RESET_PASSWORD_URL_RE.test(probe)) action = strings.resetPasswordLink;
+    else if (ACCEPT_INVITE_URL_RE.test(probe)) action = strings.acceptInviteLink;
+    else if (SIGN_IN_URL_RE.test(probe)) action = strings.signInLink;
+    else if (CONFIRM_URL_RE.test(probe)) action = strings.confirmLink;
+  }
+  const host = linkHost(url);
+  return host.length > 0 ? `${action} · ${host}` : action;
+}
+
+function contextBeforeInlineUrl(text: string, urlStart: number): string {
+  const lineStart = text.lastIndexOf('\n', urlStart - 1) + 1;
+  return text
+    .slice(lineStart, urlStart)
+    .replace(/^.*https?:\/\/\S*/i, '')
+    .trim()
+    .slice(-120);
+}
+
+function formatMarkdownLink(url: string, locale: PushLocale | undefined, contextText = ''): string {
+  const label = escapeMarkdown(linkLabelForUrl(url, locale, contextText));
+  return `[${label}](${escapeMarkdownLinkUrl(url)})`;
+}
+
+function isInsideExistingMarkdownLink(text: string, urlStart: number, urlEnd: number): boolean {
+  if (urlStart >= 2 && text.slice(urlStart - 2, urlStart) === '](') return true;
+  if (urlStart >= 1 && text[urlStart - 1] === '<' && text[urlEnd] === '>') return true;
+  return false;
+}
+
 /**
- * Escapes untrusted text like `escapeMarkdown`, except for exact confirmation links that were
- * verified in the original event. Those keep their literal URL (still safe as plain text because
- * surrounding Markdown syntax is escaped) so recipients can actually open the confirmation link.
+ * Collapses long bare URLs in original message bodies into compact Markdown links so chat clients
+ * such as QQ render them reliably as clickable targets without wrapping raw URL walls.
  */
-function escapeMarkdownKeepingUrls(value: string, allowedUrls: ReadonlySet<string>): string {
+function formatOriginalBody(body: string, locale: PushLocale | undefined): string {
+  if (body.length === 0) return '';
+  let output = '';
+  let cursor = 0;
+  for (const { url, start, end } of messageUrls(body)) {
+    if (url.length <= ORIGINAL_LONG_URL_THRESHOLD) continue;
+    if (isInsideExistingMarkdownLink(body, start, end)) continue;
+    const lineContext = contextBeforeInlineUrl(body, start);
+    output += body.slice(cursor, start) + formatMarkdownLink(url, locale, lineContext);
+    cursor = end;
+  }
+  if (cursor === 0) return body;
+  output += body.slice(cursor);
+  return output;
+}
+
+/**
+ * Escapes untrusted text like `escapeMarkdown`, except for exact source links verified in the
+ * original event (excluding unrelated footer/unsubscribe links). Those are rendered as compact
+ * Markdown links carrying the destination host while surrounding Markdown syntax remains escaped.
+ */
+function escapeMarkdownKeepingUrls(
+  value: string,
+  allowedUrls: ReadonlySet<string>,
+  locale: PushLocale | undefined,
+): string {
   if (allowedUrls.size === 0) return escapeMarkdown(value);
   let output = '';
   let cursor = 0;
   for (const { url, start, end } of messageUrls(value)) {
     if (!allowedUrls.has(url)) continue;
-    output += escapeMarkdown(value.slice(cursor, start)) + url;
+    const lineContext = contextBeforeInlineUrl(value, start);
+    output +=
+      escapeMarkdown(value.slice(cursor, start)) + formatMarkdownLink(url, locale, lineContext);
     cursor = end;
   }
   output += escapeMarkdown(value.slice(cursor));
@@ -93,19 +193,19 @@ function escapeMarkdownKeepingUrls(value: string, allowedUrls: ReadonlySet<strin
 }
 
 /** Single-line untrusted value (title, sender, key point, mailbox label). */
-function inlineText(value: string, allowedUrls?: ReadonlySet<string>): string {
+function inlineText(value: string, allowedUrls?: ReadonlySet<string>, locale?: PushLocale): string {
   const collapsed = value.replace(/\s+/g, ' ').trim();
   if (collapsed.length === 0) return '';
   return allowedUrls
-    ? escapeMarkdownKeepingUrls(collapsed, allowedUrls)
+    ? escapeMarkdownKeepingUrls(collapsed, allowedUrls, locale)
     : escapeMarkdown(collapsed);
 }
 
 /** Multi-line untrusted value (AI summary, actions). */
-function blockText(value: string, allowedUrls?: ReadonlySet<string>): string {
+function blockText(value: string, allowedUrls?: ReadonlySet<string>, locale?: PushLocale): string {
   const normalized = value.replace(/\r\n?/g, '\n').trim();
   return allowedUrls
-    ? escapeMarkdownKeepingUrls(normalized, allowedUrls)
+    ? escapeMarkdownKeepingUrls(normalized, allowedUrls, locale)
     : escapeMarkdown(normalized);
 }
 
@@ -212,7 +312,7 @@ function sourceLines(event: CanonicalEvent, context: PushRenderContext): string[
 function originalMessage(event: CanonicalEvent, context: PushRenderContext): string {
   const strings = stringsFor(context.locale);
   const subject = inlineText(event.title) || strings.noSubject;
-  const body = event.content.trim();
+  const body = formatOriginalBody(event.content.trim(), context.locale);
   const parts = [`### ${subject}`];
   if (body.length > 0) parts.push(body);
   parts.push(SOURCE_DIVIDER, sourceLines(event, context).join('\n'));
@@ -236,17 +336,19 @@ function smartBlock(
 ): string | undefined {
   const strings = stringsFor(context.locale);
   const allowedUrls = new Set([
-    ...confirmationUrlsInText(event.content),
-    ...confirmationUrlsInText(event.title),
+    ...allowedSourceUrlsInText(event.content),
+    ...allowedSourceUrlsInText(event.title),
   ]);
-  const summary = blockText(patch.summary, allowedUrls);
+  const summary = blockText(patch.summary, allowedUrls, context.locale);
   const keyPoints = patch.keyPoints
-    .map((entry) => inlineText(entry, allowedUrls))
+    .map((entry) => inlineText(entry, allowedUrls, context.locale))
     .filter((entry) => entry.length > 0);
   const actions = patch.actions
-    .map((entry) => inlineText(entry, allowedUrls))
+    .map((entry) => inlineText(entry, allowedUrls, context.locale))
     .filter((entry) => entry.length > 0);
-  const title = inlineText(patch.title ?? '', allowedUrls) || inlineText(event.title, allowedUrls);
+  const title =
+    inlineText(patch.title ?? '', allowedUrls, context.locale) ||
+    inlineText(event.title, allowedUrls, context.locale);
   const identifier = knownAiCategory(patch.category);
   const category =
     identifier === 'other'
@@ -333,7 +435,7 @@ export function renderPresetContent(
 
   const strings = stringsFor(renderContext.locale);
   const subject = inlineText(event.title) || strings.noSubject;
-  const body = event.content.trim();
+  const body = formatOriginalBody(event.content.trim(), renderContext.locale);
   const original = [`**${strings.original}**`, `### ${subject}`];
   if (body.length > 0) original.push(body);
   return {

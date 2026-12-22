@@ -349,6 +349,67 @@ export function buildFetchInit(init: RequestInit, proxyUrl: string | null): Fetc
   };
 }
 
+export function countTrailingBackslashes(text: string, endExclusive: number): number {
+  let count = 0;
+  for (let i = endExclusive - 1; i >= 0 && text.charCodeAt(i) === 92; i -= 1) {
+    count += 1;
+  }
+  return count;
+}
+
+function findClosingBracket(text: string, start: number): number {
+  for (let i = start; i < text.length; i += 1) {
+    const ch = text[i];
+    if (ch === '\n' || ch === '\r') return -1;
+    if (ch === ']' && countTrailingBackslashes(text, i) % 2 === 0) return i;
+  }
+  return -1;
+}
+
+function findClosingLinkParen(text: string, start: number): number {
+  let depth = 1;
+  for (let i = start; i < text.length; i += 1) {
+    const ch = text[i];
+    if (ch === '\n' || ch === '\r') return -1;
+    if (ch === '(') depth += 1;
+    else if (ch === ')') {
+      depth -= 1;
+      if (depth === 0) return i;
+    }
+  }
+  return -1;
+}
+
+/**
+ * Converts inline Markdown links (`[label](https://...)`) to plain `label: url` text for
+ * channels falling back from Markdown to plain text so destination URLs remain copyable.
+ * Escaped brackets (`\[label](...)`) and non-http(s) targets are left untouched.
+ */
+export function flattenMarkdownLinks(text: string): string {
+  let output = '';
+  let i = 0;
+  while (i < text.length) {
+    if (text[i] === '[' && countTrailingBackslashes(text, i) % 2 === 0) {
+      const closeBracket = findClosingBracket(text, i + 1);
+      if (closeBracket > i + 1 && text[closeBracket + 1] === '(') {
+        const closeParen = findClosingLinkParen(text, closeBracket + 2);
+        if (closeParen !== -1) {
+          const rawUrl = text.slice(closeBracket + 2, closeParen).trim();
+          if (/^https?:\/\/\S+$/i.test(rawUrl)) {
+            const label = text.slice(i + 1, closeBracket).trim();
+            output += label.length > 0 && label !== rawUrl ? `${label}: ${rawUrl}` : rawUrl;
+            i = closeParen + 1;
+            continue;
+          }
+        }
+      }
+    }
+    output += text[i];
+    i += 1;
+  }
+  return output;
+}
+
 const MAX_CAUSE_DEPTH = 5;
 
 /**

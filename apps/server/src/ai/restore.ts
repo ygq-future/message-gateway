@@ -14,8 +14,29 @@ export interface ConfirmationLinkMatch {
   end: number;
 }
 
-const URL_TOKEN_RE = /https?:\/\/[A-Za-z0-9\-._~:/?#@!$&*+,;=%]+/gi;
-const URL_TRAILING_PUNCTUATION_RE = /[.,;:!?]+$/;
+const URL_TOKEN_RE = /https?:\/\/[A-Za-z0-9\-._~:/?#@!$&()*+,;=%]+/gi;
+
+function hasUnbalancedClosingParen(url: string): boolean {
+  let balance = 0;
+  for (let i = 0; i < url.length; i += 1) {
+    const ch = url[i];
+    if (ch === '(') balance += 1;
+    else if (ch === ')') balance -= 1;
+  }
+  return balance < 0;
+}
+
+function trimTrailingUrlPunctuation(raw: string): string {
+  let url = raw;
+  while (url.length > 0) {
+    if (/[.,;:!?]$/.test(url) || (url.endsWith(')') && hasUnbalancedClosingParen(url))) {
+      url = url.slice(0, -1);
+      continue;
+    }
+    break;
+  }
+  return url;
+}
 
 const CONFIRMATION_CONTEXT_RE =
   /\b(?:confirm\w*|verif\w*|activat\w*|validat\w*|reset\s+password|set\s+password|sign[-\s]?in|log[-\s]?in|magic\s+link|accept\s+invitation|email\s+address)\b|确认|验证|激活|绑定|重置密码|登录链接|确认邮箱|验证邮箱/i;
@@ -24,7 +45,11 @@ const UNRELATED_CONTEXT_RE =
 const CONFIRMATION_PATH_RE =
   /\/(?:confirm[a-z-]*|verif[a-z-]*|activat[a-z-]*|validat[a-z-]*|email-confirm[a-z-]*|reset-password|set-password|magic-link)(?:\/|$|\?)/i;
 const UNRELATED_PATH_RE =
-  /\/(?:support|help|unsubscribe|privacy|terms|contact|preferences)(?:\/|$|\?)/i;
+  /\/(?:support|help|unsubscribe(?:[-_][a-z]+)*|privacy|terms|contact|preferences)(?:\/|$|\?)/i;
+
+export function isUnrelatedLink(pathAndQuery: string, contextText: string): boolean {
+  return UNRELATED_CONTEXT_RE.test(contextText) || UNRELATED_PATH_RE.test(pathAndQuery);
+}
 
 function contextBeforeUrl(text: string, urlStart: number): string {
   const lineStart = text.lastIndexOf('\n', urlStart - 1) + 1;
@@ -52,7 +77,8 @@ function contextBeforeUrl(text: string, urlStart: number): string {
 
 export function* messageUrls(text: string): Generator<ConfirmationLinkMatch> {
   for (const match of text.matchAll(URL_TOKEN_RE)) {
-    const url = match[0].replace(URL_TRAILING_PUNCTUATION_RE, '');
+    const url = trimTrailingUrlPunctuation(match[0]);
+    if (url.length === 0) continue;
     yield { url, start: match.index, end: match.index + url.length };
   }
 }
@@ -71,7 +97,7 @@ function findConfirmationLinks(text: string): ConfirmationLinkMatch[] {
     const pathAndQuery = url.replace(/^https?:\/\/[^/?#]+/i, '');
     const positive =
       CONFIRMATION_CONTEXT_RE.test(context) || CONFIRMATION_PATH_RE.test(pathAndQuery);
-    const negative = UNRELATED_CONTEXT_RE.test(context) || UNRELATED_PATH_RE.test(pathAndQuery);
+    const negative = isUnrelatedLink(pathAndQuery, context);
     if (!positive || negative) continue;
     seen.add(url);
     found.push(match);
@@ -81,6 +107,25 @@ function findConfirmationLinks(text: string): ConfirmationLinkMatch[] {
 
 export function confirmationUrlsInText(text: string): string[] {
   return findConfirmationLinks(text).map((link) => link.url);
+}
+
+/**
+ * Returns every unique URL present in `text` except unrelated support/footer/unsubscribe links.
+ * Lets the renderer turn verified source URLs into clickable Markdown links while still rejecting
+ * invented or altered URLs from AI output.
+ */
+export function allowedSourceUrlsInText(text: string): string[] {
+  const found: string[] = [];
+  const seen = new Set<string>();
+  for (const { url, start } of messageUrls(text)) {
+    if (seen.has(url)) continue;
+    const context = contextBeforeUrl(text, start);
+    const pathAndQuery = url.replace(/^https?:\/\/[^/?#]+/i, '');
+    if (isUnrelatedLink(pathAndQuery, context)) continue;
+    seen.add(url);
+    found.push(url);
+  }
+  return found;
 }
 
 function linkTokenForMatch(

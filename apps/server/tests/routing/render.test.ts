@@ -283,7 +283,7 @@ describe('routing preset renderer', () => {
     expect(ruleChinese.content).toContain('📥 来源');
   });
 
-  it('keeps a source confirmation link usable while escaping unrelated and forged URLs', () => {
+  it('renders verified confirmation links as compact Markdown links while escaping unrelated and forged URLs', () => {
     const confirm = 'http://manager.example.org/account/confirm-email/abc:123:def/';
     const support = 'https://support.example.org/help';
     const event = makeEvent({
@@ -300,13 +300,108 @@ describe('routing preset renderer', () => {
       },
       renderOptions,
     );
-    expect(rendered.content).toContain(confirm);
+    const expectedLink = `[确认验证 · manager.example.org](${confirm})`;
+    expect(rendered.content).toContain(expectedLink);
+    expect(rendered.content).toContain(`Open ${expectedLink}`);
     expect(rendered.content).not.toContain(`${confirm}extra`);
     expect(rendered.content).not.toContain(support);
     expect(rendered.content).toContain('https:\u200B//support.example.org/help');
     expect(rendered.content).toContain(
       'http:\u200B//manager.example.org/account/confirm-email/abc:123:def/extra',
     );
+
+    const englishRendered = renderRulePush(
+      makeRule({ pushLocale: 'en-US' }),
+      event,
+      { ...patch, summary: `Confirm:\n${confirm}` },
+      renderOptions,
+    );
+    expect(englishRendered.content).toContain(
+      `[Verify & confirm · manager.example.org](${confirm})`,
+    );
+  });
+
+  it('renders non-confirmation verified source URLs in smart preset as Markdown links while still escaping forged and footer URLs', () => {
+    const issueUrl =
+      'https://github.com/org/repo/issues/16?email_source=notifications_list_subscription&notification_id=%2Forg%2Frepo%2Fissues%2F16';
+    const forgedUrl = 'https://evil.example/issues/16';
+    const unsubscribeUrl = 'https://github.com/notifications/unsubscribe-auth/ABC123';
+    const event = makeEvent({
+      title: '[org/repo] Issue #16',
+      content: `View it on GitHub:\n${issueUrl}\n\n${unsubscribeUrl}`,
+    });
+    const rendered = renderRulePush(
+      makeRule(),
+      event,
+      {
+        ...patch,
+        summary: `查看问题：${issueUrl}\n退订：${unsubscribeUrl}\n伪造：${forgedUrl}`,
+      },
+      renderOptions,
+    );
+    expect(rendered.content).toContain(`[打开链接 · github.com](${issueUrl})`);
+    expect(rendered.content).not.toContain(`[打开链接 · github.com](${unsubscribeUrl})`);
+    expect(rendered.content).toContain(
+      'https:\u200B//github.com/notifications/unsubscribe-auth/ABC123',
+    );
+    expect(rendered.content).toContain('https:\u200B//evil.example/issues/16');
+  });
+
+  it('percent-encodes parentheses in Markdown link destinations for confirmation URLs', () => {
+    const confirm = 'https://auth.example.org/account/confirm-email/token(v1)?next=home';
+    const event = makeEvent({
+      title: 'Verify account',
+      content: `Confirm your account:\n${confirm}`,
+    });
+    const rendered = renderRulePush(
+      makeRule(),
+      event,
+      { ...patch, summary: `Click ${confirm}` },
+      renderOptions,
+    );
+    expect(rendered.content).toContain(
+      '[确认验证 · auth.example.org](https://auth.example.org/account/confirm-email/token%28v1%29?next=home)',
+    );
+  });
+
+  it('folds long bare URLs in original and summary_original bodies while keeping short and existing links', () => {
+    const shortUrl = 'https://status.example.org/ok';
+    const longUrl =
+      'https://en.wikipedia.org/wiki/Uniform_Resource_Identifier_(example_syntax_section)';
+    const longSupportUrl =
+      'https://support.example.org/help/articles/1234567890-how-to-check-account-status';
+    const existingMdUrl =
+      'https://docs.example.org/guides/very-long-existing-markdown-link-target-path-12345';
+    const event = makeEvent({
+      content: [
+        `Short: ${shortUrl}`,
+        `Read (see ${longUrl}).`,
+        `Verify first. Support: ${longSupportUrl}`,
+        `Existing: [docs](${existingMdUrl})`,
+      ].join('\n'),
+    });
+    const rendered = renderRulePush(
+      makeRule({ contentPreset: 'original' }),
+      event,
+      undefined,
+      renderOptions,
+    );
+    expect(rendered.content).toContain(`Short: ${shortUrl}`);
+    expect(rendered.content).toContain(
+      'Read (see [打开链接 · en.wikipedia.org](https://en.wikipedia.org/wiki/Uniform_Resource_Identifier_%28example_syntax_section%29)).',
+    );
+    expect(rendered.content).toContain(
+      `Verify first. Support: [打开链接 · support.example.org](${longSupportUrl})`,
+    );
+    expect(rendered.content).toContain(`Existing: [docs](${existingMdUrl})`);
+
+    const combined = renderRulePush(
+      makeRule({ contentPreset: 'summary_original' }),
+      event,
+      patch,
+      renderOptions,
+    );
+    expect(combined.content).toContain(`[打开链接 · support.example.org](${longSupportUrl})`);
   });
 
   it('escapes untrusted AI and sender text so no deceptive link can be forged', () => {

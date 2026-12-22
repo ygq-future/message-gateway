@@ -307,7 +307,11 @@ describe('QqOfficialPushProvider (multi-account)', () => {
       account: makeQqAccount('qq-fb', '100009', 'sec-fb'),
       targetType: 'c2c',
       targetId: 'USER_FB',
-      message: makeMessage({ title: 'OTP', content: 'Code: **482910**' }),
+      message: makeMessage({
+        title: 'OTP',
+        content:
+          'Code: **482910** [确认验证 · example.org](https://example.org/confirm?a=1) \\[fake](https://evil.example)',
+      }),
       proxyUrl: null,
       settings: DEFAULT_GATEWAY_SETTINGS,
     });
@@ -317,11 +321,15 @@ describe('QqOfficialPushProvider (multi-account)', () => {
     expect(requests).toHaveLength(3);
     expect(requests[1]?.body).toEqual({
       msg_type: 2,
-      markdown: { content: '### OTP\n\nCode: **482910**' },
+      markdown: {
+        content:
+          '### OTP\n\nCode: **482910** [确认验证 · example.org](https://example.org/confirm?a=1) \\[fake](https://evil.example)',
+      },
     });
     expect(requests[2]?.body).toEqual({
       msg_type: 0,
-      content: 'OTP\nCode: **482910**',
+      content:
+        'OTP\nCode: **482910** 确认验证 · example.org: https://example.org/confirm?a=1 \\[fake](https://evil.example)',
     });
   });
 
@@ -457,7 +465,10 @@ describe('TelegramPushProvider (multi-account)', () => {
       account: makeTelegramAccount('tg-fb', '333333:FALLBACK_SECRET'),
       targetType: 'chat',
       targetId: '42',
-      message: makeMessage({ title: 'Notice', content: 'Raw *unclosed_markdown' }),
+      message: makeMessage({
+        title: 'Notice',
+        content: 'Raw *unclosed_markdown [打开链接 · example.org](https://example.org/a%28b%29)',
+      }),
       proxyUrl: null,
       settings: DEFAULT_GATEWAY_SETTINGS,
     });
@@ -470,7 +481,9 @@ describe('TelegramPushProvider (multi-account)', () => {
     const secondAttempt = requests[1]?.body as { parse_mode?: string; text?: string } | undefined;
     expect(firstAttempt?.parse_mode).toBe('MarkdownV2');
     expect(secondAttempt?.parse_mode).toBeUndefined();
-    expect(secondAttempt?.text).toBe('Notice\nRaw *unclosed_markdown');
+    expect(secondAttempt?.text).toBe(
+      'Notice\nRaw *unclosed_markdown 打开链接 · example.org: https://example.org/a%28b%29',
+    );
   });
   it('redacts Telegram bot token from network error messages', async () => {
     const provider = new TelegramPushProvider({
