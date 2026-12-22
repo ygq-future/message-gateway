@@ -15,6 +15,7 @@ concurrency:
 
 jobs:
   quality:
+    name: Quality Gate
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -34,3 +35,40 @@ jobs:
       - name: Validate Commit Range (Pull Request)
         if: github.event_name == 'pull_request'
         run: bun scripts/ctl.mjs commit-range "${{ github.event.pull_request.base.sha }}..${{ github.event.pull_request.head.sha }}"
+
+  docker:
+    name: Docker Image Check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Build Runtime Image (No Push)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: false
+          load: true
+          tags: message-gateway:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Smoke Test Container
+        run: |
+          docker run -d --name mg-smoke \
+            -p 127.0.0.1:13000:3000 \
+            -p 127.0.0.1:13001:3001 \
+            -e MG_LOCAL_MODE=1 \
+            message-gateway:ci
+          for i in $(seq 1 30); do
+            if curl -sf http://127.0.0.1:13001/api/health >/dev/null; then
+              break
+            fi
+            sleep 0.5
+          done
+          curl -sf http://127.0.0.1:13000/health
+          curl -sf http://127.0.0.1:13001/api/health
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:13000/api/health)" = "404"
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:13001/)" = "200"
+          docker rm -f mg-smoke

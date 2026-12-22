@@ -17,12 +17,13 @@ const BIN_DIR = path.join(ROOT_DIR, 'out', 'bin');
 const CONSOLE_DIST_DIR = path.join(ROOT_DIR, 'out', 'dist', 'console');
 const WINDOWS_ICON_PATH = path.join(ROOT_DIR, 'scripts', 'assets', 'message-gateway.ico');
 
-const ENTRYPOINTS = [
+const COMMON_ENTRYPOINTS = [
   'apps/server/src/index.ts',
   'apps/server/src/mail/imap/parser.ts',
   'apps/server/src/redaction/astrlink-guard/inference.ts',
-  'apps/server/src/tray-windows-worker.ts',
 ] as const;
+
+const WINDOWS_ONLY_ENTRYPOINTS = ['apps/server/src/tray-windows-worker.ts'] as const;
 
 function detectHostTarget(): SupportedTarget {
   const osMap: Partial<Record<NodeJS.Platform, string>> = {
@@ -124,7 +125,10 @@ function buildTarget(target: SupportedTarget, version: string): void {
     }
   }
 
-  args.push(...ENTRYPOINTS);
+  args.push(...COMMON_ENTRYPOINTS);
+  if (target.startsWith('bun-windows-')) {
+    args.push(...WINDOWS_ONLY_ENTRYPOINTS);
+  }
 
   console.log(`Building ${relOutfile} (v${version})...`);
   const started = Date.now();

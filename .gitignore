@@ -1,5 +1,6 @@
 # Unified build, cache, coverage, PID & daemon log root
 /out/
+/.bun-cache/
 
 # Dependencies
 node_modules/

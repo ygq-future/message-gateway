@@ -1,132 +1,157 @@
+<div align="center">
+
 # Message Gateway
 
-Message Gateway 在一个 Bun 进程内完成邮件采集、Webhook 接入、隐私脱敏、AI 分析和消息投递。所有配置和消息记录保存在同一个 SQLite 数据库。
+轻量、单进程、隐私优先的个人通知聚合与智能转发平台。  
+将 **邮件采集 · Webhook 接入 · 可逆隐私脱敏 · AI 摘要分流 · 多端推送** 收敛进一个 Bun 服务与单个 SQLite 数据库。
 
-- 管理页面和 API 默认使用 `:3001`。
-- 公网 Webhook 使用 `:3000`，仅开放健康检查和消息接入。请只将这个端口转发到公网。
+[![License: MIT](https://img.shields.io/badge/License-MIT-black.svg)](LICENSE)
+[![CI](https://github.com/ygq-future/message-gateway/actions/workflows/ci.yml/badge.svg)](https://github.com/ygq-future/message-gateway/actions/workflows/ci.yml)
+[![Bun >=1.4](https://img.shields.io/badge/Bun-%3E%3D1.4-fbf0df?logo=bun&logoColor=000)](https://bun.sh/)
+[![TypeScript 6.0](https://img.shields.io/badge/TypeScript-6.0-3178c6?logo=typescript&logoColor=fff)](https://www.typescriptlang.org/)
+
+</div>
+
+---
+
+## 核心特性
+
+- **双端口安全隔离**：`:3000` 仅暴露健康检查与 Webhook 接入（`/health`、`/hooks/:sourceKey`），可放心映射公网；`:3001` 托管完整管理控制台与 `/api/*`，默认仅监听本机回环地址。
+- **统一消息源**：支持多邮箱 IMAP 实时/轮询采集（含跨账号正文去重）与通用 Webhook / Shoutrrr（Beszel 等）接入，共用同一套通知规则与审计链路。
+- **可逆隐私脱敏**：在发往 AI 前于本地完成正则与可选 **AstrLink Guard**（INT8 ONNX，按需下载约 39 MB、空闲自动卸载）敏感实体替换；占位符映射仅驻留请求内存、绝不落盘，AI 返回后在本地还原再投递。
+- **AI 分析与快判分流**：支持 OpenAI 兼容节点按紧急度筛选与摘要生成，并内置可选的 **System One** 双门控快判服务；AI 失败时自动回退原文转发 / 暂停 / 丢弃，绝不静默丢消息。
+- **多端机器人推送**：支持 **Telegram Bot** 与 **QQ 官方 Bot**；同一机器人可绑定多个私聊与群聊目标，提供一键复制 `BIND` 口令的临时监听绑定、接收组批量投递与失败重试。
+- **极致轻量的双轨交付**：
+  - **Docker 镜像**：无 `node_modules` 的 bundle 运行时，冷启动约 `271 ms`、空闲内存约 `50 MiB`。
+  - **单文件可执行程序**：支持 Windows / Linux / macOS；Windows `.exe` 为无终端窗口的原生 HiDPI 系统托盘应用，双击即自动打开浏览器控制台。
+- **安全与备份**：TOTP 两步验证（2FA）与恢复码、AES-256-GCM 加密凭据与原始报文、可设口令的加密配置导出/预览/导入。
+
+## 架构概览
+
+```mermaid
+flowchart LR
+  Mail[IMAP 邮箱] --> Core[Message Gateway\n单进程 Bun + SQLite]
+  WH[Webhook / Shoutrrr :3000] --> Core
+  Core --> Redact[本地可逆脱敏\nRegex + 可选 Guard]
+  Redact --> AI[可选 AI / System One]
+  AI --> Restore[本地还原占位符]
+  Restore --> Bot[Telegram / QQ Bot]
+  UI[管理控制台 :3001] <--> Core
+```
 
 ## 快速开始
 
-### 前置依赖
+### 方式一：Docker Compose（推荐服务端部署）
 
-- [Bun](https://bun.sh/) `>= 1.4`
+```bash
+git clone https://github.com/ygq-future/message-gateway.git
+cd message-gateway
+cp .env.example .env   # 填入 ADMIN_PASSWORD / SESSION_SECRET / ENCRYPT_KEY
+docker compose up -d --build
+```
 
-### 安装依赖与激活本地 Git Hooks
+- 公网 Webhook 入口：`http://<server>:3000/health`（仅放行 `:3000` 到公网）
+- 管理后台：`http://127.0.0.1:3001`
+- 数据持久化：单卷 `./data:/app/data`（包含 `message-gateway.db` 与按需下载的模型文件）
+
+> 本机自用时也可在 `.env` 中设置 `MG_LOCAL_MODE=1` 跳过固定密钥，首次打开网页直接设置管理员密码。
+
+### 方式二：单文件可执行程序（Windows 桌面便携 / Linux / macOS）
+
+从 [GitHub Releases](https://github.com/ygq-future/message-gateway/releases) 下载对应平台产物，或从源码构建：
+
+```bash
+bun install --frozen-lockfile
+bun run build
+bun run build:binary                        # 构建当前宿主平台至 out/bin/
+bun run build:binary -- --target=bun-linux-x64
+```
+
+- **Windows**：直接双击 `message-gateway-bun-windows-x64.exe` 即可——无黑框终端、自动打开浏览器、常驻右下角高分屏系统托盘；数据默认保存于同目录 `data/`。
+- **Linux / macOS**：
+
+```bash
+chmod +x ./message-gateway-bun-linux-x64
+./message-gateway-bun-linux-x64 --local --data-dir=./data
+```
+
+常用启动参数：`--local`（本地首次设密模式）、`--data-dir=<path>`、`--no-open`、`--no-tray`、`--version`。
+
+### 方式三：本地开发
+
+前置依赖：[Bun](https://bun.sh/) `>= 1.4`
 
 ```bash
 bun install --frozen-lockfile
 bun run hooks:install
-```
-
-### 根级常用命令
-
-所有构建、运行、日志与守护进程状态统一归拢于根目录 `out/`：
-
-```bash
-# 运行统一质量门禁（本地默认增量 lint-lsp；传入 -- --full 或 CI 环境下强制全仓扫描与无缓存检查）
-bun run quality
-bun run quality -- --full
-
-# 开发模式使用本机密钥，支持热更新
 bun run dev
-
-# 前台启动（托管已构建的 out/dist 静态产物，无 HMR）
-bun run start
-
-# 后台守护进程管理（状态写入 out/run/*.json，日志写入 out/logs/*.log，异常另存 out/logs/*.error.log，按大小滚动保留）
-bun run start -- --daemon
-bun run status
-bun run stop
-bun run restart -- --daemon
-
-# 构建管理后台至 out/dist/console/
-bun run build
-
-# 运行单元测试
-bun run test
-
-# 自动格式化
-bun run format
 ```
 
-### 启动与配置迁移
+打开 `http://127.0.0.1:3001` 首次设置管理员密码即可使用（密钥保存于 `data/.secrets.json`）。
 
-运行 `bun run dev` 后打开 http://127.0.0.1:3001 。本机首次启动时设置管理员密码，密钥保存在数据目录下的 `.secrets.json`。使用构建产物时先执行 `bun run build`，再通过 `MG_LOCAL_MODE=1` 启用本机模式，或按 `.env.example` 配置生产模式的管理员密码、会话密钥和加密密钥。
+## 常用命令
 
-升级时先停止旧进程，保留原数据目录和加密密钥。默认数据目录为 `data/`，可用 `MG_DATA_DIR` 指定。首次建库导入邮箱账号、AI 配置和脱敏设置。旧通知规则、接收位置、Webhook、消息、队列和审计记录不导入。请重新选择接收位置和通知方式。后续启动直接使用统一数据库 `message-gateway.db`。
+所有构建产物、缓存、守护进程 PID 与日志统一位于根目录 `out/`：
 
-在「系统设置」中可启用基于 TOTP 的两步验证（2FA）、保存恢复码或强制注销全部会话。若本机锁死或丢失验证器，可在停机或本机终端执行：
+| 命令                                              | 说明                                                       |
+| :------------------------------------------------ | :--------------------------------------------------------- |
+| `bun run dev`                                     | 启动热更新开发服务器（控制台 `:3001` + Webhook `:3000`）   |
+| `bun run build`                                   | 构建管理后台静态产物至 `out/dist/console/`                 |
+| `bun run build:binary`                            | 使用 `bun build --compile` 构建独立可执行文件至 `out/bin/` |
+| `bun run start` / `start -- --daemon`             | 前台或后台守护进程启动（托管 `out/dist/console/`）         |
+| `bun run status` / `stop` / `restart -- --daemon` | 守护进程生命周期管理                                       |
+| `bun run test`                                    | 运行全量单元测试                                           |
+| `bun run format`                                  | 使用 Prettier 自动格式化代码                               |
+| `bun run quality`                                 | 运行统一质量门禁（`-- --full` 强制全仓扫描）               |
+
+## 实测参考指标
+
+| 交付方式                       |                 产物体积                 | 冷启动至双端口就绪 |    空闲内存    |
+| :----------------------------- | :--------------------------------------: | :----------------: | :------------: |
+| Docker 镜像（`bundle` 运行时） | `218 MB`（基于 `oven/bun:1.4.2-debian`） |      `271 ms`      |  `50.35 MiB`   |
+| Windows x64 托盘 `.exe`        |               `114.49 MiB`               |    `300–383 ms`    | `77.04 MiB` WS |
+| Linux x64 交叉编译单文件       |               `108.88 MiB`               |         —          |       —        |
+
+## 进阶说明
+
+### 代理与局域网接入
+
+- 在「系统设置 → 网络与代理」配置全局 HTTP/HTTPS 代理，每个邮箱、AI 节点与机器人账号可独立选择「跟随全局 / 直连 / 自定义代理」。
+- Webhook 监听支持绑定指定网卡 IPv4 或 `0.0.0.0`，通过 `http://<IP>:3000/health` 验证局域网可达性。
+
+### 按需启用 AstrLink Guard 本地隐私识别
+
+- Docker 镜像与单文件程序均**不内置** 39 MB 模型权重与 14.2 MB ORT WASM 运行时，保持交付包最小。
+- 在「系统设置 → 隐私脱敏」中选择：
+  1. **自动下载**：拉取固定版本文件（校验长度与 SHA-256）至 `<dataDir>/models/astrlink-guard/<revision>/`，ORT WASM 自动落盘至 `<dataDir>/models/ort/<version>/`。
+  2. **手动安装**：按页面提示路径放入 `tokenizer.json`、`model_int8.onnx`、`model_int8.onnx_data` 后点击「检测并安装」。
+  3. **远程服务**：直连自建 AstrLink Guard `/health` 与 `/detect`。
+- 默认空闲 5 分钟后自动释放 ONNX 会话（可设为常驻内存）；模型异常时自动平滑降级为正则脱敏。
+
+### 账号恢复与紧急解锁
 
 ```bash
-bun scripts/ctl.mjs unlock-auth
-bun scripts/ctl.mjs reset-2fa
+bun scripts/ctl.mjs unlock-auth   # 解除登录锁定
+bun scripts/ctl.mjs reset-2fa     # 重置两步验证
 ```
 
-### 设置个人通知与 AI 就绪要求
+### 环境变量
 
-1. **选择通知内容**。希望每条消息都收到，可以发原文或让 AI 先整理成摘要。只想收到重要消息，可以让 AI 按紧急度筛选后发送摘要。新建规则在 AI 就绪时默认选用摘要，其他情况下默认发原文。编辑已有规则会保留原来的选择。
+完整模板见 [`.env.example`](.env.example)：
 
-   在「AI 设置」中启用节点，保存并测试当前连接配置，再打开全局 AI 总开关。更改地址、密钥或模型后需重新测试。AI 未就绪时无法新选 AI 功能，已有规则按保存的失败策略处理。新规则默认在 AI 失败时转发原文，也可选择暂停或丢弃。命中全局忽略词的消息会跳过所有规则，包括原文转发。
-
-2. **关联通知规则**。在「我的消息源」选择已有规则，或在未关联时点击「新建通知规则」预选当前来源。邮箱和 Webhook 可以共用一条规则，来自任一所选来源的消息仍需满足其他筛选条件。关联后可点击铅笔编辑规则。覆盖全部来源或仅剩一个来源时，请在规则内调整范围。
-3. **查看消息记录**。没有匹配到通知规则的消息也会留下处理记录，标为「未匹配规则」。默认加密保留原始请求，是否保留由来源的「保存原始报文」开关控制，保留期限遵守审计日志设置。接收位置确认送达后，状态从「已派发」变为「已送达」。发送失败时可在详情中重试。
-4. **验证与隔离**：发送前可在 Dry-Run 模拟台核对命中规则与预览（支持不调用 AI 的本地模拟，以及在 AI 就绪后切换实时 AI 模拟）。发送给 AI 的内容先在本地脱敏并在本地还原。推送到群聊的内容可能包含验证码等原文，请确认接收范围。
-
-接收 Beszel 等应用的通知时，在「我的消息源」添加 Webhook，选择「Shoutrrr」并保存。复制含密钥的 `generic://` 地址到 Beszel 的「Webhook / 推送通知」，点击「测试 URL」，在「消息记录」核对标题和正文。地址只在创建或更新密钥后显示，更换密钥后需同步更新发送端。跨公网请使用 HTTPS 接入地址。
-
-在「AI 设置 → 快判分流」中可按需启用 **System One**（`POST /v1/systemone`）双门控快判服务，支持独立端点、密钥、代理、连通性探测与脱敏快判测试。
-
-「AI 节点」下的「失败请求」仅记录业务分析和连通性测试中失败的请求。展开详情可核对实际发送的完整系统提示词、脱敏后的用户消息和收到的响应。未收到响应时可查看错误与耗时。请求详情加密存储，默认保留 7 天。模拟测试不会写入失败请求。
-
-隐私脱敏页面用于管理内置与自定义正则规则、AstrLink Guard 与本地脱敏测试。只有提交给 AI 的消息副本会进行业务内容脱敏，请求级占位符映射仅存在于内存中，请求结束即销毁、绝不落盘。AI 返回后，系统在本地还原摘要，再用于投递和审计。消息记录直接保存受长度限制的标题、正文和发件人等信息，凭据字段仍会遮蔽。新建来源默认保存加密的原始报文，关闭原始请求留存不会删除这些审计内容。重复邮件只保留信封信息和去重结果。
-
-邮箱默认在所有账号之间按标准化正文去重。系统忽略转发头，在 30 分钟内只处理首封匹配邮件，并在「消息记录」记录其余重复邮件。已保存的去重设置继续生效。
-
-「消息记录」按消息展示处理结果。展开重复次数可查看关联的重复邮件。筛选「异常」后，打开详情查看失败原因并重试指定目标。邮件重试会重新处理整封邮件。「邮箱同步」记录轮询结果。
-
-详情中的标准化事件默认显示脱敏占位符，可切换查看原文。JSON 预览默认保留原始行宽，点击「自动换行」可折行阅读，复制内容不受影响。
-
-「清空去重记录」会清除用于比对邮件正文的标识。此后收到相同内容的邮件可能再次触发通知。当天拦截的重复邮件数和审计日志会保留。
-
-「重置同步进度」会让邮箱的所有文件夹重新执行首次同步策略，不会删除邮件。选择「仅新邮件」时，下次同步会跳过当时已有的全部邮件，包括尚未采集的邮件。选择「最近 N 封」时，每个文件夹最多回读 N 封。若只想检查新邮件，请点击「立即收信」。
-
-通知规则的推送文案语言默认跟随全局设置，可以按规则单独指定。来源选择支持按名称或邮箱地址搜索和多选。
-
-### 出网代理与局域网接入
-
-配置出网代理时，请填写应用所在主机能访问的 HTTP/HTTPS 代理地址，例如 `http://127.0.0.1:7890`。
-
-在「系统设置 → 网络与代理」配置全局代理。每个邮箱、AI 节点和机器人都可选择跟随全局、直连或自定义代理。选择自定义时才需要填写地址。Gmail 需要代理支持 HTTP CONNECT 到 `imap.gmail.com:993`。
-
-选择一张网卡时，Webhook 接入端口绑定到该网卡的 IPv4 地址。选择所有网卡（`0.0.0.0`）时，所有可达的 IPv4 接口都可以接收请求，包括对公网开放的接口。其他设备应使用服务器的实际 IP 地址。Hub 不按来源子网过滤，请按需设置防火墙并保留来源认证。
-
-验证局域网连通性时，在同一局域网的设备上打开 `http://<所选网卡的 IPv4 地址>:3000/health`。该端口只提供健康检查与 `/hooks/<来源 Key>`，管理页面仍使用本机的 `3001`。若健康检查可达而投递失败，请核对来源是否启用、请求方法和来源认证。
-
-编辑表单时点击遮罩会保留当前内容。选择保留草稿后可在当前页面会话中重新打开继续编辑，刷新页面、跨站离开或退出登录会清除内存草稿。
-
-### 启用本地隐私识别
-
-在 管理后台的隐私脱敏页找到 **AstrLink Guard**，选择一种安装方式。安装完成后才能打开检测开关。
-
-- **自动下载**。服务端从 [Hugging Face](https://huggingface.co/QuantumNous/astrlink-guard) 获取约 39 MB 的固定版本文件。
-- **手动安装**。按卡片中的链接下载 `tokenizer.json`、`model_int8.onnx`、`model_int8.onnx_data`，保留文件名，将三者放到卡片显示的服务器目录中，点击「检测并安装」。远程管理时，目录位于运行服务的主机上。
-- **外部远程服务**。也可在卡片中填写自定义 AstrLink Guard 服务 URL（直连探测 `/health` 与 `/detect`，不走公网出网代理），测试通过后直接启用远程推理。
-
-两种方式都会校验文件长度和 SHA-256。启用后立即加载模型，显示「运行中」即可使用「测试识别」检查脱敏结果。测试文本由 Webhook Hub 本地处理，无需配置 AI 服务。
-
-高级设置中的置信度阈值默认为 80%，调低可能增加误报。默认空闲 5 分钟后释放会话并显示「待命」，下次需要检测时自动加载。选择常驻内存可避免空闲卸载。关闭检测会保留文件，删除模型会同时关闭检测。
-
-在高级设置的「忽略的 Guard 实体标签」中点击快捷标签，或输入 `url`、`ip_address`、`private_date` 等标签后按回车，再保存设置。忽略列表默认为空。被忽略的内容可能以原文发送给 AI，独立的正则脱敏规则仍然生效。
-
-模型缺失、校验失败或推理异常时，消息仍按现有正则规则脱敏并继续处理。此时姓名、住址等依赖上下文的信息可能传给 AI 服务。如需暂停外发，请关闭全局 AI 开关。
-
-使用 `bun build --compile` 自行编译时，将 `apps/server/src/mail/imap/parser.ts` 和 `apps/server/src/redaction/astrlink-guard/inference.ts` 作为额外入口一起打包，供邮件解析与本地识别线程使用。
-
-自行编译单文件程序时，用两个 `--asset` 参数分别嵌入 `onnxruntime-web/dist/` 下的 `ort-wasm-simd-threaded.wasm` 和 `ort-wasm-simd-threaded.mjs`，或将 `MG_ORT_WASM_DIR` 指向包含这两个文件的目录。模型权重单独保存在数据目录的 `models/astrlink-guard/<revision>/` 下。
+- `ADMIN_PASSWORD` / `SESSION_SECRET` / `ENCRYPT_KEY`：生产与 Docker 模式必填（缺失时 fail-fast 退出）
+- `MG_LOCAL_MODE=1`：启用本机密钥模式（网页首次设置管理员密码）
+- `MG_DATA_DIR`：覆盖数据目录（默认 `data/`，Windows `.exe` 默认为 `<exe 目录>/data/`）
+- `WEBHOOK_HUB_PUBLIC_PORT`（默认 `3000`）/ `WEBHOOK_HUB_ADMIN_PORT`（默认 `3001`）
+- `MG_ORT_WASM_DIR`：可选，指定本地 `ort-wasm-simd-threaded.{wasm,mjs}` 目录
 
 ## 文档导航
 
-- [`docs/plan.md`](docs/plan.md) — 产品蓝图、接口契约、SQLite 表设计与分阶段里程碑
-- [`docs/architecture.md`](docs/architecture.md) — 模块边界、Core File Map 与硬约束
-- [`docs/quality.md`](docs/quality.md) — 统一质量门禁能力矩阵、版本选型依据与验证记录
-- [`AGENTS.md`](AGENTS.md) — 面向 AI Coding Agent 的工程契约
+- [`docs/plan.md`](docs/plan.md) — 产品蓝图、接口契约、SQLite 表设计与里程碑
+- [`docs/architecture.md`](docs/architecture.md) — 模块边界、Core File Map 与工程约束
+- [`docs/quality.md`](docs/quality.md) — 统一质量门禁能力矩阵与验证记录
+- [`AGENTS.md`](AGENTS.md) — 面向 AI Coding Agent 的协作规范
+
+## License
+
+基于 [MIT License](LICENSE) 开源。
