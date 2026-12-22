@@ -1,5 +1,7 @@
 # MVP Delivery Plan — Vertical Slices (M1–M5)
 
+> **归档说明**：本文记录早期三服务（`mail-collector` / `webhook-hub` / `chat-gateway`）拆分时期的 M1–M5 切片演进历史。当前仓库已合并为单进程后端 `apps/server` + 独立前端 `apps/console`（统一数据库 `message-gateway.db`、统一构建产物 `out/dist/console/`），现行架构与规范请以 [`docs/architecture.md`](../architecture.md) 和 [`docs/plan.md`](../plan.md) 为准。
+
 ## Overview & Context
 
 - **Goal**: Deliver the complete Message Gateway MVP (M1–M4) plus optional local privacy guard enhancement and dual-track Docker / single-binary delivery (M5) across 12 dependency-ordered vertical slices.

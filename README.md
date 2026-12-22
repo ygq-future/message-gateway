@@ -9,7 +9,7 @@ Message Gateway 在一个 Bun 进程内完成邮件采集、Webhook 接入、隐
 
 ### 前置依赖
 
-- [Bun](https://bun.sh/) `>= 1.4.4`
+- [Bun](https://bun.sh/) `>= 1.4`
 
 ### 安装依赖与激活本地 Git Hooks
 
@@ -23,8 +23,9 @@ bun run hooks:install
 所有构建、运行、日志与守护进程状态统一归拢于根目录 `out/`：
 
 ```bash
-# 运行统一质量门禁（拓扑与版本一致性 + Prettier + tsc + ESLint/LSP 语义检查 + 测试 + Vite 构建）
+# 运行统一质量门禁（本地默认增量 lint-lsp；传入 -- --full 或 CI 环境下强制全仓扫描与无缓存检查）
 bun run quality
+bun run quality -- --full
 
 # 开发模式使用本机密钥，支持热更新
 bun run dev
@@ -52,7 +53,14 @@ bun run format
 
 运行 `bun run dev` 后打开 http://127.0.0.1:3001 。本机首次启动时设置管理员密码，密钥保存在数据目录下的 `.secrets.json`。使用构建产物时先执行 `bun run build`，再通过 `MG_LOCAL_MODE=1` 启用本机模式，或按 `.env.example` 配置生产模式的管理员密码、会话密钥和加密密钥。
 
-升级时先停止旧进程，保留原数据目录和加密密钥。默认数据目录为 `data/`，可用 `MG_DATA_DIR` 指定。首次建库导入邮箱账号、AI 配置和脱敏设置。旧通知规则、接收位置、Webhook、消息、队列和审计记录不导入。请重新选择接收位置和通知方式。后续启动直接使用统一数据库。
+升级时先停止旧进程，保留原数据目录和加密密钥。默认数据目录为 `data/`，可用 `MG_DATA_DIR` 指定。首次建库导入邮箱账号、AI 配置和脱敏设置。旧通知规则、接收位置、Webhook、消息、队列和审计记录不导入。请重新选择接收位置和通知方式。后续启动直接使用统一数据库 `message-gateway.db`。
+
+在「系统设置」中可启用基于 TOTP 的两步验证（2FA）、保存恢复码或强制注销全部会话。若本机锁死或丢失验证器，可在停机或本机终端执行：
+
+```bash
+bun scripts/ctl.mjs unlock-auth
+bun scripts/ctl.mjs reset-2fa
+```
 
 ### 设置个人通知与 AI 就绪要求
 
@@ -66,11 +74,11 @@ bun run format
 
 接收 Beszel 等应用的通知时，在「我的消息源」添加 Webhook，选择「Shoutrrr」并保存。复制含密钥的 `generic://` 地址到 Beszel 的「Webhook / 推送通知」，点击「测试 URL」，在「消息记录」核对标题和正文。地址只在创建或更新密钥后显示，更换密钥后需同步更新发送端。跨公网请使用 HTTPS 接入地址。
 
+在「AI 设置 → 快判分流」中可按需启用 **System One**（`POST /v1/systemone`）双门控快判服务，支持独立端点、密钥、代理、连通性探测与脱敏快判测试。
+
 「AI 节点」下的「失败请求」仅记录业务分析和连通性测试中失败的请求。展开详情可核对实际发送的完整系统提示词、脱敏后的用户消息和收到的响应。未收到响应时可查看错误与耗时。请求详情加密存储，默认保留 7 天。模拟测试不会写入失败请求。
 
-隐私脱敏页面可核对命中规则、占位符和原文。映射加密保存，默认保留 7 天。完整原文可能包含验证码或账户信息，请限制管理后台的访问权限。
-
-只有提交给 AI 的消息副本会进行业务内容脱敏。AI 返回后，系统在本地还原摘要，再用于投递和审计。消息记录直接保存受长度限制的标题、正文和发件人等信息，凭据字段仍会遮蔽。新建来源默认保存加密的原始报文。关闭原始请求留存或清理 AI 映射不会删除这些审计内容。重复邮件只保留信封信息和去重结果。
+隐私脱敏页面用于管理内置与自定义正则规则、AstrLink Guard 与本地脱敏测试。只有提交给 AI 的消息副本会进行业务内容脱敏，请求级占位符映射仅存在于内存中，请求结束即销毁、绝不落盘。AI 返回后，系统在本地还原摘要，再用于投递和审计。消息记录直接保存受长度限制的标题、正文和发件人等信息，凭据字段仍会遮蔽。新建来源默认保存加密的原始报文，关闭原始请求留存不会删除这些审计内容。重复邮件只保留信封信息和去重结果。
 
 邮箱默认在所有账号之间按标准化正文去重。系统忽略转发头，在 30 分钟内只处理首封匹配邮件，并在「消息记录」记录其余重复邮件。已保存的去重设置继续生效。
 
@@ -101,7 +109,8 @@ bun run format
 在 管理后台的隐私脱敏页找到 **AstrLink Guard**，选择一种安装方式。安装完成后才能打开检测开关。
 
 - **自动下载**。服务端从 [Hugging Face](https://huggingface.co/QuantumNous/astrlink-guard) 获取约 39 MB 的固定版本文件。
-- **手动安装**。按卡片中的链接下载 `tokenizer.json`、`model_int8.onnx`、`model_int8.onnx_data`，保留文件名，将三者放到卡片显示的服务器目录中，点击「检测并安装」。远程管理时，目录位于运行 Webhook Hub 的主机上。
+- **手动安装**。按卡片中的链接下载 `tokenizer.json`、`model_int8.onnx`、`model_int8.onnx_data`，保留文件名，将三者放到卡片显示的服务器目录中，点击「检测并安装」。远程管理时，目录位于运行服务的主机上。
+- **外部远程服务**。也可在卡片中填写自定义 AstrLink Guard 服务 URL（直连探测 `/health` 与 `/detect`，不走公网出网代理），测试通过后直接启用远程推理。
 
 两种方式都会校验文件长度和 SHA-256。启用后立即加载模型，显示「运行中」即可使用「测试识别」检查脱敏结果。测试文本由 Webhook Hub 本地处理，无需配置 AI 服务。
 
@@ -111,7 +120,7 @@ bun run format
 
 模型缺失、校验失败或推理异常时，消息仍按现有正则规则脱敏并继续处理。此时姓名、住址等依赖上下文的信息可能传给 AI 服务。如需暂停外发，请关闭全局 AI 开关。
 
-使用 `bun build --compile` 自行编译时，将 `apps/mail-collector/src/server/imap/parser.ts` 和 `apps/webhook-hub/src/server/redaction/astrlink-guard/inference.ts` 作为额外入口一起打包，供邮件解析与本地识别线程使用。
+使用 `bun build --compile` 自行编译时，将 `apps/server/src/mail/imap/parser.ts` 和 `apps/server/src/redaction/astrlink-guard/inference.ts` 作为额外入口一起打包，供邮件解析与本地识别线程使用。
 
 自行编译单文件程序时，用两个 `--asset` 参数分别嵌入 `onnxruntime-web/dist/` 下的 `ort-wasm-simd-threaded.wasm` 和 `ort-wasm-simd-threaded.mjs`，或将 `MG_ORT_WASM_DIR` 指向包含这两个文件的目录。模型权重单独保存在数据目录的 `models/astrlink-guard/<revision>/` 下。
 

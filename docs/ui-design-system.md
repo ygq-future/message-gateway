@@ -23,19 +23,19 @@
 - **黑白（明暗）主题系统**：
   - 所有颜色定义为 CSS 变量并接入 Tailwind v4 `@theme`（`packages/ui/src/tokens.css`），通过 `<html class="dark">` 切换；**严禁在任何组件或页面代码中硬编码色值（`#hex` / `rgb` / `oklch`）或原生色板类（如 `bg-black` / `bg-blue-500`）**，所有视觉色彩必须通过语义令牌消费（由单测门禁强制校验）。
   - 支持 **`light` / `dark` / `system`** 三态切换，持久化至 `localStorage`（键 `mg-theme`）。
-  - 三个应用的 `index.html` 在 `<head>` 注入极简同步防闪烁（FOUC）脚本，在 React 挂载前即应用正确主题类。
+  - `apps/console/index.html` 在 `<head>` 注入极简同步防闪烁（FOUC）脚本，在 React 挂载前即应用正确主题类。
 
 ---
 
 ## 3. 响应式布局与移动端适配（Day-1 硬约束）
 
-三个管理后台必须同时满足**桌面端高密度高效操作**与**移动端浏览器随时随地查看、启停开关、重发死信、调试配置**的可用性：
+管理控制台（`apps/console`）必须同时满足**桌面端高密度高效操作**与**移动端浏览器随时随地查看、启停开关、重发死信、调试配置**的可用性：
 
-| 断点        | 视口宽度                  | 导航与壳布局 (`AppShell`)                                                              | 数据列表与表格                                                                     | 弹层与表单                                                                                                             |
-| :---------- | :------------------------ | :------------------------------------------------------------------------------------- | :--------------------------------------------------------------------------------- | :--------------------------------------------------------------------------------------------------------------------- |
-| **Mobile**  | `< 768px` (`default`)     | 顶部紧凑粘性栏（汉堡菜单 + 页面标题 + 主题/语言/模块切换）+ 左侧滑出导航抽屉（Drawer） | 自动降级为高密度**卡片列表视图**（隐藏次要列，关键状态徽章、摘要与主操作按钮外露） | 表单单列全宽；Dialog/Detail Drawer 自动全屏或底部抽屉（Bottom Sheet）；触控目标最小 `40px`；Dry-Run 切换为上下分步视图 |
-| **Tablet**  | `768px – 1023px` (`md`)   | 折叠图标侧栏或可呼出抽屉 + 顶栏                                                        | 精简列桌面表格（横向可安全滚动 `overflow-x-auto`）                                 | 居中弹窗 / 右侧抽屉，两列紧凑表单                                                                                      |
-| **Desktop** | `>= 1024px` (`lg` / `xl`) | 固定左侧窄导航栏（`220px`，支持折叠）+ 顶部状态条（含可选关联模块快捷切换器）          | 完整高密度数据表格 + 右侧滑出详情抽屉                                              | 宽幅居中弹窗 / 左右分栏（如 Dry-Run 左右实时诊断、4 步向导）                                                           |
+| 断点        | 视口宽度                  | 导航与壳布局 (`AppShell`)                                           | 数据列表与表格                                                                     | 弹层与表单                                                                                                             |
+| :---------- | :------------------------ | :------------------------------------------------------------------ | :--------------------------------------------------------------------------------- | :--------------------------------------------------------------------------------------------------------------------- |
+| **Mobile**  | `< 768px` (`default`)     | 顶部紧凑粘性栏（汉堡菜单 + 页面标题 + 主题/语言）+ 左侧滑出导航抽屉 | 自动降级为高密度**卡片列表视图**（隐藏次要列，关键状态徽章、摘要与主操作按钮外露） | 表单单列全宽；Dialog/Detail Drawer 自动全屏或底部抽屉（Bottom Sheet）；触控目标最小 `40px`；Dry-Run 切换为上下分步视图 |
+| **Tablet**  | `768px – 1023px` (`md`)   | 折叠图标侧栏或可呼出抽屉 + 顶栏                                     | 精简列桌面表格（横向可安全滚动 `overflow-x-auto`）                                 | 居中弹窗 / 右侧抽屉，两列紧凑表单                                                                                      |
+| **Desktop** | `>= 1024px` (`lg` / `xl`) | 固定左侧窄导航栏（`220px`，支持折叠）+ 顶部状态条                   | 完整高密度数据表格 + 右侧滑出详情抽屉                                              | 宽幅居中弹窗 / 左右分栏（如 Dry-Run 左右实时诊断、4 步向导）                                                           |
 
 ### 移动端专项边界规则
 
@@ -45,7 +45,7 @@
 
 ### 页面级 URL 路由
 
-三个管理后台的页面切换统一由 `@mg/ui` 的 `useSectionRoute`（History API）驱动：URL 路径即当前页面（`/overview`、`/providers`、`/dryrun` 等），刷新、深链、前进/后退都保持同一视图。侧栏导航渲染为真实链接以支持新标签页与中键打开；各模块后端对未知的非资源路径回退 `index.html`，根路径与非法深链自动规范化为默认页。
+控制台的页面切换统一由 `@mg/ui` 的 `useSectionRoute`（History API）驱动：URL 路径即当前页面（`/sources`、`/destinations`、`/routing`、`/audits`、`/ai`、`/settings`、`/redaction`、`/dryRun` 等），刷新、深链、前进/后退都保持同一视图。侧栏导航渲染为真实链接以支持新标签页与中键打开；后端对未知的非资源路径回退 `index.html`，根路径与非法深链自动规范化为默认页。
 
 ---
 
@@ -73,9 +73,10 @@
 
 ---
 
-## 6. `@mg/ui` 首批共享组件清单
+## 6. `@mg/ui` 共享组件清单
 
-- **布局与导航**：`AppShell`（响应式侧栏 + 移动端抽屉 + 顶栏）、`PageHeader`、`ThemeToggle`、`LocaleToggle`
-- **数据展示**：`ResponsiveTable`（桌面表格 + 移动端卡片双视图）、`Badge`、`CodeBlock`（等宽 + 一键复制）、`DiffHighlight`（字符级脱敏/还原高亮）、`EmptyState`、`Skeleton`
+- **布局与导航**：`AppShell`（响应式侧栏 + 移动端抽屉 + 顶栏）、`PageHeader`、`ThemeToggle`、`LocaleToggle`、`FirstRunSetupView`、`LoginView`、`SessionLoader`
+- **数据展示**：`ResponsiveTable`（桌面表格 + 移动端卡片双视图）、`ScrollArea`、`Badge`、`CodeBlock`（等宽 + 一键复制 + 换行）、`DiffHighlight`（字符级脱敏/还原高亮）、`EmptyState`、`Skeleton`
 - **表单与操作**：`Button`、`Input`、`SecretInput`（显隐切换 + 编辑留空占位）、`Textarea`、`Select`、`Switch`、`Checkbox`、`RadioGroup`、`Tabs`、`FormField`、`StickyFormActions`
-- **反馈与浮层**：`Dialog`、`Drawer`（桌面右抽屉 / 移动底抽屉）、`ConfirmDialog`、`Popover`、`Tooltip`、`Toast`
+- **反馈与浮层**：`Dialog`、`Drawer`、`DrawerPresence`、`ConfirmDialog`、`Popover`、`Tooltip`、`Toast`、`drawer-drafts` 草稿保护
+- **动效原语**：`AnimatedNotice`、`SlidingHighlight`、`AutoHeight`、`ListItem`、`ListPresence`

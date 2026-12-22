@@ -52,27 +52,15 @@
 
 ### 4.1 邮件采集
 
-- `mail_accounts`：多邮箱 IMAP 凭据（`secret_enc` AES-256-GCM 加密，编辑留空沿用）、服务商预设、轮询周期、监听文件夹、首次同步策略、预留 `auth_type`/`oauth_config_enc`。
-- `mailbox_cursors`：`UNIQUE(account_id, folder)`，持久化 `uid_validity` 与 `last_uid`。
-- `push_outbox`：本地出站缓冲队列，Hub 临时不可达时自动退避补推。
-- `poll_logs`：轮询执行状态与耗时记录。
+所有模块表均位于同一 SQLite 文件 `message-gateway.db` 中，迁移账本各自隔离：
 
-### 4.2 消息处理
-
-- `sources`：接入源、入站验签、IP 限流、Adapter 预设/dot-path 映射、`pipeline`/`reply` 模式、去重窗口、可选加密保留原文开关（7 天过期）。
-- `redaction_rules`：本地脱敏规则（Gitleaks 精选密钥 / 中文个人隐私 / 自定义正则）、启用开关、占位符类型前缀、校验器标识。
-- `ai_providers`：OpenAI 兼容多节点配置（`baseUrl`、`apiKey_enc`、`model`、`timeoutMs`、`maxInputChars`、系统提示词、默认节点标记），并保存节点累计用量（`analysis_count`、`success_count`、`failure_count`、`prompt_tokens`、`completion_tokens`、`total_tokens`、`stats_updated_at`）：只统计真实流水线中实际发出的分析请求，Token 取供应商返回值（缺失时输入 + 输出相加），累计数不随审计日志清理而丢失。
-- `routing_rules`：优先级顺序、匹配条件、AI 策略（`inherit` / `force_on` / `skip_fast_path`）、降级策略、目标频道别名、推送模板。
-- `event_audits`：5 段全链路审计日志（默认仅保存占位符脱敏态文本，不含内存还原映射表；按接入源可选 `raw_payload_enc` 密文留存 7 天；总体默认 30 天自动滚动清理，单条正文截断 64KB）。
-- `system_settings`：全局 AI 总开关、审计保留天数、AstrLink Guard 检测开关、置信度阈值及空闲卸载策略等。
-
-### 4.3 推送
-
-- `provider_accounts`：腾讯官方 QQ Bot / Telegram Bot /（可选）OneBot v11 凭证（加密）与出网代理配置。
-- `channel_aliases`：抽象频道别名（如 `otp_fast`、`important_alert`、`daily_digest`）。
-- `channel_bindings`：别名到具体平台目标（`user_openid`/`group_openid`/`chat_id`）的一对多绑定关系。
-- `delivery_jobs`：持久化投递队列、指数退避重试（最多 5 次）与死信箱（`dead_letter`），支持单条/批量手动重发。
-- `quota_counters`：按日统计 QQ 官方 Bot 各目标已发条数，用于 `1000 条/天` 上限预警。
+- `mail_accounts` / `mailbox_cursors` / `push_outbox` / `poll_logs` / `mail_collector_system_settings`：多邮箱 IMAP 凭据（`secret_enc` AES-256-GCM 加密，编辑留空沿用）、服务商预设、IDLE/轮询调度、UID/UIDVALIDITY 游标、出站交接与轮询记录。
+- `sources` / `source_notification_states`：接入源配置、入站验签、IP 限流、Adapter 预设/dot-path 映射、`pipeline`/`reply` 模式、可选加密保留原文开关与来源通知状态。
+- `dedup_keys` / `mail_body_claims`：Webhook 持久化幂等去重键与跨账号邮件标准化正文去重认领。
+- `redaction_rules`：本地脱敏规则（Gitleaks 精选密钥 / 中文个人隐私 / 自定义正则）、启用开关、占位符类型前缀、校验器标识（请求级占位符映射仅驻留内存，不落盘；历史 `redaction_mappings` 表已移除）。
+- `ai_providers` / `ai_failures`：OpenAI 兼容多节点配置（含连通性探测结论、累计用量，不随审计清理丢失）以及失败分析/探测请求的加密详情记录（默认保留 7 天）。
+- `routing_rules` / `event_audits` / `webhook_hub_system_settings`：路由规则（优先级、AI 策略、降级策略、多目标派发、模板）、全链路审计日志（总体默认 30 天滚动清理），以及全局 AI/System One/AstrLink Guard/审计保留/出网代理/管理员 2FA 与防爆破锁状态。
+- `provider_accounts` / `channel_aliases` / `channel_bindings` / `delivery_jobs` / `quota_counters` / `chat_gateway_system_settings`：推送机器人凭证（加密）与代理、抽象频道与接收位置/接收组绑定、持久化投递队列（指数退避重试，最多 5 次转死信）及 QQ 每日配额计数。
 
 ---
 
@@ -97,7 +85,8 @@ flowchart LR
 - **可逆占位符保护**：非流式 JSON 响应天然免疫流式占位符截断；还原阶段若发现模型意外改坏占位符，自动附带安全原文兜底；占位符由 `HMAC-SHA256(每次请求随机密钥, 类型 + 原文)` 派生并截断为固定长度十六进制（同值必同符，低熵验证码亦无法离线枚举），内存 `PlaceholderVault` 连同密钥请求结束立即释放、永不落盘。
 - **分层检测器（`Detector[]`）**：
   - **MVP**：确定性正则 + 算法校验检测器（Gitleaks MIT 精选 ~25–30 条高信噪比密钥规则 + 中文验证码上下文 + GB 11643 身份证校验 + Luhn 银行卡校验 + 大陆手机号 + URL 敏感查询参数 + 用户自定义正则）。
-  - **M2.5 可选增强**：**AstrLink Guard**（`QuantumNous/astrlink-guard`，Apache-2.0，约 39 MB int8 ONNX 中英双语 10 类上下文 PII 识别），通过 `onnxruntime-web`（WASM 内存传参，兼容单文件二进制与 Docker）和 `tokenizer.json` 分词器实现。权重独立于基础镜像和二进制，支持官方源下载和手动安装，统一校验 SHA-256。启用时加载，支持空闲卸载后自动唤醒或常驻内存，可在管理端本地测试识别结果。
+  - **M2.5 可选增强**：**AstrLink Guard**（`QuantumNous/astrlink-guard`，Apache-2.0，约 39 MB int8 ONNX 中英双语 10 类上下文 PII 识别），支持本地 WASM 推理（`onnxruntime-web` 内存传参，官方源下载或手动安装并校验 SHA-256，支持空闲卸载/常驻内存）与自定义外部服务 URL 远程推理（`/health` + `/detect`），均可在管理端探测与测试。
+- **快判与安全增强**：支持始终启用的本地三态 OTP 预筛、可选 **System One** 双门控快判协议（`POST /v1/systemone`），以及管理员 TOTP 2FA、防爆破退避锁与会话吊销（配 `unlock-auth` / `reset-2fa` 恢复命令）。
 - **模块化 AI 扩展位**：统一 `AiModule` 接口与 `aiEnrichment` 扩展结构；MVP 仅内置 `triage` 模块（垃圾过滤 + 紧急度评级 + 摘要）；Phase 2 支持按窗口多封聚合整理、GitHub/链接核实、以及后台可配置的自定义 `SearchProvider`（SearXNG / Tavily / Brave / Exa / 自定义 HTTP 搜索源）。
 - **边界防护**：5 分钟幂等去重窗口（支持自定义 Header 或内容指纹）、AI 输入 4000 字头尾保留截断（3200 头 + 800 尾）、单 IP 限流与推送退避死信保护。
 

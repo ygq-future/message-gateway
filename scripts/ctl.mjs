@@ -23,6 +23,7 @@ const OUT_DIR = path.join(ROOT_DIR, 'out');
 const RUN_DIR = path.join(OUT_DIR, 'run');
 const LOG_DIR = path.join(OUT_DIR, 'logs');
 const DIST_DIR = path.join(OUT_DIR, 'dist');
+const CACHE_DIR = path.join(OUT_DIR, 'cache');
 const LOG_ROTATION = resolveLogRotationFromEnv(process.env);
 
 const IS_WINDOWS = process.platform === 'win32';
@@ -47,12 +48,17 @@ const WORKSPACE_MANIFESTS = [
   'apps/console/package.json',
 ];
 const WORKSPACE_TSCONFIGS = [
-  'tsconfig.json',
   'packages/shared/tsconfig.json',
   'packages/ui/tsconfig.json',
   'apps/server/tsconfig.json',
   'apps/console/tsconfig.json',
 ];
+const FULL_LINT_TRIGGER_RE =
+  /^(?:eslint\.config\.mjs|scripts\/tailwind-canonical\.mjs|bun\.lock|package\.json|tsconfig(?:\.base)?\.json|(?:packages|apps)\/[^/]+\/(?:package|tsconfig)\.json|packages\/ui\/src\/tokens\.css|apps\/console\/src\/index\.css)$/;
+const LINTABLE_FILE_RE = /\.(?:ts|tsx|mjs)$/;
+const LINT_IGNORE_PREFIX_RE = /^(?:out|node_modules|data)\//;
+const TAILWIND_SCAN_PREFIX_RE = /^(?:apps\/console|packages\/ui)\/src\//;
+const MAX_INCREMENTAL_LINT_FILES = 60;
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -71,6 +77,34 @@ function runCommand(cmd, args, opts = {}) {
     stderr: result.stderr ?? '',
     error: result.error,
   };
+}
+
+function runCommandAsync(cmd, args, opts = {}) {
+  return new Promise((resolve) => {
+    const child = spawn(cmd, args, {
+      cwd: opts.cwd ?? ROOT_DIR,
+      env: { ...process.env, ...opts.env },
+      stdio: ['ignore', 'pipe', 'pipe'],
+      shell: false,
+      windowsHide: true,
+    });
+    let stdout = '';
+    let stderr = '';
+    child.stdout?.setEncoding('utf8');
+    child.stderr?.setEncoding('utf8');
+    child.stdout?.on('data', (chunk) => {
+      stdout += chunk;
+    });
+    child.stderr?.on('data', (chunk) => {
+      stderr += chunk;
+    });
+    child.once('error', (error) => {
+      resolve({ status: 1, stdout, stderr, error });
+    });
+    child.once('close', (code) => {
+      resolve({ status: code ?? 1, stdout, stderr });
+    });
+  });
 }
 
 function isPidAlive(pid) {
@@ -433,11 +467,11 @@ function checkTopologyAndVersion() {
   };
 }
 
-function buildWebBundle() {
+async function buildWebBundle() {
   const logs = [];
   const app = 'console';
   const configPath = path.join(ROOT_DIR, 'apps', app, 'vite.config.ts');
-  const res = runCommand('bunx', ['vite', 'build', '--config', configPath]);
+  const res = await runCommandAsync('bunx', ['vite', 'build', '--config', configPath]);
   logs.push(`=== vite build (${app}) ===\n${res.stdout}${res.stderr}`);
   if (res.status !== 0) {
     return { status: res.status, stdout: logs.join('\n'), stderr: '' };
@@ -460,20 +494,33 @@ function buildWebBundle() {
   return { status: 0, stdout: logs.join('\n'), stderr: '' };
 }
 
-function runTypechecks() {
-  const logs = [];
-  for (const cfg of WORKSPACE_TSCONFIGS) {
-    const res = runCommand('bunx', ['tsc', '--noEmit', '-p', cfg]);
-    logs.push(`=== tsc (${cfg}) ===\n${res.stdout}${res.stderr}`);
-    if (res.status !== 0) {
-      return { status: res.status, stdout: logs.join('\n'), stderr: '' };
-    }
+async function runFormatCheck(useCache) {
+  const args = ['prettier', '--check', '.'];
+  if (useCache) {
+    mkdirSync(CACHE_DIR, { recursive: true });
+    args.push('--cache', '--cache-location', path.join(CACHE_DIR, 'prettier'));
   }
-  return { status: 0, stdout: logs.join('\n'), stderr: '' };
+  return runCommandAsync('bunx', args);
 }
 
-function runTests() {
-  const res = runCommand('bun', ['test']);
+async function runTypechecks() {
+  const results = await Promise.all(
+    WORKSPACE_TSCONFIGS.map(async (cfg) => ({
+      cfg,
+      res: await runCommandAsync('bunx', ['tsc', '--noEmit', '-p', cfg]),
+    })),
+  );
+  const logs = results.map(({ cfg, res }) => `=== tsc (${cfg}) ===\n${res.stdout}${res.stderr}`);
+  const failed = results.find(({ res }) => res.status !== 0);
+  return {
+    status: failed ? failed.res.status : 0,
+    stdout: logs.join('\n'),
+    stderr: failed?.res.error ? String(failed.res.error) : '',
+  };
+}
+
+async function runTests() {
+  const res = await runCommandAsync('bun', ['test']);
   const combined = `${res.stdout}\n${res.stderr}`;
   if (res.status !== 0) return res;
   const passMatch = combined.match(/(\d+)\s+pass/);
@@ -547,26 +594,116 @@ function checkCommitRange(range) {
   console.log(`[PASS] commit-range (${range}): ${lines.length} commit(s) valid`);
 }
 
-function runLintAndLsp() {
-  const eslintRes = runCommand('bunx', ['eslint', '.', '--max-warnings', '0']);
-  if (eslintRes.status !== 0) return eslintRes;
-  const twRes = runCommand('bun', [path.join(ROOT_DIR, 'scripts', 'tailwind-canonical.mjs')]);
+function collectChangedFiles() {
+  const tracked = runCommand('git', ['diff', '--name-only', '--diff-filter=ACMR', 'HEAD']);
+  if (tracked.status !== 0) return null;
+  const untracked = runCommand('git', ['ls-files', '--others', '--exclude-standard']);
+  if (untracked.status !== 0) return null;
+  const seen = new Set();
+  for (const raw of `${tracked.stdout}\n${untracked.stdout}`.split(/\r?\n/)) {
+    const normalized = raw.trim().replaceAll('\\', '/');
+    if (normalized) seen.add(normalized);
+  }
+  return [...seen];
+}
+
+function resolveLintPlan(incremental) {
+  if (!incremental) {
+    return { mode: 'full', files: ['.'], runTailwind: true, note: 'full' };
+  }
+  const changed = collectChangedFiles();
+  if (changed === null) {
+    return { mode: 'full', files: ['.'], runTailwind: true, note: 'full: git unavailable' };
+  }
+  const configTrigger = changed.find((file) => FULL_LINT_TRIGGER_RE.test(file));
+  if (configTrigger) {
+    return { mode: 'full', files: ['.'], runTailwind: true, note: `full: ${configTrigger}` };
+  }
+  const files = changed.filter(
+    (file) =>
+      LINTABLE_FILE_RE.test(file) &&
+      !LINT_IGNORE_PREFIX_RE.test(file) &&
+      existsSync(path.join(ROOT_DIR, file)),
+  );
+  if (files.length > MAX_INCREMENTAL_LINT_FILES) {
+    return {
+      mode: 'full',
+      files: ['.'],
+      runTailwind: true,
+      note: `full: ${files.length} changed files`,
+    };
+  }
+  const runTailwind = changed.some(
+    (file) => TAILWIND_SCAN_PREFIX_RE.test(file) && existsSync(path.join(ROOT_DIR, file)),
+  );
+  const parts = [];
+  if (files.length > 0) parts.push(`${files.length} file${files.length === 1 ? '' : 's'}`);
+  if (runTailwind) parts.push('tailwind');
+  const note = parts.length > 0 ? `incremental: ${parts.join(' + ')}` : 'incremental: 0 code files';
+  return { mode: 'incremental', files, runTailwind, note };
+}
+
+async function runLintAndLsp(incremental) {
+  const plan = resolveLintPlan(incremental);
+  if (plan.files.length === 0 && !plan.runTailwind) {
+    return {
+      status: 0,
+      stdout: 'No changed JS/TS or UI files; incremental lint-lsp skipped.\n',
+      stderr: '',
+      note: plan.note,
+    };
+  }
+  const tasks = [];
+  if (plan.files.length > 0) {
+    const eslintArgs =
+      plan.mode === 'full'
+        ? ['eslint', '.', '--max-warnings', '0']
+        : ['eslint', '--max-warnings', '0', '--', ...plan.files];
+    tasks.push(runCommandAsync('bunx', eslintArgs));
+  }
+  if (plan.runTailwind) {
+    tasks.push(runCommandAsync('bun', [path.join(ROOT_DIR, 'scripts', 'tailwind-canonical.mjs')]));
+  }
+  const results = await Promise.all(tasks);
+  const failed = results.find((res) => res.status !== 0);
   return {
-    status: twRes.status,
-    stdout: `${eslintRes.stdout}${twRes.stdout}`,
-    stderr: `${eslintRes.stderr}${twRes.stderr}`,
+    status: failed ? failed.status : 0,
+    stdout: results.map((res) => res.stdout).join(''),
+    stderr: results.map((res) => res.stderr).join(''),
+    error: failed?.error,
+    note: plan.note,
   };
 }
 
-function runQualityGate(args) {
+function reportStageResult(name, res, elapsed, verbose) {
+  const detail = res.note ? `${elapsed}ms, ${res.note}` : `${elapsed}ms`;
+  if (res.status !== 0) {
+    console.error(`[FAIL] ${name} (${detail})`);
+    if (res.stdout?.trim()) process.stderr.write(`${res.stdout}\n`);
+    if (res.stderr?.trim()) process.stderr.write(`${res.stderr}\n`);
+    if (res.error) console.error(res.error);
+    return false;
+  }
+  console.log(`[PASS] ${name} (${detail})`);
+  if (verbose) {
+    if (res.stdout?.trim()) process.stdout.write(`${res.stdout}\n`);
+    if (res.stderr?.trim()) process.stderr.write(`${res.stderr}\n`);
+  }
+  return true;
+}
+
+async function runQualityGate(args) {
   const verbose = args.includes('--verbose');
   const onlyStage = parseFlagValue(args, '--stage');
+  const full = Boolean(process.env.CI) || args.includes('--full');
+  const useCache = !full && !args.includes('--no-cache');
+  const incrementalLint = !full;
 
   const stages = [
     { name: 'topology-version', fn: checkTopologyAndVersion },
-    { name: 'format', fn: () => runCommand('bunx', ['prettier', '--check', '.']) },
+    { name: 'format', fn: () => runFormatCheck(useCache) },
     { name: 'typecheck', fn: runTypechecks },
-    { name: 'lint-lsp', fn: runLintAndLsp },
+    { name: 'lint-lsp', fn: () => runLintAndLsp(incrementalLint) },
     { name: 'test', fn: runTests },
     { name: 'build', fn: buildWebBundle },
   ];
@@ -580,24 +717,32 @@ function runQualityGate(args) {
   }
 
   const totalStart = Date.now();
-  for (const stage of selected) {
-    const started = Date.now();
-    const res = stage.fn();
-    const elapsed = Date.now() - started;
+  const topologyStage = selected.find((s) => s.name === 'topology-version');
+  const parallelStages = selected.filter((s) => s.name !== 'topology-version');
 
-    if (res.status !== 0) {
-      console.error(`[FAIL] ${stage.name} (${elapsed}ms)`);
-      if (res.stdout?.trim()) process.stderr.write(`${res.stdout}\n`);
-      if (res.stderr?.trim()) process.stderr.write(`${res.stderr}\n`);
-      if (res.error) console.error(res.error);
+  if (topologyStage) {
+    const started = Date.now();
+    const res = await topologyStage.fn();
+    if (!reportStageResult(topologyStage.name, res, Date.now() - started, verbose)) {
       process.exit(res.status || 1);
     }
+  }
 
-    console.log(`[PASS] ${stage.name} (${elapsed}ms)`);
-    if (verbose) {
-      if (res.stdout?.trim()) process.stdout.write(`${res.stdout}\n`);
-      if (res.stderr?.trim()) process.stderr.write(`${res.stderr}\n`);
+  if (parallelStages.length > 0) {
+    const results = await Promise.all(
+      parallelStages.map(async (stage) => {
+        const started = Date.now();
+        const res = await stage.fn();
+        return { stage, res, elapsed: Date.now() - started };
+      }),
+    );
+    let failedExit = 0;
+    for (const { stage, res, elapsed } of results) {
+      if (!reportStageResult(stage.name, res, elapsed, verbose) && failedExit === 0) {
+        failedExit = res.status || 1;
+      }
     }
+    if (failedExit !== 0) process.exit(failedExit);
   }
 
   console.log(
@@ -652,7 +797,7 @@ async function main() {
       await statusServices();
       break;
     case 'build': {
-      const res = buildWebBundle();
+      const res = await buildWebBundle();
       if (res.status !== 0) {
         if (res.stdout) process.stderr.write(res.stdout);
         if (res.stderr) process.stderr.write(res.stderr);
@@ -662,7 +807,7 @@ async function main() {
       break;
     }
     case 'quality':
-      runQualityGate(args);
+      await runQualityGate(args);
       break;
     case 'commit-msg':
       checkCommitMsgFile(args[0]);
