@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Badge,
   Button,
@@ -10,6 +10,7 @@ import {
 } from '@mg/ui';
 import { RefreshCw } from 'lucide-react';
 import { DEFAULT_PAGE_SIZE as PAGE_SIZE } from '@mg/shared/contracts';
+import { useServerEvent, useServerReconnect } from '../../api/events-context';
 import {
   collectorApi,
   formatTimestamp,
@@ -43,6 +44,24 @@ export function LogsPage({ embedded = false }: { embedded?: boolean } = {}) {
   const [pollOffset, setPollOffset] = useState(0);
   const [pollRefreshToken, setPollRefreshToken] = useState(0);
   const [accountError, setAccountError] = useState<string | null>(null);
+  const logRefreshTimer = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (logRefreshTimer.current !== null) window.clearTimeout(logRefreshTimer.current);
+    };
+  }, []);
+
+  const scheduleLogRefresh = () => {
+    if (logRefreshTimer.current !== null) window.clearTimeout(logRefreshTimer.current);
+    logRefreshTimer.current = window.setTimeout(() => {
+      logRefreshTimer.current = null;
+      setPollRefreshToken((value) => value + 1);
+    }, 150);
+  };
+
+  useServerEvent('mail.logs', scheduleLogRefresh);
+  useServerReconnect(scheduleLogRefresh);
 
   useEffect(() => {
     let active = true;

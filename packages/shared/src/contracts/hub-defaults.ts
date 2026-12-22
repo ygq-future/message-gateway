@@ -115,10 +115,6 @@ export const GUARD_TEST_LIMIT = 2_000;
 /** A failed model load or inference is not retried for this long, keeping CPU off the hot path. */
 export const GUARD_RETRY_COOLDOWN_MS = 30_000;
 
-/** Console polling cadence: fast while the model loads, slow heartbeat once it is ready. */
-export const GUARD_FAST_POLL_MS = 1_500;
-export const GUARD_IDLE_POLL_MS = 5_000;
-
 /* ----------------------------------------------------------------- routing */
 
 export const DEFAULT_MESSAGE_TEMPLATE = '{{event.title}}\n\n{{event.content}}';

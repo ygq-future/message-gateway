@@ -26,6 +26,7 @@ import { registerAdminSettingsRoutes } from './routes/admin-settings';
 import { registerAdminSourceNotificationRoutes } from './routes/admin-source-notifications';
 import { registerAdminSourceRoutes } from './routes/admin-sources';
 import { registerAdminSystemOneRoutes } from './routes/admin-systemone';
+import { registerAdminEventsRoute } from './events';
 import type { WebhookHubRuntime } from './runtime';
 
 function hubSessionSecret(secret: string): string {
@@ -127,6 +128,7 @@ export function createWebhookHubAdminApp(
     });
   }
 
+  registerAdminEventsRoute(app, runtime.events);
   registerAdminSourceNotificationRoutes(app, runtime);
   registerAdminSourceRoutes(app, runtime);
   registerAdminOverviewRoutes(app, runtime);

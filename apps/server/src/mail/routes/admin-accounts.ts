@@ -31,14 +31,6 @@ export function registerAdminAccountRoutes(app: Hono, runtime: MailCollectorRunt
     });
   });
 
-  app.get('/api/accounts/monitoring/wait', async (c) => {
-    const previous = c.req.query('since');
-    if (!previous) return c.json({ ok: false, error: 'Missing monitoring snapshot' }, 400);
-    const result = await runtime.scheduler.waitForMonitoringChange(previous);
-    c.header('Cache-Control', 'no-store');
-    return c.json({ ok: true, ...result });
-  });
-
   app.get('/api/accounts/:id', (c) => {
     const row = runtime.db.db
       .select()

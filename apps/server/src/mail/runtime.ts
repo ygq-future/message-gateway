@@ -9,7 +9,7 @@ import {
 import { openMailCollectorDatabase, type MailCollectorDbHandle } from './db';
 import { createImapConnectionFactory } from './imap/client';
 import { MailPoller, prunePollLogs } from './imap/poller';
-import { MailPollScheduler } from './imap/scheduler';
+import { MailPollScheduler, type MailMonitoring } from './imap/scheduler';
 import type { MailConnectionFactory } from './imap/types';
 import { PushOutboxWorker, type DeliverToHub } from './outbox/worker';
 
@@ -44,6 +44,12 @@ export interface CreateMailCollectorRuntimeOptions {
   imapConnectionTimeoutMs?: number;
   /** IMAP socket inactivity timeout in ms. */
   imapSocketTimeoutMs?: number;
+  /** Emitted whenever mailbox monitoring state changes. */
+  onMonitoringChange?: (monitoring: Record<string, MailMonitoring>) => void;
+  /** Emitted whenever a poll log entry is persisted. */
+  onPollLog?: (accountId: string) => void;
+  /** Emitted whenever push outbox job statuses transition. */
+  onOutboxChange?: (ids: string[]) => void;
 }
 
 export interface MailCollectorRuntime {
@@ -87,12 +93,14 @@ export function createMailCollectorRuntime(
     imapFactory,
     now,
     logger,
+    ...(options?.onPollLog ? { onPollLog: options.onPollLog } : {}),
   });
   const outbox = new PushOutboxWorker({
     db,
     deliverToHub,
     now,
     logger,
+    ...(options?.onOutboxChange ? { onOutboxChange: options.onOutboxChange } : {}),
     ...(options?.outboxPollIntervalMs !== undefined
       ? { pollIntervalMs: options.outboxPollIntervalMs }
       : {}),
@@ -109,6 +117,7 @@ export function createMailCollectorRuntime(
     poller,
     now,
     logger,
+    ...(options?.onMonitoringChange ? { onMonitoringChange: options.onMonitoringChange } : {}),
     ...(options?.pollTickIntervalMs !== undefined
       ? { tickIntervalMs: options.pollTickIntervalMs }
       : {}),

@@ -192,9 +192,7 @@ export function ProvidersPanel({ onBindProvider, onChanged }: ProvidersPanelProp
             </Badge>
           );
         }
-        return (
-          <span className="text-xs text-fg-subtle">{t('gateway.providers.proxyInherit')}</span>
-        );
+        return <Badge tone="neutral">{t('gateway.providers.proxyInherit')}</Badge>;
       },
     },
     {

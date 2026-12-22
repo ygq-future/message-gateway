@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AnimatedNotice,
   Badge,
@@ -12,6 +12,7 @@ import {
 import { PlayCircle, RotateCcw, Trash2 } from 'lucide-react';
 import { DEFAULT_PAGE_SIZE as PAGE_SIZE } from '@mg/shared/contracts';
 import type { OutboxEntry } from '../../api';
+import { useServerEvent, useServerReconnect } from '../../api/events-context';
 import { collectorApi } from '../../api/mail';
 import { Pager } from '../../shared/Pager';
 import { normalizeListOffset } from '../../shared/presentation';
@@ -52,7 +53,28 @@ export function MessageHistory({ onImportAudit }: MessageHistoryProps) {
   const [data, setData] = useState<MessageDeliveryListResponse | null>(null);
   const [offset, setOffset] = useState(0);
   const [refreshToken, setRefreshToken] = useState(0);
+  const [liveRefreshToken, setLiveRefreshToken] = useState(0);
   const [loading, setLoading] = useState(true);
+  const liveRefreshTimer = useRef<number | null>(null);
+  const lastLiveRefreshToken = useRef(0);
+
+  useEffect(() => {
+    return () => {
+      if (liveRefreshTimer.current !== null) window.clearTimeout(liveRefreshTimer.current);
+    };
+  }, []);
+
+  const scheduleLiveRefresh = () => {
+    if (liveRefreshTimer.current !== null) window.clearTimeout(liveRefreshTimer.current);
+    liveRefreshTimer.current = window.setTimeout(() => {
+      liveRefreshTimer.current = null;
+      setLiveRefreshToken((value) => value + 1);
+    }, 150);
+  };
+
+  useServerEvent('delivery.changed', scheduleLiveRefresh);
+  useServerEvent('outbox.changed', scheduleLiveRefresh);
+  useServerReconnect(scheduleLiveRefresh);
   const [error, setError] = useState<string | null>(null);
   const [filters, setFilters] = useState<MessageFilters>(() => ({ ...DEFAULT_FILTERS }));
 
@@ -99,6 +121,8 @@ export function MessageHistory({ onImportAudit }: MessageHistoryProps) {
   useEffect(() => {
     let active = true;
     let clamped = false;
+    const isSilent = liveRefreshToken !== lastLiveRefreshToken.current;
+    lastLiveRefreshToken.current = liveRefreshToken;
     const from =
       filters.timeRange === 'all' ? undefined : Date.now() - TIME_RANGE_MS[filters.timeRange];
     gatewayApi
@@ -119,8 +143,10 @@ export function MessageHistory({ onImportAudit }: MessageHistoryProps) {
       .then((res) => {
         if (!active) return;
         setError(null);
-        setSelectedMailIds(new Set());
-        setSelectedTargetIds(new Set());
+        if (!isSilent) {
+          setSelectedMailIds(new Set());
+          setSelectedTargetIds(new Set());
+        }
         const normalized = normalizeListOffset(offset, res.total, PAGE_SIZE);
         if (normalized !== offset) {
           clamped = true;
@@ -136,7 +162,7 @@ export function MessageHistory({ onImportAudit }: MessageHistoryProps) {
         );
       })
       .catch((err: unknown) => {
-        if (!active) return;
+        if (!active || isSilent) return;
         setError(
           t('gateway.error.loadFailed', {
             message: err instanceof Error ? err.message : String(err),
@@ -149,7 +175,7 @@ export function MessageHistory({ onImportAudit }: MessageHistoryProps) {
     return () => {
       active = false;
     };
-  }, [filters, offset, refreshToken, t]);
+  }, [filters, offset, refreshToken, liveRefreshToken, t]);
 
   const resetView = (nextOffset: number) => {
     setError(null);

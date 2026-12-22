@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Button, ConfirmDialog, Drawer, useI18n, useToast } from '@mg/ui';
 import { gatewayApi, isRedrivableDelivery, type MessageDeliveryGroup } from '../../api/chat';
 import { hubApi } from '../../api';
+import { useServerEvent, useServerReconnect } from '../../api/events-context';
 import { collectorApi } from '../../api/mail';
 import { AuditDetailContent } from './AuditDetailSections';
 import {
@@ -41,6 +42,26 @@ export function AuditDetailDrawer({
   const [confirmPurge, setConfirmPurge] = useState(false);
 
   const [revision, setRevision] = useState(0);
+  const refreshTimer = useRef<number | null>(null);
+  useEffect(() => {
+    return () => {
+      if (refreshTimer.current !== null) window.clearTimeout(refreshTimer.current);
+    };
+  }, []);
+
+  const scheduleDetailRefresh = () => {
+    if (!auditId || !open) return;
+    if (refreshTimer.current !== null) window.clearTimeout(refreshTimer.current);
+    refreshTimer.current = window.setTimeout(() => {
+      refreshTimer.current = null;
+      setRevision((value) => value + 1);
+    }, 150);
+  };
+
+  useServerEvent('delivery.changed', scheduleDetailRefresh, Boolean(open && auditId));
+  useServerEvent('outbox.changed', scheduleDetailRefresh, Boolean(open && auditId));
+  useServerReconnect(scheduleDetailRefresh, Boolean(open && auditId));
+
   useEffect(() => {
     if (!auditId) return;
     let active = true;

@@ -13,6 +13,7 @@ export interface GuardDownloadHost {
   readonly dataDir: string;
   readonly fetchImpl: GuardFetch | undefined;
   onError(error: unknown): void;
+  onProgress?(): void;
   onSettled(result: GuardDownloadResult): void;
 }
 
@@ -66,6 +67,7 @@ export class GuardDownloadController {
         signal: controller.signal,
         onProgress: (receivedBytes) => {
           this.received = receivedBytes;
+          this.host.onProgress?.();
         },
         onError: (error) => this.host.onError(error),
       });

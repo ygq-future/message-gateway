@@ -34,8 +34,12 @@ async function harness() {
     beforeFetch: undefined as (() => Promise<void>) | undefined,
     maxSockets: Infinity,
   };
+  const monitoringEvents: Array<Record<string, unknown>> = [];
   const runtime = createTestRuntime({
     now: () => time,
+    onMonitoringChange: (snapshot) => {
+      monitoringEvents.push(snapshot);
+    },
     imapFactory: {
       connect(config): Promise<MailConnection> {
         if (sessions.filter((session) => !session.closed).length >= controls.maxSockets) {
@@ -135,6 +139,7 @@ async function harness() {
     outbox,
     cursors,
     monitoring,
+    monitoringEvents,
   };
 }
 
@@ -226,11 +231,9 @@ describe('Automatic IMAP monitoring', () => {
   it('publishes a monitoring event when a mailbox becomes active', async () => {
     const h = await harness();
     await h.add();
-    const waiting = h.runtime.scheduler.waitForMonitoringChange('{}', 1000);
     await h.tick();
-    const event = await waiting;
-    expect(event.changed).toBe(true);
-    expect(Object.values(event.monitoring)[0]).toMatchObject({ mode: 'connecting' });
+    expect(h.monitoringEvents.length).toBeGreaterThan(0);
+    expect(Object.values(h.monitoringEvents[0] ?? {})[0]).toMatchObject({ mode: 'connecting' });
   });
 
   it('polls on the configured interval when IDLE is absent or refused', async () => {

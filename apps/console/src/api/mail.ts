@@ -1,3 +1,4 @@
+import type { MailMonitoringSnapshot } from '@mg/shared/contracts';
 import {
   formatTimestamp,
   queryString,
@@ -59,9 +60,7 @@ export interface MailAccount {
   updatedAt: string;
 }
 
-export type MailMonitoring =
-  | { mode: 'idle'; folders: string[]; total: number }
-  | { mode: 'connecting' | 'reconnecting' | 'polling' | 'error' };
+export type MailMonitoring = MailMonitoringSnapshot;
 export interface MailAccountSnapshot {
   accounts: MailAccount[];
   monitoring: Record<string, MailMonitoring>;
@@ -174,11 +173,6 @@ export const collectorApi = {
   listPresets: () => requestJson<{ ok: true; presets: MailProviderPreset[] }>('/api/presets'),
   listAccounts: (signal?: AbortSignal) =>
     requestJson<MailAccountSnapshot & { ok: true }>('/api/accounts', { signal }),
-  waitForMonitoring: (since: string, signal?: AbortSignal) =>
-    requestJson<{ ok: true; changed: boolean; monitoring: MailAccountSnapshot['monitoring'] }>(
-      `/api/accounts/monitoring/wait?since=${encodeURIComponent(since)}`,
-      { signal },
-    ),
   createAccount: (payload: MailAccountInput) =>
     requestJson<{ ok: true; account: MailAccount }>('/api/accounts', {
       method: 'POST',

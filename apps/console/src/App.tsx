@@ -14,6 +14,7 @@ import {
 } from '@mg/ui';
 import { Bot, FileSearch, GitBranch, MapPin, Settings, Webhook } from 'lucide-react';
 import { hubApi, setUnauthorizedListener, type AuthStatus } from './api';
+import { ServerEventsProvider } from './api/events';
 import { AiReadinessProvider } from './features/ai/ai-readiness';
 import { AiPage } from './pages/AiPage';
 import { AuditsPage } from './pages/AuditsPage';
@@ -229,43 +230,45 @@ function HubConsole() {
   }
 
   return (
-    <AiReadinessProvider authenticated={authStatus?.authenticated === true}>
-      <AppShell
-        serviceName={t('hub.service.name')}
-        serviceIcon={<Webhook className="size-4" />}
-        version={APP_VERSION}
-        navItems={navItems}
-        pageKey={section}
-        activeNavId={section === 'redaction' || section === 'dryRun' ? 'settings' : section}
-        onSelectNav={(id) => navigate(id as HubSection)}
-        onBack={goBack}
-        canGoBack={canGoBack}
-        onLogout={handleLogout}
-      >
-        {section === 'sources' ? <SourcesPage onNavigate={navigate} /> : null}
-        {section === 'destinations' ? <DestinationsPage /> : null}
-        {section === 'redaction' ? <RedactionPage /> : null}
-        {section === 'ai' ? <AiPage /> : null}
-        {section === 'routing' ? <RoutingPage /> : null}
-        {section === 'dryRun' ? (
-          <DryRunPage key={dryRunSeed?.nonce ?? 'fresh'} seed={dryRunSeed} />
-        ) : null}
-        {section === 'audits' ? (
-          <AuditsPage
-            onImportAudit={(seed) => {
-              setDryRunSeed({ ...seed, nonce: Date.now() });
-              navigate('dryRun');
-            }}
-          />
-        ) : null}
-        {section === 'settings' ? (
-          <SettingsPage
-            onOpenDryRun={() => navigate('dryRun')}
-            onSignedOutAll={handleSignedOutAll}
-          />
-        ) : null}
-      </AppShell>
-    </AiReadinessProvider>
+    <ServerEventsProvider authenticated={authStatus?.authenticated === true}>
+      <AiReadinessProvider authenticated={authStatus?.authenticated === true}>
+        <AppShell
+          serviceName={t('hub.service.name')}
+          serviceIcon={<Webhook className="size-4" />}
+          version={APP_VERSION}
+          navItems={navItems}
+          pageKey={section}
+          activeNavId={section === 'redaction' || section === 'dryRun' ? 'settings' : section}
+          onSelectNav={(id) => navigate(id as HubSection)}
+          onBack={goBack}
+          canGoBack={canGoBack}
+          onLogout={handleLogout}
+        >
+          {section === 'sources' ? <SourcesPage onNavigate={navigate} /> : null}
+          {section === 'destinations' ? <DestinationsPage /> : null}
+          {section === 'redaction' ? <RedactionPage /> : null}
+          {section === 'ai' ? <AiPage /> : null}
+          {section === 'routing' ? <RoutingPage /> : null}
+          {section === 'dryRun' ? (
+            <DryRunPage key={dryRunSeed?.nonce ?? 'fresh'} seed={dryRunSeed} />
+          ) : null}
+          {section === 'audits' ? (
+            <AuditsPage
+              onImportAudit={(seed) => {
+                setDryRunSeed({ ...seed, nonce: Date.now() });
+                navigate('dryRun');
+              }}
+            />
+          ) : null}
+          {section === 'settings' ? (
+            <SettingsPage
+              onOpenDryRun={() => navigate('dryRun')}
+              onSignedOutAll={handleSignedOutAll}
+            />
+          ) : null}
+        </AppShell>
+      </AiReadinessProvider>
+    </ServerEventsProvider>
   );
 }
 

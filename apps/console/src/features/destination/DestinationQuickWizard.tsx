@@ -24,6 +24,7 @@ import {
   type GatewayProviderAccount,
   type PushTargetType,
 } from '../../api';
+import { useServerEvent, useServerReconnect } from '../../api/events-context';
 import {
   buildProviderProxyPayload,
   isValidProviderProxyUrl,
@@ -49,7 +50,6 @@ import {
   deriveDestinationName,
   validateDestinationDraft,
 } from './destination-model';
-const DEFAULT_POLL_INTERVAL_MS = 1200;
 
 interface DestinationQuickDraft {
   platform: WizardPlatform;
@@ -367,14 +367,12 @@ export function DestinationQuickForm({
     return () => window.clearInterval(timer);
   }, [sessionRunning, session?.id, session?.expiresAt]);
 
-  useEffect(() => {
-    if (!session || !sessionRunning) return;
-    let active = true;
-    const timer = window.setTimeout(() => {
+  const syncBindingSession = useCallback(
+    (sessionId: string) => {
       void hubApi
-        .getBindingSession(session.id)
+        .getBindingSession(sessionId)
         .then((res) => {
-          if (!active) return;
+          if (!mounted.current || activeSessionIdRef.current !== sessionId) return;
           const next = res.session;
           setSession(next);
           if (next.status === 'matched' && next.matchedTarget?.targetId) {
@@ -397,18 +395,30 @@ export function DestinationQuickForm({
           }
         })
         .catch((err: unknown) => {
-          if (active) {
+          if (mounted.current && activeSessionIdRef.current === sessionId) {
             setError(err instanceof Error ? err.message : String(err));
             setSession(null);
-            void stopSession(session.id);
+            void stopSession(sessionId);
           }
         });
-    }, DEFAULT_POLL_INTERVAL_MS);
-    return () => {
-      active = false;
-      window.clearTimeout(timer);
-    };
-  }, [sessionRunning, session, stopSession]);
+    },
+    [stopSession],
+  );
+
+  useServerEvent(
+    'binding.session',
+    (event) => {
+      if (session && event.sessionId === session.id) syncBindingSession(event.sessionId);
+    },
+    Boolean(session && sessionRunning),
+  );
+
+  useServerReconnect(
+    () => {
+      if (session) syncBindingSession(session.id);
+    },
+    Boolean(session && sessionRunning),
+  );
 
   const resetTarget = () => {
     const sid = activeSessionIdRef.current;

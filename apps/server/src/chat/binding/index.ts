@@ -61,6 +61,7 @@ export class BindingSessionManager {
   private readonly telegramPollTimeoutSec: number;
   private readonly telegramPollIntervalMs: number;
   private readonly logger: ServiceLogger;
+  private readonly onSessionChange: ((session: PublicBindingSession) => void) | undefined;
 
   private readonly sessions = new Map<string, InternalBindingSession>();
   private readonly activeSockets = new Set<BindingWebSocketLike>();
@@ -81,6 +82,7 @@ export class BindingSessionManager {
     this.telegramPollIntervalMs =
       options.telegramPollIntervalMs ?? BINDING_DEFAULTS.telegramPollIntervalMs;
     this.logger = options.logger ?? createSilentLogger('chat-gateway');
+    this.onSessionChange = options.onSessionChange;
   }
   getResourceSnapshot(): BindingResourceSnapshot {
     let activeSessions = 0;
@@ -204,6 +206,7 @@ export class BindingSessionManager {
       session.diagnostic = details.diagnostic;
     }
     this.teardownSession(session);
+    this.onSessionChange?.(this.toPublic(session));
 
     if (status === 'matched' && details?.matchedTarget) {
       this.logger.info('binding', 'Session matched target and closed listener', {
@@ -249,6 +252,7 @@ export class BindingSessionManager {
       markListening: () => {
         if (session.status === 'starting') {
           session.status = 'listening';
+          this.onSessionChange?.(this.toPublic(session));
           this.logger.info('binding', 'Session ready and listening for BIND command', {
             sessionId: session.id,
             provider: session.providerType,

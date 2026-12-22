@@ -33,6 +33,7 @@ import {
   type PausedSourceNotification,
   type RoutingRule,
 } from '../api';
+import { useServerEvent, useServerReconnect } from '../api/events-context';
 import {
   auditMessageDisplay,
   auditOutcome,
@@ -84,7 +85,6 @@ export function SourcesPage({
   const { t, locale } = useI18n();
   const toast = useToast();
   const [sources, setSources] = useState<AdminSource[]>([]);
-  const mailboxMonitoringSnapshot = useRef('{}');
   const [mailboxes, setMailboxes] = useState<MailAccountSnapshot | null>(null);
   const [rules, setRules] = useState<RoutingRule[]>([]);
   const [pausedSources, setPausedSources] = useState<PausedSourceNotification[]>([]);
@@ -168,7 +168,6 @@ export function SourcesPage({
       .then((result) => {
         if (id === mailRequest.current) {
           setMailboxError(null);
-          mailboxMonitoringSnapshot.current = JSON.stringify(result.monitoring);
           setMailboxes(result);
         }
       })
@@ -217,35 +216,29 @@ export function SourcesPage({
     };
   }, [loadRulesAndPaused, refreshMailboxes, refresh]);
 
+  const mailRefreshTimer = useRef<number | null>(null);
   useEffect(() => {
-    let active = true;
-    const controller = new AbortController();
-
-    const listen = async () => {
-      while (active) {
-        const result = await collectorApi.waitForMonitoring(
-          mailboxMonitoringSnapshot.current,
-          controller.signal,
-        );
-        if (!active) return;
-        if (result.changed) {
-          mailboxMonitoringSnapshot.current = JSON.stringify(result.monitoring);
-          setMailboxes((current) =>
-            current ? { ...current, monitoring: result.monitoring } : current,
-          );
-        }
-      }
-    };
-
-    void listen().catch((err: unknown) => {
-      if (active && !(err instanceof DOMException && err.name === 'AbortError'))
-        setMailboxError(err instanceof Error ? err.message : String(err));
-    });
     return () => {
-      active = false;
-      controller.abort();
+      if (mailRefreshTimer.current !== null) window.clearTimeout(mailRefreshTimer.current);
     };
   }, []);
+
+  useServerEvent('mail.monitoring', (event) => {
+    setMailboxes((current) => (current ? { ...current, monitoring: event.monitoring } : current));
+  });
+
+  useServerEvent('mail.logs', () => {
+    if (mailRefreshTimer.current !== null) window.clearTimeout(mailRefreshTimer.current);
+    mailRefreshTimer.current = window.setTimeout(() => {
+      mailRefreshTimer.current = null;
+      void refreshMailboxes();
+    }, 150);
+  });
+
+  useServerReconnect(() => {
+    void refreshMailboxes();
+    void loadRulesAndPaused();
+  });
 
   const handleDeleteMailbox = async () => {
     if (!deletingMailbox) return;

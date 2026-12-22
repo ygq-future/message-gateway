@@ -1,4 +1,5 @@
 import { createSilentLogger, type ServiceLogger } from '@mg/shared';
+import type { MailMonitoringSnapshot } from '@mg/shared/contracts';
 import { eq } from 'drizzle-orm';
 import { MAIL_POLLER_DEFAULTS } from '../defaults';
 import { parseFoldersJson } from '../accounts';
@@ -12,11 +13,10 @@ export interface MailPollSchedulerOptions {
   now?: () => number;
   tickIntervalMs?: number;
   logger?: ServiceLogger;
+  onMonitoringChange?: (monitoring: Record<string, MailMonitoring>) => void;
 }
 
-export type MailMonitoring =
-  | { mode: 'idle'; folders: string[]; total: number }
-  | { mode: 'polling' | 'connecting' | 'syncing' | 'reconnecting' | 'error' };
+export type MailMonitoring = MailMonitoringSnapshot;
 
 interface Schedule {
   id: string;
@@ -225,7 +225,6 @@ export class AccountWatch {
 export class MailPollScheduler {
   private readonly watches = new Map<string, AccountWatch>();
   private readonly closing = new Set<Promise<void>>();
-  private readonly monitoringListeners = new Set<() => void>();
   private readonly manualSyncing = new Set<string>();
   private readonly logger: ServiceLogger;
   private lastMonitoringSnapshot = '{}';
@@ -259,38 +258,12 @@ export class MailPollScheduler {
     return snapshot;
   }
 
-  onMonitoringChange(listener: () => void): () => void {
-    this.monitoringListeners.add(listener);
-    return () => this.monitoringListeners.delete(listener);
-  }
-
-  async waitForMonitoringChange(
-    previous: string,
-    timeoutMs = 25_000,
-  ): Promise<{ changed: boolean; monitoring: Record<string, MailMonitoring> }> {
-    const current = this.monitoring();
-    if (JSON.stringify(current) !== previous) return { changed: true, monitoring: current };
-    const { promise, resolve } = Promise.withResolvers<{
-      changed: boolean;
-      monitoring: Record<string, MailMonitoring>;
-    }>();
-    let unsubscribe = () => {};
-    const finish = () => {
-      clearTimeout(timer);
-      unsubscribe();
-      const monitoring = this.monitoring();
-      resolve({ changed: JSON.stringify(monitoring) !== previous, monitoring });
-    };
-    unsubscribe = this.onMonitoringChange(finish);
-    const timer = setTimeout(finish, timeoutMs);
-    return promise;
-  }
-
   private notifyMonitoringChange(): void {
-    const snapshot = JSON.stringify(this.monitoring());
+    const monitoring = this.monitoring();
+    const snapshot = JSON.stringify(monitoring);
     if (snapshot === this.lastMonitoringSnapshot) return;
     this.lastMonitoringSnapshot = snapshot;
-    for (const listener of this.monitoringListeners) listener();
+    this.options.onMonitoringChange?.(monitoring);
   }
 
   refresh(accountId?: string): void {
@@ -366,6 +339,5 @@ export class MailPollScheduler {
     this.timer = undefined;
     for (const [id, watch] of this.watches) this.retire(id, watch);
     await Promise.all(this.closing);
-    this.monitoringListeners.clear();
   }
 }

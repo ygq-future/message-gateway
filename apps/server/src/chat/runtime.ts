@@ -6,7 +6,11 @@ import {
   type RuntimeSecrets,
   type ServiceLogger,
 } from '@mg/shared';
-import { BindingSessionManager, type BindingWebSocketFactory } from './binding';
+import {
+  BindingSessionManager,
+  type BindingWebSocketFactory,
+  type PublicBindingSession,
+} from './binding';
 import {
   incrementDailyQuotaCounter,
   openChatGatewayDatabase,
@@ -55,6 +59,10 @@ export interface CreateChatGatewayRuntimeOptions {
   qqHandshakeTimeoutMs?: number;
   /** Custom structured runtime logger. Defaults to `createServiceLogger({ service: 'chat-gateway' })`. */
   logger?: ServiceLogger;
+  /** Emitted whenever delivery job statuses transition (claim, redrive, delivered, retry, dead_letter). */
+  onDeliveryChange?: (ids: string[]) => void;
+  /** Emitted whenever a temporary binding session transitions state. */
+  onBindingSessionChange?: (session: PublicBindingSession) => void;
 }
 
 export interface ChatGatewayRuntime {
@@ -97,6 +105,7 @@ export function createChatGatewayRuntime(
     telegramPollTimeoutSec: options?.telegramPollTimeoutSec,
     telegramPollIntervalMs: options?.telegramPollIntervalMs,
     logger,
+    ...(options?.onBindingSessionChange ? { onSessionChange: options.onBindingSessionChange } : {}),
   });
 
   const worker = new DeliveryWorker({
@@ -108,6 +117,7 @@ export function createChatGatewayRuntime(
     maxAttempts: options?.workerMaxAttempts,
     backoffScheduleMs: options?.workerBackoffScheduleMs,
     logger,
+    ...(options?.onDeliveryChange ? { onDeliveryChange: options.onDeliveryChange } : {}),
   });
 
   if (options?.startWorker) {

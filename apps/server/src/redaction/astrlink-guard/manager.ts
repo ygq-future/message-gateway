@@ -55,6 +55,8 @@ export class GuardManager implements AstrLinkGuardDetector {
   private readonly timers: GuardTimers;
   private readonly now: () => number;
   private readonly onError: ((error: unknown) => void) | undefined;
+  private readonly onStatusChange: ((status: GuardStatus) => void) | undefined;
+  private lastProgressEmitMs = 0;
 
   private settings: GuardSettings;
   private model: GuardModel | null = null;
@@ -80,12 +82,14 @@ export class GuardManager implements AstrLinkGuardDetector {
     this.timers = options?.timers ?? defaultTimers;
     this.now = options?.now ?? Date.now;
     this.onError = options?.onError;
+    this.onStatusChange = options?.onStatusChange;
     this.installed = this.source.isInstalled(dataDir);
     this.downloadController = new GuardDownloadController({
       source: this.source,
       dataDir: this.dataDir,
       fetchImpl: options?.fetchImpl,
       onError: (error) => this.reportError(error),
+      onProgress: () => this.emitProgress(),
       onSettled: (result) => this.handleDownloadSettled(result),
     });
 
@@ -149,6 +153,7 @@ export class GuardManager implements AstrLinkGuardDetector {
         if (this.error !== 'delete') this.error = null;
       }
       this.clearIdle();
+      this.emitStatus();
       void this.unload();
       return;
     }
@@ -159,6 +164,7 @@ export class GuardManager implements AstrLinkGuardDetector {
         if (this.error !== 'delete') this.error = null;
       }
       this.clearIdle();
+      this.emitStatus();
       void this.unload();
       return;
     }
@@ -166,6 +172,7 @@ export class GuardManager implements AstrLinkGuardDetector {
     if (!wasEnabled || remoteChanged) {
       this.clearRetry();
       if (this.error !== 'delete') this.error = null;
+      this.emitStatus();
       this.startWarmup();
       return;
     }
@@ -173,9 +180,11 @@ export class GuardManager implements AstrLinkGuardDetector {
     if (this.settings.idleMs === null) {
       this.clearIdle();
       if (!this.model) this.startWarmup();
+      else this.emitStatus();
       return;
     }
     if (this.model) this.scheduleIdle();
+    this.emitStatus();
   }
 
   status(): GuardStatus {
@@ -238,13 +247,16 @@ export class GuardManager implements AstrLinkGuardDetector {
       if (!this.installed) {
         this.error = 'verification';
         this.reportError(new Error('AstrLink Guard install did not publish a verified manifest'));
+        this.emitStatus();
         return;
       }
+      this.emitStatus();
       if (this.settings.enabled) this.startWarmup();
     } catch (error) {
       this.installed = this.source.isInstalled(this.dataDir);
       this.error = 'verification';
       this.reportError(error);
+      this.emitStatus();
     }
   }
 
@@ -266,23 +278,31 @@ export class GuardManager implements AstrLinkGuardDetector {
   private startDownload(): void {
     if (this.closed || this.deleting || this.downloadController.active) return;
     this.error = null;
+    this.lastProgressEmitMs = 0;
     this.downloadController.start();
+    this.emitStatus();
   }
 
   private handleDownloadSettled(result: GuardDownloadResult): void {
     this.installed = result.installed;
-    if (result.aborted) return;
+    if (result.aborted) {
+      this.emitStatus();
+      return;
+    }
     if (result.error === 'verification') {
       this.error = 'verification';
       this.invalidateInstall();
+      this.emitStatus();
       return;
     }
     if (result.error === 'download') {
       this.error = 'download';
+      this.emitStatus();
       return;
     }
     this.error = null;
     this.clearRetry();
+    this.emitStatus();
     if (this.settings.enabled) this.startWarmup();
   }
 
@@ -305,6 +325,7 @@ export class GuardManager implements AstrLinkGuardDetector {
         this.error = 'inference';
         this.scheduleRetry();
       }
+      this.emitStatus();
       return;
     }
     if (!this.installed) return;
@@ -389,13 +410,17 @@ export class GuardManager implements AstrLinkGuardDetector {
           fetchImpl: this.remoteFetch,
         });
         if (this.closed || this.deleting || !this.settings.enabled) return null;
-        if (this.error === 'load' || this.error === 'inference') this.error = null;
+        if (this.error === 'load' || this.error === 'inference') {
+          this.error = null;
+          this.emitStatus();
+        }
         this.clearRetry();
         return this.filterSkippedSpans(spans, skipLabels);
       } catch (error) {
         this.error = 'inference';
         this.scheduleRetry();
         this.reportError(error);
+        this.emitStatus();
         return null;
       }
     }
@@ -414,7 +439,10 @@ export class GuardManager implements AstrLinkGuardDetector {
       stage = 'inference';
       const { threshold, skipLabels } = this.settings;
       const spans = await model.detect(text, threshold);
-      if (this.error === 'load' || this.error === 'inference') this.error = null;
+      if (this.error === 'load' || this.error === 'inference') {
+        this.error = null;
+        this.emitStatus();
+      }
       this.clearRetry();
       return this.filterSkippedSpans(spans, skipLabels);
     } catch (error) {
@@ -425,6 +453,7 @@ export class GuardManager implements AstrLinkGuardDetector {
         this.error = 'inference';
         this.scheduleRetry();
         this.reportError(error);
+        this.emitStatus();
       }
       return null;
     } finally {
@@ -476,6 +505,7 @@ export class GuardManager implements AstrLinkGuardDetector {
       }
     } finally {
       this.deleting = false;
+      this.emitStatus();
     }
   }
 
@@ -506,8 +536,10 @@ export class GuardManager implements AstrLinkGuardDetector {
     if (this.loadTask) return this.loadTask;
     const task = this.load().finally(() => {
       this.loadTask = null;
+      this.emitStatus();
     });
     this.loadTask = task;
+    this.emitStatus();
     return task;
   }
 
@@ -563,6 +595,7 @@ export class GuardManager implements AstrLinkGuardDetector {
     this.model = model;
     if (this.error === 'load' || this.error === 'inference') this.error = null;
     this.clearRetry();
+    this.emitStatus();
     return model;
   }
 
@@ -589,6 +622,7 @@ export class GuardManager implements AstrLinkGuardDetector {
     this.error = 'load';
     this.scheduleRetry();
     this.reportError(error);
+    this.emitStatus();
   }
 
   private failVerification(error: unknown): void {
@@ -597,6 +631,7 @@ export class GuardManager implements AstrLinkGuardDetector {
     this.clearRetry();
     this.invalidateInstall();
     this.reportError(error);
+    this.emitStatus();
   }
 
   private retryBlocked(): boolean {
@@ -625,6 +660,7 @@ export class GuardManager implements AstrLinkGuardDetector {
     this.model = null;
     if (!model) return;
     await this.release(model);
+    this.emitStatus();
   }
 
   private async release(model: GuardModel): Promise<void> {
@@ -645,6 +681,19 @@ export class GuardManager implements AstrLinkGuardDetector {
 
   private reportError(error: unknown): void {
     this.onError?.(error);
+  }
+
+  private emitStatus(): void {
+    if (!this.onStatusChange) return;
+    this.onStatusChange(this.status());
+  }
+
+  private emitProgress(): void {
+    if (!this.onStatusChange) return;
+    const nowMs = this.now();
+    if (nowMs - this.lastProgressEmitMs < 250) return;
+    this.lastProgressEmitMs = nowMs;
+    this.onStatusChange(this.status());
   }
 
   private scheduleIdle(): void {

@@ -31,6 +31,7 @@ import {
   type WebhookHubRuntime,
 } from './hub-app';
 import { prepareDatabase } from './database';
+import { ServerEventBus } from './events';
 import { listMessageDeliveries } from './message-deliveries';
 
 export interface LauncherOptions {
@@ -161,12 +162,23 @@ function composeRuntimes(options: {
 }): ComposedRuntimes {
   const { secrets, dbPath } = options;
   const logger = createServiceLogger({ service: 'message-gateway' });
+  const events = new ServerEventBus();
   const chatRuntime = createChatGatewayRuntime({
     logger,
     ...(options.providerFetch ? { fetch: options.providerFetch } : {}),
     dbPath,
     secrets,
     startWorker: false,
+    onDeliveryChange: (ids) => {
+      events.emit({ type: 'delivery.changed', ids });
+    },
+    onBindingSessionChange: (session) => {
+      events.emit({
+        type: 'binding.session',
+        sessionId: session.id,
+        status: session.status,
+      });
+    },
   });
   const chatApp = createChatGatewayApp(chatRuntime);
 
@@ -175,6 +187,15 @@ function composeRuntimes(options: {
     dbPath,
     secrets,
     startWorkers: false,
+    onMonitoringChange: (monitoring) => {
+      events.emit({ type: 'mail.monitoring', monitoring });
+    },
+    onPollLog: (accountId) => {
+      events.emit({ type: 'mail.logs', accountId });
+    },
+    onOutboxChange: (ids) => {
+      events.emit({ type: 'outbox.changed', ids });
+    },
     deliverToHub: (input) => {
       return runtime.ingestMailEvent({
         rawBody: input.payloadJson,
@@ -190,6 +211,7 @@ function composeRuntimes(options: {
     logger,
     dbPath,
     secrets,
+    events,
     adminPort: options.adminPort,
     defaultPublicBind: { host: options.publicHost, port: options.publicPort },
     applyIngressBind: options.applyIngressBind,

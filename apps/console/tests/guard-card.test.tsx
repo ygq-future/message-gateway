@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import { MgUiProvider } from '@mg/ui';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { GUARD_FAST_POLL_MS, GUARD_IDLE_POLL_MS, GUARD_TEST_LIMIT } from '@mg/shared/contracts';
+import { GUARD_TEST_LIMIT } from '@mg/shared/contracts';
 import type { GuardInstallation, GuardStatus, GuardTestResult } from '@mg/shared/contracts';
 import {
   GuardCardView,
@@ -18,7 +18,6 @@ import {
   INITIAL_GUARD_TEST_STATE,
   guardDisplayState,
   guardDraftFromSettings,
-  guardPollInterval,
   guardRetryAvailable,
   guardRetryToastKey,
   guardSettingsFromDraft,
@@ -621,27 +620,6 @@ describe('AstrLink Guard redaction card', () => {
       ),
     );
     expect(busyCard.find((button) => button.label === '刷新')).toMatchObject({ disabled: true });
-  });
-
-  it('polls quickly during download/load and keeps a heartbeat only for enabled installations', () => {
-    expect(guardPollInterval({ ...GUARD_STATUS, state: 'downloading', installed: false })).toBe(
-      GUARD_FAST_POLL_MS,
-    );
-    expect(guardPollInterval({ ...GUARD_STATUS, state: 'loading' })).toBe(GUARD_FAST_POLL_MS);
-    expect(guardPollInterval({ ...GUARD_STATUS, state: 'installed' })).toBe(GUARD_IDLE_POLL_MS);
-    expect(guardPollInterval({ ...GUARD_STATUS, state: 'ready' })).toBe(GUARD_IDLE_POLL_MS);
-    expect(guardPollInterval({ ...GUARD_STATUS, state: 'error', error: 'inference' })).toBe(
-      GUARD_IDLE_POLL_MS,
-    );
-    expect(
-      guardPollInterval({
-        ...GUARD_STATUS,
-        state: 'installed',
-        settings: { ...GUARD_STATUS.settings, enabled: false },
-      }),
-    ).toBeNull();
-    expect(guardPollInterval({ ...GUARD_STATUS, state: 'missing', installed: false })).toBeNull();
-    expect(guardPollInterval(null)).toBeNull();
   });
 
   it('localizes installation, lifecycle and test copy in English', () => {

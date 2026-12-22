@@ -89,6 +89,7 @@ export interface BindingSessionManagerOptions {
   telegramPollTimeoutSec?: number;
   telegramPollIntervalMs?: number;
   logger?: ServiceLogger;
+  onSessionChange?: (session: PublicBindingSession) => void;
 }
 
 export interface StartBindingSessionInput {

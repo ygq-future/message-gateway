@@ -48,6 +48,7 @@ export interface PushOutboxWorkerOptions {
   backoffScheduleMs?: readonly number[];
   maxAttemptCount?: number;
   logger?: ServiceLogger;
+  onOutboxChange?: (ids: string[]) => void;
 }
 
 export interface RetryFilter {
@@ -134,6 +135,7 @@ export class PushOutboxWorker {
   private readonly backoffScheduleMs: readonly number[];
   readonly maxAttemptCount: number;
   private readonly logger: ServiceLogger;
+  private readonly onOutboxChange: ((ids: string[]) => void) | undefined;
   private timer: ReturnType<typeof setInterval> | null = null;
   private drainPromise: Promise<number> | null = null;
   private pendingKick = false;
@@ -148,6 +150,7 @@ export class PushOutboxWorker {
     this.backoffScheduleMs = options.backoffScheduleMs ?? MAIL_OUTBOX_DEFAULTS.backoffScheduleMs;
     this.maxAttemptCount = options.maxAttemptCount ?? MAIL_OUTBOX_DEFAULTS.maxAttemptCount;
     this.logger = options.logger ?? createSilentLogger('mail-collector');
+    this.onOutboxChange = options.onOutboxChange;
   }
 
   recoverStaleProcessingJobs(): number {
@@ -168,6 +171,7 @@ export class PushOutboxWorker {
       })
       .where(eq(pushOutbox.status, 'processing'))
       .run();
+    this.onOutboxChange?.(stale.map((row) => row.id));
     return stale.length;
   }
 
@@ -281,7 +285,10 @@ export class PushOutboxWorker {
       const updated = this.db.db.select().from(pushOutbox).where(eq(pushOutbox.id, jobId)).get();
       return { ok: true, job: updated ?? existing, mode };
     })();
-    if (outcome.ok) this.kick();
+    if (outcome.ok) {
+      this.onOutboxChange?.([jobId]);
+      this.kick();
+    }
     return outcome;
   }
 
@@ -360,7 +367,10 @@ export class PushOutboxWorker {
         skippedIds,
       };
     })();
-    if (result.retriedCount > 0) this.kick();
+    if (result.retriedCount > 0) {
+      this.onOutboxChange?.(result.ids);
+      this.kick();
+    }
     return result;
   }
 
@@ -375,7 +385,7 @@ export class PushOutboxWorker {
       conditions.push(inArray(pushOutbox.id, [...filter.ids]));
     }
     const selection = and(...conditions);
-    return this.db.client
+    const result = this.db.client
       .transaction(() => {
         const rows = this.db.db
           .select({ id: pushOutbox.id, status: pushOutbox.status })
@@ -389,12 +399,14 @@ export class PushOutboxWorker {
         return { purgedCount: ids.length, ids, skippedIds };
       })
       .immediate();
+    if (result.purgedCount > 0) this.onOutboxChange?.(result.ids);
+    return result;
   }
 
   private claimDueBatch(): PushOutboxRow[] {
     const nowMs = this.now();
     const nowIso = new Date(nowMs).toISOString();
-    return this.db.client.transaction((): PushOutboxRow[] => {
+    const claimed = this.db.client.transaction((): PushOutboxRow[] => {
       const due = this.db.db
         .select({ id: pushOutbox.id })
         .from(pushOutbox)
@@ -415,6 +427,8 @@ export class PushOutboxWorker {
         .where(and(inArray(pushOutbox.id, ids), eq(pushOutbox.status, 'processing')))
         .all();
     })();
+    if (claimed.length > 0) this.onOutboxChange?.(claimed.map((row) => row.id));
+    return claimed;
   }
 
   private requeueInterruptedJob(jobId: string): void {
@@ -428,6 +442,7 @@ export class PushOutboxWorker {
       })
       .where(and(eq(pushOutbox.id, jobId), eq(pushOutbox.status, 'processing')))
       .run();
+    this.onOutboxChange?.([jobId]);
   }
 
   private async executeJob(job: PushOutboxRow): Promise<void> {
@@ -460,6 +475,7 @@ export class PushOutboxWorker {
         } else {
           markHubLegacyAccepted(this.db, job.id, job.dispatchAttempt, this.now());
         }
+        this.onOutboxChange?.([job.id]);
         return;
       }
 
@@ -546,6 +562,7 @@ export class PushOutboxWorker {
       .where(eq(pushOutbox.id, job.id))
       .run();
     clearHubStatus(this.db, job.id, nowMs);
+    this.onOutboxChange?.([job.id]);
     this.logger.warn('outbox', 'Hub delivery failed; retry scheduled', {
       outboxId: job.id,
       attemptCount,
@@ -569,6 +586,7 @@ export class PushOutboxWorker {
       .where(eq(pushOutbox.id, job.id))
       .run();
     clearHubStatus(this.db, job.id, nowMs);
+    this.onOutboxChange?.([job.id]);
     this.logger.error('outbox', 'Hub permanently rejected event', {
       outboxId: job.id,
       statusCode,

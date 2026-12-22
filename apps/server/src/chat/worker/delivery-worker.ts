@@ -32,6 +32,7 @@ export interface DeliveryWorkerOptions {
   backoffScheduleMs?: readonly number[];
   onWorkerError?: (err: unknown) => void;
   logger?: ServiceLogger;
+  onDeliveryChange?: (ids: string[]) => void;
 }
 
 export interface RedriveFilter {
@@ -80,6 +81,7 @@ export class DeliveryWorker {
   private readonly backoffScheduleMs: readonly number[];
   private readonly onWorkerError: (err: unknown) => void;
   private readonly logger: ServiceLogger;
+  private readonly onDeliveryChange: ((ids: string[]) => void) | undefined;
   private timer: ReturnType<typeof setInterval> | null = null;
   private drainPromise: Promise<number> | null = null;
   private pendingKick = false;
@@ -96,6 +98,7 @@ export class DeliveryWorker {
     this.maxAttempts = options.maxAttempts ?? DELIVERY_DEFAULTS.maxAttempts;
     this.backoffScheduleMs = options.backoffScheduleMs ?? DELIVERY_DEFAULTS.backoffScheduleMs;
     this.logger = options.logger ?? createSilentLogger('chat-gateway');
+    this.onDeliveryChange = options.onDeliveryChange;
     this.onWorkerError =
       options.onWorkerError ??
       ((err) => {
@@ -129,6 +132,7 @@ export class DeliveryWorker {
       .where(eq(deliveryJobs.status, 'processing'))
       .run();
 
+    this.onDeliveryChange?.(staleRows.map((row) => row.id));
     return staleRows.length;
   }
 
@@ -261,6 +265,7 @@ export class DeliveryWorker {
     })();
 
     if (outcome.ok) {
+      this.onDeliveryChange?.([jobId]);
       this.kick();
     }
     return outcome;
@@ -323,6 +328,7 @@ export class DeliveryWorker {
     })();
 
     if (result.redrivenCount > 0) {
+      this.onDeliveryChange?.(result.ids);
       this.kick();
     }
     return result;
@@ -341,7 +347,7 @@ export class DeliveryWorker {
     const nowMs = this.now();
     const nowIso = new Date(nowMs).toISOString();
 
-    return this.db.client.transaction((): DeliveryJobRow[] => {
+    const claimed = this.db.client.transaction((): DeliveryJobRow[] => {
       const dueRows = this.db.db
         .select()
         .from(deliveryJobs)
@@ -373,6 +379,11 @@ export class DeliveryWorker {
         updatedAt: nowIso,
       }));
     })();
+
+    if (claimed.length > 0) {
+      this.onDeliveryChange?.(claimed.map((row) => row.id));
+    }
+    return claimed;
   }
 
   private requeueInterruptedJob(jobId: string): void {
@@ -386,6 +397,7 @@ export class DeliveryWorker {
       })
       .where(and(eq(deliveryJobs.id, jobId), eq(deliveryJobs.status, 'processing')))
       .run();
+    this.onDeliveryChange?.([jobId]);
   }
 
   private async executeJob(job: DeliveryJobRow): Promise<void> {
@@ -488,6 +500,7 @@ export class DeliveryWorker {
       })
       .where(eq(deliveryJobs.id, job.id))
       .run();
+    this.onDeliveryChange?.([job.id]);
     this.logger.info('worker', 'Delivery succeeded', {
       jobId: job.id,
       channel: job.channelAlias,
@@ -525,6 +538,7 @@ export class DeliveryWorker {
         })
         .where(eq(deliveryJobs.id, job.id))
         .run();
+      this.onDeliveryChange?.([job.id]);
       this.logger.error('worker', 'Delivery moved to dead_letter', {
         jobId: job.id,
         channel: job.channelAlias,
@@ -554,6 +568,7 @@ export class DeliveryWorker {
       })
       .where(eq(deliveryJobs.id, job.id))
       .run();
+    this.onDeliveryChange?.([job.id]);
     this.logger.warn('worker', 'Delivery failed, scheduled retry', {
       jobId: job.id,
       channel: job.channelAlias,

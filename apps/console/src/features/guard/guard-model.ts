@@ -1,5 +1,5 @@
 import type { BadgeTone, TranslationKey } from '@mg/ui';
-import { defaultGuardSettings, GUARD_FAST_POLL_MS, GUARD_IDLE_POLL_MS } from '@mg/shared/contracts';
+import { defaultGuardSettings } from '@mg/shared/contracts';
 import {
   guardSettingsSchema,
   type GuardSettings,
@@ -115,18 +115,6 @@ export function guardSettingsFromDraft(
   const field = parsed.error.issues[0]?.path[0];
   if (field === 'remoteUrl') return { ok: false, error: 'remoteUrl' };
   return { ok: false, error: field === 'threshold' ? 'threshold' : 'idle' };
-}
-
-/**
- * Download/load progress polls fast; an enabled+installed local detector keeps a slow heartbeat
- * so idle release, standby wake-up and inference errors surface without a page reload.
- */
-export function guardPollInterval(status: GuardStatus | null | undefined): number | null {
-  if (!status) return null;
-  if (status.state === 'downloading' || status.state === 'loading') return GUARD_FAST_POLL_MS;
-  if (status.settings.remoteUrl) return null;
-  if (status.installed && status.settings.enabled) return GUARD_IDLE_POLL_MS;
-  return null;
 }
 
 export function downloadPercent(receivedBytes: number, totalBytes: number): number | null {

@@ -1,3 +1,4 @@
+import type { GuardStatus } from '@mg/shared/contracts';
 import type { DetectedSpan, RedactionDetector } from '../types';
 import type { GuardDownloadOptions, GuardFetch } from './download';
 import type { loadModel } from './inference';
@@ -40,6 +41,8 @@ export interface GuardManagerOptions {
   now?: () => number;
   /** Receives best-effort failures (release, cleanup, install anomalies) that status cannot carry. */
   onError?: (error: unknown) => void;
+  /** Emitted whenever the observable GuardStatus changes (download progress is throttled). */
+  onStatusChange?: (status: GuardStatus) => void;
 }
 
 export type GuardUnavailableCode = 'missing' | 'verification' | 'cooldown' | 'disabled';

@@ -134,6 +134,7 @@ import {
 } from './settings';
 import { createOutboundFetch } from './outbound-proxy';
 import { createHubAuthSecurity, type HubAuthSecurity } from './auth-security';
+import { ServerEventBus } from './events';
 
 /**
  * Runtime seam for the optional AstrLink Guard lifecycle. `GuardManager` satisfies this
@@ -223,6 +224,8 @@ export interface CreateWebhookHubRuntimeOptions {
   trustedProxyIps?: readonly string[];
   /** Hard byte limit enforced before buffering/authenticating webhook requests. */
   webhookMaxBodyBytes?: number;
+  /** Shared in-process broadcast bus for real-time console SSE events. */
+  events?: ServerEventBus;
 }
 
 export interface AnalyzeEventOptions {
@@ -257,6 +260,7 @@ export interface WebhookHubRuntime {
   readonly authSecurity: HubAuthSecurity;
   readonly trustedProxyIps: readonly string[];
   readonly webhookMaxBodyBytes: number;
+  readonly events: ServerEventBus;
   /** In-process internal-mail ingestion used by the mail collector outbox. */
   ingestMailEvent(input: InternalMailIngestInput): Promise<InternalMailIngestResult>;
   emitEvent(event: CanonicalEvent, context: WebhookHubEventContext): Promise<void>;
@@ -303,6 +307,7 @@ export function createWebhookHubRuntime(
   });
   const gateway = options?.gateway ?? createUnavailableChatGatewayPort();
   const mailSources = options?.mailSources ?? createUnavailableMailSourcePort();
+  const events = options?.events ?? new ServerEventBus();
 
   let guardSettings = getGuardSettings(db);
   const guard: GuardController =
@@ -310,6 +315,9 @@ export function createWebhookHubRuntime(
     new GuardManager(secrets.dataDir, guardSettings, {
       fetchImpl: outboundFetch,
       remoteFetchImpl: runtimeFetch,
+      onStatusChange: (status) => {
+        events.emit({ type: 'guard.status', status });
+      },
       // Release/cleanup/install anomalies never carry URLs or payloads into the log: only the
       // closed operation code reaches the operator, while status() keeps the user-facing reason.
       onError: (error) => {
@@ -409,6 +417,7 @@ export function createWebhookHubRuntime(
     authSecurity,
     trustedProxyIps,
     webhookMaxBodyBytes,
+    events,
     ingestMailEvent: (input) => ingestInternalMail(runtime, input, processMail),
     async emitEvent(event, context): Promise<void> {
       if (options?.onEvent) {
@@ -427,6 +436,7 @@ export function createWebhookHubRuntime(
       if (closed) return;
       closed = true;
       stopRetention();
+      events.close();
       void Promise.resolve(guard.close()).catch(() => {
         logger.warn('redaction', 'AstrLink Guard shutdown failed', { code: 'guard_shutdown' });
       });

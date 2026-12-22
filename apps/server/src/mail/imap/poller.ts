@@ -86,6 +86,7 @@ export interface MailPollerOptions {
   now?: () => number;
   logger?: ServiceLogger;
   maxPollLogs?: number;
+  onPollLog?: (accountId: string) => void;
 }
 
 /** Retain only the newest `maxRows` rows in `poll_logs`. */
@@ -137,6 +138,7 @@ export class MailPoller {
   private readonly now: () => number;
   private readonly logger: ServiceLogger;
   private readonly maxPollLogs: number;
+  private readonly onPollLog: ((accountId: string) => void) | undefined;
   private readonly active = new Map<string, Promise<void>>();
 
   constructor(options: MailPollerOptions) {
@@ -146,6 +148,7 @@ export class MailPoller {
     this.now = options.now ?? (() => Date.now());
     this.logger = options.logger ?? createSilentLogger('mail-collector');
     this.maxPollLogs = options.maxPollLogs ?? MAIL_POLLER_DEFAULTS.maxPollLogs;
+    this.onPollLog = options.onPollLog;
   }
 
   async pollAccount(
@@ -658,5 +661,6 @@ export class MailPoller {
       })
       .run();
     prunePollLogs(this.db, this.maxPollLogs);
+    this.onPollLog?.(accountId);
   }
 }

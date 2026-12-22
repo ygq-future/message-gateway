@@ -8,11 +8,11 @@ import {
   type GuardStatus,
 } from '@mg/shared/contracts';
 import { hubApi } from '../../api';
+import { useServerEvent, useServerReconnect } from '../../api/events-context';
 import {
   EMPTY_GUARD_DRAFT,
   GUARD_DRAFT_ERROR_KEYS,
   guardDraftFromSettings,
-  guardPollInterval,
   guardRetryToastKey,
   guardSettingsFromDraft,
   type GuardBusy,
@@ -56,11 +56,10 @@ export interface GuardLifecycle {
 
 /**
  * Owns the AstrLink Guard lifecycle: persisted status, installation details, editable settings,
- * polling and every mutating action. The card only renders the returned state.
+ * SSE status updates and every mutating action. The card only renders the returned state.
  *
- * Status reads carry a request id and mutations invalidate it, so a slow poll can never replace
- * a newer mutation response (for example, an older `installed` status must not hide `ready` after
- * enabling and stop the fast poll). Polls never overlap and pause while a mutation is in flight.
+ * Status reads carry a request id and mutations/SSE events invalidate it, so a slow read can never
+ * replace a newer mutation or pushed status.
  */
 export function useGuardLifecycle(): GuardLifecycle {
   const { t } = useI18n();
@@ -169,19 +168,21 @@ export function useGuardLifecycle(): GuardLifecycle {
     };
   }, [applyStatus, handleLoadError, loadInstallation]);
 
-  const pollInterval = guardPollInterval(status);
-  useEffect(() => {
-    if (pollInterval === null || busy !== null) return;
-    const timer = window.setInterval(() => {
-      if (busyRef.current !== null) return;
-      void loadStatus();
-    }, pollInterval);
-    return () => window.clearInterval(timer);
-  }, [pollInterval, busy, loadStatus]);
-
   const invalidateStatusReads = () => {
     statusRequestId.current += 1;
   };
+
+  useServerEvent('guard.status', ({ status: next }) => {
+    if (busyRef.current !== null) return;
+    invalidateStatusReads();
+    applyStatus(next);
+    if (!next.installed && next.state !== 'downloading') void loadInstallation();
+  });
+
+  useServerReconnect(() => {
+    if (busyRef.current !== null) return;
+    void loadStatus();
+  });
 
   const persistSettings = async (settings: GuardSettings) => {
     invalidateStatusReads();
