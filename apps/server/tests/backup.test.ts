@@ -1,0 +1,702 @@
+import { describe, expect, test } from 'bun:test';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import {
+  decryptSecret,
+  decryptStoredProxyUrl,
+  encryptSecret,
+  encryptStoredProxyUrl,
+} from '@mg/shared';
+import {
+  BACKUP_FORMAT,
+  BACKUP_VERSION,
+  SOURCE_REPLY_DEFAULTS,
+  type BackupImportResponse,
+  type BackupPreviewResponse,
+  type BackupSectionId,
+} from '@mg/shared/contracts';
+import { createWebhookHubAdminApp, createWebhookHubRuntime } from '../src/hub-app';
+import { createSource, decryptSourceSecret, findSourceByKey } from '../src/sources/repository';
+import { createAiProvider, listAiProviders } from '../src/ai/providers';
+import {
+  getDefaultProxyUrl,
+  getGuardSettings,
+  getSystemOneConfig,
+  setDefaultProxyUrl,
+  setGuardSettings,
+  setMessageRetentionDays,
+  setSystemOneConfig,
+} from '../src/settings';
+import { exportBackup, getBackupSummary, importBackup, previewBackup } from '../src/backup/service';
+import { mailAccountProxyAad } from '../src/mail/accounts';
+import { mailAccountSecretAad } from '../src/mail/imap/probe';
+import { providerAccountProxyAad, providerAccountSecretAad } from '../src/chat/providers/types';
+import { auditRawPayloadAad } from '../src/audit/store';
+import { INGRESS_NETWORK_SETTING_KEY, type NetworkInterfaceAddress } from '../src/network';
+import {
+  AUTH_ATTEMPTS_SETTING_KEY,
+  AUTH_MFA_SETTING_KEY,
+  AUTH_SESSION_EPOCH_SETTING_KEY,
+} from '../src/auth-security';
+import { writeSetting } from '../src/settings';
+import { openChatGatewayDatabase, updateGatewaySettings } from '../src/chat/db';
+
+const SOURCE_KEY = 's'.repeat(64);
+const TARGET_KEY = 't'.repeat(64);
+const SESSION_SECRET = 'x'.repeat(64);
+const TEST_PASSPHRASE = 'backup-test-passphrase';
+const PASSWORD_HASH = 'scrypt$N=16384,r=8,p=1$aaaaaaaaaaaaaaaaaaaaaa$bbbbbbbbbbbbbbbbbbbbbb';
+
+function createTestEnv(
+  encryptKey: string,
+  interfaces: NetworkInterfaceAddress[] = [{ name: 'eth0', address: '192.168.1.10' }],
+) {
+  const dir = mkdtempSync(path.join(tmpdir(), 'mg-backup-test-'));
+  const dbPath = path.join(dir, 'message-gateway.db');
+  const secrets = {
+    mode: 'production' as const,
+    dataDir: dir,
+    secretsFilePath: null,
+    sessionSecret: SESSION_SECRET,
+    encryptKey,
+    needsPasswordSetup: false,
+    verifyAdminPassword: (candidate: string) => Promise.resolve(candidate === 'test-password-1234'),
+  };
+  const runtime = createWebhookHubRuntime({
+    dbPath,
+    secrets,
+    now: () => Date.parse('2026-12-22T08:00:00.000Z'),
+    networkInterfaces: () => interfaces,
+    defaultPublicBind: { host: '127.0.0.1', port: 3000 },
+  });
+  return {
+    dir,
+    dbPath,
+    secrets,
+    runtime,
+    cleanup: () => {
+      runtime.close();
+      rmSync(dir, { recursive: true, force: true });
+    },
+  };
+}
+
+describe('backup & restore', () => {
+  test('round-trips all data and re-encrypts secrets across different encrypt keys', async () => {
+    const src = createTestEnv(SOURCE_KEY, [{ name: 'eth0', address: '192.168.1.10' }]);
+    const dst = createTestEnv(TARGET_KEY, [{ name: 'eth0', address: '192.168.1.10' }]);
+    try {
+      const nowIso = '2026-12-22T08:00:00.000Z';
+      const client = src.runtime.db.client;
+
+      createSource(
+        src.runtime.db,
+        {
+          key: 'github-ops',
+          name: 'GitHub Ops',
+          enabled: true,
+          sourceType: 'webhook',
+          mode: 'pipeline',
+          auth: {
+            type: 'hmac',
+            algorithm: 'sha256',
+            encoding: 'hex',
+            payloadMode: 'raw-body',
+            signatureHeader: 'x-hub-signature-256',
+            timestampHeader: 'x-hub-timestamp',
+            timestampToleranceSeconds: 300,
+            timestampUnit: 'auto',
+            timestampOrder: 'body-first',
+            timestampSeparator: '.',
+          },
+          authSecret: 'whsec-source-secret-999',
+          trustedInternal: false,
+          adapter: { type: 'generic_json', mapping: { contentPath: '$.text' } },
+          rateLimit: { limit: 60, windowSeconds: 60 },
+          dedupWindowSeconds: 300,
+          reply: { ...SOURCE_REPLY_DEFAULTS },
+        },
+        SOURCE_KEY,
+      );
+
+      createAiProvider(
+        src.runtime.db,
+        {
+          name: 'OpenAI Primary',
+          baseUrl: 'https://api.example.com/v1',
+          model: 'gpt-4o-mini',
+          apiKey: 'sk-ai-secret-123',
+          priority: 10,
+          enabled: true,
+          proxyMode: 'custom',
+          proxyUrl: 'http://user:pass@127.0.0.1:7890',
+        },
+        SOURCE_KEY,
+      );
+
+      setDefaultProxyUrl(src.runtime.db, 'http://global:pw@127.0.0.1:8080', Date.now(), SOURCE_KEY);
+      setMessageRetentionDays(src.runtime.db, 30);
+      setSystemOneConfig(
+        src.runtime.db,
+        {
+          baseUrl: 'http://127.0.0.1:11434/v1',
+          model: 'qwen',
+          apiKey: 's1-secret-456',
+          proxyMode: 'custom',
+          proxyUrl: 'http://s1:pw@127.0.0.1:7891',
+        },
+        SOURCE_KEY,
+      );
+      const chatDb = openChatGatewayDatabase(src.dbPath);
+      try {
+        updateGatewaySettings(chatDb, {
+          qqDailyQuotaLimit: 500,
+          qqDailyQuotaWarningThreshold: 400,
+          httpTimeoutMs: 20_000,
+        });
+      } finally {
+        chatDb.close();
+      }
+
+      client
+        .query(
+          `INSERT INTO mail_accounts (
+            id, name, provider_preset, email_address, imap_host, imap_port, imap_secure,
+            username, secret_enc, auth_type, hub_source_key, folders_json, poll_interval_seconds,
+            first_sync_policy, latest_n, body_max_chars, enabled, proxy_mode, proxy_url, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(
+          'mail-1',
+          'Main Mail',
+          'custom',
+          'ops@example.com',
+          'imap.example.com',
+          993,
+          1,
+          'ops@example.com',
+          encryptSecret(
+            JSON.stringify({ password: 'imap-password-xyz' }),
+            SOURCE_KEY,
+            mailAccountSecretAad('mail-1'),
+          ),
+          'password',
+          'mail-collector',
+          '["INBOX"]',
+          300,
+          'future_only',
+          10,
+          8000,
+          1,
+          'custom',
+          encryptStoredProxyUrl(
+            'http://mail:pw@127.0.0.1:7892',
+            SOURCE_KEY,
+            mailAccountProxyAad('mail-1'),
+          ),
+          nowIso,
+          nowIso,
+        );
+
+      client
+        .query(
+          `INSERT INTO provider_accounts (
+            id, provider_type, name, enabled, config_json, secret_enc, proxy_mode, proxy_url, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(
+          'bot-1',
+          'telegram',
+          'TG Bot',
+          1,
+          '{}',
+          encryptSecret(
+            JSON.stringify({ botToken: '123:tg-secret' }),
+            SOURCE_KEY,
+            providerAccountSecretAad('bot-1'),
+          ),
+          'custom',
+          encryptStoredProxyUrl(
+            'http://bot:pw@127.0.0.1:7893',
+            SOURCE_KEY,
+            providerAccountProxyAad('bot-1'),
+          ),
+          nowIso,
+          nowIso,
+        );
+
+      client
+        .query(
+          `INSERT INTO event_audits (
+            id, event_id, source_key, source_type, origin, status, ai_status, occurred_at, received_at,
+            stage_ingress_json, stage_normalized_json, stage_redaction_json, stage_ai_json, stage_routing_json,
+            raw_payload_enc, created_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(
+          'audit-1',
+          'evt-1',
+          'github-ops',
+          'webhook',
+          'external',
+          'dispatched',
+          'ok',
+          nowIso,
+          nowIso,
+          '{}',
+          '{}',
+          '{}',
+          '{}',
+          '{}',
+          encryptSecret('{"otp":"654321"}', SOURCE_KEY, auditRawPayloadAad('audit-1')),
+          1000,
+        );
+
+      client
+        .query(
+          `INSERT INTO ai_failures (
+            id, provider_id, provider_name, model, kind, status, event_id, source_key,
+            http_status, latency_ms, error, prompt_enc, response_enc, created_at, expires_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(
+          'fail-1',
+          null,
+          'OpenAI Primary',
+          'gpt-4o-mini',
+          'analysis',
+          'http_error',
+          'evt-1',
+          'github-ops',
+          500,
+          120,
+          'upstream 500',
+          encryptSecret('{"system":"s","user":"u"}', SOURCE_KEY, 'webhook-hub:ai-failure:fail-1'),
+          encryptSecret('raw-err-body', SOURCE_KEY, 'webhook-hub:ai-failure:fail-1'),
+          1000,
+          9999999999999,
+        );
+
+      writeSetting(
+        src.runtime.db,
+        AUTH_MFA_SETTING_KEY,
+        {
+          enabled: true,
+          enabledAt: nowIso,
+          secretEnc: encryptSecret(
+            'JBSWY3DPEHPK3PXP',
+            SOURCE_KEY,
+            'webhook-hub:admin-mfa:secret:v1',
+          ),
+          lastUsedStep: 12,
+          recoveryCodeHashes: [PASSWORD_HASH],
+          pendingSecretEnc: encryptSecret(
+            'PENDINGSECRET',
+            SOURCE_KEY,
+            'webhook-hub:admin-mfa:pending:v1',
+          ),
+          pendingExpiresAtMs: 999999,
+        },
+        Date.now(),
+      );
+      writeSetting(src.runtime.db, AUTH_SESSION_EPOCH_SETTING_KEY, 9, Date.now());
+      writeSetting(
+        src.runtime.db,
+        AUTH_ATTEMPTS_SETTING_KEY,
+        { buckets: {}, globalFailures: [1, 2] },
+        Date.now(),
+      );
+      writeSetting(
+        src.runtime.db,
+        INGRESS_NETWORK_SETTING_KEY,
+        {
+          mode: 'lan',
+          port: 3000,
+          interfaceName: 'eth0',
+          address: '192.168.1.10',
+          customBindHost: null,
+          externalBaseUrl: null,
+        },
+        Date.now(),
+      );
+
+      const allSections = getBackupSummary(src.runtime).sections.map((s) => s.id);
+      const envelope = await exportBackup(src.runtime, {
+        sections: allSections,
+        passphrase: TEST_PASSPHRASE,
+      });
+      expect(envelope.format).toBe(BACKUP_FORMAT);
+      expect(envelope.version).toBe(BACKUP_VERSION);
+      expect(envelope.encrypted).toBe(true);
+
+      const rawJson = JSON.stringify(envelope);
+      expect(rawJson).not.toContain('PENDINGSECRET');
+      expect(rawJson).not.toContain('whsec-source-secret-999');
+      expect(rawJson).not.toContain(AUTH_SESSION_EPOCH_SETTING_KEY);
+      expect(rawJson).not.toContain(AUTH_ATTEMPTS_SETTING_KEY);
+
+      const result = await importBackup(dst.runtime, rawJson, {
+        sections: allSections,
+        mode: 'replace',
+        passphrase: TEST_PASSPHRASE,
+      });
+      expect(result.ok).toBe(true);
+
+      const importedSource = findSourceByKey(dst.runtime.db, 'github-ops');
+      expect(importedSource).toBeDefined();
+      expect(decryptSourceSecret(importedSource!, TARGET_KEY)).toBe('whsec-source-secret-999');
+
+      const [aiProvider] = listAiProviders(dst.runtime.db, TARGET_KEY);
+      expect(aiProvider?.name).toBe('OpenAI Primary');
+
+      expect(getDefaultProxyUrl(dst.runtime.db, TARGET_KEY)).toBe(
+        'http://global:pw@127.0.0.1:8080',
+      );
+      const s1 = getSystemOneConfig(dst.runtime.db, TARGET_KEY);
+      expect(s1.apiKey).toBe('s1-secret-456');
+
+      const mailRow = dst.runtime.db.client
+        .query('SELECT secret_enc, proxy_url FROM mail_accounts WHERE id = ?')
+        .get('mail-1') as { secret_enc: string; proxy_url: string };
+      expect(decryptSecret(mailRow.secret_enc, TARGET_KEY, mailAccountSecretAad('mail-1'))).toBe(
+        JSON.stringify({ password: 'imap-password-xyz' }),
+      );
+      expect(
+        decryptStoredProxyUrl(mailRow.proxy_url, TARGET_KEY, mailAccountProxyAad('mail-1')),
+      ).toBe('http://mail:pw@127.0.0.1:7892');
+
+      const botRow = dst.runtime.db.client
+        .query('SELECT secret_enc, proxy_url FROM provider_accounts WHERE id = ?')
+        .get('bot-1') as { secret_enc: string; proxy_url: string };
+      expect(decryptSecret(botRow.secret_enc, TARGET_KEY, providerAccountSecretAad('bot-1'))).toBe(
+        JSON.stringify({ botToken: '123:tg-secret' }),
+      );
+      expect(
+        decryptStoredProxyUrl(botRow.proxy_url, TARGET_KEY, providerAccountProxyAad('bot-1')),
+      ).toBe('http://bot:pw@127.0.0.1:7893');
+
+      const auditRow = dst.runtime.db.client
+        .query('SELECT raw_payload_enc FROM event_audits WHERE id = ?')
+        .get('audit-1') as { raw_payload_enc: string };
+      expect(
+        decryptSecret(auditRow.raw_payload_enc, TARGET_KEY, auditRawPayloadAad('audit-1')),
+      ).toBe('{"otp":"654321"}');
+
+      const failRow = dst.runtime.db.client
+        .query('SELECT prompt_enc, response_enc FROM ai_failures WHERE id = ?')
+        .get('fail-1') as { prompt_enc: string; response_enc: string };
+      expect(decryptSecret(failRow.prompt_enc, TARGET_KEY, 'webhook-hub:ai-failure:fail-1')).toBe(
+        '{"system":"s","user":"u"}',
+      );
+      expect(decryptSecret(failRow.response_enc, TARGET_KEY, 'webhook-hub:ai-failure:fail-1')).toBe(
+        'raw-err-body',
+      );
+
+      const mfaRow = dst.runtime.db.client
+        .query('SELECT value_json FROM webhook_hub_system_settings WHERE key = ?')
+        .get(AUTH_MFA_SETTING_KEY) as { value_json: string };
+      const mfaParsed = JSON.parse(mfaRow.value_json) as {
+        secretEnc: string;
+        pendingSecretEnc: null;
+      };
+      expect(
+        decryptSecret(mfaParsed.secretEnc, TARGET_KEY, 'webhook-hub:admin-mfa:secret:v1'),
+      ).toBe('JBSWY3DPEHPK3PXP');
+      expect(mfaParsed.pendingSecretEnc).toBeNull();
+    } finally {
+      src.cleanup();
+      dst.cleanup();
+    }
+  });
+
+  test('skips incompatible network_ingress NIC policy on preview and import', async () => {
+    const src = createTestEnv(SOURCE_KEY, [{ name: 'eth0', address: '192.168.1.10' }]);
+    const dstMissing = createTestEnv(TARGET_KEY, [{ name: 'en0', address: '10.0.0.5' }]);
+    const dstChanged = createTestEnv(TARGET_KEY, [{ name: 'eth0', address: '192.168.2.20' }]);
+    try {
+      writeSetting(
+        src.runtime.db,
+        INGRESS_NETWORK_SETTING_KEY,
+        {
+          mode: 'lan',
+          port: 3000,
+          interfaceName: 'eth0',
+          address: '192.168.1.10',
+          customBindHost: null,
+          externalBaseUrl: null,
+        },
+        Date.now(),
+      );
+
+      const rawJson = JSON.stringify(
+        await exportBackup(src.runtime, {
+          sections: ['network_ingress'],
+          passphrase: TEST_PASSPHRASE,
+        }),
+      );
+
+      const previewMissing = await previewBackup(dstMissing.runtime, rawJson, TEST_PASSPHRASE);
+      expect(previewMissing.sections[0]?.compatible).toBe(false);
+      expect(previewMissing.sections[0]?.skipReason).toBe('interface_missing');
+
+      const importMissing = await importBackup(dstMissing.runtime, rawJson, {
+        sections: ['network_ingress'],
+        mode: 'merge',
+        passphrase: TEST_PASSPHRASE,
+      });
+      expect(importMissing.outcomes[0]).toMatchObject({
+        id: 'network_ingress',
+        status: 'skipped',
+        skipReason: 'interface_missing',
+        importedCount: 0,
+      });
+
+      const previewChanged = await previewBackup(dstChanged.runtime, rawJson, TEST_PASSPHRASE);
+      expect(previewChanged.sections[0]?.compatible).toBe(false);
+      expect(previewChanged.sections[0]?.skipReason).toBe('address_changed');
+
+      writeSetting(
+        src.runtime.db,
+        INGRESS_NETWORK_SETTING_KEY,
+        {
+          mode: 'custom',
+          port: 3000,
+          interfaceName: null,
+          address: null,
+          customBindHost: '192.168.99.99',
+          externalBaseUrl: null,
+        },
+        Date.now(),
+      );
+      const customJson = JSON.stringify(
+        await exportBackup(src.runtime, {
+          sections: ['network_ingress'],
+          passphrase: TEST_PASSPHRASE,
+        }),
+      );
+      const customPreview = await previewBackup(dstMissing.runtime, customJson, TEST_PASSPHRASE);
+      expect(customPreview.sections[0]?.compatible).toBe(false);
+      expect(customPreview.sections[0]?.skipReason).toBe('custom_bind_unavailable');
+    } finally {
+      src.cleanup();
+      dstMissing.cleanup();
+      dstChanged.cleanup();
+    }
+  });
+
+  test('encrypts and decrypts passphrase-protected archives', async () => {
+    const src = createTestEnv(SOURCE_KEY);
+    const dst = createTestEnv(TARGET_KEY);
+    try {
+      createSource(
+        src.runtime.db,
+        {
+          key: 'vault-src',
+          name: 'Vault Source',
+          enabled: true,
+          sourceType: 'webhook',
+          mode: 'pipeline',
+          auth: { type: 'bearer' },
+          authSecret: 'super-secret-bearer',
+          trustedInternal: false,
+          adapter: { type: 'generic_json', mapping: { contentPath: '$.text' } },
+          rateLimit: { limit: 60, windowSeconds: 60 },
+          dedupWindowSeconds: 300,
+          reply: { ...SOURCE_REPLY_DEFAULTS },
+        },
+        SOURCE_KEY,
+      );
+
+      const envelope = await exportBackup(src.runtime, {
+        sections: ['sources'],
+        passphrase: 'correct-horse-battery',
+      });
+      expect(envelope.encrypted).toBe(true);
+      const rawJson = JSON.stringify(envelope);
+      expect(rawJson).not.toContain('super-secret-bearer');
+
+      let missingErr: unknown;
+      try {
+        await previewBackup(dst.runtime, rawJson);
+      } catch (err) {
+        missingErr = err;
+      }
+      expect(missingErr).toMatchObject({ code: 'passphrase_required' });
+
+      let wrongErr: unknown;
+      try {
+        await previewBackup(dst.runtime, rawJson, 'wrong-password');
+      } catch (err) {
+        wrongErr = err;
+      }
+      expect(wrongErr).toMatchObject({ code: 'invalid_passphrase' });
+
+      const preview = await previewBackup(dst.runtime, rawJson, 'correct-horse-battery');
+      expect(preview.encrypted).toBe(true);
+      expect(preview.sections.map((s) => s.id)).toEqual(['sources']);
+
+      await importBackup(dst.runtime, rawJson, {
+        sections: ['sources'],
+        mode: 'merge',
+        passphrase: 'correct-horse-battery',
+      });
+      expect(decryptSourceSecret(findSourceByKey(dst.runtime.db, 'vault-src')!, TARGET_KEY)).toBe(
+        'super-secret-bearer',
+      );
+    } finally {
+      src.cleanup();
+      dst.cleanup();
+    }
+  });
+
+  test('supports selective import, merge preservation, replace scope, and guard warning', async () => {
+    const src = createTestEnv(SOURCE_KEY);
+    const dst = createTestEnv(TARGET_KEY);
+    try {
+      setMessageRetentionDays(src.runtime.db, 7);
+      setGuardSettings(src.runtime.db, { enabled: true, threshold: 0.5, idleMs: 60_000 });
+      createSource(
+        src.runtime.db,
+        {
+          key: 'src-from-backup',
+          name: 'From Backup',
+          enabled: true,
+          sourceType: 'webhook',
+          mode: 'pipeline',
+          auth: { type: 'none' },
+          trustedInternal: false,
+          adapter: { type: 'generic_json', mapping: { contentPath: '$.text' } },
+          rateLimit: { limit: 60, windowSeconds: 60 },
+          dedupWindowSeconds: 300,
+          reply: { ...SOURCE_REPLY_DEFAULTS },
+        },
+        SOURCE_KEY,
+      );
+      createSource(
+        dst.runtime.db,
+        {
+          key: 'src-existing',
+          name: 'Existing',
+          enabled: true,
+          sourceType: 'webhook',
+          mode: 'pipeline',
+          auth: { type: 'none' },
+          trustedInternal: false,
+          adapter: { type: 'generic_json', mapping: { contentPath: '$.text' } },
+          rateLimit: { limit: 60, windowSeconds: 60 },
+          dedupWindowSeconds: 300,
+          reply: { ...SOURCE_REPLY_DEFAULTS },
+        },
+        TARGET_KEY,
+      );
+
+      const rawJson = JSON.stringify(
+        await exportBackup(src.runtime, {
+          sections: ['sources', 'system_settings'],
+          passphrase: TEST_PASSPHRASE,
+        }),
+      );
+
+      // Merge only sources; system_settings untouched.
+      const merged = await importBackup(dst.runtime, rawJson, {
+        sections: ['sources'] as BackupSectionId[],
+        mode: 'merge',
+        passphrase: TEST_PASSPHRASE,
+      });
+      expect(merged.outcomes).toHaveLength(1);
+      expect(findSourceByKey(dst.runtime.db, 'src-existing')).toBeDefined();
+      expect(findSourceByKey(dst.runtime.db, 'src-from-backup')).toBeDefined();
+
+      // Replace system_settings only; sources stay intact; Guard disabled with warning.
+      const replaced = await importBackup(dst.runtime, rawJson, {
+        sections: ['system_settings'],
+        mode: 'replace',
+        passphrase: TEST_PASSPHRASE,
+      });
+      expect(replaced.outcomes[0]).toMatchObject({
+        id: 'system_settings',
+        status: 'warning',
+        warning: 'guard_model_missing',
+      });
+      expect(getGuardSettings(dst.runtime.db).enabled).toBe(false);
+      expect(findSourceByKey(dst.runtime.db, 'src-existing')).toBeDefined();
+    } finally {
+      src.cleanup();
+      dst.cleanup();
+    }
+  });
+
+  test('mounts backup endpoints behind session auth with download headers', async () => {
+    const env = createTestEnv(SOURCE_KEY);
+    try {
+      const app = createWebhookHubAdminApp(env.runtime);
+
+      const unauth = await app.request('/api/backup/summary');
+      expect(unauth.status).toBe(401);
+
+      const login = await app.request('/api/auth/login', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ password: 'test-password-1234' }),
+      });
+      expect(login.status).toBe(200);
+      const cookie =
+        login.headers
+          .getSetCookie()
+          .find((entry) => entry.startsWith('mg_session_webhook-hub='))
+          ?.split(';')[0] ?? '';
+
+      const missingPassRes = await app.request('/api/backup/export', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', cookie },
+        body: JSON.stringify({ sections: ['system_settings'] }),
+      });
+      expect(missingPassRes.status).toBe(400);
+
+      const shortPassRes = await app.request('/api/backup/export', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', cookie },
+        body: JSON.stringify({ sections: ['system_settings'], passphrase: 'short' }),
+      });
+      expect(shortPassRes.status).toBe(400);
+
+      const exportRes = await app.request('/api/backup/export', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', cookie },
+        body: JSON.stringify({ sections: ['system_settings'], passphrase: TEST_PASSPHRASE }),
+      });
+      expect(exportRes.status).toBe(200);
+      expect(exportRes.headers.get('content-disposition')).toContain(
+        'attachment; filename="message-gateway-backup-',
+      );
+      const payload = await exportRes.text();
+
+      const previewRes = await app.request('/api/backup/preview', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', cookie },
+        body: JSON.stringify({ payload, passphrase: TEST_PASSPHRASE }),
+      });
+      expect(previewRes.status).toBe(200);
+      const previewBody = (await previewRes.json()) as BackupPreviewResponse;
+      expect(previewBody.encrypted).toBe(true);
+      expect(previewBody.sections.map((s) => s.id)).toEqual(['system_settings']);
+
+      const importRes = await app.request('/api/backup/import', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', cookie },
+        body: JSON.stringify({
+          payload,
+          passphrase: TEST_PASSPHRASE,
+          sections: ['system_settings'],
+          mode: 'merge',
+        }),
+      });
+      expect(importRes.status).toBe(200);
+      const importBody = (await importRes.json()) as BackupImportResponse;
+      expect(importBody.ok).toBe(true);
+    } finally {
+      env.cleanup();
+    }
+  });
+});

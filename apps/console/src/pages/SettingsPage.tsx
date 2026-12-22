@@ -20,6 +20,7 @@ import { hubApi, type HubSettings } from '../api';
 import { gatewayApi, type GatewaySettings } from '../api/chat';
 import { MailDedupSettings } from '../features/source/MailDedupSettings';
 import { NetworkSettings } from '../features/network/NetworkSettings';
+import { BackupSettings } from '../features/backup/BackupSettings';
 import { TwoFactorSection } from '../features/security/TwoFactorSection';
 import { RedactionPage } from './RedactionPage';
 
@@ -430,6 +431,11 @@ export function SettingsPage({
                 <TwoFactorSection onSignedOutAll={onSignedOutAll} />
               </div>
             ),
+          },
+          {
+            value: 'backup',
+            label: t('hub.settings.tab.backup'),
+            content: <BackupSettings />,
           },
           {
             value: 'appearance',

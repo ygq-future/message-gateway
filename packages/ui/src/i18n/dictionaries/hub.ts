@@ -1,4 +1,5 @@
 import { hubAiEnUs, hubAiZhCn } from './hub-ai';
+import { hubBackupEnUs, hubBackupZhCn } from './hub-backup';
 import { hubNotificationsEnUs, hubNotificationsZhCn } from './hub-notifications';
 import { hubOpsEnUs, hubOpsZhCn } from './hub-ops';
 import { hubRedactionEnUs, hubRedactionZhCn } from './hub-redaction';
@@ -26,6 +27,7 @@ export const hubDictionary = defineDictionary({
     ...hubAiZhCn,
     ...hubRoutingZhCn,
     ...hubOpsZhCn,
+    ...hubBackupZhCn,
     ...hubNotificationsZhCn,
   },
   'en-US': {
@@ -47,6 +49,7 @@ export const hubDictionary = defineDictionary({
     ...hubAiEnUs,
     ...hubRoutingEnUs,
     ...hubOpsEnUs,
+    ...hubBackupEnUs,
     ...hubNotificationsEnUs,
   },
 });

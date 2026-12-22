@@ -22,6 +22,7 @@ import { registerAdminNetworkRoutes } from './routes/admin-network';
 import { registerAdminOverviewRoutes } from './routes/admin-overview';
 import { registerAdminRedactionRoutes } from './routes/admin-redaction';
 import { registerAdminRoutingRoutes } from './routes/admin-routing';
+import { registerAdminBackupRoutes } from './routes/admin-backup';
 import { registerAdminSettingsRoutes } from './routes/admin-settings';
 import { registerAdminSourceNotificationRoutes } from './routes/admin-source-notifications';
 import { registerAdminSourceRoutes } from './routes/admin-sources';
@@ -140,6 +141,7 @@ export function createWebhookHubAdminApp(
   registerAdminGuardRoutes(app, runtime);
   registerAdminSystemOneRoutes(app, runtime);
   registerAdminSettingsRoutes(app, runtime, options?.onProxyChanged);
+  registerAdminBackupRoutes(app, runtime, options?.onProxyChanged);
   registerAdminNetworkRoutes(app, runtime);
 
   for (const mounted of options?.moduleApps ?? []) {

@@ -395,29 +395,29 @@ flowchart LR
 
 ---
 
-## Slice 12: Dual-Track Delivery — Docker Compose, Single Binary & 3-Service E2E
+## Slice 12: Dual-Track Delivery — Unified Docker, Single Binary & Full-Pipeline E2E
 
 - **Status**: `pending`
-- **Blocked by**: `04, 08, 10`
+- **Blocked by**: `04, 08, 10, 11`
 - **Milestone**: M5
 
 ### What to build
 
-- **Docker Track**:
-  - Minimize each service image by shipping only its runtime dependencies and assets. Load optional models on demand. Measure each service under the same startup and idle conditions.
-  - Author independent multi-stage `Dockerfile` for `apps/mail-collector`, `apps/webhook-hub`, and `apps/chat-gateway` (`oven/bun:1` builder → `oven/bun:1-slim` runtime, non-root user, `bun -e "fetch(...)"` healthcheck, static web bundles copied from `out/dist/<service>/`)
-  - Author root `docker-compose.yml` with private bridge network `mg-internal`, strict host bindings (`0.0.0.0:3000` only for Webhook Hub ingress; `127.0.0.1` for `:3001`, `:3100`, `:3200`), and per-service `/app/data` volume mounts
+- **Docker Track** (unified single-process backend + standalone console):
+  - Minimize the runtime image by shipping only `apps/server` runtime dependencies and the built `out/dist/console/` bundle. Optional AstrLink Guard models remain downloaded on demand under `/app/data`.
+  - Author a root multi-stage `Dockerfile` (`oven/bun:1` builder → `oven/bun:1-slim` runtime, non-root user, `bun -e "fetch(...)"` healthcheck against `/api/health`, static console assets copied from `out/dist/console/` and SQLite baseline migration `apps/server/src/db/migrations/0000_init.sql`).
+  - Author a root `docker-compose.yml` for the unified `message-gateway` service with strict host bindings (`0.0.0.0:3000` only for public Webhook ingress `/health` + `/hooks/:sourceKey`; `127.0.0.1:3001` for the authenticated console & `/api/*`), and a single persistent `/app/data` volume holding `message-gateway.db`, `.secrets.json` (in `--local` mode), and optional Guard models.
 - **Single-Binary Track**:
-  - Complete `apps/launcher/src/index.ts` supporting `--mode=all|collector|hub|gateway`, `--data-dir`, `--local` (auto-generated `data/.secrets.json` + unified cross-service token wiring + auto-configured `ModuleSwitcher` local links)
-  - Add `scripts/build-binary.ts` using `bun build --compile` with `--asset` embedding all 3 `out/dist/<service>/` bundles and Drizzle SQL migrations into `out/bin/message-gateway-<target>` (`bun-windows-x64`, `bun-darwin-arm64`, `bun-darwin-x64`, `bun-linux-x64`, `bun-linux-arm64`)
-  - Wire `.github/workflows/release.yml` artifact packaging for cross-platform binaries
-- **Full 3-Service E2E Integration Suite**:
-  - Automated end-to-end test spinning up all 3 services (with mocked IMAP + mocked OpenAI + mocked QQ/TG endpoints) verifying: Mail/SMS ingress → `HMAC-SHA256` placeholder redaction → Mock AI triage → local placeholder restoration → channel routing → Chat Gateway delivery & retry/DLQ → 5-stage audit verification.
+  - Extend `apps/server/src/index.ts` (already serving as the unified launcher) with `--data-dir` and `--local` ergonomics as needed so the compiled executable runs cleanly from any isolated directory with executable-sibling `./data/message-gateway.db` and `./data/.secrets.json`.
+  - Add `scripts/build-binary.ts` using `bun build --compile` embedding `out/dist/console/` and `apps/server/src/db/migrations/0000_init.sql` into `out/bin/message-gateway-<target>` (`bun-windows-x64`, `bun-darwin-arm64`, `bun-darwin-x64`, `bun-linux-x64`, `bun-linux-arm64`).
+  - Wire `.github/workflows/release.yml` artifact packaging for cross-platform binaries (keeping root `package.json` `"version"` SSOT in sync with `RELEASE_TAG`).
+- **Full-Pipeline E2E Integration Suite**:
+  - Automated single-process E2E test spinning up `apps/server` (with mocked IMAP + mocked OpenAI/System One + mocked QQ/TG endpoints) verifying: Mail/Webhook ingress → cross-account body dedup → reversible placeholder redaction → optional fast-path / Mock AI triage → local placeholder restoration → channel routing → delivery retry/DLQ → 5-stage audit verification → backup export & cross-key restore (including incompatible NIC policy auto-skip).
 
 ### Acceptance Criteria
 
-- [ ] `scripts/build-binary.ts` builds a standalone executable for the host platform into `out/bin/`; running it from an isolated temp directory with `--mode=all --local` starts all 3 services, serves all 3 Web UIs, and passes `/health` & `/api/health` probes without referencing source tree files.
-- [ ] Automated 3-service E2E integration test passes end-to-end across Collector → Hub → Gateway, proving raw OTPs/secrets never reach the mock AI endpoint while arriving intact at the mock QQ/TG receiver.
-- [ ] All 3 `Dockerfile`s and `docker-compose.yml` pass static path/port/isolation checks (with live `docker compose build` explicitly noted for Docker-enabled hosts if Docker is absent locally).
-- [ ] Record image size, cold start time, idle memory and CPU for each container on a Docker-enabled host. Record executable size and runtime measurements for each tested desktop platform. Verify startup, upgrade, data retention, restart and AI readiness across both delivery tracks.
+- [ ] `scripts/build-binary.ts` builds a standalone executable for the host platform into `out/bin/`; running it from an isolated temp directory with `--local` starts `:3000` (public ingress) and `:3001` (unified console), serves the console UI, initializes `message-gateway.db`, and passes `/health` & `/api/health` probes without referencing source tree files.
+- [ ] Automated full-pipeline E2E integration test passes end-to-end across in-process Mail → Hub → Chat delivery and backup/restore, proving raw OTPs/secrets never reach the mock AI endpoint while arriving intact at the mock QQ/TG receiver.
+- [ ] Root `Dockerfile` and `docker-compose.yml` pass static path/port/isolation checks (with live `docker compose build` explicitly noted for Docker-enabled hosts if Docker is absent locally).
+- [ ] Record image size, cold start time, idle memory and CPU on a Docker-enabled host. Record executable size and runtime measurements for each tested desktop platform. Verify startup, upgrade, data retention, backup/restore, restart and AI readiness across both delivery tracks.
 - [ ] `bun run quality` passes (`exit 0`) and all build/binary outputs stay strictly within `out/`.

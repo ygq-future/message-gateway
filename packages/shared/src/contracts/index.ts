@@ -12,6 +12,7 @@ export * from './systemone';
 export * from './hub-defaults';
 export * from './hub-types';
 export * from './events';
+export * from './backup';
 
 const bodyDigest = z.string().regex(/^[a-f0-9]{64}$/);
 export const mailBodyHashesSchema = z.object({
