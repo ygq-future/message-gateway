@@ -33,6 +33,7 @@ export function createDefaultProviderRegistry(
   return registry;
 }
 
+export * from './formatting';
 export * from './types';
 export * from './proxy';
 export * from './qq-official';

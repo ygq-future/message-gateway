@@ -10,6 +10,7 @@ import {
 } from '@mg/shared';
 import { z } from 'zod';
 import type { GatewaySettings, ProviderAccountRow } from '../db';
+import type { PushContentFormatter } from './formatting';
 
 /** Provider-side name for the shared delivery target kind (`c2c` | `group` | `chat`). */
 export const providerTargetTypeSchema = pushTargetTypeSchema;
@@ -148,6 +149,7 @@ export interface ProviderCredentialVerifyResult {
 export interface PushProvider {
   readonly type: PushProviderType;
   readonly metadata: PushProviderTypeMetadata;
+  readonly formatter?: PushContentFormatter;
   parseConfig(raw: unknown): ProviderConfigObject;
   parseSecret(raw: unknown): ProviderSecretObject;
   parseOptionalSecretUpdate(raw: Record<string, unknown>): ProviderSecretObject | undefined;

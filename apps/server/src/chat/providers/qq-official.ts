@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { readResponseTextWithLimit } from '@mg/shared';
 import { PROVIDER_DEFAULTS, QUOTA_DEFAULTS } from '../defaults';
 import { quotaDailyLimitSchema, type QuotaRecordInput, type QuotaRecordResult } from '../db';
+import { applyVerificationCodeFormat, type PushContentFormatter } from './formatting';
 import {
   PushDeliveryError,
   buildFetchInit,
@@ -180,8 +181,21 @@ function shouldFallbackToPlainText(
   return false;
 }
 
+/**
+ * Official QQ Bot Markdown docs support bold (`**...**`) and blockquotes (`> ...`) but do not
+ * document backtick inline code. Render standalone OTP lines as quoted bold callouts and inline
+ * codes as bold text; plain-text fallback emits bare digits.
+ */
+export const qqOfficialContentFormatter: PushContentFormatter = {
+  formatVerificationCode(code, format, placement = 'inline') {
+    if (format !== 'markdown') return code;
+    return placement === 'standalone' ? `> **${code}**` : `**${code}**`;
+  },
+};
+
 export class QqOfficialPushProvider implements PushProvider {
   readonly type = 'qq_official' as const;
+  readonly formatter: PushContentFormatter = qqOfficialContentFormatter;
   readonly metadata: PushProviderTypeMetadata = {
     type: 'qq_official',
     displayName: 'QQ Official Bot',
@@ -528,12 +542,24 @@ export class QqOfficialPushProvider implements PushProvider {
         ? `${baseUrl}/v2/users/${encodeURIComponent(targetId)}/messages`
         : `${baseUrl}/v2/groups/${encodeURIComponent(targetId)}/messages`;
 
-    const plainText = composeQqPlainText(message.title, message.content);
+    const formattedPlainContent = applyVerificationCodeFormat(
+      message.content,
+      message.metadata,
+      'text',
+      this.formatter,
+    );
+    const plainText = composeQqPlainText(message.title, formattedPlainContent);
     let usedFallbackFormat = false;
     let providerMessageId: string | undefined;
 
     if (message.format === 'markdown') {
-      const markdownBody = composeQqMarkdown(message.title, message.content);
+      const formattedMarkdownContent = applyVerificationCodeFormat(
+        message.content,
+        message.metadata,
+        'markdown',
+        this.formatter,
+      );
+      const markdownBody = composeQqMarkdown(message.title, formattedMarkdownContent);
       const primary = await this.postMessageWithAuthRetry(
         account.id,
         config,
@@ -554,7 +580,7 @@ export class QqOfficialPushProvider implements PushProvider {
       } else if (shouldFallbackToPlainText(primary.status, primary.providerCode, primary.message)) {
         const fallbackText = composeQqPlainText(
           message.title,
-          flattenMarkdownLinks(message.content),
+          flattenMarkdownLinks(formattedPlainContent),
         );
         const fallback = await this.postMessageWithAuthRetry(
           account.id,

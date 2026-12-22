@@ -11,9 +11,11 @@ import {
   PushDeliveryError,
   QqOfficialPushProvider,
   TelegramPushProvider,
+  applyVerificationCodeFormat,
   type FetchLike,
   type FetchWithProxyInit,
   type ProviderAccountRuntime,
+  type PushContentFormatter,
   type PushMessagePayload,
   type QqOfficialAccountConfig,
   type QqOfficialAccountSecret,
@@ -514,5 +516,114 @@ describe('TelegramPushProvider (multi-account)', () => {
     expect(caught.retryable).toBe(true);
     expect(caught.message).not.toContain('SUPER_SECRET_XYZ');
     expect(caught.message).toContain('/bot<redacted>');
+  });
+
+  it('renders OTP codes as tap-to-copy inline code on Telegram MarkdownV2 and plain digits on fallback', async () => {
+    const { fetch, requests } = createRecordingFetch((req) => {
+      const body = req.body as { parse_mode?: string };
+      if (req.url.includes('fallback') || body.parse_mode === 'MarkdownV2') {
+        return Response.json({ ok: true, result: { message_id: 888 } });
+      }
+      return Response.json({ ok: true, result: { message_id: 889 } });
+    });
+
+    const provider = new TelegramPushProvider({ fetch });
+    const message = makeMessage({
+      title: undefined,
+      content: '### Login verification\n\n`654321`\n\n验证码 `654321`，5 分钟内有效。',
+      metadata: { verificationCode: '654321' },
+    });
+
+    await provider.send({
+      account: makeTelegramAccount('tg-otp', '444444:OTP_SECRET'),
+      targetType: 'chat',
+      targetId: '42',
+      message,
+      proxyUrl: null,
+      settings: DEFAULT_GATEWAY_SETTINGS,
+    });
+
+    const mdBody = requests[0]?.body as { parse_mode?: string; text?: string };
+    expect(mdBody.parse_mode).toBe('MarkdownV2');
+    expect(mdBody.text).toContain('\n\n`654321`\n\n');
+    expect(mdBody.text).toContain('验证码 `654321`，5 分钟内有效。');
+
+    await provider.send({
+      account: makeTelegramAccount('tg-otp-plain', '444444:OTP_SECRET'),
+      targetType: 'chat',
+      targetId: '42',
+      message: { ...message, format: 'text' },
+      proxyUrl: null,
+      settings: DEFAULT_GATEWAY_SETTINGS,
+    });
+
+    const plainBody = requests[1]?.body as { parse_mode?: string; text?: string };
+    expect(plainBody.parse_mode).toBeUndefined();
+    expect(plainBody.text).not.toContain('`');
+    expect(plainBody.text).toContain('\n\n654321\n\n');
+  });
+});
+
+describe('PushContentFormatter abstraction and QQ Official OTP formatting', () => {
+  it('formats standalone and inline verification codes as QQ quoted bold callout and bold text without backticks', async () => {
+    const { fetch, requests } = createRecordingFetch((req) => {
+      if (req.url.includes('getAppAccessToken')) {
+        return Response.json({ access_token: 'tok-otp', expires_in: 7200 });
+      }
+      return Response.json({ id: 'qq-otp-1' });
+    });
+
+    const provider = new QqOfficialPushProvider({ fetch });
+    const message = makeMessage({
+      title: undefined,
+      content: '### Login verification\n\n`654321`\n\n验证码 `654321`，5 分钟内有效。',
+      metadata: { verificationCode: '654321' },
+    });
+
+    await provider.send({
+      account: makeQqAccount('qq-otp', '102030', 'sec-otp'),
+      targetType: 'c2c',
+      targetId: 'user-openid',
+      message,
+      proxyUrl: null,
+      settings: DEFAULT_GATEWAY_SETTINGS,
+    });
+
+    const sendBody = requests[1]?.body as { msg_type: number; markdown: { content: string } };
+    expect(sendBody.msg_type).toBe(2);
+    expect(sendBody.markdown.content).toContain('\n\n> **654321**\n\n');
+    expect(sendBody.markdown.content).toContain('验证码 **654321**，5 分钟内有效。');
+    expect(sendBody.markdown.content).not.toContain('`');
+
+    await provider.send({
+      account: makeQqAccount('qq-otp', '102030', 'sec-otp'),
+      targetType: 'c2c',
+      targetId: 'user-openid',
+      message: { ...message, format: 'text' },
+      proxyUrl: null,
+      settings: DEFAULT_GATEWAY_SETTINGS,
+    });
+
+    const plainBody = requests[2]?.body as { msg_type: number; content: string };
+    expect(plainBody.msg_type).toBe(0);
+    expect(plainBody.content).not.toContain('`');
+    expect(plainBody.content).not.toContain('**');
+    expect(plainBody.content).toContain('\n\n654321\n\n');
+  });
+
+  it('supports custom provider formatters via PushContentFormatter', () => {
+    const customFormatter: PushContentFormatter = {
+      formatVerificationCode(code, format, placement = 'inline') {
+        if (format !== 'markdown') return code;
+        return placement === 'standalone' ? `[CODE:${code}]` : `<<${code}>>`;
+      },
+    };
+    const result = applyVerificationCodeFormat(
+      '### Verify\n\n`482913`\n\nUse `482913` now. Keep `999999`.',
+      { verificationCode: '482913' },
+      'markdown',
+      customFormatter,
+    );
+    expect(result).toBe('### Verify\n\n[CODE:482913]\n\nUse <<482913>> now. Keep `999999`.');
   });
 });

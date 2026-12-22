@@ -148,23 +148,56 @@ function isInsideExistingMarkdownLink(text: string, urlStart: number, urlEnd: nu
   return false;
 }
 
+const NBSP_ENTITY_RE = /&(?:nbsp|#160|#x0*a0);|\u00a0/gi;
+const FENCE_LINE_RE = /^[ \t]{0,3}(`{3,}|~{3,})/;
+const LIST_ITEM_RE = /^[ \t]*(?:[-*+]|\d+[.)])[ \t]+/;
+const INDENTED_CODE_LINE_RE = /^(?:[ \t]*\t|[ ]{4,})/;
+
 /**
- * Collapses long bare URLs in original message bodies into compact Markdown links so chat clients
- * such as QQ render them reliably as clickable targets without wrapping raw URL walls.
+ * Strips non-breaking space entities left by mail clients (e.g. QQ Mail's `text/plain` part) and
+ * removes leading 4-space/tab indentation on ordinary prose lines so CommonMark renderers in QQ
+ * and Telegram do not turn forwarded email paragraphs into accidental code blocks.
+ */
+function normalizeOriginalBody(body: string): string {
+  const cleaned = body.replace(NBSP_ENTITY_RE, ' ');
+  const lines = cleaned.replace(/\r\n?/g, '\n').split('\n');
+  let activeFence: string | null = null;
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i] ?? '';
+    const fenceMatch = FENCE_LINE_RE.exec(line);
+    if (fenceMatch?.[1]) {
+      const marker = fenceMatch[1];
+      if (!activeFence) activeFence = marker[0] ?? '`';
+      else if (marker[0] === activeFence) activeFence = null;
+      continue;
+    }
+    if (activeFence) continue;
+    if (INDENTED_CODE_LINE_RE.test(line) && !LIST_ITEM_RE.test(line)) {
+      lines[i] = line.replace(/^[ \t]+/, '');
+    }
+  }
+  return lines.join('\n');
+}
+
+/**
+ * Normalizes mail-client indentation and `&nbsp;` entities, and collapses long bare URLs in
+ * original message bodies into compact Markdown links so chat clients such as QQ render them
+ * cleanly without accidental code blocks or raw URL walls.
  */
 function formatOriginalBody(body: string, locale: PushLocale | undefined): string {
   if (body.length === 0) return '';
+  const normalized = normalizeOriginalBody(body);
   let output = '';
   let cursor = 0;
-  for (const { url, start, end } of messageUrls(body)) {
+  for (const { url, start, end } of messageUrls(normalized)) {
     if (url.length <= ORIGINAL_LONG_URL_THRESHOLD) continue;
-    if (isInsideExistingMarkdownLink(body, start, end)) continue;
-    const lineContext = contextBeforeInlineUrl(body, start);
-    output += body.slice(cursor, start) + formatMarkdownLink(url, locale, lineContext);
+    if (isInsideExistingMarkdownLink(normalized, start, end)) continue;
+    const lineContext = contextBeforeInlineUrl(normalized, start);
+    output += normalized.slice(cursor, start) + formatMarkdownLink(url, locale, lineContext);
     cursor = end;
   }
-  if (cursor === 0) return body;
-  output += body.slice(cursor);
+  if (cursor === 0) return normalized;
+  output += normalized.slice(cursor);
   return output;
 }
 
@@ -309,44 +342,75 @@ function sourceLines(event: CanonicalEvent, context: PushRenderContext): string[
   return lines;
 }
 
-function originalMessage(event: CanonicalEvent, context: PushRenderContext): string {
+/**
+ * Wraps exact standalone occurrences of a verified numeric OTP code in canonical Markdown inline
+ * code (`code`) while leaving Markdown link destinations and existing inline code untouched.
+ */
+function highlightOtpInline(text: string, code: string): { text: string; highlighted: boolean } {
+  const pattern = new RegExp(`(?<![A-Za-z0-9\`])${code}(?![A-Za-z0-9\`])`, 'g');
+  let highlighted = false;
+  let output = '';
+  let cursor = 0;
+
+  while (cursor < text.length) {
+    const linkStart = text.indexOf('](', cursor);
+    const segmentEnd = linkStart === -1 ? text.length : linkStart + 2;
+    const segment = text.slice(cursor, segmentEnd);
+    output += segment.replace(pattern, () => {
+      highlighted = true;
+      return `\`${code}\``;
+    });
+    if (linkStart === -1) break;
+
+    let urlEnd = segmentEnd;
+    let depth = 1;
+    while (urlEnd < text.length && depth > 0) {
+      if (text[urlEnd] === '(') depth += 1;
+      else if (text[urlEnd] === ')') depth -= 1;
+      urlEnd += 1;
+    }
+    output += text.slice(segmentEnd, urlEnd);
+    cursor = urlEnd;
+  }
+
+  return { text: output, highlighted };
+}
+
+function originalMessage(
+  event: CanonicalEvent,
+  context: PushRenderContext,
+  otpCode: string | undefined,
+): string {
   const strings = stringsFor(context.locale);
   const subject = inlineText(event.title) || strings.noSubject;
   const body = formatOriginalBody(event.content.trim(), context.locale);
   const parts = [`### ${subject}`];
+  // Place verified OTP codes on a dedicated canonical inline-code line for fast copy/highlighting.
+  if (otpCode) parts.push(`\`${otpCode}\``);
   if (body.length > 0) parts.push(body);
   parts.push(SOURCE_DIVIDER, sourceLines(event, context).join('\n'));
   return parts.join('\n\n');
-}
-
-/**
- * Compact OTP layout only for short messages that pass high-trust Layer 0 OTP detection, so
- * ordinary messages or promo/order codes keep the full structured layout.
- */
-function detectOtpCode(event: CanonicalEvent, patch: AiPatch | undefined): string | undefined {
-  const code = detectTrustedOtpCode(event);
-  if (!code || patch?.summary.includes(code) || patch?.title.includes(code)) return undefined;
-  return code;
 }
 
 function smartBlock(
   event: CanonicalEvent,
   patch: AiPatch,
   context: PushRenderContext,
+  otpCode: string | undefined,
 ): string | undefined {
   const strings = stringsFor(context.locale);
   const allowedUrls = new Set([
     ...allowedSourceUrlsInText(event.content),
     ...allowedSourceUrlsInText(event.title),
   ]);
-  const summary = blockText(patch.summary, allowedUrls, context.locale);
+  const rawSummary = blockText(patch.summary, allowedUrls, context.locale);
   const keyPoints = patch.keyPoints
     .map((entry) => inlineText(entry, allowedUrls, context.locale))
     .filter((entry) => entry.length > 0);
   const actions = patch.actions
     .map((entry) => inlineText(entry, allowedUrls, context.locale))
     .filter((entry) => entry.length > 0);
-  const title =
+  const rawTitle =
     inlineText(patch.title ?? '', allowedUrls, context.locale) ||
     inlineText(event.title, allowedUrls, context.locale);
   const identifier = knownAiCategory(patch.category);
@@ -357,13 +421,23 @@ function smartBlock(
         ? aiCategoryZh(identifier)
         : patch.category;
 
-  if (summary.length === 0 && keyPoints.length === 0 && title.length === 0) return undefined;
+  if (rawSummary.length === 0 && keyPoints.length === 0 && rawTitle.length === 0) return undefined;
 
-  const otpCode = detectOtpCode(event, patch);
+  const summaryHighlighted =
+    otpCode !== undefined ? highlightOtpInline(rawSummary, otpCode) : undefined;
+  const titleHighlighted =
+    otpCode !== undefined ? highlightOtpInline(rawTitle, otpCode) : undefined;
+  const summary = summaryHighlighted ? summaryHighlighted.text : rawSummary;
+  const title = titleHighlighted ? titleHighlighted.text : rawTitle;
+  const needsStandaloneOtp =
+    otpCode !== undefined && !summaryHighlighted?.highlighted && !titleHighlighted?.highlighted;
+
   const sections: string[] = [urgencyBadge(patch.urgency, context.locale, category)];
-  const heading = otpCode ? title || escapeMarkdown(strings.urgency[patch.urgency]) : title;
+  const heading = needsStandaloneOtp
+    ? title || escapeMarkdown(strings.urgency[patch.urgency])
+    : title;
   if (heading.length > 0) sections.push(`### ${heading}`);
-  if (otpCode) sections.push(`**\`${otpCode}\`**`);
+  if (needsStandaloneOtp) sections.push(`\`${otpCode}\``);
   if (summary.length > 0) sections.push(summary);
   if (keyPoints.length > 0) sections.push(keyPoints.map((point) => `- ${point}`).join('\n'));
   if (actions.length > 0) {
@@ -376,6 +450,8 @@ export interface PresetRenderResult {
   content: string;
   /** True when a smart preset had to fall back to the original message because AI output is unusable. */
   fallbackApplied: boolean;
+  /** Verified numeric OTP code emitted in canonical inline-code syntax, if present. */
+  otpCode?: string;
 }
 
 /**
@@ -391,8 +467,13 @@ export function renderPresetContent(
 ): PresetRenderResult {
   const locale = resolveRulePushLocale(rule, context.locale);
   const renderContext = locale === context.locale ? context : { ...context, locale };
+  const otpCode = detectTrustedOtpCode(event);
   if (context.forceOriginal) {
-    return { content: originalMessage(event, renderContext), fallbackApplied: true };
+    return {
+      content: originalMessage(event, renderContext, otpCode),
+      fallbackApplied: true,
+      ...(otpCode ? { otpCode } : {}),
+    };
   }
   if (rule.contentPreset === 'custom') {
     const rendered = renderTemplate(rule.messageTemplate, {
@@ -418,18 +499,27 @@ export function renderPresetContent(
   }
 
   if (rule.contentPreset === 'original') {
-    return { content: originalMessage(event, renderContext), fallbackApplied: false };
+    return {
+      content: originalMessage(event, renderContext, otpCode),
+      fallbackApplied: false,
+      ...(otpCode ? { otpCode } : {}),
+    };
   }
 
-  const smart = patch ? smartBlock(event, patch, renderContext) : undefined;
+  const smart = patch ? smartBlock(event, patch, renderContext, otpCode) : undefined;
   if (!smart) {
-    return { content: originalMessage(event, renderContext), fallbackApplied: true };
+    return {
+      content: originalMessage(event, renderContext, otpCode),
+      fallbackApplied: true,
+      ...(otpCode ? { otpCode } : {}),
+    };
   }
 
   if (rule.contentPreset === 'smart') {
     return {
       content: [smart, SOURCE_DIVIDER, sourceLines(event, renderContext).join('\n')].join('\n\n'),
       fallbackApplied: false,
+      ...(otpCode ? { otpCode } : {}),
     };
   }
 
@@ -446,6 +536,7 @@ export function renderPresetContent(
       sourceLines(event, renderContext).join('\n'),
     ].join('\n\n'),
     fallbackApplied: false,
+    ...(otpCode ? { otpCode } : {}),
   };
 }
 
@@ -453,6 +544,7 @@ export interface RenderedRulePush {
   content: string;
   urgency: AiUrgency;
   fallbackApplied: boolean;
+  otpCode?: string;
 }
 
 function clipContent(content: string): string {
@@ -476,5 +568,6 @@ export function renderRulePush(
     content: clipContent(rendered.content),
     urgency: patch?.urgency ?? DEFAULT_PUSH.urgency,
     fallbackApplied: rendered.fallbackApplied,
+    ...(rendered.otpCode ? { otpCode: rendered.otpCode } : {}),
   };
 }

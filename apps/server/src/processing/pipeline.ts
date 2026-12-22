@@ -418,6 +418,7 @@ export async function processEvent(
         sourceType: event.sourceType,
         ruleId: rule.id,
         aiStatus: aiResult.status,
+        ...(rendered.otpCode ? { verificationCode: rendered.otpCode } : {}),
         ...(patch ? { aiCategory: patch.category, aiUrgency: patch.urgency } : {}),
         ...(action === 'fallback_original' ? { aiFallback: rule.aiFailureFallback } : {}),
         ...(fastPathMatched && fastPath

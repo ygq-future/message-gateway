@@ -143,11 +143,12 @@ describe('routing preset renderer', () => {
   it('keeps the structured layout when short mail has no verification-code wording', () => {
     const event = makeEvent({ content: '订单 123456 已发货。' });
     const rendered = renderRulePush(makeRule(), event, patch, renderOptions);
-    expect(rendered.content).not.toContain('**`123456`**');
+    expect(rendered.otpCode).toBeUndefined();
+    expect(rendered.content).not.toContain('`123456`');
     expect(rendered.content).toContain('### 新的设备登录');
   });
 
-  it('renders a compact OTP layout for short verification-code mail', () => {
+  it('renders a standalone canonical OTP code line for short verification-code mail', () => {
     const event = makeEvent({ content: '您的登录验证码为 654321，5 分钟内有效。' });
     const rendered = renderRulePush(
       makeRule(),
@@ -156,40 +157,45 @@ describe('routing preset renderer', () => {
       renderOptions,
     );
 
+    expect(rendered.otpCode).toBe('654321');
     expect(rendered.content).toContain('🔵 **普通 · 账号安全**');
-    expect(rendered.content).toContain('**`654321`**');
+    expect(rendered.content).toContain('\n\n`654321`\n\n');
     expect(rendered.content).toContain('📧 发件人 · Example Bank');
-    expect(rendered.content.indexOf('**`654321`**')).toBeLessThan(
+    expect(rendered.content.indexOf('`654321`')).toBeLessThan(
       rendered.content.indexOf('你的账户在一台新设备上完成了登录。'),
     );
   });
 
-  it('shows the restored code once alongside its expiry', () => {
+  it('highlights the restored code inline once alongside its expiry', () => {
     const rendered = renderRulePush(
       makeRule(),
       makeEvent(),
       { ...patch, category: 'verification', summary: '验证码 654321，5 分钟内有效。' },
       renderOptions,
     );
+    expect(rendered.otpCode).toBe('654321');
     expect(rendered.content.match(/654321/g)).toHaveLength(1);
-    expect(rendered.content).toContain('5 分钟内有效');
+    expect(rendered.content).toContain('验证码 `654321`，5 分钟内有效。');
   });
 
   it('skips the compact OTP layout for long mail bodies', () => {
     const event = makeEvent({ content: `Your verification code is 654321 ${'x'.repeat(700)}` });
     const rendered = renderRulePush(makeRule(), event, patch, renderOptions);
-    expect(rendered.content).not.toContain('**`654321`**');
+    expect(rendered.otpCode).toBeUndefined();
+    expect(rendered.content).not.toContain('`654321`');
     expect(rendered.content).toContain('- 设备：Windows 电脑');
   });
 
-  it('renders summary + original and original presets with the source footer', () => {
+  it('renders summary + original and original presets with highlighted OTP code and source footer', () => {
     const summaryOriginal = renderRulePush(
       makeRule({ contentPreset: 'summary_original' }),
       makeEvent(),
       patch,
       renderOptions,
     );
+    expect(summaryOriginal.otpCode).toBe('654321');
     expect(summaryOriginal.content).toContain('新的设备登录');
+    expect(summaryOriginal.content).toContain('\n\n`654321`\n\n');
     expect(summaryOriginal.content).toContain('**原文**');
     expect(summaryOriginal.content).toContain('### Login verification');
     expect(summaryOriginal.content).toContain('Your verification code is 654321');
@@ -202,9 +208,63 @@ describe('routing preset renderer', () => {
       patch,
       renderOptions,
     );
-    expect(original.content.startsWith('### Login verification')).toBe(true);
+    expect(original.otpCode).toBe('654321');
+    expect(original.content.startsWith('### Login verification\n\n`654321`\n\n')).toBe(true);
     expect(original.content).toContain(`📥 来源 · 工作邮箱 ${sourceSuffix}`);
     expect(original.content).not.toContain('新的设备登录');
+  });
+
+  it('prominently isolates OTP code on forceOriginal fast-path pushes', () => {
+    const rendered = renderRulePush(makeRule(), makeEvent(), undefined, {
+      ...renderOptions,
+      forceOriginal: true,
+    });
+    expect(rendered.otpCode).toBe('654321');
+    expect(rendered.content.startsWith('### Login verification\n\n`654321`\n\n')).toBe(true);
+    expect(rendered.content).toContain('Your verification code is 654321');
+  });
+
+  it('normalizes nbsp entities and strips accidental 4-space/tab indentation in original bodies', () => {
+    const event = makeEvent({
+      title: '转发：邮箱验证码',
+      content: [
+        '    原始邮件',
+        '',
+        '发件人: noreply@example.org',
+        '',
+        '\t您的验证码为&nbsp;609302，5&#160;分钟内有效。',
+        '',
+        '  - 嵌套列表保持缩进',
+      ].join('\n'),
+    });
+    const rendered = renderRulePush(makeRule({ contentPreset: 'original' }), event, undefined, {
+      ...renderOptions,
+      forceOriginal: true,
+    });
+    expect(rendered.otpCode).toBe('609302');
+    expect(rendered.content).toContain('\n\n`609302`\n\n');
+    expect(rendered.content).toContain('\n\n原始邮件\n\n');
+    expect(rendered.content).toContain('\n\n您的验证码为 609302，5 分钟内有效。\n\n');
+    expect(rendered.content).not.toContain('&nbsp;');
+    expect(rendered.content).not.toContain('&#160;');
+    expect(rendered.content).toContain('\n\n  - 嵌套列表保持缩进\n\n');
+  });
+
+  it('does not corrupt OTP digits inside verified Markdown link URLs and emits a standalone code instead', () => {
+    const verifyUrl = 'https://auth.example.org/verify/654321';
+    const event = makeEvent({
+      title: 'Verify sign in',
+      content: `Your verification code is 654321.\n${verifyUrl}`,
+    });
+    const rendered = renderRulePush(
+      makeRule(),
+      event,
+      { ...patch, title: 'Sign in verification', summary: `Verify link: ${verifyUrl}` },
+      renderOptions,
+    );
+    expect(rendered.otpCode).toBe('654321');
+    expect(rendered.content).toContain(`[确认验证 · auth.example.org](${verifyUrl})`);
+    expect(rendered.content).toContain('\n\n`654321`\n\n');
   });
 
   it('falls back to the original message with its source when AI output is unavailable', () => {

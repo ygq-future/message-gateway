@@ -3,6 +3,11 @@ import { z } from 'zod';
 import { readResponseTextWithLimit } from '@mg/shared';
 import { PROVIDER_DEFAULTS } from '../defaults';
 import {
+  applyVerificationCodeFormat,
+  DEFAULT_PUSH_CONTENT_FORMATTER,
+  type PushContentFormatter,
+} from './formatting';
+import {
   PushDeliveryError,
   buildFetchInit,
   countTrailingBackslashes,
@@ -205,8 +210,15 @@ function isRetryableTelegramError(status: number, errorCode: number | undefined)
   return false;
 }
 
+/**
+ * Telegram MarkdownV2 supports inline code (`code`) as a monospace tap-to-copy span, while
+ * plain-text fallback emits the bare digits without markup.
+ */
+export const telegramContentFormatter: PushContentFormatter = DEFAULT_PUSH_CONTENT_FORMATTER;
+
 export class TelegramPushProvider implements PushProvider {
   readonly type = 'telegram' as const;
+  readonly formatter: PushContentFormatter = telegramContentFormatter;
   readonly metadata: PushProviderTypeMetadata = {
     type: 'telegram',
     displayName: 'Telegram Bot',
@@ -487,7 +499,13 @@ export class TelegramPushProvider implements PushProvider {
 
     const config = this.parseConfig(input.account.config);
     const secret = this.parseSecret(input.account.secret);
-    const plainText = composeTelegramPlainText(input.message.title, input.message.content);
+    const formattedPlainContent = applyVerificationCodeFormat(
+      input.message.content,
+      input.message.metadata,
+      'text',
+      this.formatter,
+    );
+    const plainText = composeTelegramPlainText(input.message.title, formattedPlainContent);
     const messageIds: string[] = [];
     let usedFallbackFormat = false;
     let totalSentChunks = 0;
@@ -509,10 +527,16 @@ export class TelegramPushProvider implements PushProvider {
       };
     }
 
-    const rawMarkdown = composeTelegramMarkdown(input.message.title, input.message.content);
+    const formattedMarkdownContent = applyVerificationCodeFormat(
+      input.message.content,
+      input.message.metadata,
+      'markdown',
+      this.formatter,
+    );
+    const rawMarkdown = composeTelegramMarkdown(input.message.title, formattedMarkdownContent);
     const markdownPlainFallback = composeTelegramPlainText(
       input.message.title,
-      flattenMarkdownLinks(input.message.content),
+      flattenMarkdownLinks(formattedPlainContent),
     );
     let pairs: MarkdownChunkPair[];
     try {
