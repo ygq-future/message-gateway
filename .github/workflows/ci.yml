@@ -37,8 +37,12 @@ jobs:
         run: bun scripts/ctl.mjs commit-range "${{ github.event.pull_request.base.sha }}..${{ github.event.pull_request.head.sha }}"
 
   docker:
-    name: Docker Image Check
+    name: Docker Check (${{ matrix.target }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [runtime, runtime-distroless]
     steps:
       - uses: actions/checkout@v4
 
@@ -48,19 +52,21 @@ jobs:
         uses: docker/build-push-action@v6
         with:
           context: .
+          target: ${{ matrix.target }}
           push: false
           load: true
-          tags: message-gateway:ci
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          tags: message-gateway:${{ matrix.target }}
+          cache-from: type=gha,scope=docker-${{ matrix.target }}
+          cache-to: type=gha,mode=max,scope=docker-${{ matrix.target }}
 
       - name: Smoke Test Container
         run: |
-          docker run -d --name mg-smoke \
+          NAME="mg-smoke-${{ matrix.target }}"
+          docker run -d --name "$NAME" \
             -p 127.0.0.1:13000:3000 \
             -p 127.0.0.1:13001:3001 \
             -e MG_LOCAL_MODE=1 \
-            message-gateway:ci
+            "message-gateway:${{ matrix.target }}"
           for i in $(seq 1 30); do
             if curl -sf http://127.0.0.1:13001/api/health >/dev/null; then
               break
@@ -71,4 +77,5 @@ jobs:
           curl -sf http://127.0.0.1:13001/api/health
           test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:13000/api/health)" = "404"
           test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:13001/)" = "200"
-          docker rm -f mg-smoke
+          docker image ls "message-gateway:${{ matrix.target }}" --format '{{.Repository}}:{{.Tag}} {{.Size}}'
+          docker rm -f "$NAME"

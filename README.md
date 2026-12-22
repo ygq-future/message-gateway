@@ -50,6 +50,9 @@ cp .env.example .env   # 填入 ADMIN_PASSWORD / SESSION_SECRET / ENCRYPT_KEY
 docker compose up -d --build
 ```
 
+- 预构建镜像（GHCR）：
+  - 默认 `slim`（保留 `sh` 便于排障）：`ghcr.io/ygq-future/message-gateway:latest`
+  - 极简 `distroless`（无 shell、无包管理器与开发工具）：`ghcr.io/ygq-future/message-gateway:distroless`
 - 公网 Webhook 入口：`http://<server>:3000/health`（仅放行 `:3000` 到公网）
 - 管理后台：`http://127.0.0.1:3001`
 - 数据持久化：单卷 `./data:/app/data`（包含 `message-gateway.db` 与按需下载的模型文件）
