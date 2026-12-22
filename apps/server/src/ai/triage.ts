@@ -8,12 +8,38 @@ import { extractJsonObject, parseAiPatch } from './parsing';
 import { requestChatCompletionDetailed } from './openai-client';
 export const AI_INPUT_HEAD_CHARS = 3200;
 export const AI_INPUT_TAIL_CHARS = 800;
+export const AI_INPUT_OVERLAP_CHARS = 200;
 export const AI_INPUT_MAX_CHARS = AI_INPUT_HEAD_CHARS + AI_INPUT_TAIL_CHARS;
+export const AI_REDACTION_WINDOW = {
+  headChars: AI_INPUT_HEAD_CHARS,
+  tailChars: AI_INPUT_TAIL_CHARS,
+  overlapChars: AI_INPUT_OVERLAP_CHARS,
+} as const;
 
-/** Keeps a 3200-character head and 800-character tail of the outbound AI input. */
+const PLACEHOLDER_TOKEN_RE = /\{\{[A-Z][A-Z0-9_]*_[0-9a-f]{12}\}\}/g;
+
+/**
+ * Keeps a 3200-character head and 800-character tail of the outbound AI input without splitting
+ * a `{{TYPE_<12hex>}}` placeholder token across either cut boundary.
+ */
 export function truncateForAi(text: string): string {
   if (text.length <= AI_INPUT_MAX_CHARS) return text;
-  return text.slice(0, AI_INPUT_HEAD_CHARS) + text.slice(-AI_INPUT_TAIL_CHARS);
+  let headEnd = AI_INPUT_HEAD_CHARS;
+  let tailStart = text.length - AI_INPUT_TAIL_CHARS;
+  PLACEHOLDER_TOKEN_RE.lastIndex = 0;
+  for (const match of text.matchAll(PLACEHOLDER_TOKEN_RE)) {
+    const start = match.index;
+    if (start === undefined) continue;
+    const end = start + match[0].length;
+    if (start < headEnd && end > headEnd) {
+      headEnd = end;
+    }
+    if (start < tailStart && end > tailStart) {
+      tailStart = start;
+    }
+  }
+  if (headEnd >= tailStart) return text;
+  return text.slice(0, headEnd) + text.slice(tailStart);
 }
 import {
   buildResponseLanguageInstruction,

@@ -64,11 +64,15 @@ export function auditStatusBadge(
   status: AuditStatus,
   outcome: MessageOutcome | undefined,
   t: TranslateFn,
+  fastPathMatched?: boolean,
 ): AuditStatusBadgeView {
   if (status === 'dispatched') {
     const resolved = outcome ?? 'dispatched';
     return {
-      label: t(`hub.audits.outcome.${resolved}`),
+      label:
+        resolved === 'delivered' && fastPathMatched
+          ? t('hub.audits.outcome.deliveredFastPath')
+          : t(`hub.audits.outcome.${resolved}`),
       tone: OUTCOME_TONE[resolved],
       outcome: true,
     };

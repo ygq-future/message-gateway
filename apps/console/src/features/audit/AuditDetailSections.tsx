@@ -31,6 +31,11 @@ import {
   outboxStatusTone,
 } from '../../shared/mail-presentation';
 import { aiTokenTotal, auditMessageDisplay, formatTokenCount } from '../../shared/presentation';
+import {
+  FAST_PATH_REASON_LABEL_KEYS,
+  SYSTEM_ONE_KIND_LABEL_KEYS,
+  formatProbability,
+} from '../ai/systemone-model';
 import { MessageResultBadge } from '../chat/MessageDeliveryList';
 import { AuditDedupSummary, AuditEnvelopeSection, type AuditEnvelopeView } from './AuditEnvelope';
 import { AuditTechnicalDetails, DetailField, DetailFold } from './AuditTechnicalDetails';
@@ -321,16 +326,74 @@ function AiStage({
 }) {
   const { t } = useI18n();
   const status = audit?.ai.status ?? fallbackStatus;
-  if (!status || status === 'skipped') return null;
+  const fastPath = audit?.ai.fastPath;
+  if ((!status || status === 'skipped') && !fastPath) return null;
   return (
     <StageCard
       title={t('hub.audits.detail.stage.ai')}
       action={
-        status !== 'ok' && (
+        status && status !== 'ok' ? (
           <Badge tone={AI_STATUS_TONE[status]}>{t(`hub.audits.aiStatus.${status}`)}</Badge>
-        )
+        ) : null
       }
     >
+      {fastPath ? (
+        <div className="flex flex-col gap-1 rounded-md border border-border bg-subtle/40 px-2.5 py-2 text-xs">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Badge tone="neutral">
+              {t(
+                fastPath.layer === 'local'
+                  ? 'hub.audits.detail.fastPath.layer.local'
+                  : 'hub.audits.detail.fastPath.layer.systemone',
+              )}
+            </Badge>
+            <Badge tone={fastPath.matched ? 'success' : fastPath.error ? 'danger' : 'neutral'} dot>
+              {t(
+                fastPath.matched
+                  ? 'hub.audits.detail.fastPath.matched'
+                  : 'hub.audits.detail.fastPath.passed',
+              )}
+            </Badge>
+            {fastPath.reason ? (
+              <Badge tone="accent">{t(FAST_PATH_REASON_LABEL_KEYS[fastPath.reason])}</Badge>
+            ) : null}
+            <Badge tone="neutral" mono>
+              {fastPath.latencyMs}ms
+            </Badge>
+            {fastPath.redactionMs !== undefined && fastPath.apiLatencyMs !== undefined ? (
+              <Badge tone="neutral" mono>
+                {t('hub.ai.fastPath.test.latencyBreakdown', {
+                  redactionMs: fastPath.redactionMs,
+                  apiLatencyMs: fastPath.apiLatencyMs,
+                })}
+              </Badge>
+            ) : null}
+          </div>
+          {fastPath.instantVerifyProbability !== undefined && fastPath.kind ? (
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-fg-muted tabular-nums">
+              <span>
+                {t('hub.audits.detail.fastPath.verifyScore', {
+                  score: formatProbability(fastPath.instantVerifyProbability),
+                })}
+              </span>
+              {fastPath.urgentSecurityProbability !== undefined ? (
+                <span>
+                  {t('hub.audits.detail.fastPath.securityScore', {
+                    score: formatProbability(fastPath.urgentSecurityProbability),
+                  })}
+                </span>
+              ) : null}
+              <span>
+                {t(SYSTEM_ONE_KIND_LABEL_KEYS[fastPath.kind])}
+                {fastPath.kindConfidence !== undefined
+                  ? ` (${formatProbability(fastPath.kindConfidence)})`
+                  : ''}
+              </span>
+            </div>
+          ) : null}
+          {fastPath.error ? <p className="wrap-break-word text-danger">{fastPath.error}</p> : null}
+        </div>
+      ) : null}
       {output ? (
         <div className="flex flex-wrap items-center gap-1.5">
           <Badge tone={output.shouldNotify ? 'success' : 'neutral'}>

@@ -1,6 +1,10 @@
 import type { CanonicalEvent, MailDedupMatch } from '@mg/shared/contracts';
 import type { AuditStatus } from '@mg/shared/contracts';
-import type { MessageDeliveryOutcomeSummary } from '@mg/shared/contracts';
+import type {
+  FastPathLayer,
+  FastPathSummary,
+  MessageDeliveryOutcomeSummary,
+} from '@mg/shared/contracts';
 import type { PlaceholderType } from '@mg/shared/contracts';
 import type {
   AiFailureFallback,
@@ -60,6 +64,10 @@ export interface AuditListItem {
   /** Actual collecting mailbox resolved from the duplicate row's accountId. */
   dedupMailbox?: AuditDedupMailbox;
   deliveryOutcome?: MessageDeliveryOutcomeSummary;
+  /** True when Layer 0 or Layer 1 fast-path bypassed Chat AI for this event. */
+  fastPathMatched?: boolean;
+  /** Fast-path layer that matched, when `fastPathMatched` is true. */
+  fastPathLayer?: FastPathLayer;
 }
 
 export interface AuditSpanHit {
@@ -105,6 +113,7 @@ export interface AuditRecord extends AuditListItem {
     fallbackApplied: boolean;
     fallbackReason?: string;
     error?: string;
+    fastPath?: FastPathSummary;
   };
   routing: {
     suppressed: boolean;

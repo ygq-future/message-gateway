@@ -28,6 +28,7 @@ import { providerStatsView } from '../shared/presentation';
 import { AiProviderDrawer } from '../features/ai/AiProviderDrawer';
 import { AiPolicyDrawer } from '../features/ai/AiPolicyDrawer';
 import { AiFailureHistoryPanel } from '../features/ai/AiFailureHistory';
+import { SystemOnePanel } from '../features/ai/SystemOnePanel';
 import type { TranslateFn } from '@mg/ui';
 
 const EXPECTED_JSON = `{
@@ -372,6 +373,7 @@ export function AiPage() {
   ];
 
   const isFailureTab = activeTab === 'failures';
+  const isNodesTab = activeTab === 'nodes';
 
   return (
     <div
@@ -435,7 +437,7 @@ export function AiPage() {
         </p>
       ) : null}
 
-      {!isFailureTab ? (
+      {isNodesTab ? (
         <>
           {readiness && readiness.affectedRuleCount > 0 && !readiness.canEnableMaster ? (
             <AiAffectedRulesBanner
@@ -559,6 +561,11 @@ export function AiPage() {
                 ) : null}
               </div>
             ),
+          },
+          {
+            value: 'fast-path',
+            label: t('hub.ai.tabs.fastPath'),
+            content: <SystemOnePanel />,
           },
           {
             value: 'failures',

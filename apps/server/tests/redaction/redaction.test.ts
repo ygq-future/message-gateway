@@ -150,6 +150,28 @@ describe('built-in redaction rules', () => {
     }
   });
 
+  it('masks reversed and blank-line OTPs while leaving order and promo codes unmasked', () => {
+    const runtime = createTestRuntime({ now: () => NOW_MS });
+    try {
+      const detector = new RegexDetector(listRedactionRules(runtime.db));
+      const text = [
+        '847291 is your verification code.',
+        '请输入以下动态码：\n\n551209',
+        'Order code 482913 confirmed.',
+        'Promo code 888866 at checkout.',
+      ].join('\n');
+
+      const spans = detector.detect(text);
+      const otpValues = spans.filter((span) => span.type === 'OTP').map((span) => span.value);
+      expect(otpValues).toContain('847291');
+      expect(otpValues).toContain('551209');
+      expect(otpValues).not.toContain('482913');
+      expect(otpValues).not.toContain('888866');
+    } finally {
+      runtime.close();
+    }
+  });
+
   it('rejects unsafe custom patterns and invalid capture-group indexes', () => {
     expect(() => compileSafePattern('(a+)+$', 'g')).toThrow(RedactionRuleError);
     expect(() => compileSafePattern('(a|a)+$', 'g')).toThrow(RedactionRuleError);

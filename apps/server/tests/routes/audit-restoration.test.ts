@@ -2,7 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import { canonicalEventSchema } from '@mg/shared';
 import type { FetchLike } from '../../src/ai/types';
 import { findEventAudit } from '../../src/audit/store';
-import { setInternalMailRetention } from '../../src/settings';
+import { setInternalMailRetention, setSystemOneConfig } from '../../src/settings';
 import type { ChatGatewayPort } from '../../src/runtime';
 import { createRoutingRule } from '../../src/routing/store';
 import { routingRuleInputSchema } from '../../src/routing/types';
@@ -168,6 +168,13 @@ describe('audit data and AI requests', () => {
   it('stores restored AI output and redacted ingress headers on the audit detail', async () => {
     const now = NOW_MS;
     const runtime = seedRestoreRuntime(() => now);
+    // Exercise Layer 2 Chat AI placeholder restoration on the OTP fixture.
+    setSystemOneConfig(
+      runtime.db,
+      { localFastPathEnabled: false },
+      runtime.secrets.encryptKey,
+      now,
+    );
     try {
       const event = makeEvent();
       const result = await runtime.processEvent(event, {

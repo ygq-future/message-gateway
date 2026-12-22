@@ -25,7 +25,9 @@ import type {
 } from '@mg/shared/contracts';
 import { openWebhookHubDatabase, type WebhookHubDbHandle } from './db';
 import { runAiPipeline, type AiPipelinePolicy, type AiPipelineResult } from './ai/pipeline';
+import { classifyEventWithSystemOne, type SystemOneClassificationResult } from './ai/systemone';
 import type { AiModule, AiTokenUsage, FetchLike } from './ai/types';
+import type { PreparedAiRedaction } from './redaction/ai-safe-event';
 import { startAuditRetentionWorker } from './audit/retention';
 import type { GatewayDeliveryLookupOutcome } from './audit/delivery-status';
 import { createMailDeduplicator } from './ingress/mail-dedup';
@@ -124,7 +126,12 @@ import {
   type IngressNetworkController,
   type NetworkInterfaceAddress,
 } from './network';
-import { getDefaultProxyUrl, getGuardSettings, setGuardSettings } from './settings';
+import {
+  getDefaultProxyUrl,
+  getGuardSettings,
+  getSystemOneConfig,
+  setGuardSettings,
+} from './settings';
 import { createOutboundFetch } from './outbound-proxy';
 import { createHubAuthSecurity, type HubAuthSecurity } from './auth-security';
 
@@ -225,6 +232,8 @@ export interface AnalyzeEventOptions {
   fetchImpl?: FetchLike;
   /** Overrides the runtime detector for this analysis (tests inject deterministic detectors). */
   detector?: RedactionDetector;
+  /** Reuses redaction produced earlier in the same event (e.g. Layer 1 System One). Caller owns vault disposal. */
+  preparedRedaction?: PreparedAiRedaction;
   onUsage?: (usage: AiTokenUsage) => void;
 }
 
@@ -256,6 +265,10 @@ export interface WebhookHubRuntime {
     context: WebhookHubEventContext,
   ): Promise<EventProcessingResult>;
   analyzeEvent(event: CanonicalEvent, options?: AnalyzeEventOptions): Promise<AiPipelineResult>;
+  classifyFastPath(
+    event: CanonicalEvent,
+    options?: { retainRedaction?: boolean },
+  ): Promise<SystemOneClassificationResult>;
   /** Effective local detector: regex rules plus AstrLink Guard when enabled and installed. */
   resolveAiDetector(): RedactionDetector;
   close(): void;
@@ -339,8 +352,21 @@ export function createWebhookHubRuntime(
       fetchImpl: analyzeOptions?.fetchImpl ?? runtimeFetch,
       resolveGlobalProxyUrl: () => getDefaultProxyUrl(db, secrets.encryptKey),
       detector: analyzeOptions?.detector ?? resolveAiDetector(),
+      preparedRedaction: analyzeOptions?.preparedRedaction,
       now,
       onUsage: analyzeOptions?.onUsage,
+    });
+
+  const classifyFastPath = async (
+    event: CanonicalEvent,
+    classifyOptions?: { retainRedaction?: boolean },
+  ): Promise<SystemOneClassificationResult> =>
+    classifyEventWithSystemOne(event, getSystemOneConfig(db, secrets.encryptKey), {
+      detector: resolveAiDetector(),
+      fetchImpl: runtimeFetch,
+      resolveGlobalProxyUrl: () => getDefaultProxyUrl(db, secrets.encryptKey),
+      now,
+      retainRedaction: classifyOptions?.retainRedaction,
     });
 
   const processMail = createMailDeduplicator(db, now);
@@ -351,6 +377,7 @@ export function createWebhookHubRuntime(
     now,
     gateway,
     analyzeEvent,
+    classifyFastPath,
   };
 
   const stopRetention =
@@ -394,6 +421,7 @@ export function createWebhookHubRuntime(
       return runEventProcessor(deps, event, context);
     },
     analyzeEvent,
+    classifyFastPath,
     resolveAiDetector,
     close(): void {
       if (closed) return;

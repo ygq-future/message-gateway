@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { decryptSecret, type CanonicalEvent, type MailDedupMatch } from '@mg/shared';
 import { and, asc, count, desc, eq, gte, inArray, lt, lte, sql, type SQL } from 'drizzle-orm';
-import { AUDIT_PREVIEW_LIMITS } from '@mg/shared/contracts';
+import { AUDIT_PREVIEW_LIMITS, type FastPathLayer } from '@mg/shared/contracts';
 import {
   auditPreviewFromEvent,
   nullablePreviewText,
@@ -274,7 +274,13 @@ function mapAuditListRow(row: {
   sourceMailboxAddress: string | null;
   sourceFolder: string | null;
   sourceAccountId: string | null;
+  fastPathMatched: number | null;
+  fastPathLayer: string | null;
 }): EventAuditListItem {
+  const fastPathLayer: FastPathLayer | undefined =
+    row.fastPathLayer === 'local' || row.fastPathLayer === 'systemone'
+      ? row.fastPathLayer
+      : undefined;
   return {
     id: row.id,
     eventId: row.eventId,
@@ -287,6 +293,9 @@ function mapAuditListRow(row: {
     receivedAt: row.receivedAt,
     createdAt: row.createdAt,
     hasRawPayload: row.hasRawPayload !== 0,
+    ...(row.fastPathMatched === 1
+      ? { fastPathMatched: true, ...(fastPathLayer ? { fastPathLayer } : {}) }
+      : {}),
     ...previewFromRaw(row),
   };
 }
@@ -328,6 +337,10 @@ const previewColumns = {
   sourceAccountId: sql<
     string | null
   >`json_extract(${eventAudits.stageNormalizedJson}, '$.event.metadata.accountId')`,
+  fastPathMatched: sql<
+    number | null
+  >`json_extract(${eventAudits.stageAiJson}, '$.fastPath.matched')`,
+  fastPathLayer: sql<string | null>`json_extract(${eventAudits.stageAiJson}, '$.fastPath.layer')`,
 };
 
 export function readAuditPageByIds(handle: WebhookHubDbHandle, ids: string[]) {

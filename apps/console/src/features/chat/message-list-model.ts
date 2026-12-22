@@ -134,6 +134,7 @@ export function isAbnormalAiStatus(
 export function messageResultView(
   result: MessageDeliveryResult,
   t: TranslateFn,
+  fastPathMatched?: boolean,
 ): { label: string; tone: BadgeTone } {
   switch (result) {
     case 'pending':
@@ -143,7 +144,12 @@ export function messageResultView(
     case 'retrying':
       return { label: t('gateway.deliveries.status.retrying'), tone: 'warning' };
     case 'delivered':
-      return { label: t('hub.audits.outcome.delivered'), tone: 'success' };
+      return {
+        label: t(
+          fastPathMatched ? 'hub.audits.outcome.deliveredFastPath' : 'hub.audits.outcome.delivered',
+        ),
+        tone: 'success',
+      };
     case 'partial':
       return { label: t('hub.audits.outcome.partial_delivered'), tone: 'warning' };
     case 'dead_letter':

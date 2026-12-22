@@ -1,20 +1,45 @@
-import { GLOBAL_PROXY_AAD, decryptStoredProxyUrl, encryptStoredProxyUrl } from '@mg/shared';
-import { GLOBAL_PROXY_SETTING_KEY, normalizeHttpProxyUrl } from '@mg/shared/proxy';
+import {
+  GLOBAL_PROXY_AAD,
+  decryptSecret,
+  decryptStoredProxyUrl,
+  encryptSecret,
+  encryptStoredProxyUrl,
+} from '@mg/shared';
+import {
+  GLOBAL_PROXY_SETTING_KEY,
+  normalizeHttpProxyUrl,
+  preserveRedactedProxyUrl,
+  proxyModeOf,
+  proxyModeSchema,
+  redactProxyCredentials,
+  resolveProxyPatch,
+  type ProxyMode,
+} from '@mg/shared/proxy';
 import { eq } from 'drizzle-orm';
 import {
   AUDIT_RETENTION_OPTIONS,
   DEFAULT_AUDIT_RETENTION_DAYS,
   DEFAULT_INTERNAL_MAIL_RETENTION_DAYS,
   INTERNAL_MAIL_RETENTION_DAYS_MAX,
+  SYSTEM_ONE_DEFAULTS,
   defaultGuardSettings,
+  guardSettingsSchema,
+  isLocalSystemOneUrl,
+  systemOneSettingsInputSchema,
+  type GuardSettings,
+  type SystemOneSettingsInput,
+  type SystemOneSettingsView,
+  type SystemOneTestState,
 } from '@mg/shared/contracts';
-import { guardSettingsSchema, type GuardSettings } from '@mg/shared/contracts';
 import type { WebhookHubDbHandle } from './db';
 import { systemSettings } from './db/schema';
 
 export const OUTBOUND_PROXY_SETTING_KEY = GLOBAL_PROXY_SETTING_KEY;
 export const AUDIT_RETENTION_SETTING_KEY = 'audit.retentionDays';
 export const GUARD_SETTINGS_SETTING_KEY = 'guard.settings';
+export const SYSTEM_ONE_SETTING_KEY = 'ai.systemOne';
+const SYSTEM_ONE_API_KEY_AAD = 'mg:systemone:api-key:v1';
+const SYSTEM_ONE_PROXY_AAD = 'mg:systemone:proxy:v1';
 export const INTERNAL_MAIL_RETAIN_RAW_SETTING_KEY = 'internalMail.retainRawPayload';
 export const INTERNAL_MAIL_RETENTION_DAYS_SETTING_KEY = 'internalMail.rawRetentionDays';
 export interface InternalMailRetention {
@@ -228,4 +253,338 @@ export function setGuardSettings(
   const parsed = guardSettingsSchema.parse(settings);
   writeSetting(handle, GUARD_SETTINGS_SETTING_KEY, parsed, nowMs);
   return parsed;
+}
+
+export class SystemOneNotReadyError extends Error {
+  constructor(
+    message: string,
+    readonly code: 'api_key_required' | 'probe_required',
+  ) {
+    super(message);
+    this.name = 'SystemOneNotReadyError';
+  }
+}
+
+export interface SystemOneRuntimeConfig {
+  enabled: boolean;
+  localFastPathEnabled: boolean;
+  baseUrl: string;
+  model: string;
+  apiKey: string | null;
+  timeoutMs: number;
+  instantVerifyThreshold: number;
+  securityAlertThreshold: number;
+  routeSecurityAlerts: boolean;
+  proxyMode: ProxyMode;
+  proxyUrl: string | null;
+  configVersion: number;
+  probeSeq: number;
+  lastTestStatus: 'ok' | 'failed' | null;
+  lastTestConfigVersion: number | null;
+  lastTestAt: string | null;
+  lastTestLatencyMs: number | null;
+  lastTestModel: string | null;
+  lastTestError: string | null;
+  testState: SystemOneTestState;
+  qualified: boolean;
+}
+
+function readStoredSystemOneRaw(handle: WebhookHubDbHandle): Record<string, unknown> {
+  const value = readSetting(handle, SYSTEM_ONE_SETTING_KEY);
+  return typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : {};
+}
+
+function readPositiveInt(value: unknown, fallback: number): number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0 ? value : fallback;
+}
+
+function computeSystemOneTestState(
+  configVersion: number,
+  lastTestStatus: 'ok' | 'failed' | null,
+  lastTestConfigVersion: number | null,
+): SystemOneTestState {
+  if (lastTestStatus === null || lastTestConfigVersion === null) return 'untested';
+  if (lastTestConfigVersion !== configVersion) return 'stale';
+  return lastTestStatus === 'ok' ? 'passed' : 'failed';
+}
+
+/**
+ * Loads System One settings with optional secret decryption. Unreadable encrypted values degrade
+ * to `null` rather than throwing so event routing stays fail-open.
+ */
+export function getSystemOneConfig(
+  handle: WebhookHubDbHandle,
+  encryptKey?: string,
+): SystemOneRuntimeConfig {
+  const record = readStoredSystemOneRaw(handle);
+  const shape = systemOneSettingsInputSchema.shape;
+  const enabled = shape.enabled.safeParse(record.enabled);
+  const localFastPathEnabled = shape.localFastPathEnabled.safeParse(record.localFastPathEnabled);
+  const baseUrl = shape.baseUrl.safeParse(record.baseUrl);
+  const model = shape.model.safeParse(record.model);
+  const timeoutMs = shape.timeoutMs.safeParse(record.timeoutMs);
+  const instantVerifyThreshold = shape.instantVerifyThreshold.safeParse(
+    record.instantVerifyThreshold,
+  );
+  const securityAlertThreshold = shape.securityAlertThreshold.safeParse(
+    record.securityAlertThreshold,
+  );
+  const routeSecurityAlerts = shape.routeSecurityAlerts.safeParse(record.routeSecurityAlerts);
+  const storedProxy =
+    typeof record.proxyUrl === 'string' && record.proxyUrl.trim().length > 0
+      ? decryptStoredProxyUrl(record.proxyUrl, encryptKey, SYSTEM_ONE_PROXY_AAD)
+      : null;
+  const parsedProxyMode = proxyModeSchema.safeParse(record.proxyMode);
+  const proxyMode = parsedProxyMode.success
+    ? parsedProxyMode.data
+    : proxyModeOf({ proxyUrl: storedProxy });
+
+  let apiKey: string | null = null;
+  if (typeof record.apiKeyEnc === 'string' && record.apiKeyEnc.length > 0 && encryptKey) {
+    try {
+      const decrypted = decryptSecret(record.apiKeyEnc, encryptKey, SYSTEM_ONE_API_KEY_AAD);
+      apiKey = decrypted.trim().length > 0 ? decrypted.trim() : null;
+    } catch {
+      apiKey = null;
+    }
+  }
+
+  const effectiveBaseUrl =
+    baseUrl.success && baseUrl.data !== undefined ? baseUrl.data : SYSTEM_ONE_DEFAULTS.baseUrl;
+  const configVersion = readPositiveInt(record.configVersion, 1);
+  const probeSeq = readPositiveInt(record.probeSeq, 0);
+  const lastTestStatus =
+    record.lastTestStatus === 'ok' || record.lastTestStatus === 'failed'
+      ? record.lastTestStatus
+      : null;
+  const lastTestConfigVersion =
+    typeof record.lastTestConfigVersion === 'number' &&
+    Number.isInteger(record.lastTestConfigVersion)
+      ? record.lastTestConfigVersion
+      : null;
+  const testState = computeSystemOneTestState(configVersion, lastTestStatus, lastTestConfigVersion);
+  const hasAuthOrLocal = Boolean(apiKey) || isLocalSystemOneUrl(effectiveBaseUrl);
+  const qualified = testState === 'passed' && hasAuthOrLocal;
+
+  return {
+    enabled:
+      enabled.success && enabled.data !== undefined ? enabled.data : SYSTEM_ONE_DEFAULTS.enabled,
+    localFastPathEnabled:
+      localFastPathEnabled.success && localFastPathEnabled.data !== undefined
+        ? localFastPathEnabled.data
+        : SYSTEM_ONE_DEFAULTS.localFastPathEnabled,
+    baseUrl: effectiveBaseUrl,
+    model: model.success && model.data !== undefined ? model.data : SYSTEM_ONE_DEFAULTS.model,
+    apiKey,
+    timeoutMs:
+      timeoutMs.success && timeoutMs.data !== undefined
+        ? timeoutMs.data
+        : SYSTEM_ONE_DEFAULTS.timeoutMs,
+    instantVerifyThreshold:
+      instantVerifyThreshold.success && instantVerifyThreshold.data !== undefined
+        ? instantVerifyThreshold.data
+        : SYSTEM_ONE_DEFAULTS.instantVerifyThreshold,
+    securityAlertThreshold:
+      securityAlertThreshold.success && securityAlertThreshold.data !== undefined
+        ? securityAlertThreshold.data
+        : SYSTEM_ONE_DEFAULTS.securityAlertThreshold,
+    routeSecurityAlerts:
+      routeSecurityAlerts.success && routeSecurityAlerts.data !== undefined
+        ? routeSecurityAlerts.data
+        : SYSTEM_ONE_DEFAULTS.routeSecurityAlerts,
+    proxyMode,
+    proxyUrl: proxyMode === 'custom' ? storedProxy : null,
+    configVersion,
+    probeSeq,
+    lastTestStatus,
+    lastTestConfigVersion,
+    lastTestAt: typeof record.lastTestAt === 'string' ? record.lastTestAt : null,
+    lastTestLatencyMs:
+      typeof record.lastTestLatencyMs === 'number' && Number.isFinite(record.lastTestLatencyMs)
+        ? record.lastTestLatencyMs
+        : null,
+    lastTestModel: typeof record.lastTestModel === 'string' ? record.lastTestModel : null,
+    lastTestError: typeof record.lastTestError === 'string' ? record.lastTestError : null,
+    testState,
+    qualified,
+  };
+}
+
+export function toSystemOneSettingsView(config: SystemOneRuntimeConfig): SystemOneSettingsView {
+  return {
+    enabled: config.enabled,
+    localFastPathEnabled: config.localFastPathEnabled,
+    baseUrl: config.baseUrl,
+    model: config.model,
+    hasApiKey: Boolean(config.apiKey),
+    timeoutMs: config.timeoutMs,
+    instantVerifyThreshold: config.instantVerifyThreshold,
+    securityAlertThreshold: config.securityAlertThreshold,
+    routeSecurityAlerts: config.routeSecurityAlerts,
+    proxyMode: config.proxyMode,
+    proxyUrl: config.proxyUrl ? redactProxyCredentials(config.proxyUrl) : null,
+    configVersion: config.configVersion,
+    testState: config.testState,
+    qualified: config.qualified,
+    lastTestAt: config.lastTestAt,
+    lastTestLatencyMs: config.lastTestLatencyMs,
+    lastTestModel: config.lastTestModel,
+    lastTestError: config.lastTestError,
+  };
+}
+
+/**
+ * Merges and persists System One settings with encrypted API key and proxy URL.
+ * Mirrors Chat AI readiness: changing connection fields bumps `configVersion` (invalidating the
+ * previous probe and auto-disabling Layer 1), and enabling Layer 1 requires a passing probe for
+ * the current configuration (plus an API key for non-loopback endpoints).
+ */
+export function setSystemOneConfig(
+  handle: WebhookHubDbHandle,
+  patch: SystemOneSettingsInput,
+  encryptKey: string,
+  nowMs = Date.now(),
+): SystemOneRuntimeConfig {
+  const parsed = systemOneSettingsInputSchema.parse(patch);
+  const existingRaw = readStoredSystemOneRaw(handle);
+  const existing = getSystemOneConfig(handle, encryptKey);
+
+  const incomingProxy =
+    parsed.proxyUrl !== undefined
+      ? preserveRedactedProxyUrl(parsed.proxyUrl, existing.proxyUrl)
+      : undefined;
+  const resolvedProxy = resolveProxyPatch(
+    { proxyMode: existing.proxyMode, proxyUrl: existing.proxyUrl },
+    {
+      ...(parsed.proxyMode !== undefined ? { proxyMode: parsed.proxyMode } : {}),
+      ...(incomingProxy !== undefined ? { proxyUrl: incomingProxy } : {}),
+    },
+  );
+  if (!resolvedProxy.ok) {
+    throw new SettingValidationError(resolvedProxy.error);
+  }
+
+  let apiKeyEnc: string | null =
+    typeof existingRaw.apiKeyEnc === 'string' && existingRaw.apiKeyEnc.length > 0
+      ? existingRaw.apiKeyEnc
+      : null;
+  let nextApiKey = existing.apiKey;
+  let apiKeyChanged = false;
+  if (parsed.clearApiKey) {
+    apiKeyChanged = apiKeyEnc !== null || nextApiKey !== null;
+    apiKeyEnc = null;
+    nextApiKey = null;
+  } else if (parsed.apiKey !== undefined && parsed.apiKey.length > 0) {
+    apiKeyChanged = parsed.apiKey !== existing.apiKey;
+    apiKeyEnc = encryptSecret(parsed.apiKey, encryptKey, SYSTEM_ONE_API_KEY_AAD);
+    nextApiKey = parsed.apiKey;
+  }
+
+  const nextBaseUrl = parsed.baseUrl ?? existing.baseUrl;
+  const nextModel = parsed.model ?? existing.model;
+  const connectionChanged =
+    nextBaseUrl !== existing.baseUrl ||
+    nextModel !== existing.model ||
+    apiKeyChanged ||
+    resolvedProxy.proxyMode !== existing.proxyMode ||
+    resolvedProxy.proxyUrl !== existing.proxyUrl;
+
+  const nextConfigVersion = connectionChanged ? existing.configVersion + 1 : existing.configVersion;
+  const nextTestState = computeSystemOneTestState(
+    nextConfigVersion,
+    existing.lastTestStatus,
+    existing.lastTestConfigVersion,
+  );
+  const nextQualified =
+    nextTestState === 'passed' && (Boolean(nextApiKey) || isLocalSystemOneUrl(nextBaseUrl));
+
+  let nextEnabled = parsed.enabled ?? (connectionChanged ? false : existing.enabled);
+  if (nextEnabled) {
+    if (!isLocalSystemOneUrl(nextBaseUrl) && !nextApiKey) {
+      throw new SystemOneNotReadyError(
+        'Remote System One endpoint requires an API Key before enabling.',
+        'api_key_required',
+      );
+    }
+    if (!nextQualified) {
+      throw new SystemOneNotReadyError(
+        'Run and pass the System One connectivity probe for the current configuration before enabling.',
+        'probe_required',
+      );
+    }
+  } else if (!nextQualified) {
+    nextEnabled = false;
+  }
+
+  const stored = {
+    enabled: nextEnabled,
+    localFastPathEnabled: parsed.localFastPathEnabled ?? existing.localFastPathEnabled,
+    baseUrl: nextBaseUrl,
+    model: nextModel,
+    apiKeyEnc,
+    timeoutMs: parsed.timeoutMs ?? existing.timeoutMs,
+    instantVerifyThreshold: parsed.instantVerifyThreshold ?? existing.instantVerifyThreshold,
+    securityAlertThreshold: parsed.securityAlertThreshold ?? existing.securityAlertThreshold,
+    routeSecurityAlerts: parsed.routeSecurityAlerts ?? existing.routeSecurityAlerts,
+    proxyMode: resolvedProxy.proxyMode,
+    proxyUrl: resolvedProxy.proxyUrl
+      ? encryptStoredProxyUrl(resolvedProxy.proxyUrl, encryptKey, SYSTEM_ONE_PROXY_AAD)
+      : null,
+    configVersion: nextConfigVersion,
+    probeSeq: existing.probeSeq,
+    lastTestStatus: existing.lastTestStatus,
+    lastTestConfigVersion: existing.lastTestConfigVersion,
+    lastTestAt: existing.lastTestAt,
+    lastTestLatencyMs: existing.lastTestLatencyMs,
+    lastTestModel: existing.lastTestModel,
+    lastTestError: existing.lastTestError,
+  };
+  writeSetting(handle, SYSTEM_ONE_SETTING_KEY, stored, nowMs);
+  return getSystemOneConfig(handle, encryptKey);
+}
+
+export function beginSystemOneProbe(
+  handle: WebhookHubDbHandle,
+  nowMs = Date.now(),
+): { probeSeq: number; configVersion: number } {
+  const raw = readStoredSystemOneRaw(handle);
+  const configVersion = readPositiveInt(raw.configVersion, 1);
+  const probeSeq = readPositiveInt(raw.probeSeq, 0) + 1;
+  writeSetting(handle, SYSTEM_ONE_SETTING_KEY, { ...raw, configVersion, probeSeq }, nowMs);
+  return { probeSeq, configVersion };
+}
+
+export function recordSystemOneProbeResult(
+  handle: WebhookHubDbHandle,
+  input: {
+    probeSeq: number;
+    configVersion: number;
+    ok: boolean;
+    model?: string;
+    error?: string;
+    latencyMs: number;
+    testedAtMs: number;
+  },
+): { applied: boolean } {
+  const raw = readStoredSystemOneRaw(handle);
+  const currentVersion = readPositiveInt(raw.configVersion, 1);
+  const currentSeq = readPositiveInt(raw.probeSeq, 0);
+  if (currentVersion !== input.configVersion || currentSeq !== input.probeSeq) {
+    return { applied: false };
+  }
+  writeSetting(
+    handle,
+    SYSTEM_ONE_SETTING_KEY,
+    {
+      ...raw,
+      lastTestStatus: input.ok ? 'ok' : 'failed',
+      lastTestConfigVersion: input.configVersion,
+      lastTestAt: new Date(input.testedAtMs).toISOString(),
+      lastTestLatencyMs: Math.max(0, Math.round(input.latencyMs)),
+      lastTestModel: input.ok ? (input.model ?? null) : null,
+      lastTestError: input.ok ? null : (input.error ?? 'Probe failed'),
+    },
+    input.testedAtMs,
+  );
+  return { applied: true };
 }

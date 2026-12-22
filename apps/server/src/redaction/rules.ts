@@ -206,10 +206,21 @@ export const BUILT_IN_REDACTION_RULES: readonly BuiltInRuleDefinition[] = [
   {
     key: 'cn-otp-context',
     name: 'Chinese OTP code',
-    description: '4–8 digit one-time code adjacent to OTP keywords.',
+    description:
+      '4–8 digit one-time code following explicit OTP keywords (same line or blank line).',
     category: 'cn_privacy',
     placeholderType: 'OTP',
-    pattern: String.raw`(?:验证码|校验码|动态码|确认码|verification\s+code|one[-\s]?time\s+(?:code|passcode)|\botp\b|\bcode\b)[^0-9\n]{0,16}(?<!\d)(\d{4,8})(?!\d)`,
+    pattern: String.raw`(?:验证码|校验码|动态码|确认码|一次性密码|安全码|(?:verification|security|login|sign[-\s]?in|signin|2fa|two[-\s]?factor|auth(?:entication)?|one[-\s]?time)\s+(?:code|passcode|password)|\botp\b|\bpasscode\b)(?:[^0-9\r\n]{0,16}|[：: \t]{0,6}\r?\n[ \t]{0,8}\r?\n?[ \t]{0,8})(?<!\d)(\d{4,8})(?!\d)`,
+    flags: 'gi',
+    captureGroup: 1,
+  },
+  {
+    key: 'otp-code-prefix',
+    name: 'OTP code before keyword',
+    description: '4–8 digit one-time code appearing immediately before an explicit OTP phrase.',
+    category: 'cn_privacy',
+    placeholderType: 'OTP',
+    pattern: String.raw`(?<!\d)(\d{4,8})(?!\d)[ \t]*(?:(?:是您的|是你的|为您的|为你的|为|是)[ \t]*(?:验证码|校验码|动态码|一次性密码|安全码)|is[ \t]+(?:your|the)[ \t]+(?:(?:verification|security|login|sign[-\s]?in|signin|2fa|two[-\s]?factor|auth(?:entication)?|one[-\s]?time)\s+(?:code|passcode|password)|\botp\b|\bpasscode\b))`,
     flags: 'gi',
     captureGroup: 1,
   },

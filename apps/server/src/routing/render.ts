@@ -3,6 +3,7 @@ import { aiCategoryZh, knownAiCategory } from '@mg/shared/contracts';
 import { DEFAULT_PUSH_LOCALE, PUSH_LOCALES, type PushLocale } from '@mg/shared/contracts';
 import { confirmationUrlsInText, messageUrls } from '../ai/restore';
 import type { AiPatch, AiUrgency } from '../ai/types';
+import { detectTrustedOtpCode } from './otp-detection';
 import type { RoutingRule } from './types';
 
 export const MESSAGE_CONTENT_MAX_CHARS = 64 * 1024;
@@ -218,16 +219,12 @@ function originalMessage(event: CanonicalEvent, context: PushRenderContext): str
   return parts.join('\n\n');
 }
 
-const OTP_CONTEXT_RE =
-  /(?:验证码|校验码|动态码|确认码|一次性密码|verification\s+code|one[-\s]?time\s+(?:code|passcode)|\botp\b|\bpasscode\b|\bcode\b)[^0-9\n]{0,16}(?<!\d)(\d{4,8})(?!\d)/i;
-
 /**
- * Compact OTP layout only for short messages whose code sits next to an explicit code keyword, so
- * an ordinary short mail that happens to contain digits keeps the full structured layout.
+ * Compact OTP layout only for short messages that pass high-trust Layer 0 OTP detection, so
+ * ordinary messages or promo/order codes keep the full structured layout.
  */
 function detectOtpCode(event: CanonicalEvent, patch: AiPatch | undefined): string | undefined {
-  if (event.content.length > 600) return undefined;
-  const code = OTP_CONTEXT_RE.exec(event.title)?.[1] ?? OTP_CONTEXT_RE.exec(event.content)?.[1];
+  const code = detectTrustedOtpCode(event);
   if (!code || patch?.summary.includes(code) || patch?.title.includes(code)) return undefined;
   return code;
 }

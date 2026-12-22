@@ -84,7 +84,8 @@ export function AuditMessageCell({ item }: { item: AuditListItem }) {
 
 export function MessageResultBadge({ group }: { group: MessageDeliveryGroup }) {
   const { t } = useI18n();
-  const view = messageResultView(group.result, t);
+  const fastPathMatched = group.audit?.fastPathMatched === true;
+  const view = messageResultView(group.result, t, fastPathMatched);
   let partial: string | null = null;
   if (group.result === 'partial') {
     const outcome = group.audit?.deliveryOutcome;
@@ -95,8 +96,16 @@ export function MessageResultBadge({ group }: { group: MessageDeliveryGroup }) {
       partial = `${delivered}/${group.deliveries.length}`;
     }
   }
+  const fastPathTitle =
+    group.result === 'delivered' && fastPathMatched && group.audit?.fastPathLayer
+      ? t(
+          group.audit.fastPathLayer === 'local'
+            ? 'hub.audits.detail.fastPath.layer.local'
+            : 'hub.audits.detail.fastPath.layer.systemone',
+        )
+      : undefined;
   return (
-    <Badge tone={view.tone} dot>
+    <Badge tone={view.tone} dot title={fastPathTitle}>
       <span>{view.label}</span>
       {partial ? <span className="font-mono tabular-nums opacity-85">{partial}</span> : null}
     </Badge>

@@ -8,12 +8,16 @@ import {
   type ServiceLogger,
 } from '@mg/shared';
 import type { AiPipelineResult } from '../ai/pipeline';
-import { ignoreTerms, type AiPolicy } from '@mg/shared/contracts';
+import { ignoreTerms, knownAiCategory, type AiPolicy } from '@mg/shared/contracts';
 import { getAiPolicy } from '../ai/providers';
+import type { SystemOneClassificationResult } from '../ai/systemone';
+import type { PreparedAiRedaction } from '../redaction/ai-safe-event';
+import type { FieldRedactionReport } from '../redaction/types';
 import type { AnalyzeEventOptions } from '../runtime';
 import {
   auditStatusForSuppressionReason,
   type AuditAiStage,
+  type AuditFastPathStage,
   type AuditRouteOutcome,
   type AuditStatus,
 } from '../audit/types';
@@ -33,11 +37,12 @@ import {
   selectRoutes,
 } from '../routing/engine';
 import { getPushLocale } from '../routing/locale';
+import { classifyLocalInstantEvent } from '../routing/otp-detection';
 import { isSourceNotificationPaused, sourceRefFromEvent } from '../routing/source-binding';
 import { listEnabledRoutingRules } from '../routing/store';
-import type { RoutingAiPolicy } from '../routing/types';
+import type { RoutingAiPolicy, RoutingRule } from '../routing/types';
 import { findSourceByKey } from '../sources/repository';
-import { getInternalMailRetention } from '../settings';
+import { getInternalMailRetention, getSystemOneConfig } from '../settings';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -60,6 +65,10 @@ export interface EventProcessorDeps {
   now: () => number;
   gateway: ChatGatewayPort;
   analyzeEvent(event: CanonicalEvent, options?: AnalyzeEventOptions): Promise<AiPipelineResult>;
+  classifyFastPath?(
+    event: CanonicalEvent,
+    options?: { retainRedaction?: boolean },
+  ): Promise<SystemOneClassificationResult>;
 }
 
 export interface EventProcessingResult {
@@ -75,9 +84,14 @@ async function analyzeSafely(
   event: CanonicalEvent,
   policy: RoutingAiPolicy,
   promptPolicy: AiPolicy,
+  preparedRedaction?: PreparedAiRedaction,
 ): Promise<AiPipelineResult> {
   try {
-    return await deps.analyzeEvent(event, { policy, promptPolicy });
+    return await deps.analyzeEvent(event, {
+      policy,
+      promptPolicy,
+      ...(preparedRedaction ? { preparedRedaction } : {}),
+    });
   } catch (err) {
     deps.logger.error('routing', 'AI analysis threw unexpectedly; forwarding original', {
       sourceKey: event.sourceKey,
@@ -95,7 +109,47 @@ async function analyzeSafely(
   }
 }
 
-function buildAiStage(result: AiPipelineResult, aiFailure: boolean): AuditAiStage {
+function canFastPathCandidates(candidates: readonly RoutingRule[]): boolean {
+  return candidates.every((rule) => {
+    if (rule.conditions.aiShouldNotify === false) return false;
+    const excluded = rule.conditions.aiExcludedCategories;
+    if (!excluded?.length) return true;
+    return !excluded.some((entry) => {
+      const category = knownAiCategory(entry);
+      return category === 'verification' || category === 'security';
+    });
+  });
+}
+
+function buildFastPathStageFromSystemOne(
+  result: SystemOneClassificationResult,
+): AuditFastPathStage {
+  const decision = result.decision;
+  return {
+    layer: 'systemone',
+    matched: result.matched,
+    ...(result.reason ? { reason: result.reason } : {}),
+    latencyMs: result.latencyMs,
+    ...(result.redactionMs !== undefined ? { redactionMs: result.redactionMs } : {}),
+    ...(result.apiLatencyMs !== undefined ? { apiLatencyMs: result.apiLatencyMs } : {}),
+    ...(decision
+      ? {
+          model: decision.model,
+          instantVerifyProbability: decision.instantVerifyProbability,
+          urgentSecurityProbability: decision.urgentSecurityProbability,
+          kind: decision.kind,
+          kindConfidence: decision.kindConfidence,
+        }
+      : {}),
+    ...(result.error ? { error: result.error } : {}),
+  };
+}
+
+function buildAiStage(
+  result: AiPipelineResult,
+  aiFailure: boolean,
+  fastPath?: AuditFastPathStage,
+): AuditAiStage {
   return {
     status: result.status,
     policy: result.policy,
@@ -113,6 +167,7 @@ function buildAiStage(result: AiPipelineResult, aiFailure: boolean): AuditAiStag
     fallbackApplied: aiFailure,
     ...(aiFailure ? { fallbackReason: result.error ?? `AI status: ${result.status}` } : {}),
     ...(result.error ? { error: result.error } : {}),
+    ...(fastPath ? { fastPath } : {}),
   };
 }
 
@@ -236,16 +291,67 @@ export async function processEvent(
   const promptPolicy = candidates.length ? getAiPolicy(deps.db) : undefined;
   const terms = promptPolicy ? ignoreTerms(promptPolicy.ignoreWords) : [];
   const aiPolicy = resolveRoutingAiPolicy(candidates);
-  const aiResult =
-    !promptPolicy || aiPolicy === 'skip_fast_path'
-      ? {
-          status: 'skipped' as const,
-          policy: aiPolicy,
-          aiEnabled: false,
-          externalRequestMade: false,
-          latencyMs: 0,
+
+  let fastPath: AuditFastPathStage | undefined;
+  let fastPathReports: FieldRedactionReport[] | undefined;
+  let fastPathExternalRequest = false;
+  let preparedRedaction: PreparedAiRedaction | undefined;
+  let fastPathMatched: boolean;
+  let aiResult: AiPipelineResult;
+  try {
+    if (promptPolicy && aiPolicy === 'inherit' && canFastPathCandidates(candidates)) {
+      const systemOneConfig = getSystemOneConfig(deps.db, deps.secrets.encryptKey);
+      if (systemOneConfig.localFastPathEnabled) {
+        const localVerdict = classifyLocalInstantEvent(event);
+        if (localVerdict) {
+          fastPath = {
+            layer: 'local',
+            matched: true,
+            reason: localVerdict.reason,
+            latencyMs: 0,
+          };
         }
-      : await analyzeSafely(deps, event, aiPolicy, promptPolicy);
+      }
+      if (
+        !fastPath &&
+        systemOneConfig.enabled &&
+        systemOneConfig.qualified &&
+        deps.classifyFastPath
+      ) {
+        const classification = await deps.classifyFastPath(event, { retainRedaction: true });
+        fastPath = buildFastPathStageFromSystemOne(classification);
+        fastPathReports = classification.reports;
+        fastPathExternalRequest = classification.externalRequestMade;
+        preparedRedaction = classification.preparedRedaction;
+        if (classification.error) {
+          deps.logger.warn(
+            'routing',
+            'System One classification failed; falling through to Chat AI',
+            {
+              sourceKey: event.sourceKey,
+              eventId: event.eventId,
+              code: 'systemone_failed',
+            },
+          );
+        }
+      }
+    }
+
+    fastPathMatched = fastPath?.matched === true;
+    aiResult =
+      !promptPolicy || aiPolicy === 'skip_fast_path' || fastPathMatched
+        ? {
+            status: 'skipped' as const,
+            policy: aiPolicy,
+            aiEnabled: false,
+            externalRequestMade: fastPathExternalRequest,
+            latencyMs: fastPathMatched ? (fastPath?.latencyMs ?? 0) : 0,
+            ...(fastPathReports ? { reports: fastPathReports } : {}),
+          }
+        : await analyzeSafely(deps, event, aiPolicy, promptPolicy, preparedRedaction);
+  } finally {
+    preparedRedaction?.vault.destroy();
+  }
 
   const patch = aiResult.status === 'ok' ? aiResult.patch : undefined;
   const aiSucceeded = aiResult.status === 'ok';
@@ -262,7 +368,7 @@ export async function processEvent(
   const dispatchedRuleKeys = new Set<string>();
   let aiFallbackTriggered = false;
   for (const rule of matchedRules) {
-    const action = resolveRuleDeliveryAction(rule, aiSucceeded);
+    const action = fastPathMatched ? 'dispatch' : resolveRuleDeliveryAction(rule, aiSucceeded);
     if (action === 'drop' || action === 'pause') {
       outcomes.push({
         ruleId: rule.id,
@@ -281,11 +387,13 @@ export async function processEvent(
 
     if (action === 'fallback_original') aiFallbackTriggered = true;
 
-    // Forward the original event (never the placeholder-redacted AI-safe copy) on fallback.
+    const forceOriginal = action === 'fallback_original' || fastPathMatched;
+    // Forward the original event (never the placeholder-redacted AI-safe copy) on fallback or fast-path.
     const rendered = renderRulePush(rule, event, patch, {
       ...renderContext,
-      ...(action === 'fallback_original' ? { forceOriginal: true } : {}),
+      ...(forceOriginal ? { forceOriginal: true } : {}),
     });
+    const urgency = fastPathMatched ? 'high' : rendered.urgency;
     const dispatchId =
       rule.targetChannelAliases.length <= 1
         ? deterministicDispatchId(event.idempotencyKey, rule.targetChannelAlias)
@@ -299,7 +407,7 @@ export async function processEvent(
         : {}),
       content: rendered.content,
       format: DEFAULT_PUSH.format,
-      urgency: rendered.urgency,
+      urgency,
       metadata: {
         sourceKey: event.sourceKey,
         sourceType: event.sourceType,
@@ -307,6 +415,12 @@ export async function processEvent(
         aiStatus: aiResult.status,
         ...(patch ? { aiCategory: patch.category, aiUrgency: patch.urgency } : {}),
         ...(action === 'fallback_original' ? { aiFallback: rule.aiFailureFallback } : {}),
+        ...(fastPathMatched && fastPath
+          ? {
+              fastPathLayer: fastPath.layer,
+              ...(fastPath.reason ? { fastPathReason: fastPath.reason } : {}),
+            }
+          : {}),
       },
     });
 
@@ -326,7 +440,7 @@ export async function processEvent(
         dispatchId,
         acceptedCount: response.acceptedCount,
         deduplicatedCount: response.deduplicatedCount,
-        urgency: rendered.urgency,
+        urgency,
         ...(response.acceptedCount === 0 && response.deduplicatedCount === 0
           ? { reason: 'Gateway queued no deliveries for this alias' }
           : {}),
@@ -339,7 +453,7 @@ export async function processEvent(
         channelAliases: rule.targetChannelAliases,
         status: 'failed',
         dispatchId,
-        urgency: rendered.urgency,
+        urgency,
         reason: describeError(err),
       });
       deps.logger.warn('dispatch', 'Gateway dispatch failed', {
@@ -377,8 +491,21 @@ export async function processEvent(
       rawPayloadTruncated,
     },
     normalized: { event: auditSnapshot(event) },
-    redaction: summarizeRedactionHits(aiResult.externalRequestMade ? aiResult.reports : undefined),
-    ai: buildAiStage(aiResult, (aiFailed || aiFallbackTriggered) && !suppressed),
+    redaction: summarizeRedactionHits(
+      aiResult.externalRequestMade
+        ? aiResult.reports
+        : fastPathExternalRequest
+          ? fastPathReports
+          : undefined,
+    ),
+    ai: buildAiStage(
+      {
+        ...aiResult,
+        ...(fastPathExternalRequest ? { externalRequestMade: true } : {}),
+      },
+      (aiFailed || aiFallbackTriggered) && !suppressed,
+      fastPath,
+    ),
     routing: {
       suppressed,
       ...(suppressionReason ? { suppressionReason } : {}),

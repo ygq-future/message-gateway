@@ -1,7 +1,11 @@
 import type { CanonicalEvent } from '@mg/shared';
 import type { AiPolicy } from '@mg/shared/contracts';
 import type { WebhookHubDbHandle } from '../db';
-import { buildAiSafeEvent, type AiSafeEvent } from '../redaction/ai-safe-event';
+import {
+  buildAiSafeEvent,
+  type AiSafeEvent,
+  type PreparedAiRedaction,
+} from '../redaction/ai-safe-event';
 import { PlaceholderVault } from '../redaction/placeholder-vault';
 import { RegexDetector, RedactionInputTooLargeError } from '../redaction/regex-detector';
 import { listEnabledRedactionRules } from '../redaction/rules';
@@ -77,6 +81,8 @@ export interface RunAiPipelineOptions {
   module?: AiModule;
   /** Effective local detector (regex plus optional AstrLink Guard); defaults to regex-only. */
   detector?: RedactionDetector;
+  /** Reuses redaction produced earlier in the same event (e.g. Layer 1 System One). Caller owns vault disposal. */
+  preparedRedaction?: PreparedAiRedaction;
   onUsage?: (usage: AiTokenUsage) => void;
 }
 
@@ -209,13 +215,22 @@ export async function runAiPipeline(
     error,
   });
 
+  const ownsVault = options.preparedRedaction === undefined;
   try {
-    const detector = options.detector ?? new RegexDetector(listEnabledRedactionRules(handle));
-    const activeVault = new PlaceholderVault();
-    vault = activeVault;
-    const built = await buildAiSafeEvent(options.event, detector, activeVault);
-    aiSafeEvent = built.aiSafeEvent;
-    reports = built.reports;
+    let activeVault: PlaceholderVault;
+    if (options.preparedRedaction) {
+      activeVault = options.preparedRedaction.vault;
+      vault = activeVault;
+      aiSafeEvent = options.preparedRedaction.aiSafeEvent;
+      reports = options.preparedRedaction.reports;
+    } else {
+      const detector = options.detector ?? new RegexDetector(listEnabledRedactionRules(handle));
+      activeVault = new PlaceholderVault();
+      vault = activeVault;
+      const built = await buildAiSafeEvent(options.event, detector, activeVault);
+      aiSafeEvent = built.aiSafeEvent;
+      reports = built.reports;
+    }
 
     const promptPolicy = options.promptPolicy ?? getAiPolicy(handle);
     let lastErrorStatus: AiPipelineStatus = 'provider_error';
@@ -259,7 +274,7 @@ export async function runAiPipeline(
         continue;
       }
 
-      const forDelivery = includeVerificationDetails(patch, built.reports, options.event);
+      const forDelivery = includeVerificationDetails(patch, reports, options.event);
       const restored = restoreAiPatch(activeVault, forDelivery);
       const latencyMs = now() - startedAt;
       if (restored.corrupted.length > 0) {
@@ -301,6 +316,6 @@ export async function runAiPipeline(
         : `Local redaction failed: ${describeError(err)}`;
     return failureResult(providers[0]?.id, 'redaction_error', now() - startedAt, errorText);
   } finally {
-    vault?.destroy();
+    if (ownsVault) vault?.destroy();
   }
 }

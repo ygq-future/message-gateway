@@ -8,6 +8,8 @@ import {
   AUDIT_FILTER_STATUSES,
   type AuditFilterStatus,
   type AuditStatus,
+  type FastPathLayer,
+  type FastPathSummary,
 } from '@mg/shared/contracts';
 export { AUDIT_FILTER_STATUSES, AUDIT_STATUSES, type AuditStatus } from '@mg/shared/contracts';
 
@@ -75,6 +77,8 @@ export interface AuditRedactionStage {
   hits: AuditRedactionHit[];
 }
 
+export type AuditFastPathStage = FastPathSummary;
+
 export interface AuditAiStage {
   status: AiPipelineStatus;
   policy: AiPipelinePolicy;
@@ -89,6 +93,7 @@ export interface AuditAiStage {
   fallbackApplied: boolean;
   fallbackReason?: string;
   error?: string;
+  fastPath?: AuditFastPathStage;
 }
 
 export interface AuditRouteOutcome {
@@ -177,4 +182,8 @@ export interface EventAuditListItem {
   dedupReference?: AuditDedupReference;
   /** Actual collecting mailbox resolved from the duplicate row's accountId. */
   dedupMailbox?: AuditDedupMailbox;
+  /** True when Layer 0 or Layer 1 fast-path bypassed Chat AI for this event. */
+  fastPathMatched?: boolean;
+  /** Fast-path layer that matched, when `fastPathMatched` is true. */
+  fastPathLayer?: FastPathLayer;
 }

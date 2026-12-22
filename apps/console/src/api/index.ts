@@ -13,6 +13,12 @@ import type {
   GuardSettings,
   GuardStatus,
   GuardTestResult,
+  SystemOneProbeRequest,
+  SystemOneProbeResult,
+  SystemOneSettingsInput,
+  SystemOneSettingsView,
+  SystemOneTestRequest,
+  SystemOneTestResult,
 } from '@mg/shared/contracts';
 import type { MessageDeliveryOutcomeSummary, MessageOutcome } from '@mg/shared/contracts';
 import type { PlaceholderType } from '@mg/shared/contracts';
@@ -516,4 +522,25 @@ export const hubApi = {
       body: JSON.stringify({ text }),
     }),
   deleteGuard: () => requestJson<GuardStatus>('/api/guard', { method: 'DELETE' }),
+
+  // System One fast-path gate
+  getSystemOne: () => requestJson<{ ok: true; settings: SystemOneSettingsView }>('/api/systemone'),
+  updateSystemOne: (payload: SystemOneSettingsInput) =>
+    requestJson<{ ok: true; settings: SystemOneSettingsView }>('/api/systemone', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+  probeSystemOne: (payload: SystemOneProbeRequest) =>
+    requestJson<SystemOneProbeResult & { ok: true; settings: SystemOneSettingsView }>(
+      '/api/systemone/probe',
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      },
+    ),
+  testSystemOne: (payload: SystemOneTestRequest) =>
+    requestJson<SystemOneTestResult & { ok: true }>('/api/systemone/test', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
 };

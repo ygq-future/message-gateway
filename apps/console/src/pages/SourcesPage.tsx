@@ -711,7 +711,7 @@ export function SourcesPage({
 export function RecentMessageRow({ message, source }: { message: AuditListItem; source: string }) {
   const { t, locale } = useI18n();
   const outcome = auditOutcome(message);
-  const statusView = auditStatusBadge(message.status, outcome, t);
+  const statusView = auditStatusBadge(message.status, outcome, t, message.fastPathMatched);
   const display = auditMessageDisplay(message);
   const sender = display.sender
     ? display.senderIsReference
