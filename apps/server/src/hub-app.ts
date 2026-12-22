@@ -161,7 +161,7 @@ export function createWebhookHubAdminApp(
 
 export type { InternalMailIngestInput, InternalMailIngestResult } from './ingress/internal-mail';
 export {
-  WEBHOOK_HUB_MIGRATIONS_TABLE,
+  DATABASE_MIGRATIONS_TABLE,
   WEBHOOK_HUB_SYSTEM_SETTINGS_TABLE,
   openWebhookHubDatabase,
   systemSettings as webhookHubSystemSettings,

@@ -1,15 +1,7 @@
 import { describe, expect, it } from 'bun:test';
-import { rmSync } from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
-import { canonicalEventSchema, openSqliteDatabase, type CanonicalEvent } from '@mg/shared';
+import { canonicalEventSchema, type CanonicalEvent } from '@mg/shared';
 import { eq } from 'drizzle-orm';
-import {
-  aiFailures,
-  openWebhookHubDatabase,
-  WEBHOOK_HUB_MIGRATIONS,
-  WEBHOOK_HUB_MIGRATIONS_TABLE,
-} from '../../src/db';
+import { aiFailures } from '../../src/db';
 import { setAiMasterSwitch, setAiPolicy } from '../../src/ai/providers';
 import { runAiPipeline } from '../../src/ai/pipeline';
 import type { AiModule, AiPatch, FetchLike } from '../../src/ai/types';
@@ -111,44 +103,6 @@ async function readList(response: Response): Promise<FailureListEnvelope> {
 }
 
 describe('AI failure history storage', () => {
-  it('upgrades an existing database that predates the failure table', () => {
-    const file = path.join(os.tmpdir(), `mg-hub-ai-failure-${crypto.randomUUID()}.db`);
-    try {
-      const legacy = openSqliteDatabase({
-        path: file,
-        migrations: {
-          migrations: WEBHOOK_HUB_MIGRATIONS.slice(0, 11),
-          migrationsTable: WEBHOOK_HUB_MIGRATIONS_TABLE,
-        },
-      });
-      legacy.close();
-
-      const handle = openWebhookHubDatabase(file);
-      try {
-        const id = recordAiFailure(handle, {
-          kind: 'analysis',
-          status: 'http_error',
-          provider: { id: 'node-1', name: 'Primary', model: 'mock-1' },
-          latencyMs: 12,
-          error: 'HTTP 500',
-          systemPrompt: 'S',
-          userMessage: 'U',
-          rawResponse: 'R',
-          encryptKey: TEST_ENCRYPT_KEY,
-          nowMs: NOW_MS,
-        });
-        expect(id).toBeDefined();
-        expect(countAiFailures(handle)).toBe(1);
-      } finally {
-        handle.close();
-      }
-    } finally {
-      // Drizzle statements can stay reachable until the test stack has unwound on Windows.
-      if (process.platform === 'win32') Bun.gc(true);
-      for (const suffix of ['', '-shm', '-wal']) rmSync(file + suffix, { force: true });
-    }
-  });
-
   it('seals prompts and the provider body, and never exposes them in the list projection', () => {
     const runtime = createTestRuntime({ now: () => NOW_MS });
     try {

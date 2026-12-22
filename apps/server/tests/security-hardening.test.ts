@@ -171,22 +171,42 @@ describe('security hardening items 1-9', () => {
         })
         .run();
 
-      db.client.run(`
-        CREATE TABLE push_outbox (id TEXT PRIMARY KEY, status TEXT NOT NULL, updated_at TEXT NOT NULL);
-        CREATE TABLE delivery_jobs (id TEXT PRIMARY KEY, status TEXT NOT NULL, updated_at TEXT NOT NULL);
-        CREATE TABLE poll_logs (id TEXT PRIMARY KEY, started_at TEXT NOT NULL);
-      `);
       const oldIso = new Date(NOW_MS - 40 * 24 * 60 * 60 * 1000).toISOString();
       const freshIso = new Date(NOW_MS - 1000).toISOString();
       db.client
-        .query('INSERT INTO push_outbox (id, status, updated_at) VALUES (?, ?, ?), (?, ?, ?)')
-        .run('o-old', 'delivered', oldIso, 'o-pending', 'pending', oldIso);
+        .query(
+          `INSERT INTO mail_accounts (
+            id, name, email_address, imap_host, username, secret_enc, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run('m1', 'Mail', 'ops@example.com', 'imap.example.com', 'ops', 'enc', oldIso, oldIso);
       db.client
-        .query('INSERT INTO delivery_jobs (id, status, updated_at) VALUES (?, ?, ?), (?, ?, ?)')
-        .run('d-old', 'delivered', oldIso, 'd-fresh', 'delivered', freshIso);
+        .query(
+          `INSERT INTO push_outbox (
+            id, idempotency_key, event_id, source_key, payload_json, status, next_attempt_at,
+            created_at, updated_at
+          ) VALUES
+            ('o-old', 'ik-old', 'e-old', 's1', '{}', 'delivered', 0, ?, ?),
+            ('o-pending', 'ik-pending', 'e-pending', 's1', '{}', 'pending', 0, ?, ?)`,
+        )
+        .run(oldIso, oldIso, oldIso, oldIso);
       db.client
-        .query('INSERT INTO poll_logs (id, started_at) VALUES (?, ?), (?, ?)')
-        .run('p-old', oldIso, 'p-fresh', freshIso);
+        .query(
+          `INSERT INTO delivery_jobs (
+            id, dispatch_id, event_id, channel_alias_id, channel_alias, binding_id,
+            provider_account_id, provider_type, target_type, target_id, content,
+            next_attempt_at, status, created_at, updated_at
+          ) VALUES
+            ('d-old', 'disp-old', 'e-old', 'ca1', 'alerts', 'b1', 'pa1', 'telegram', 'chat', '1', 'x', 0, 'delivered', ?, ?),
+            ('d-fresh', 'disp-fresh', 'e-fresh', 'ca1', 'alerts', 'b1', 'pa1', 'telegram', 'chat', '1', 'x', 0, 'delivered', ?, ?)`,
+        )
+        .run(oldIso, oldIso, freshIso, freshIso);
+      db.client
+        .query(
+          `INSERT INTO poll_logs (id, account_id, folder, status, started_at, finished_at)
+           VALUES ('p-old', 'm1', 'INBOX', 'ok', ?, ?), ('p-fresh', 'm1', 'INBOX', 'ok', ?, ?)`,
+        )
+        .run(oldIso, oldIso, freshIso, freshIso);
 
       const res = runAuditRetentionPass(db, NOW_MS);
       expect(res.dedupKeysDeleted).toBe(1);

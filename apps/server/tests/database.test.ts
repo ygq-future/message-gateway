@@ -5,23 +5,15 @@ import path from 'node:path';
 import type { RuntimeSecrets } from '@mg/shared';
 import {
   MAIL_COLLECTOR_SYSTEM_SETTINGS_TABLE,
-  MAIL_PROXY_URL_SETTING_KEY,
   getStoredGlobalMailProxyUrl,
   openMailCollectorDatabase,
   setGlobalMailProxyUrl,
-  systemSettings as mailSystemSettings,
 } from '../src/mail';
+import { openChatGatewayDatabase, readGatewaySettings, updateGatewaySettings } from '../src/chat';
 import {
-  CHAT_GATEWAY_MIGRATIONS_TABLE,
-  openChatGatewayDatabase,
-  readGatewaySettings,
-  systemSettings as chatSystemSettings,
-  updateGatewaySettings,
-} from '../src/chat';
-import {
+  DATABASE_MIGRATIONS_TABLE,
   GUARD_SETTINGS_SETTING_KEY,
   OUTBOUND_PROXY_SETTING_KEY,
-  WEBHOOK_HUB_MIGRATIONS_TABLE,
   WEBHOOK_HUB_SYSTEM_SETTINGS_TABLE,
   openWebhookHubDatabase,
   setGuardSettings,
@@ -30,7 +22,6 @@ import {
 import { UNIFIED_DATABASE_FILENAME, prepareDatabase } from '../src/database';
 
 const ENCRYPT_KEY = 'k'.repeat(64);
-const NOW_ISO = '2026-12-01T00:00:00.000Z';
 
 const tempDirs: string[] = [];
 
@@ -60,27 +51,7 @@ function createSecrets(dataDir: string): RuntimeSecrets {
 }
 
 describe('unified database preparation', () => {
-  it('moves an existing IMAP proxy into shared settings once and respects clearing it', () => {
-    const secrets = createSecrets(createDataDir());
-    const dbPath = prepareDatabase(secrets);
-    const mail = openMailCollectorDatabase(dbPath);
-    try {
-      mail.client.run(
-        'INSERT INTO mail_collector_system_settings (key,value_json,updated_at) VALUES (?,?,?)',
-        [MAIL_PROXY_URL_SETTING_KEY, JSON.stringify('http://localhost:7888'), NOW_ISO],
-      );
-      prepareDatabase(secrets);
-      expect(getStoredGlobalMailProxyUrl(mail)).toBe('http://localhost:7888');
-      expect(mail.db.select().from(mailSystemSettings).all()).toHaveLength(0);
-      setGlobalMailProxyUrl(mail, null);
-      prepareDatabase(secrets);
-      expect(getStoredGlobalMailProxyUrl(mail)).toBeNull();
-    } finally {
-      mail.close();
-    }
-  });
-
-  it('runs all three module migrations in one file with isolated tables and ledgers', () => {
+  it('initializes all active tables from the single baseline migration ledger', () => {
     const dataDir = createDataDir();
     const secrets = createSecrets(dataDir);
     const dbPath = prepareDatabase(secrets);
@@ -114,19 +85,20 @@ describe('unified database preparation', () => {
       expect(tables).toContain(MAIL_COLLECTOR_SYSTEM_SETTINGS_TABLE);
       expect(tables).toContain(WEBHOOK_HUB_SYSTEM_SETTINGS_TABLE);
       expect(tables).toContain('chat_gateway_system_settings');
-      expect(tables).not.toContain('system_settings');
-      expect(tables).toContain('__drizzle_migrations_mail_collector');
-      expect(tables).toContain(WEBHOOK_HUB_MIGRATIONS_TABLE);
-      expect(tables).toContain(CHAT_GATEWAY_MIGRATIONS_TABLE);
-
-      expect(reopenedMail.db.select().from(mailSystemSettings).all()).toHaveLength(0);
+      expect(tables).toContain(DATABASE_MIGRATIONS_TABLE);
+      expect(tables).not.toContain('__drizzle_migrations_mail_collector');
+      expect(tables).not.toContain('__drizzle_migrations_webhook_hub');
+      expect(tables).not.toContain('__drizzle_migrations_chat_gateway');
+      expect(tables).not.toContain('mg_legacy_imports');
+      expect(tables).not.toContain('archived_mail_sources');
+      expect(tables).not.toContain('mail_jobs');
       expect(
-        reopenedChat.db
-          .select()
-          .from(chatSystemSettings)
-          .all()
-          .map((row) => row.key),
-      ).not.toContain('default_proxy_url');
+        reopenedMail.client
+          .query<{ count: number }, []>(
+            `SELECT COUNT(*) AS count FROM "${DATABASE_MIGRATIONS_TABLE}"`,
+          )
+          .get()?.count,
+      ).toBe(1);
       expect(
         reopenedHub.db
           .select()
