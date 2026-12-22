@@ -357,7 +357,7 @@ describe('System One protocol client & dual gate', () => {
       seedReadyChatAi(runtime);
       setSystemOneConfig(
         runtime.db,
-        { localFastPathEnabled: false, baseUrl: 'https://api.typesafe.ai/v1', apiKey: 'ts_key' },
+        { baseUrl: 'https://api.typesafe.ai/v1', apiKey: 'ts_key' },
         runtime.secrets.encryptKey,
         NOW_MS,
       );
@@ -417,8 +417,8 @@ describe('System One protocol client & dual gate', () => {
           eventId: 'evt-shared',
           idempotencyKey: 'idem-shared',
           sender: { name: 'Linear', address: 'noreply@linear.example' },
-          title: 'Account notice',
-          content: `Contact ${secretEmail} for details.`,
+          title: 'Sign-in verification',
+          content: `Use alphanumeric verification code AB12-CD99 or contact ${secretEmail}.`,
         }),
         { origin: 'internal', sourceKey: 'inbox', receivedAt: '2026-12-21T08:00:01.000Z' },
       );
@@ -458,12 +458,6 @@ describe('three-tier fast-path routing pipeline', () => {
     });
     try {
       seedReadyChatAi(runtime);
-      setSystemOneConfig(
-        runtime.db,
-        { localFastPathEnabled: true },
-        runtime.secrets.encryptKey,
-        NOW_MS,
-      );
       createRoutingRule(
         runtime.db,
         routingRuleInputSchema.parse({
@@ -541,7 +535,6 @@ describe('three-tier fast-path routing pipeline', () => {
       setSystemOneConfig(
         runtime.db,
         {
-          localFastPathEnabled: false,
           baseUrl: 'https://api.typesafe.ai/v1',
           apiKey: 'ts_key',
         },
@@ -578,17 +571,38 @@ describe('three-tier fast-path routing pipeline', () => {
       expect(fastAudit?.ai.fastPath?.matched).toBe(true);
       expect(fastAudit?.ai.fallbackApplied).toBe(false);
 
-      // 2) Upstream error -> fail-open to Layer 2 Chat AI
+      // 2) Signal-free event skips System One completely and goes straight to Chat AI
+      calls.length = 0;
+      const skipRes = await runtime.processEvent(
+        makeEvent({
+          eventId: 'evt-skip-l1',
+          idempotencyKey: 'idem-skip-l1',
+          title: 'Weekly update',
+          content: 'Here is your weekly summary.',
+        }),
+        { origin: 'internal', sourceKey: 'inbox', receivedAt: '2026-12-21T08:00:02.000Z' },
+      );
+      expect(skipRes.status).toBe('dispatched');
+      expect(calls).toEqual(['https://chat.example.test/v1/chat/completions']);
+      const skipAudit = findEventAudit(runtime.db, skipRes.auditId);
+      expect(skipAudit?.ai.fastPath).toEqual({
+        layer: 'local',
+        matched: false,
+        reason: 'no_instant_signal',
+        latencyMs: 0,
+      });
+
+      // 3) Upstream error on escalated event -> fail-open to Layer 2 Chat AI
       calls.length = 0;
       nextSystemOne = () => new Response('upstream error', { status: 503 });
       const fallbackRes = await runtime.processEvent(
         makeEvent({
           eventId: 'evt-fallback',
           idempotencyKey: 'idem-fallback',
-          title: 'Weekly update',
-          content: 'Here is your weekly summary.',
+          title: 'Sign in to Linear',
+          content: 'Click https://linear.example/auth/magic to sign in.',
         }),
-        { origin: 'internal', sourceKey: 'inbox', receivedAt: '2026-12-21T08:00:02.000Z' },
+        { origin: 'internal', sourceKey: 'inbox', receivedAt: '2026-12-21T08:00:02.500Z' },
       );
       expect(fallbackRes.status).toBe('dispatched');
       expect(calls).toEqual([
@@ -599,9 +613,36 @@ describe('three-tier fast-path routing pipeline', () => {
       expect(fallbackAudit?.ai.status).toBe('ok');
       expect(fallbackAudit?.ai.fastPath?.matched).toBe(false);
       expect(fallbackAudit?.ai.fastPath?.error).toContain('503');
-      expect(dispatched[1]?.content).toContain('Handled by Chat AI');
+      expect(dispatched[2]?.content).toContain('Handled by Chat AI');
 
-      // 3) Rule explicitly excluding verification skips fast-path and calls Chat AI directly
+      // 4) routeSecurityAlerts: false skips System One for pure security alerts
+      calls.length = 0;
+      nextSystemOne = () => systemOneJsonResponse({ security: 0.99, kind: 'security_alert' });
+      setSystemOneConfig(
+        runtime.db,
+        { routeSecurityAlerts: false },
+        runtime.secrets.encryptKey,
+        NOW_MS,
+      );
+      const secRes = await runtime.processEvent(
+        makeEvent({
+          eventId: 'evt-sec-off',
+          idempotencyKey: 'idem-sec-off',
+          title: '新设备登录提醒',
+          content: '检测到您的账号在陌生设备登录。',
+        }),
+        { origin: 'internal', sourceKey: 'inbox', receivedAt: '2026-12-21T08:00:02.800Z' },
+      );
+      expect(secRes.status).toBe('dispatched');
+      expect(calls).toEqual(['https://chat.example.test/v1/chat/completions']);
+      expect(findEventAudit(runtime.db, secRes.auditId)?.ai.fastPath).toEqual({
+        layer: 'local',
+        matched: false,
+        reason: 'no_instant_signal',
+        latencyMs: 0,
+      });
+
+      // 5) Rule explicitly excluding verification skips fast-path and calls Chat AI directly
       calls.length = 0;
       nextSystemOne = () => systemOneJsonResponse({ verify: 0.99, kind: 'otp_code' });
       createRoutingRule(
@@ -648,11 +689,10 @@ describe('/api/systemone admin routes', () => {
       const app = createTestAdminApp(runtime);
       const cookie = adminCookieHeader(NOW_MS);
 
-      // 1) Defaults: Layer 0 & security alerts ON; Layer 1 OFF & untested
+      // 1) Defaults: security alerts ON; System One OFF & untested
       const getRes = await app.request('/api/systemone', { headers: { cookie } });
       expect(getRes.status).toBe(200);
       const initial = (await getRes.json()) as { ok: boolean; settings: SystemOneSettingsView };
-      expect(initial.settings.localFastPathEnabled).toBe(true);
       expect(initial.settings.routeSecurityAlerts).toBe(true);
       expect(initial.settings.enabled).toBe(false);
       expect(initial.settings.testState).toBe('untested');
@@ -762,7 +802,6 @@ describe('/api/systemone admin routes', () => {
         headers: { cookie, 'content-type': 'application/json' },
         body: JSON.stringify({
           enabled: true,
-          localFastPathEnabled: false,
           instantVerifyThreshold: 0.9,
           proxyUrl: 'http://***@127.0.0.1:7891',
         }),
@@ -795,7 +834,27 @@ describe('/api/systemone admin routes', () => {
       expect(seenTestBody).not.toContain('user@linear.example');
       expect(seenTestBody).toContain('{{EMAIL_');
 
-      // Clearing API key invalidates probe qualification and auto-disables Layer 1
+      // Non-instant message is filtered locally without calling System One
+      const callsBeforeSkip = externalCalls;
+      const skippedRes = await app.request('/api/systemone/test', {
+        method: 'POST',
+        headers: { cookie, 'content-type': 'application/json' },
+        body: JSON.stringify({
+          title: 'Weekly digest',
+          content: 'Here is your weekly project summary.',
+        }),
+      });
+      expect(skippedRes.status).toBe(200);
+      expect(await skippedRes.json()).toMatchObject({
+        layer: 'local',
+        matched: false,
+        reason: 'no_instant_signal',
+        skippedSystemOne: true,
+        skipReason: 'local_filtered',
+      });
+      expect(externalCalls).toBe(callsBeforeSkip);
+
+      // Clearing API key invalidates probe qualification and auto-disables System One
       const clearRes = await app.request('/api/systemone', {
         method: 'PUT',
         headers: { cookie, 'content-type': 'application/json' },

@@ -24,7 +24,6 @@ export const SYSTEM_ONE_LIMITS = {
 
 export const SYSTEM_ONE_DEFAULTS = {
   enabled: false,
-  localFastPathEnabled: true,
   baseUrl: 'https://api.typesafe.ai/v1',
   model: 'jev-latest',
   timeoutMs: 1500,
@@ -63,7 +62,6 @@ export const systemOneBaseUrlSchema = z
 
 export const systemOneSettingsInputSchema = z.strictObject({
   enabled: z.boolean().optional(),
-  localFastPathEnabled: z.boolean().optional(),
   baseUrl: systemOneBaseUrlSchema.optional(),
   model: z.string().trim().min(1).max(SYSTEM_ONE_LIMITS.modelMaxChars).optional(),
   apiKey: z.string().trim().max(SYSTEM_ONE_LIMITS.apiKeyMaxChars).optional(),
@@ -84,7 +82,6 @@ export type SystemOneSettingsInput = z.infer<typeof systemOneSettingsInputSchema
 
 export interface SystemOneSettingsView {
   enabled: boolean;
-  localFastPathEnabled: boolean;
   baseUrl: string;
   model: string;
   hasApiKey: boolean;
@@ -140,7 +137,11 @@ export type SystemOneTestRequest = z.infer<typeof systemOneTestRequestSchema>;
 
 export type FastPathLayer = 'local' | 'systemone';
 export type FastPathReason =
-  'trusted_otp' | 'systemone_instant_verify' | 'systemone_security_alert';
+  | 'trusted_otp'
+  | 'systemone_instant_verify'
+  | 'systemone_security_alert'
+  | 'no_instant_signal'
+  | 'hard_disqualified';
 
 export interface SystemOneDecisionSummary {
   model: string;
@@ -162,7 +163,7 @@ export interface SystemOneTestResult {
   decision?: SystemOneDecisionSummary;
   redactionTypes: string[];
   skippedSystemOne?: boolean;
-  skipReason?: 'disabled' | 'untested';
+  skipReason?: 'disabled' | 'untested' | 'local_filtered';
   error?: string;
 }
 

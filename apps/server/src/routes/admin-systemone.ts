@@ -10,7 +10,7 @@ import type { Hono } from 'hono';
 import { classifyEventWithSystemOne, probeSystemOneEndpoint } from '../ai/systemone';
 import { createAiProviderFetch } from '../outbound-proxy';
 import type { WebhookHubRuntime } from '../runtime';
-import { classifyLocalInstantEvent } from '../routing/otp-detection';
+import { triageLocalEvent } from '../routing/otp-detection';
 import {
   beginSystemOneProbe,
   getDefaultProxyUrl,
@@ -180,26 +180,40 @@ export function registerAdminSystemOneRoutes(app: Hono, runtime: WebhookHubRunti
       title: parsed.data.title,
       content: parsed.data.content,
     };
-    if (config.localFastPathEnabled) {
-      const localVerdict = classifyLocalInstantEvent(eventBase);
-      if (localVerdict) {
-        return c.json({
-          ok: true,
-          layer: 'local' as const,
-          matched: true,
-          reason: localVerdict.reason,
-          latencyMs: 0,
-          redactionTypes: [],
-        });
-      }
+    const systemOneReady = config.enabled && config.qualified;
+    const triage = triageLocalEvent(eventBase, {
+      routeSecurityAlerts: config.routeSecurityAlerts,
+    });
+    if (triage.decision === 'direct') {
+      return c.json({
+        ok: true,
+        layer: 'local' as const,
+        matched: true,
+        reason: triage.reason,
+        latencyMs: 0,
+        redactionTypes: [],
+      });
+    }
+    if (triage.decision === 'chat' && systemOneReady) {
+      return c.json({
+        ok: true,
+        layer: 'local' as const,
+        matched: false,
+        reason: triage.reason,
+        latencyMs: 0,
+        redactionTypes: [],
+        skippedSystemOne: true,
+        skipReason: 'local_filtered' as const,
+      });
     }
 
     // Never call external System One when Layer 1 is disabled or not yet qualified by a probe.
-    if (!config.enabled || !config.qualified) {
+    if (!systemOneReady) {
       return c.json({
         ok: true,
         layer: 'none' as const,
         matched: false,
+        ...(triage.decision === 'chat' ? { reason: triage.reason } : {}),
         latencyMs: 0,
         redactionTypes: [],
         skippedSystemOne: true,

@@ -7,11 +7,7 @@ import { runAuditRetentionPass } from '../../src/audit/retention';
 import { findEventAudit, listEventAudits, readAuditRawPayload } from '../../src/audit/store';
 import { createRoutingRule } from '../../src/routing/store';
 import { routingRuleInputSchema, type RoutingRuleInput } from '../../src/routing/types';
-import {
-  setAuditRetentionDays,
-  setInternalMailRetention,
-  setSystemOneConfig,
-} from '../../src/settings';
+import { setAuditRetentionDays, setInternalMailRetention } from '../../src/settings';
 import type { DetectedSpan, RedactionDetector } from '../../src/redaction/types';
 import {
   createFakeChatGatewayPort,
@@ -102,7 +98,9 @@ function seedRule(
     routingRuleInputSchema.parse({
       name: 'Alert route',
       targetChannelAlias: 'alerts',
-      ...(overrides.aiPolicy === 'skip_fast_path' ? {} : { mode: 'ai_organize' }),
+      ...(overrides.aiPolicy === 'skip_fast_path' || overrides.mode === 'direct'
+        ? {}
+        : { mode: 'ai_organize', aiPolicy: 'force_on' }),
       messageTemplate: '{{event.title}}\n\n{{event.content}}',
       ...overrides,
     }),
@@ -111,13 +109,6 @@ function seedRule(
 }
 
 function seedAi(runtime: ReturnType<typeof createTestRuntime>) {
-  // These tests exercise Layer 2 Chat AI redaction, suppression, and restoration on OTP fixtures.
-  setSystemOneConfig(
-    runtime.db,
-    { localFastPathEnabled: false },
-    runtime.secrets.encryptKey,
-    NOW_MS,
-  );
   seedQualifiedAiProvider(runtime, { timeoutMs: 2000 }, { enableMaster: true, nowMs: NOW_MS });
 }
 
@@ -215,6 +206,7 @@ describe('hub event processor', () => {
           name: 'Mail',
           targetChannelAlias: 'alerts',
           mode: 'ai_organize',
+          aiPolicy: 'force_on',
         }),
         NOW_MS,
       );

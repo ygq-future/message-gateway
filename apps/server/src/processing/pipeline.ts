@@ -37,7 +37,7 @@ import {
   selectRoutes,
 } from '../routing/engine';
 import { getPushLocale } from '../routing/locale';
-import { classifyLocalInstantEvent } from '../routing/otp-detection';
+import { triageLocalEvent } from '../routing/otp-detection';
 import { isSourceNotificationPaused, sourceRefFromEvent } from '../routing/source-binding';
 import { listEnabledRoutingRules } from '../routing/store';
 import type { RoutingAiPolicy, RoutingRule } from '../routing/types';
@@ -301,23 +301,28 @@ export async function processEvent(
   try {
     if (promptPolicy && aiPolicy === 'inherit' && canFastPathCandidates(candidates)) {
       const systemOneConfig = getSystemOneConfig(deps.db, deps.secrets.encryptKey);
-      if (systemOneConfig.localFastPathEnabled) {
-        const localVerdict = classifyLocalInstantEvent(event);
-        if (localVerdict) {
+      const systemOneReady =
+        systemOneConfig.enabled && systemOneConfig.qualified && deps.classifyFastPath !== undefined;
+      const triage = triageLocalEvent(event, {
+        routeSecurityAlerts: systemOneConfig.routeSecurityAlerts,
+      });
+      if (triage.decision === 'direct') {
+        fastPath = {
+          layer: 'local',
+          matched: true,
+          reason: triage.reason,
+          latencyMs: 0,
+        };
+      } else if (triage.decision === 'chat') {
+        if (systemOneReady) {
           fastPath = {
             layer: 'local',
-            matched: true,
-            reason: localVerdict.reason,
+            matched: false,
+            reason: triage.reason,
             latencyMs: 0,
           };
         }
-      }
-      if (
-        !fastPath &&
-        systemOneConfig.enabled &&
-        systemOneConfig.qualified &&
-        deps.classifyFastPath
-      ) {
+      } else if (systemOneReady && deps.classifyFastPath) {
         const classification = await deps.classifyFastPath(event, { retainRedaction: true });
         fastPath = buildFastPathStageFromSystemOne(classification);
         fastPathReports = classification.reports;

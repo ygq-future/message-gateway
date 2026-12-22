@@ -267,7 +267,6 @@ export class SystemOneNotReadyError extends Error {
 
 export interface SystemOneRuntimeConfig {
   enabled: boolean;
-  localFastPathEnabled: boolean;
   baseUrl: string;
   model: string;
   apiKey: string | null;
@@ -319,7 +318,6 @@ export function getSystemOneConfig(
   const record = readStoredSystemOneRaw(handle);
   const shape = systemOneSettingsInputSchema.shape;
   const enabled = shape.enabled.safeParse(record.enabled);
-  const localFastPathEnabled = shape.localFastPathEnabled.safeParse(record.localFastPathEnabled);
   const baseUrl = shape.baseUrl.safeParse(record.baseUrl);
   const model = shape.model.safeParse(record.model);
   const timeoutMs = shape.timeoutMs.safeParse(record.timeoutMs);
@@ -369,10 +367,6 @@ export function getSystemOneConfig(
   return {
     enabled:
       enabled.success && enabled.data !== undefined ? enabled.data : SYSTEM_ONE_DEFAULTS.enabled,
-    localFastPathEnabled:
-      localFastPathEnabled.success && localFastPathEnabled.data !== undefined
-        ? localFastPathEnabled.data
-        : SYSTEM_ONE_DEFAULTS.localFastPathEnabled,
     baseUrl: effectiveBaseUrl,
     model: model.success && model.data !== undefined ? model.data : SYSTEM_ONE_DEFAULTS.model,
     apiKey,
@@ -413,7 +407,6 @@ export function getSystemOneConfig(
 export function toSystemOneSettingsView(config: SystemOneRuntimeConfig): SystemOneSettingsView {
   return {
     enabled: config.enabled,
-    localFastPathEnabled: config.localFastPathEnabled,
     baseUrl: config.baseUrl,
     model: config.model,
     hasApiKey: Boolean(config.apiKey),
@@ -518,7 +511,6 @@ export function setSystemOneConfig(
 
   const stored = {
     enabled: nextEnabled,
-    localFastPathEnabled: parsed.localFastPathEnabled ?? existing.localFastPathEnabled,
     baseUrl: nextBaseUrl,
     model: nextModel,
     apiKeyEnc,

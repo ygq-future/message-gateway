@@ -17,7 +17,6 @@ import {
 
 const SETTINGS: SystemOneSettingsView = {
   enabled: true,
-  localFastPathEnabled: true,
   baseUrl: 'https://api.typesafe.ai/v1',
   model: 'jev-latest',
   hasApiKey: true,
@@ -202,7 +201,51 @@ describe('SystemOnePanelView', () => {
     expect(html).toContain('未测试');
     expect(html).toContain('未设置（远程端点必填）');
     expect(html).toContain('请先填写并保存 API Key，再探测连通性后才能开启。');
-    expect(html).toContain('Layer 1 未开启，仅完成了 Layer 0 本地判定。');
+    expect(html).toContain('System One 未开启，仅完成了本地预筛。');
+    expect(html).not.toContain('Layer 0');
+  });
+
+  it('shows local pre-screen skip explanation when System One was intentionally skipped', () => {
+    const html = renderWithUi(
+      <SystemOnePanelView
+        settings={SETTINGS}
+        draft={toSystemOneDraft(SETTINGS)}
+        fieldErrors={{}}
+        globalProxyUrl={null}
+        dirty={false}
+        saving={false}
+        clearingKey={false}
+        probing={false}
+        refreshing={false}
+        saveError={null}
+        probeResult={null}
+        test={{
+          sourceType: 'email',
+          title: 'Weekly digest',
+          content: 'Summary of this week',
+          busy: false,
+          result: {
+            layer: 'local',
+            matched: false,
+            reason: 'no_instant_signal',
+            latencyMs: 0,
+            redactionTypes: [],
+            skippedSystemOne: true,
+            skipReason: 'local_filtered',
+          },
+          error: null,
+        }}
+        onChange={() => {}}
+        onRefresh={() => {}}
+        onSave={() => {}}
+        onClearApiKey={() => {}}
+        onProbe={() => {}}
+        onTestChange={() => {}}
+        onRunTest={() => {}}
+      />,
+    );
+    expect(html).toContain('无直通信号（跳过复判）');
+    expect(html).toContain('本地预筛判定非即时直通消息，已跳过 System One 并直交 Chat AI。');
   });
 });
 
@@ -307,7 +350,7 @@ describe('AuditDetailContent fastPath stage', () => {
         onPurgeMail={noop}
       />,
     );
-    expect(html).toContain('Layer 1 System One');
+    expect(html).toContain('System One');
     expect(html).toContain('直通跳过 Chat AI');
     expect(html).toContain('即时验证直通');
     expect(html).toContain('318ms');
@@ -355,6 +398,6 @@ describe('AuditDetailContent fastPath stage', () => {
       />,
     );
     expect(html).toContain('直通送达');
-    expect(html).toContain('Layer 1 System One');
+    expect(html).toContain('System One');
   });
 });

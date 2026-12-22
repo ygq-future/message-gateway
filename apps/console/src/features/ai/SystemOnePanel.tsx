@@ -108,7 +108,6 @@ export function SystemOnePanelView({
   onRunTest,
 }: SystemOnePanelViewProps) {
   const { t } = useI18n();
-  const anyActive = draft.localFastPathEnabled || draft.enabled;
   const busy = saving || clearingKey || probing;
   const hasErrors = Object.keys(fieldErrors).length > 0;
   const connectionDirty = isSystemOneConnectionDirty(draft, settings);
@@ -139,8 +138,8 @@ export function SystemOnePanelView({
             </span>
             <div className="flex flex-wrap items-center gap-2">
               <h2 className="text-sm font-semibold text-fg">{t('hub.ai.fastPath.title')}</h2>
-              <Badge tone={anyActive ? 'success' : 'neutral'} dot>
-                {t(anyActive ? 'hub.ai.fastPath.badgeActive' : 'hub.ai.fastPath.badgeOff')}
+              <Badge tone={draft.enabled ? 'success' : 'neutral'} dot>
+                {t(draft.enabled ? 'hub.ai.fastPath.badgeActive' : 'hub.ai.fastPath.badgeOff')}
               </Badge>
               <Badge tone={SYSTEM_ONE_TEST_STATE_TONES[settings.testState]} dot>
                 {t(SYSTEM_ONE_TEST_STATE_LABEL_KEYS[settings.testState])}
@@ -182,15 +181,6 @@ export function SystemOnePanelView({
         </div>
 
         <div className="grid gap-2.5 border-t border-border/70 pt-3 md:grid-cols-2">
-          <div className="rounded-md border border-border bg-subtle/35 p-2.5">
-            <Switch
-              checked={draft.localFastPathEnabled}
-              disabled={busy}
-              onCheckedChange={(localFastPathEnabled) => onChange({ localFastPathEnabled })}
-              label={t('hub.ai.fastPath.localTitle')}
-              description={t('hub.ai.fastPath.localHint')}
-            />
-          </div>
           <div className="flex flex-col gap-1.5 rounded-md border border-border bg-subtle/35 p-2.5">
             <Switch
               checked={draft.enabled}
@@ -200,6 +190,15 @@ export function SystemOnePanelView({
               description={t('hub.ai.fastPath.systemOneHint')}
             />
             {layer1LockHint ? <p className="text-[11px] text-warning">{layer1LockHint}</p> : null}
+          </div>
+          <div className="flex flex-col gap-1.5 rounded-md border border-border bg-subtle/35 p-2.5">
+            <Switch
+              checked={draft.routeSecurityAlerts}
+              disabled={busy}
+              onCheckedChange={(routeSecurityAlerts) => onChange({ routeSecurityAlerts })}
+              label={t('hub.ai.fastPath.field.routeSecurityAlerts')}
+              description={t('hub.ai.fastPath.field.routeSecurityAlertsHint')}
+            />
           </div>
         </div>
 
@@ -363,13 +362,6 @@ export function SystemOnePanelView({
         </div>
 
         <div className="flex flex-col gap-2.5 border-t border-border/70 pt-3">
-          <Switch
-            checked={draft.routeSecurityAlerts}
-            disabled={busy}
-            onCheckedChange={(routeSecurityAlerts) => onChange({ routeSecurityAlerts })}
-            label={t('hub.ai.fastPath.field.routeSecurityAlerts')}
-            description={t('hub.ai.fastPath.field.routeSecurityAlertsHint')}
-          />
           <ProxyFields
             mode={draft.proxyMode}
             url={draft.proxyUrl}
@@ -545,9 +537,11 @@ export function SystemOnePanelView({
             {test.result.skippedSystemOne ? (
               <p className="text-fg-muted">
                 {t(
-                  test.result.skipReason === 'untested'
-                    ? 'hub.ai.fastPath.test.skippedUntested'
-                    : 'hub.ai.fastPath.test.skippedDisabled',
+                  test.result.skipReason === 'local_filtered'
+                    ? 'hub.ai.fastPath.test.skippedLocalFiltered'
+                    : test.result.skipReason === 'untested'
+                      ? 'hub.ai.fastPath.test.skippedUntested'
+                      : 'hub.ai.fastPath.test.skippedDisabled',
                 )}
               </p>
             ) : null}

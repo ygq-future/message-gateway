@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import {
-  classifyLocalInstantEvent,
   detectTrustedOtpCode,
+  triageLocalEvent,
   TRUSTED_OTP_MAX_CONTENT_CHARS,
 } from '../../src/routing/otp-detection';
 
@@ -52,16 +52,16 @@ describe('high-trust Layer 0 OTP detection', () => {
 
     for (const item of cases) {
       expect(detectTrustedOtpCode(item)).toBe(item.expected);
-      expect(classifyLocalInstantEvent(item)).toEqual({
-        matched: true,
+      expect(triageLocalEvent(item)).toEqual({
+        decision: 'direct',
         reason: 'trusted_otp',
         otpCode: item.expected,
       });
     }
   });
 
-  it('rejects lookalike spam, marketing, order, pickup, CI, and bare code/verify messages', () => {
-    const negatives: Array<{ title: string; content: string }> = [
+  it('sends hard-disqualified and signal-free messages straight to Chat AI', () => {
+    const hardDisqualified: Array<{ title: string; content: string }> = [
       {
         title: 'Order Confirmation #482913',
         content: 'Thanks for your purchase! Your order code is 482913.',
@@ -91,8 +91,24 @@ describe('high-trust Layer 0 OTP detection', () => {
         content: 'Workflow verify-build failed on main branch. Exit code 1234.',
       },
       {
+        title: 'Dependabot security alert',
+        content: 'Security alert for lodash (CVE-2026-1234).',
+      },
+    ];
+
+    for (const item of hardDisqualified) {
+      expect(detectTrustedOtpCode(item)).toBeUndefined();
+      expect(triageLocalEvent(item)).toEqual({ decision: 'chat', reason: 'hard_disqualified' });
+    }
+
+    const noSignal: Array<{ title: string; content: string }> = [
+      {
         title: 'Verify your email preferences',
         content: 'Click to update your subscription settings for weekly deals.',
+      },
+      {
+        title: 'Verify your email preferences',
+        content: 'Update settings at https://example.com/settings/email-preferences.',
       },
       {
         title: 'Short mail',
@@ -102,6 +118,20 @@ describe('high-trust Layer 0 OTP detection', () => {
         title: 'Code review',
         content: 'Please check code 4040 in PR #12.',
       },
+      {
+        title: 'Weekly update',
+        content: 'Here is your weekly product summary.',
+      },
+    ];
+
+    for (const item of noSignal) {
+      expect(detectTrustedOtpCode(item)).toBeUndefined();
+      expect(triageLocalEvent(item)).toEqual({ decision: 'chat', reason: 'no_instant_signal' });
+    }
+  });
+
+  it('escalates ambiguous auth/verify/security candidates and couples security alerts to routeSecurityAlerts', () => {
+    const ambiguousOtpCases = [
       {
         title: '登录验证',
         content: '验证码 123456，如失效请使用备用验证码 654321。',
@@ -114,11 +144,41 @@ describe('high-trust Layer 0 OTP detection', () => {
         title: 'Too long',
         content: `Your verification code is 654321 ${'a'.repeat(TRUSTED_OTP_MAX_CONTENT_CHARS)}`,
       },
+      {
+        title: 'One-time code',
+        content: 'Your verification code is AB12-CD99.',
+      },
     ];
-
-    for (const item of negatives) {
+    for (const item of ambiguousOtpCases) {
       expect(detectTrustedOtpCode(item)).toBeUndefined();
-      expect(classifyLocalInstantEvent(item)).toBeUndefined();
+      expect(triageLocalEvent(item)).toEqual({ decision: 'escalate', signals: ['otp_like'] });
     }
+
+    expect(
+      triageLocalEvent({
+        title: 'Sign in to Linear',
+        content: 'Click https://linear.example/auth/magic to sign in.',
+      }),
+    ).toEqual({ decision: 'escalate', signals: ['verify_link'] });
+
+    const securityAlert = {
+      title: '新设备登录提醒',
+      content: '检测到您的账号在陌生设备登录，如非本人操作请立即修改密码。',
+    };
+    expect(triageLocalEvent(securityAlert)).toEqual({
+      decision: 'escalate',
+      signals: ['security_alert'],
+    });
+    expect(triageLocalEvent(securityAlert, { routeSecurityAlerts: false })).toEqual({
+      decision: 'chat',
+      reason: 'no_instant_signal',
+    });
+
+    expect(
+      triageLocalEvent({
+        title: 'Security alert: unauthorized order',
+        content: 'A new device signed in and placed order confirmation #12345.',
+      }),
+    ).toEqual({ decision: 'escalate', signals: ['security_alert'] });
   });
 });

@@ -13,7 +13,6 @@ import type { ProxyMode } from '@mg/shared';
 
 export interface SystemOneDraft {
   enabled: boolean;
-  localFastPathEnabled: boolean;
   baseUrl: string;
   model: string;
   apiKey: string;
@@ -49,6 +48,8 @@ export const FAST_PATH_REASON_LABEL_KEYS = {
   trusted_otp: 'hub.ai.fastPath.reason.trusted_otp',
   systemone_instant_verify: 'hub.ai.fastPath.reason.systemone_instant_verify',
   systemone_security_alert: 'hub.ai.fastPath.reason.systemone_security_alert',
+  no_instant_signal: 'hub.ai.fastPath.reason.no_instant_signal',
+  hard_disqualified: 'hub.ai.fastPath.reason.hard_disqualified',
 } as const satisfies Record<FastPathReason, string>;
 
 export const SYSTEM_ONE_TEST_STATE_LABEL_KEYS = {
@@ -92,8 +93,6 @@ export const SYSTEM_ONE_TEST_SOURCES = [
 export function toSystemOneDraft(settings: SystemOneSettingsView | null): SystemOneDraft {
   return {
     enabled: settings?.enabled ?? SYSTEM_ONE_DEFAULTS.enabled,
-    localFastPathEnabled:
-      settings?.localFastPathEnabled ?? SYSTEM_ONE_DEFAULTS.localFastPathEnabled,
     baseUrl: settings?.baseUrl ?? SYSTEM_ONE_DEFAULTS.baseUrl,
     model: settings?.model ?? SYSTEM_ONE_DEFAULTS.model,
     apiKey: '',
@@ -139,7 +138,6 @@ export function isSystemOneDirty(
   if (!saved) return false;
   return (
     draft.enabled !== saved.enabled ||
-    draft.localFastPathEnabled !== saved.localFastPathEnabled ||
     draft.baseUrl.trim() !== saved.baseUrl ||
     draft.model.trim() !== saved.model ||
     draft.apiKey.trim().length > 0 ||
@@ -183,7 +181,6 @@ export function toSystemOnePayload(draft: SystemOneDraft): SystemOneSettingsInpu
   const trimmedKey = draft.apiKey.trim();
   const payload: SystemOneSettingsInput = {
     enabled: draft.enabled,
-    localFastPathEnabled: draft.localFastPathEnabled,
     baseUrl: draft.baseUrl.trim(),
     model: draft.model.trim(),
     timeoutMs: timeoutMs ?? SYSTEM_ONE_DEFAULTS.timeoutMs,

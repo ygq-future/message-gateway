@@ -100,17 +100,14 @@ export const hubAiZhCn = {
   'ai.policy.error.required': '此段内容不能为空',
   'ai.policy.error.tooLong': '每段最多 {max} 个字符',
 
-  // AI fast-path gate (Layer 0 + System One)
+  // AI fast-path gate (built-in local pre-screen + System One)
   'ai.tabs.fastPath': '快判分流',
   'ai.fastPath.title': '即时消息快判',
   'ai.fastPath.badgeActive': '快判运行中',
-  'ai.fastPath.badgeOff': '未启用',
-  'ai.fastPath.localTitle': 'Layer 0 · 本地高置信验证码直通',
-  'ai.fastPath.localHint':
-    '零外发、0ms：仅当短消息含唯一显式认证码且无促销/订单/取件等干扰词时直通推送。',
-  'ai.fastPath.systemOneTitle': 'Layer 1 · System One 语义快判',
+  'ai.fastPath.badgeOff': '仅本地直通',
+  'ai.fastPath.systemOneTitle': '启用 System One 语义复判',
   'ai.fastPath.systemOneHint':
-    '脱敏后调用 POST /v1/systemone（兼容 TypeSafe Jev 与自托管 Laya）；超时或失败自动降级至 Chat AI。',
+    '本地高置信验证码自动直通、明显无关消息自动跳过本层直交 Chat AI；仅疑似验证/登录/安全消息脱敏后调用 POST /v1/systemone。超时或失败自动回落 Chat AI。',
   'ai.fastPath.field.baseUrl': 'Base URL',
   'ai.fastPath.field.model': '模型',
   'ai.fastPath.field.apiKey': 'API Key',
@@ -124,12 +121,14 @@ export const hubAiZhCn = {
   'ai.fastPath.testState.stale': '配置已变更，需重测',
   'ai.fastPath.lockedNeedKey': '请先填写并保存 API Key，再探测连通性后才能开启。',
   'ai.fastPath.lockedNeedSave': '检测到连接配置有未保存修改，请先保存后再探测连通性。',
-  'ai.fastPath.lockedNeedProbe': '请先点击「探测连通性」并通过测试后才能开启 Layer 1。',
-  'ai.fastPath.test.layer.local': 'Layer 0 本地',
-  'ai.fastPath.test.layer.systemone': 'Layer 1 System One',
+  'ai.fastPath.lockedNeedProbe': '请先点击「探测连通性」并通过测试后才能开启。',
+  'ai.fastPath.test.layer.local': '本地预筛',
+  'ai.fastPath.test.layer.systemone': 'System One',
   'ai.fastPath.test.layer.none': '未调用外部 API',
-  'ai.fastPath.test.skippedDisabled': 'Layer 1 未开启，仅完成了 Layer 0 本地判定。',
-  'ai.fastPath.test.skippedUntested': 'Layer 1 尚未通过探测测试，仅完成了 Layer 0 本地判定。',
+  'ai.fastPath.test.skippedDisabled': 'System One 未开启，仅完成了本地预筛。',
+  'ai.fastPath.test.skippedUntested': 'System One 尚未通过探测测试，仅完成了本地预筛。',
+  'ai.fastPath.test.skippedLocalFiltered':
+    '本地预筛判定非即时直通消息，已跳过 System One 并直交 Chat AI。',
   'ai.fastPath.clearApiKey': '清除密钥',
   'ai.fastPath.apiKeyCleared': 'API Key 已清除',
   'ai.fastPath.field.timeoutMs': '超时（ms）',
@@ -137,7 +136,7 @@ export const hubAiZhCn = {
   'ai.fastPath.field.securityThreshold': '安全告警阈值',
   'ai.fastPath.field.routeSecurityAlerts': '同时直通紧急安全告警',
   'ai.fastPath.field.routeSecurityAlertsHint':
-    '命中新设备登录、关闭 2FA 等高置信告警时同样跳过 Chat AI。',
+    '开启后，疑似新设备登录、关闭 2FA 等告警会交由 System One 复判并在高置信时直通；关闭时纯安全告警跳过 System One。',
   'ai.fastPath.save': '保存配置',
   'ai.fastPath.saving': '保存中…',
   'ai.fastPath.savedToast': '快判配置已保存',
@@ -165,6 +164,8 @@ export const hubAiZhCn = {
   'ai.fastPath.reason.trusted_otp': '本地高置信 OTP',
   'ai.fastPath.reason.systemone_instant_verify': '即时验证直通',
   'ai.fastPath.reason.systemone_security_alert': '安全告警直通',
+  'ai.fastPath.reason.no_instant_signal': '无直通信号（跳过复判）',
+  'ai.fastPath.reason.hard_disqualified': '命中非认证规则（跳过复判）',
   'ai.fastPath.test.title': '脱敏快判测试',
   'ai.fastPath.test.hint': '发送前经由真实脱敏管道替换为占位符，不会外发明文验证码。',
   'ai.fastPath.test.sourceType': '来源类型',
@@ -344,17 +345,14 @@ export const hubAiEnUs = {
   'ai.policy.error.required': 'This section cannot be empty',
   'ai.policy.error.tooLong': 'Each section holds at most {max} characters',
 
-  // AI fast-path gate (Layer 0 + System One)
+  // AI fast-path gate (built-in local pre-screen + System One)
   'ai.tabs.fastPath': 'Fast-path gate',
   'ai.fastPath.title': 'Instant message fast-path',
   'ai.fastPath.badgeActive': 'Active',
-  'ai.fastPath.badgeOff': 'Off',
-  'ai.fastPath.localTitle': 'Layer 0 · Trusted local OTP bypass',
-  'ai.fastPath.localHint':
-    'Zero egress, 0ms: bypasses Chat AI only when a short message has a unique explicit auth code and no promo/order/pickup terms.',
-  'ai.fastPath.systemOneTitle': 'Layer 1 · System One semantic gate',
+  'ai.fastPath.badgeOff': 'Local only',
+  'ai.fastPath.systemOneTitle': 'Enable System One semantic check',
   'ai.fastPath.systemOneHint':
-    'Calls POST /v1/systemone after local redaction (TypeSafe Jev or self-hosted Laya); timeouts and errors fall through to Chat AI.',
+    'Trusted OTPs bypass automatically and clearly non-instant messages skip straight to Chat AI; only ambiguous verify/login/security candidates call POST /v1/systemone after redaction. Timeouts and errors fall through to Chat AI.',
   'ai.fastPath.field.baseUrl': 'Base URL',
   'ai.fastPath.field.model': 'Model',
   'ai.fastPath.field.apiKey': 'API Key',
@@ -368,13 +366,15 @@ export const hubAiEnUs = {
   'ai.fastPath.testState.stale': 'Stale — re-probe',
   'ai.fastPath.lockedNeedKey': 'Enter and save an API Key, then pass the probe before enabling.',
   'ai.fastPath.lockedNeedSave': 'Save connection changes before running the connectivity probe.',
-  'ai.fastPath.lockedNeedProbe': 'Pass the connectivity probe before enabling Layer 1.',
-  'ai.fastPath.test.layer.local': 'Layer 0 Local',
-  'ai.fastPath.test.layer.systemone': 'Layer 1 System One',
+  'ai.fastPath.lockedNeedProbe': 'Pass the connectivity probe before enabling.',
+  'ai.fastPath.test.layer.local': 'Local pre-screen',
+  'ai.fastPath.test.layer.systemone': 'System One',
   'ai.fastPath.test.layer.none': 'No external call',
-  'ai.fastPath.test.skippedDisabled': 'Layer 1 is off — only Layer 0 local check ran.',
+  'ai.fastPath.test.skippedDisabled': 'System One is off — only local pre-screen ran.',
   'ai.fastPath.test.skippedUntested':
-    'Layer 1 has not passed probe — only Layer 0 local check ran.',
+    'System One has not passed probe — only local pre-screen ran.',
+  'ai.fastPath.test.skippedLocalFiltered':
+    'Local pre-screen classified this as non-instant — skipped System One and sent to Chat AI.',
   'ai.fastPath.clearApiKey': 'Clear key',
   'ai.fastPath.apiKeyCleared': 'API key cleared',
   'ai.fastPath.field.timeoutMs': 'Timeout (ms)',
@@ -382,7 +382,7 @@ export const hubAiEnUs = {
   'ai.fastPath.field.securityThreshold': 'Security alert threshold',
   'ai.fastPath.field.routeSecurityAlerts': 'Also bypass urgent security alerts',
   'ai.fastPath.field.routeSecurityAlertsHint':
-    'Bypass Chat AI for high-confidence new-device login or 2FA-disabled alerts.',
+    'When enabled, ambiguous new-device login or 2FA-disabled alerts escalate to System One and bypass Chat AI when confident; when off, pure security alerts skip System One.',
   'ai.fastPath.save': 'Save settings',
   'ai.fastPath.saving': 'Saving…',
   'ai.fastPath.savedToast': 'Fast-path settings saved',
@@ -410,6 +410,8 @@ export const hubAiEnUs = {
   'ai.fastPath.reason.trusted_otp': 'Local trusted OTP',
   'ai.fastPath.reason.systemone_instant_verify': 'Instant verify bypass',
   'ai.fastPath.reason.systemone_security_alert': 'Security alert bypass',
+  'ai.fastPath.reason.no_instant_signal': 'No instant signal (skipped)',
+  'ai.fastPath.reason.hard_disqualified': 'Non-auth match (skipped)',
   'ai.fastPath.test.title': 'Redacted fast-path test',
   'ai.fastPath.test.hint':
     'Masked through the production Vault boundary before sending so plaintext OTPs never leave the host.',
