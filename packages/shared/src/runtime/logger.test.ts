@@ -4,6 +4,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'bun:test';
 import { createServiceLogger } from '../index';
 import { appendLogChunk, rotateLogFileIfNeeded } from './log-files';
+import { formatLogTimestamp } from './logger';
 
 const tempDirs: string[] = [];
 
@@ -21,6 +22,19 @@ afterEach(() => {
 });
 
 describe('@mg/shared log governance', () => {
+  it('formats log timestamps in the process local timezone with round-trippable ISO offset', () => {
+    const sampleMs = Date.parse('2026-12-22T06:27:49.457Z');
+    const date = new Date(sampleMs);
+    const formatted = formatLogTimestamp(sampleMs);
+    const pad = (value: number, width = 2): string => String(value).padStart(width, '0');
+    const expectedPrefix =
+      `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}` +
+      `T${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}.${pad(date.getMilliseconds(), 3)}`;
+    expect(formatted.startsWith(expectedPrefix)).toBe(true);
+    expect(formatted).toMatch(/(?:Z|[+-]\d{2}:\d{2})$/);
+    expect(Date.parse(formatted)).toBe(sampleMs);
+  });
+
   it('aggregates repeated WARN/ERROR lines and flushes a repeat summary', () => {
     let clock = Date.parse('2026-12-10T08:00:00.000Z');
     const events: Array<{ level: string; line: string }> = [];

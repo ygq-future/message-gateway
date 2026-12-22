@@ -144,6 +144,24 @@ function formatFieldValue(key: string, value: unknown): string {
   }
 }
 
+/**
+ * Formats an epoch millisecond timestamp in the process's local timezone (OS clock in dev,
+ * container `TZ` / `/etc/localtime` in Docker) as an ISO 8601 string with explicit offset.
+ */
+export function formatLogTimestamp(ms: number): string {
+  const date = new Date(ms);
+  const pad = (value: number, width = 2): string => String(value).padStart(width, '0');
+  const localOffsetMinutes = -date.getTimezoneOffset();
+  const suffix =
+    localOffsetMinutes === 0
+      ? 'Z'
+      : `${localOffsetMinutes > 0 ? '+' : '-'}${pad(Math.floor(Math.abs(localOffsetMinutes) / 60))}:${pad(Math.abs(localOffsetMinutes) % 60)}`;
+  return (
+    `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}` +
+    `T${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}.${pad(date.getMilliseconds(), 3)}${suffix}`
+  );
+}
+
 export function formatLogLine(
   timestampIso: string,
   level: Exclude<LogLevel, 'silent'>,
@@ -219,7 +237,7 @@ export function createServiceLogger(options: CreateServiceLoggerOptions): Servic
   ): void => {
     const merged = repeatCount > 0 ? { ...fields, repeated: repeatCount } : fields;
     const line = formatLogLine(
-      new Date(now()).toISOString(),
+      formatLogTimestamp(now()),
       lvl,
       options.service,
       scope,

@@ -407,7 +407,9 @@ describe('@mg/shared ServiceLogger & HTTP request logging middleware', () => {
     logger.warn('http', 'Auth failed with Bearer raw-bearer-token');
 
     expect(lines).toHaveLength(2);
-    expect(lines[0]).toContain('2026-12-10T08:00:00.000Z INFO  [chat-gateway:binding:qq]');
+    expect(lines[0]).toMatch(
+      /^2026-12-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}(?:Z|[+-]\d{2}:\d{2}) INFO {2}\[chat-gateway:binding:qq\]/,
+    );
     expect(lines[0]).toContain('QQBot <redacted>');
     expect(lines[0]).toContain('appSecret="<redacted>"');
     expect(lines[0]).toContain('accessToken="<redacted>"');
