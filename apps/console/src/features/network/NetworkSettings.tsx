@@ -238,7 +238,7 @@ export function NetworkSettings() {
           void save(event);
         }}
       >
-        <FormField label={t('hub.network.mode')}>
+        <FormField label={t('hub.network.mode')} asGroup>
           {() => (
             <RadioGroup<NetworkMode>
               value={draft.mode}

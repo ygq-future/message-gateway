@@ -35,11 +35,22 @@ export function sectionPath(section: string): string {
   return `/${section.toLowerCase()}`;
 }
 
+export interface SectionRouteOptions<Section extends string> {
+  /** Resolves a custom pathname (e.g. nested `/settings/<tab>`) to a top-level section. */
+  resolvePath?: (pathname: string) => Section;
+  /** Formats the canonical pathname for a section (e.g. `/settings/<activeTab>`). */
+  formatPath?: (section: Section) => string;
+  /** Invoked when browser back/forward changes `window.location.pathname`. */
+  onPopState?: (pathname: string, section: Section) => void;
+}
+
 export interface SectionRoute<Section extends string> {
   /** Active section resolved from the URL. */
   section: Section;
-  /** Pushes `/<section>` onto browser history and activates it. */
-  navigate: (next: Section) => void;
+  /** Pushes the canonical path (or explicit `explicitPath`) onto browser history and activates it. */
+  navigate: (next: Section, explicitPath?: string) => void;
+  /** Updates the current section URL (push or replace) without leaving the section. */
+  setSubPath: (pathname: string, options?: { replace?: boolean }) => void;
   /** Whether the back action can return to a previous in-app page or the fallback section. */
   canGoBack: boolean;
   /** Returns to the previous in-app page via history, or replaces with the fallback section on a deep link. */
@@ -53,22 +64,40 @@ export interface SectionRoute<Section extends string> {
 export function useSectionRoute<Section extends string>(
   sections: readonly Section[],
   fallback: Section,
+  options?: SectionRouteOptions<Section>,
 ): SectionRoute<Section> {
   // Keep the original casing; `resolveSection` compares case-insensitively but must return the
   // canonical section name (`dryRun`, not `dryrun`) so callers can switch on it.
   const sectionsKey = sections.join('\u0000');
+  const resolvePathRef = useRef(options?.resolvePath);
+  const formatPathRef = useRef(options?.formatPath);
+  const onPopStateRef = useRef(options?.onPopState);
+
+  useEffect(() => {
+    resolvePathRef.current = options?.resolvePath;
+    formatPathRef.current = options?.formatPath;
+    onPopStateRef.current = options?.onPopState;
+  });
 
   const resolve = useCallback(
     (pathname: string) => {
+      if (resolvePathRef.current) return resolvePathRef.current(pathname);
       const known = sectionsKey.split('\u0000') as Section[];
       return resolveSection(pathname, known, fallback);
     },
     [sectionsKey, fallback],
   );
 
-  const [section, setSection] = useState<Section>(() =>
-    typeof window === 'undefined' ? fallback : resolve(window.location.pathname),
-  );
+  const canonicalFor = useCallback((target: Section) => {
+    return formatPathRef.current ? formatPathRef.current(target) : sectionPath(target);
+  }, []);
+
+  const initialResolve = options?.resolvePath;
+  const [section, setSection] = useState<Section>(() => {
+    if (typeof window === 'undefined') return fallback;
+    if (initialResolve) return initialResolve(window.location.pathname);
+    return resolveSection(window.location.pathname, sections, fallback);
+  });
   const [historyIndex, setHistoryIndex] = useState<number>(() =>
     typeof window === 'undefined' ? 0 : (readHistoryIndex(window.history.state) ?? 0),
   );
@@ -76,12 +105,14 @@ export function useSectionRoute<Section extends string>(
 
   useEffect(() => {
     const onPopState = () => {
-      const next = resolve(window.location.pathname);
+      const pathname = window.location.pathname;
+      const next = resolve(pathname);
       const nextIdx = readHistoryIndex(window.history.state) ?? 0;
       if (!hasActiveDirtyDrawerDrafts()) {
         historyIndexRef.current = nextIdx;
         setHistoryIndex(nextIdx);
         setSection(next);
+        onPopStateRef.current?.(pathname, next);
         return;
       }
       void resolveDrawerDraftsForNavigation().then((proceed) => {
@@ -89,10 +120,11 @@ export function useSectionRoute<Section extends string>(
           historyIndexRef.current = nextIdx;
           setHistoryIndex(nextIdx);
           setSection(next);
+          onPopStateRef.current?.(pathname, next);
           return;
         }
         // The browser already moved the address bar; put the active section back.
-        const canonical = sectionPath(section);
+        const canonical = canonicalFor(section);
         if (window.location.pathname !== canonical) {
           window.history.pushState(
             { section, [HISTORY_INDEX_KEY]: historyIndexRef.current },
@@ -104,37 +136,59 @@ export function useSectionRoute<Section extends string>(
     };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
-  }, [resolve, section]);
+  }, [canonicalFor, resolve, section]);
 
   useEffect(() => {
     // Keep the address bar canonical and stamp the initial in-app history depth.
-    const canonical = sectionPath(section);
+    const canonical = canonicalFor(section);
     const existingIdx = readHistoryIndex(window.history.state);
     if (window.location.pathname !== canonical || existingIdx === null) {
       const idx = existingIdx ?? historyIndexRef.current;
       window.history.replaceState({ section, [HISTORY_INDEX_KEY]: idx }, '', canonical);
     }
-  }, [section]);
+  }, [canonicalFor, section]);
 
-  const navigate = useCallback((next: Section) => {
-    const apply = () => {
-      const nextPath = sectionPath(next);
-      if (window.location.pathname !== nextPath) {
-        const nextIdx = historyIndexRef.current + 1;
-        window.history.pushState({ section: next, [HISTORY_INDEX_KEY]: nextIdx }, '', nextPath);
-        historyIndexRef.current = nextIdx;
-        setHistoryIndex(nextIdx);
+  const navigate = useCallback(
+    (next: Section, explicitPath?: string) => {
+      const apply = () => {
+        const nextPath = explicitPath ?? canonicalFor(next);
+        if (window.location.pathname !== nextPath) {
+          const nextIdx = historyIndexRef.current + 1;
+          window.history.pushState({ section: next, [HISTORY_INDEX_KEY]: nextIdx }, '', nextPath);
+          historyIndexRef.current = nextIdx;
+          setHistoryIndex(nextIdx);
+        }
+        setSection(next);
+      };
+      if (!hasActiveDirtyDrawerDrafts()) {
+        apply();
+        return;
       }
-      setSection(next);
-    };
-    if (!hasActiveDirtyDrawerDrafts()) {
-      apply();
-      return;
-    }
-    void resolveDrawerDraftsForNavigation().then((proceed) => {
-      if (proceed) apply();
-    });
-  }, []);
+      void resolveDrawerDraftsForNavigation().then((proceed) => {
+        if (proceed) apply();
+      });
+    },
+    [canonicalFor],
+  );
+
+  const setSubPath = useCallback(
+    (pathname: string, subOptions?: { replace?: boolean }) => {
+      if (typeof window === 'undefined' || window.location.pathname === pathname) return;
+      if (subOptions?.replace) {
+        window.history.replaceState(
+          { section, [HISTORY_INDEX_KEY]: historyIndexRef.current },
+          '',
+          pathname,
+        );
+        return;
+      }
+      const nextIdx = historyIndexRef.current + 1;
+      window.history.pushState({ section, [HISTORY_INDEX_KEY]: nextIdx }, '', pathname);
+      historyIndexRef.current = nextIdx;
+      setHistoryIndex(nextIdx);
+    },
+    [section],
+  );
 
   const goBack = useCallback(() => {
     if (historyIndexRef.current > 0) {
@@ -160,5 +214,5 @@ export function useSectionRoute<Section extends string>(
 
   const canGoBack = historyIndex > 0 || section !== fallback;
 
-  return { section, navigate, canGoBack, goBack };
+  return { section, navigate, setSubPath, canGoBack, goBack };
 }

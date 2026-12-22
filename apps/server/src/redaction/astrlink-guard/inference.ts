@@ -8,14 +8,12 @@
  */
 
 import { serveTasks } from '@mg/shared/task-worker';
-import { rmSync } from 'node:fs';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { basename, join } from 'node:path';
+import { join } from 'node:path';
 import * as ort from 'onnxruntime-web';
 import type * as Ort from 'onnxruntime-web';
 import type { DetectedSpan } from '../types';
 import type { GuardModelBuffers } from './model-store';
+import type { GuardLoadOptions } from './contracts';
 import {
   decodeGuardSpans,
   resolveGuardSpans,
@@ -54,82 +52,28 @@ const RULE_KEYS: Readonly<Record<GuardEntityType, string>> = {
 type OrtNamespace = typeof ort;
 
 let ortEnvironment: Promise<OrtNamespace> | undefined;
-const temporaryOrtDirs = new Set<string>();
-let ortExitHookInstalled = false;
 
-function removeTemporaryOrtDirs(): void {
-  for (const directory of temporaryOrtDirs) {
-    rmSync(directory, { recursive: true, force: true });
-  }
-  temporaryOrtDirs.clear();
+function configureWasmDir(ortInstance: OrtNamespace, explicitWasmDir?: string): void {
+  const dir = explicitWasmDir?.trim() || process.env['MG_ORT_WASM_DIR']?.trim();
+  if (!dir) return;
+  ortInstance.env.wasm.wasmPaths = {
+    wasm: join(dir, 'ort-wasm-simd-threaded.wasm'),
+    mjs: join(dir, 'ort-wasm-simd-threaded.mjs'),
+  };
 }
 
-function trackTemporaryOrtDir(directory: string): void {
-  temporaryOrtDirs.add(directory);
-  if (!ortExitHookInstalled) {
-    process.once('exit', removeTemporaryOrtDirs);
-    ortExitHookInstalled = true;
+async function getOrt(wasmDir?: string): Promise<OrtNamespace> {
+  if (ortEnvironment !== undefined) {
+    const resolved = await ortEnvironment;
+    configureWasmDir(resolved, wasmDir);
+    return resolved;
   }
-}
-
-async function embeddedAsset(name: string): Promise<Uint8Array | null> {
-  if (typeof Bun === 'undefined' || !Bun.isStandaloneExecutable) return null;
-  const blob = Bun.embeddedFiles.find(
-    (candidate) => basename((candidate as Blob & { name: string }).name) === name,
-  );
-  if (blob === undefined) return null;
-  return new Uint8Array(await blob.arrayBuffer());
-}
-
-async function configureStandaloneWasm(ort: OrtNamespace): Promise<void> {
-  const explicitDir = process.env['MG_ORT_WASM_DIR'];
-  if (explicitDir !== undefined && explicitDir.length > 0) {
-    ort.env.wasm.wasmPaths = {
-      wasm: join(explicitDir, 'ort-wasm-simd-threaded.wasm'),
-      mjs: join(explicitDir, 'ort-wasm-simd-threaded.mjs'),
-    };
-    return;
-  }
-  if (typeof Bun === 'undefined' || !Bun.isStandaloneExecutable) return;
-
-  const [wasm, mjs] = await Promise.all([
-    embeddedAsset('ort-wasm-simd-threaded.wasm'),
-    embeddedAsset('ort-wasm-simd-threaded.mjs'),
-  ]);
-  if (wasm === null || mjs === null) {
-    throw new Error(
-      'onnxruntime-web WASM assets are not embedded in this executable; build with ' +
-        '`--asset node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.wasm ' +
-        '--asset node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.mjs` or set MG_ORT_WASM_DIR',
-    );
-  }
-  const directory = await mkdtemp(join(tmpdir(), 'mg-ort-'));
-  trackTemporaryOrtDir(directory);
-  const wasmPath = join(directory, 'ort-wasm-simd-threaded.wasm');
-  const mjsPath = join(directory, 'ort-wasm-simd-threaded.mjs');
-  try {
-    await Promise.all([writeFile(wasmPath, wasm), writeFile(mjsPath, mjs)]);
-    ort.env.wasm.wasmPaths = { wasm: wasmPath, mjs: mjsPath };
-  } catch (error) {
-    temporaryOrtDirs.delete(directory);
-    await rm(directory, { recursive: true, force: true }).catch((cleanupError: unknown) => {
-      throw new AggregateError(
-        [error, cleanupError],
-        'Failed to materialize ONNX Runtime WASM assets and clean up the partial directory',
-      );
-    });
-    throw error;
-  }
-}
-
-async function getOrt(): Promise<OrtNamespace> {
-  if (ortEnvironment !== undefined) return ortEnvironment;
-  const pending = (async (): Promise<OrtNamespace> => {
+  const pending = Promise.resolve().then(() => {
     ort.env.wasm.numThreads = 1;
     ort.env.wasm.proxy = false;
-    await configureStandaloneWasm(ort);
+    configureWasmDir(ort, wasmDir);
     return ort;
-  })();
+  });
   ortEnvironment = pending;
   try {
     return await pending;
@@ -288,7 +232,10 @@ class GuardModelImpl implements GuardModel {
  * creation failure. A later call after a rejection is safe: only the process-wide ORT environment
  * is reused.
  */
-export async function loadModel(files: GuardModelBuffers): Promise<GuardModel> {
+export async function loadModel(
+  files: GuardModelBuffers,
+  options?: Pick<GuardLoadOptions, 'wasmDir'>,
+): Promise<GuardModel> {
   if (files.tokenizer.length === 0) throw new Error('AstrLink Guard tokenizer buffer is empty');
   if (files.model.length === 0) throw new Error('AstrLink Guard model buffer is empty');
   if (files.data.length === 0) throw new Error('AstrLink Guard external data buffer is empty');
@@ -300,7 +247,7 @@ export async function loadModel(files: GuardModelBuffers): Promise<GuardModel> {
     throw new Error('Failed to parse AstrLink Guard tokenizer', { cause: error });
   }
 
-  const ort = await getOrt();
+  const ort = await getOrt(options?.wasmDir);
   let session: Ort.InferenceSession;
   try {
     session = await ort.InferenceSession.create(files.model, {
@@ -315,20 +262,19 @@ export async function loadModel(files: GuardModelBuffers): Promise<GuardModel> {
 }
 
 export type GuardTask =
-  | { operation: 'load'; files: GuardModelBuffers }
+  | { operation: 'load'; files: GuardModelBuffers; wasmDir?: string }
   | { operation: 'detect'; text: string; threshold: number }
   | { operation: 'release' };
 
 let model: GuardModel | undefined;
 serveTasks<GuardTask, GuardDetectedSpan[]>(async (task) => {
   if (task.operation === 'load') {
-    model = await loadModel(task.files);
+    model = await loadModel(task.files, task.wasmDir ? { wasmDir: task.wasmDir } : undefined);
     return [];
   }
   if (!model) throw new Error('Guard model is unavailable');
   if (task.operation === 'detect') return model.detect(task.text, task.threshold);
   await model.release();
   model = undefined;
-  removeTemporaryOrtDirs();
   return [];
 });

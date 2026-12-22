@@ -23,16 +23,29 @@ import { NetworkSettings } from '../features/network/NetworkSettings';
 import { BackupSettings } from '../features/backup/BackupSettings';
 import { TwoFactorSection } from '../features/security/TwoFactorSection';
 import { RedactionPage } from './RedactionPage';
+import { isSettingsTab, writeCachedSettingsTab, type SettingsTab } from './settings-tabs';
 
 export function SettingsPage({
+  activeTab: controlledTab,
+  onTabChange,
   onOpenDryRun,
   onSignedOutAll,
 }: {
+  activeTab?: SettingsTab;
+  onTabChange?: (tab: SettingsTab) => void;
   onOpenDryRun?: () => void;
   onSignedOutAll?: () => void;
 } = {}) {
   const { t } = useI18n();
   const toast = useToast();
+  const [uncontrolledTab, setUncontrolledTab] = useState<SettingsTab>('privacy');
+  const activeTab = controlledTab ?? uncontrolledTab;
+  const handleTabChange = (value: string) => {
+    if (!isSettingsTab(value)) return;
+    writeCachedSettingsTab(value);
+    if (onTabChange) onTabChange(value);
+    else setUncontrolledTab(value);
+  };
   const [loading, setLoading] = useState(true);
   const [settings, setSettings] = useState<HubSettings | null>(null);
   const [proxyUrl, setProxyUrl] = useState('');
@@ -213,6 +226,8 @@ export function SettingsPage({
       />
 
       <Tabs
+        value={activeTab}
+        onValueChange={handleTabChange}
         items={[
           {
             value: 'privacy',
@@ -242,10 +257,13 @@ export function SettingsPage({
                 </section>
 
                 <MailDedupSettings />
-
-                <RedactionPage />
               </div>
             ),
+          },
+          {
+            value: 'redaction',
+            label: t('hub.settings.tab.redaction'),
+            content: <RedactionPage embedded />,
           },
           {
             value: 'network',

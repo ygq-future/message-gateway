@@ -1,6 +1,6 @@
 import { useDestinationColumns } from '../features/routing/destination-columns';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import type { ChannelAliasSummary } from '@mg/shared/contracts';
+import type { ChannelAliasSummary, PushProviderType } from '@mg/shared/contracts';
 import {
   Badge,
   Button,
@@ -20,10 +20,12 @@ import {
   useToast,
 } from '@mg/ui';
 import { Plus, RefreshCw, Users } from 'lucide-react';
-import { hubApi, type GatewayProviderAccount } from '../api';
+import { hubApi } from '../api';
+import { gatewayApi, type ProviderAccount } from '../api/chat';
+import { ProviderAccountDrawer } from '../features/chat/ProviderAccountDrawer';
+import { BotDestinationsPanel } from '../features/destination/BotDestinationsPanel';
 import { DestinationQuickWizard } from '../features/destination/DestinationQuickWizard';
 import { buildDestinationOptions } from '../features/routing/selection';
-import { ProvidersPanel } from '../features/chat/ProvidersPage';
 
 export function DestinationsPage() {
   const { t } = useI18n();
@@ -31,12 +33,16 @@ export function DestinationsPage() {
 
   const [activeTab, setActiveTab] = useState('locations');
   const [items, setItems] = useState<ChannelAliasSummary[]>([]);
-  const [providers, setProviders] = useState<GatewayProviderAccount[]>([]);
+  const [providers, setProviders] = useState<ProviderAccount[]>([]);
+  const [globalProxyUrl, setGlobalProxyUrl] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   const [wizardOpen, setWizardOpen] = useState(false);
   const [wizardProviderId, setWizardProviderId] = useState<string | undefined>(undefined);
+  const [providerDrawerOpen, setProviderDrawerOpen] = useState(false);
+  const [providerDrawerType, setProviderDrawerType] = useState<PushProviderType>('telegram');
+  const [editingProvider, setEditingProvider] = useState<ProviderAccount | null>(null);
   const [testingId, setTestingId] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<ChannelAliasSummary | null>(null);
@@ -56,24 +62,48 @@ export function DestinationsPage() {
   });
   const [groupSaving, setGroupSaving] = useState(false);
 
-  const loadAll = useCallback(() => {
-    return Promise.all([hubApi.listDestinations(), hubApi.listGatewayProviders()])
-      .then(([destRes, providerRes]) => {
-        setItems(destRes.destinations ?? []);
-        setError(!destRes.ok && destRes.error ? destRes.error : null);
-        setProviders(providerRes.accounts ?? []);
-      })
-      .catch((err: unknown) => {
-        setError(err instanceof Error ? err.message : String(err));
-      })
-      .finally(() => {
-        setLoading(false);
-      });
+  const loadAll = useCallback(async () => {
+    try {
+      const [destRes, providerRes, settingsRes] = await Promise.all([
+        hubApi.listDestinations(),
+        gatewayApi.listProviders(),
+        gatewayApi.getSettings(),
+      ]);
+      setItems(destRes.destinations ?? []);
+      setError(!destRes.ok && destRes.error ? destRes.error : null);
+      setProviders(providerRes.accounts ?? []);
+      setGlobalProxyUrl(settingsRes.settings.defaultProxyUrl);
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setLoading(false);
+    }
   }, []);
 
   useEffect(() => {
-    void loadAll();
-  }, [loadAll]);
+    let active = true;
+    void Promise.all([
+      hubApi.listDestinations(),
+      gatewayApi.listProviders(),
+      gatewayApi.getSettings(),
+    ])
+      .then(([destRes, providerRes, settingsRes]) => {
+        if (!active) return;
+        setItems(destRes.destinations ?? []);
+        setError(!destRes.ok && destRes.error ? destRes.error : null);
+        setProviders(providerRes.accounts ?? []);
+        setGlobalProxyUrl(settingsRes.settings.defaultProxyUrl);
+      })
+      .catch((err: unknown) => {
+        if (active) setError(err instanceof Error ? err.message : String(err));
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const destinations = items.filter((item) => item.kind !== 'group');
   const groups = items.filter((item) => item.kind === 'group');
@@ -259,7 +289,7 @@ export function DestinationsPage() {
     }
   };
 
-  const { destinationColumns, groupColumns } = useDestinationColumns({
+  const { groupColumns } = useDestinationColumns({
     busyId,
     testingId,
     toggleEnabled,
@@ -328,19 +358,62 @@ export function DestinationsPage() {
       <Tabs
         value={activeTab}
         onValueChange={setActiveTab}
+        actions={
+          activeTab === 'locations' ? (
+            <>
+              {(['telegram', 'qq_official'] as const).map((platform) => (
+                <Button
+                  key={platform}
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  leadingIcon={<Plus className="size-3.5" />}
+                  onClick={() => {
+                    setEditingProvider(null);
+                    setProviderDrawerType(platform);
+                    setProviderDrawerOpen(true);
+                  }}
+                >
+                  {platform === 'telegram'
+                    ? t('hub.dest.bot.addTelegram')
+                    : t('hub.dest.bot.addQq')}
+                </Button>
+              ))}
+            </>
+          ) : null
+        }
         items={[
           {
             value: 'locations',
             label: t('hub.dest.tab.locations', { count: destinations.length }),
             content: (
-              <ResponsiveTable
-                columns={destinationColumns}
-                rows={destinations}
-                getRowKey={(row) => row.id ?? row.alias}
+              <BotDestinationsPanel
+                providers={providers}
+                destinations={destinations}
                 loading={loading}
-                caption={t('hub.dest.title')}
-                emptyTitle={t('hub.dest.emptyTitle')}
-                emptyDescription={t('hub.dest.emptyDesc')}
+                busyDestId={busyId}
+                testingDestId={testingId}
+                onRefresh={loadAll}
+                onEditProvider={(account) => {
+                  setEditingProvider(account);
+                  setProviderDrawerType(account.providerType);
+                  setProviderDrawerOpen(true);
+                }}
+                onBindProvider={(account) => {
+                  setWizardProviderId(account.id);
+                  setWizardOpen(true);
+                }}
+                onAddDestination={() => {
+                  setWizardProviderId(undefined);
+                  setWizardOpen(true);
+                }}
+                onToggleDestEnabled={toggleEnabled}
+                onTestDest={testPush}
+                onRenameDest={(dest) => {
+                  setRenameTarget(dest);
+                  setRenameValue(dest.displayName);
+                }}
+                onDeleteDest={setDeleting}
               />
             ),
           },
@@ -369,20 +442,19 @@ export function DestinationsPage() {
               />
             ),
           },
-          {
-            value: 'providers',
-            label: t('hub.dest.tab.providers', { count: providers.length }),
-            content: (
-              <ProvidersPanel
-                onChanged={loadAll}
-                onBindProvider={(account) => {
-                  setWizardProviderId(account?.id);
-                  setWizardOpen(true);
-                }}
-              />
-            ),
-          },
         ]}
+      />
+
+      <ProviderAccountDrawer
+        open={providerDrawerOpen}
+        onOpenChange={setProviderDrawerOpen}
+        editingAccount={editingProvider}
+        defaultType={providerDrawerType}
+        globalProxyUrl={globalProxyUrl}
+        onSaved={async () => {
+          await loadAll();
+          toast.notify({ tone: 'success', title: t('gateway.providers.savedToast') });
+        }}
       />
 
       <DestinationQuickWizard

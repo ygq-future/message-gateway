@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
 import {
+  BACKUP_FORMAT,
+  BACKUP_VERSION,
   DEFAULT_EXPORT_SECTION_IDS,
   MIN_BACKUP_PASSPHRASE_LENGTH,
   getBackupPassphraseChecks,
@@ -17,6 +19,7 @@ import {
   Button,
   Checkbox,
   ConfirmDialog,
+  Dialog,
   FormField,
   RadioGroup,
   SecretInput,
@@ -53,6 +56,48 @@ function groupItems<T extends { group: BackupSectionGroup }>(
   }));
 }
 
+type DetectedBackupEnvelope =
+  | { kind: 'encrypted' }
+  | { kind: 'plain' }
+  | { kind: 'invalid' }
+  | { kind: 'unsupported_version'; version: string };
+
+/** Inspects backup JSON envelope locally so encrypted files prompt before any network request. */
+function detectBackupEnvelope(rawText: string): DetectedBackupEnvelope {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawText);
+  } catch {
+    return { kind: 'invalid' };
+  }
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+    return { kind: 'invalid' };
+  }
+  const record = parsed as Record<string, unknown>;
+  if (record.format !== BACKUP_FORMAT) return { kind: 'invalid' };
+  if (record.version !== BACKUP_VERSION) {
+    const version =
+      typeof record.version === 'string' || typeof record.version === 'number'
+        ? String(record.version)
+        : 'unknown';
+    return { kind: 'unsupported_version', version };
+  }
+  if (record.encrypted === true) {
+    const validEncrypted =
+      typeof record.kdf === 'object' &&
+      record.kdf !== null &&
+      typeof record.cipher === 'string' &&
+      typeof record.iv === 'string' &&
+      typeof record.tag === 'string' &&
+      typeof record.ciphertext === 'string';
+    return validEncrypted ? { kind: 'encrypted' } : { kind: 'invalid' };
+  }
+  if (record.encrypted === false && typeof record.data === 'object' && record.data !== null) {
+    return { kind: 'plain' };
+  }
+  return { kind: 'invalid' };
+}
+
 export function BackupSettings() {
   const { t, locale } = useI18n();
   const toast = useToast();
@@ -70,7 +115,8 @@ export function BackupSettings() {
   const [fileName, setFileName] = useState<string | null>(null);
   const [rawPayload, setRawPayload] = useState<string | null>(null);
   const [importPassphrase, setImportPassphrase] = useState('');
-  const [needsPassphrase, setNeedsPassphrase] = useState(false);
+  const [passphraseDialogOpen, setPassphraseDialogOpen] = useState(false);
+  const [passphraseDialogError, setPassphraseDialogError] = useState<string | null>(null);
   const [preview, setPreview] = useState<BackupPreviewResponse | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
   const [previewError, setPreviewError] = useState<string | null>(null);
@@ -189,31 +235,51 @@ export function BackupSettings() {
     }
   };
 
+  const clearImportFile = useCallback(() => {
+    setFileName(null);
+    setRawPayload(null);
+    setImportPassphrase('');
+    setPassphraseDialogOpen(false);
+    setPassphraseDialogError(null);
+    setPreview(null);
+    setPreviewError(null);
+    setImportSelected(new Set());
+    setImportResult(null);
+    if (fileInputRef.current) fileInputRef.current.value = '';
+  }, []);
+
   const runPreview = useCallback(
-    async (payload: string, passphrase?: string) => {
+    async (payload: string, passphrase?: string, fromDialog = false) => {
       setPreviewLoading(true);
       setPreviewError(null);
+      setPassphraseDialogError(null);
       setImportResult(null);
       try {
         const result = await backupApi.previewBackup(payload, passphrase);
         setPreview(result);
-        setNeedsPassphrase(false);
+        setPassphraseDialogOpen(false);
+        setPassphraseDialogError(null);
         setImportSelected(
           new Set(result.sections.filter((section) => section.compatible).map((s) => s.id)),
         );
       } catch (err) {
         if (err instanceof HubApiError && err.code === 'passphrase_required') {
-          setNeedsPassphrase(true);
           setPreview(null);
-          setPreviewError(t('hub.backup.passphrase.required'));
+          setPassphraseDialogOpen(true);
+          setPassphraseDialogError(null);
         } else if (err instanceof HubApiError && err.code === 'invalid_passphrase') {
-          setNeedsPassphrase(true);
           setPreview(null);
-          setPreviewError(t('hub.backup.passphrase.invalid'));
+          setPassphraseDialogOpen(true);
+          setPassphraseDialogError(t('hub.backup.passphrase.invalid'));
         } else {
           setPreview(null);
-          setNeedsPassphrase(false);
-          setPreviewError(err instanceof Error ? err.message : String(err));
+          const message = err instanceof Error ? err.message : String(err);
+          if (fromDialog) {
+            setPassphraseDialogError(message);
+          } else {
+            setPassphraseDialogOpen(false);
+            setPreviewError(message);
+          }
         }
       } finally {
         setPreviewLoading(false);
@@ -224,22 +290,36 @@ export function BackupSettings() {
 
   const loadBackupFile = async (file: File) => {
     const text = await file.text();
-    setFileName(file.name);
-    setRawPayload(text);
-    setImportPassphrase('');
-    await runPreview(text);
-  };
-
-  const clearImportFile = () => {
-    setFileName(null);
-    setRawPayload(null);
-    setImportPassphrase('');
-    setNeedsPassphrase(false);
+    const detected = detectBackupEnvelope(text);
     setPreview(null);
-    setPreviewError(null);
     setImportSelected(new Set());
     setImportResult(null);
-    if (fileInputRef.current) fileInputRef.current.value = '';
+    setImportPassphrase('');
+    setPassphraseDialogError(null);
+    if (detected.kind === 'invalid') {
+      setFileName(null);
+      setRawPayload(null);
+      setPassphraseDialogOpen(false);
+      setPreviewError(t('hub.backup.invalidFile'));
+      if (fileInputRef.current) fileInputRef.current.value = '';
+      return;
+    }
+    if (detected.kind === 'unsupported_version') {
+      setFileName(null);
+      setRawPayload(null);
+      setPassphraseDialogOpen(false);
+      setPreviewError(t('hub.backup.unsupportedVersion', { version: detected.version }));
+      if (fileInputRef.current) fileInputRef.current.value = '';
+      return;
+    }
+    setPreviewError(null);
+    setFileName(file.name);
+    setRawPayload(text);
+    if (detected.kind === 'encrypted') {
+      setPassphraseDialogOpen(true);
+      return;
+    }
+    await runPreview(text);
   };
 
   const handleDrop = (event: DragEvent<HTMLDivElement>) => {
@@ -484,36 +564,6 @@ export function BackupSettings() {
           </div>
         </div>
 
-        {needsPassphrase && rawPayload ? (
-          <form
-            className="flex flex-wrap items-end gap-2"
-            onSubmit={(event) => {
-              event.preventDefault();
-              void runPreview(rawPayload, importPassphrase);
-            }}
-          >
-            <FormField label={t('hub.backup.passphrase.importLabel')} className="min-w-60 flex-1">
-              {({ id }) => (
-                <SecretInput
-                  id={id}
-                  value={importPassphrase}
-                  onChange={(event) => setImportPassphrase(event.target.value)}
-                  placeholder={t('hub.backup.passphrase.placeholder')}
-                />
-              )}
-            </FormField>
-            <Button
-              type="submit"
-              size="sm"
-              loading={previewLoading}
-              disabled={importPassphrase.length === 0}
-              leadingIcon={<Lock className="size-3.5" />}
-            >
-              {t('hub.backup.action.decryptPreview')}
-            </Button>
-          </form>
-        ) : null}
-
         {previewError ? (
           <p role="alert" className="text-xs text-danger">
             {previewError}
@@ -650,6 +700,70 @@ export function BackupSettings() {
           </div>
         ) : null}
       </section>
+
+      <Dialog
+        open={passphraseDialogOpen && rawPayload !== null}
+        onOpenChange={(open) => {
+          if (!open && !previewLoading) clearImportFile();
+        }}
+        title={t('hub.backup.passphrase.dialogTitle')}
+        description={t('hub.backup.passphrase.dialogDesc', { name: fileName ?? '' })}
+        size="sm"
+        footer={
+          <>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={previewLoading}
+              onClick={clearImportFile}
+            >
+              {t('common.action.cancel')}
+            </Button>
+            <Button
+              type="submit"
+              form="backup-decrypt-form"
+              size="sm"
+              loading={previewLoading}
+              disabled={importPassphrase.length === 0}
+              leadingIcon={<Lock className="size-3.5" />}
+            >
+              {t('hub.backup.action.decryptPreview')}
+            </Button>
+          </>
+        }
+      >
+        <form
+          id="backup-decrypt-form"
+          className="flex flex-col gap-3"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (rawPayload && importPassphrase.length > 0) {
+              void runPreview(rawPayload, importPassphrase, true);
+            }
+          }}
+        >
+          <FormField label={t('hub.backup.passphrase.importLabel')}>
+            {({ id }) => (
+              <SecretInput
+                id={id}
+                autoFocus
+                value={importPassphrase}
+                onChange={(event) => {
+                  setImportPassphrase(event.target.value);
+                  if (passphraseDialogError) setPassphraseDialogError(null);
+                }}
+                placeholder={t('hub.backup.passphrase.placeholder')}
+              />
+            )}
+          </FormField>
+          {passphraseDialogError ? (
+            <p role="alert" className="text-xs text-danger">
+              {passphraseDialogError}
+            </p>
+          ) : null}
+        </form>
+      </Dialog>
 
       <ConfirmDialog
         open={confirmReplaceOpen}

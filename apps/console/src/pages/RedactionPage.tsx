@@ -28,7 +28,7 @@ import { GuardCard } from '../features/guard/GuardCard';
 
 const CATEGORIES: ReadonlyArray<RedactionCategory> = ['gitleaks', 'cn_privacy', 'custom'];
 
-export function RedactionPage() {
+export function RedactionPage({ embedded = false }: { embedded?: boolean } = {}) {
   const { t } = useI18n();
   const toast = useToast();
   const [rules, setRules] = useState<RedactionRule[]>([]);
@@ -235,44 +235,63 @@ export function RedactionPage() {
     );
   };
 
+  const refreshRules = () => {
+    setLoading(true);
+    setError(null);
+    void hubApi
+      .listRedactionRules()
+      .then((response) => setRules(response.rules))
+      .catch((err: unknown) =>
+        setError(
+          t('hub.redaction.loadFailed', {
+            message: err instanceof Error ? err.message : String(err),
+          }),
+        ),
+      )
+      .finally(() => setLoading(false));
+  };
+
   return (
     <div className="flex flex-col gap-4">
-      <div className="shrink-0">
-        <PageHeader
-          title={t('hub.redaction.title')}
-          meta={
-            <Badge tone="neutral" mono>
-              {t('hub.redaction.ruleCount', { count: rules.length })}
-            </Badge>
-          }
-          actions={
-            <Button
-              size="sm"
-              variant="outline"
-              leadingIcon={<RefreshCw className="size-3.5" />}
-              loading={loading}
-              onClick={() => {
-                setLoading(true);
-                setError(null);
-                void hubApi
-                  .listRedactionRules()
-                  .then((response) => setRules(response.rules))
-                  .catch((err: unknown) =>
-                    setError(
-                      t('hub.redaction.loadFailed', {
-                        message: err instanceof Error ? err.message : String(err),
-                      }),
-                    ),
-                  )
-                  .finally(() => setLoading(false));
-              }}
-            >
-              {t('common.action.refresh')}
-            </Button>
-          }
-          sticky
-        />
-      </div>
+      {embedded ? (
+        <div className="flex shrink-0 items-center justify-between gap-2">
+          <Badge tone="neutral" mono>
+            {t('hub.redaction.ruleCount', { count: rules.length })}
+          </Badge>
+          <Button
+            size="sm"
+            variant="outline"
+            leadingIcon={<RefreshCw className="size-3.5" />}
+            loading={loading}
+            onClick={refreshRules}
+          >
+            {t('common.action.refresh')}
+          </Button>
+        </div>
+      ) : (
+        <div className="shrink-0">
+          <PageHeader
+            title={t('hub.redaction.title')}
+            meta={
+              <Badge tone="neutral" mono>
+                {t('hub.redaction.ruleCount', { count: rules.length })}
+              </Badge>
+            }
+            actions={
+              <Button
+                size="sm"
+                variant="outline"
+                leadingIcon={<RefreshCw className="size-3.5" />}
+                loading={loading}
+                onClick={refreshRules}
+              >
+                {t('common.action.refresh')}
+              </Button>
+            }
+            sticky
+          />
+        </div>
+      )}
 
       {error ? (
         <p role="alert" className="shrink-0 text-xs text-danger">

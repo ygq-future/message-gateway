@@ -487,6 +487,8 @@ export interface FormFieldRenderProps {
 export interface FormFieldProps {
   label: string;
   htmlFor?: string;
+  /** Render a semantic `role="group"` labeled by a `<span>` for composite controls (RadioGroup, checkboxes). */
+  asGroup?: boolean;
   hint?: string;
   error?: string;
   required?: boolean;
@@ -497,6 +499,7 @@ export interface FormFieldProps {
 export function FormField({
   label,
   htmlFor,
+  asGroup = false,
   hint,
   error,
   required = false,
@@ -505,22 +508,40 @@ export function FormField({
 }: FormFieldProps) {
   const autoId = useId();
   const id = htmlFor ?? autoId;
+  const labelId = asGroup ? `${id}-label` : undefined;
   const hintId = hint ? `${id}-hint` : undefined;
   const errorId = error ? `${id}-error` : undefined;
   const describedBy = [hintId, errorId].filter(Boolean).join(' ') || undefined;
   const invalid = Boolean(error);
 
+  const labelContent = (
+    <>
+      {label}
+      {required ? (
+        <span className="ml-0.5 text-danger" aria-hidden="true">
+          *
+        </span>
+      ) : null}
+    </>
+  );
+
   return (
-    <div className={cn('flex flex-col gap-1.5', className)}>
+    <div
+      className={cn('flex flex-col gap-1.5', className)}
+      role={asGroup ? 'group' : undefined}
+      aria-labelledby={labelId}
+      aria-describedby={asGroup ? describedBy : undefined}
+    >
       <div className="flex items-baseline justify-between gap-2">
-        <label htmlFor={id} className="text-xs font-medium text-fg">
-          {label}
-          {required ? (
-            <span className="ml-0.5 text-danger" aria-hidden="true">
-              *
-            </span>
-          ) : null}
-        </label>
+        {asGroup ? (
+          <span id={labelId} className="text-xs font-medium text-fg">
+            {labelContent}
+          </span>
+        ) : (
+          <label htmlFor={id} className="text-xs font-medium text-fg">
+            {labelContent}
+          </label>
+        )}
       </div>
       {typeof children === 'function' ? children({ id, describedBy, invalid }) : children}
       {hint ? (

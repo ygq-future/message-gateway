@@ -1,6 +1,7 @@
 export {
   LOCAL_SECRETS_FILENAME,
   MissingSecretsError,
+  REQUIRED_PRODUCTION_SECRET_ENV_VARS,
   isLocalMode,
   loadRuntimeSecrets,
   resolveDataDir,

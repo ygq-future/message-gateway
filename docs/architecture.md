@@ -19,6 +19,7 @@ Message Gateway 在一个 Bun 进程内完成邮件采集、Webhook 接入、隐
 | Area                   | File                                                  | Responsibility                                                                                           |
 | :--------------------- | :---------------------------------------------------- | :------------------------------------------------------------------------------------------------------- |
 | Lifecycle & Gate       | `scripts/ctl.mjs`                                     | 唯一运维与质量门禁入口（`dev`/`start`/`stop`/`build`/`quality`/`unlock-auth`/`reset-2fa`/`commit-*`）    |
+| Binary Packaging       | `scripts/build-binary.ts`                             | 使用 `bun build --compile` 打包跨平台单文件可执行程序至 `out/bin/`（内嵌控制台与 ORT WASM）              |
 | Dev Server             | `scripts/dev.mjs`、`scripts/dev-worker.mjs`           | Vite HMR 管理控制台与可重启后端 Worker                                                                   |
 | Shared Contracts       | `packages/shared/src/contracts/`                      | 跨模块 Zod v4 契约（事件、投递、AI/System One 配置、Guard 状态、SSE 事件）                               |
 | Shared Runtime         | `packages/shared/src/runtime/`                        | 双模式密钥加载、脱敏日志与滚动、`bun:sqlite` WAL + Drizzle 迁移执行器                                    |

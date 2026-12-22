@@ -460,8 +460,13 @@ export class MailPoller {
   ): Promise<CanonicalEvent[]> {
     if (!messages.length) return [];
     const events: CanonicalEvent[] = [];
+    const parserPath = Bun.isStandaloneExecutable
+      ? './mail/imap/parser.ts'
+      : import.meta.url.endsWith('.js')
+        ? './mail/imap/parser.js'
+        : './parser.ts';
     const parser = new TaskWorker<ParseRequest, ParsedMailSummary>(
-      new URL('./parser.ts', import.meta.url),
+      new URL(parserPath, import.meta.url),
     );
     try {
       for (const message of messages) {

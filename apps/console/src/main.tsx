@@ -1,7 +1,10 @@
+import { enableZodJitless } from '@mg/shared/contracts';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from './App';
 import './index.css';
+
+enableZodJitless();
 
 const rootEl = document.getElementById('root');
 if (!rootEl) {

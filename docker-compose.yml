@@ -1,0 +1,32 @@
+services:
+  message-gateway:
+    image: message-gateway:latest
+    container_name: message-gateway
+    restart: unless-stopped
+    build:
+      context: .
+    ports:
+      - '0.0.0.0:3000:3000'
+      - '127.0.0.1:3001:3001'
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      TZ: 'Asia/Shanghai'
+      MG_DATA_DIR: '/app/data'
+      WEBHOOK_HUB_PUBLIC_HOST: '0.0.0.0'
+      WEBHOOK_HUB_ADMIN_HOST: '0.0.0.0'
+      WEBHOOK_HUB_PUBLIC_PORT: '3000'
+      WEBHOOK_HUB_ADMIN_PORT: '3001'
+    volumes:
+      - ./data:/app/data
+    healthcheck:
+      test:
+        - CMD
+        - bun
+        - -e
+        - "fetch('http://127.0.0.1:3001/api/health').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
+      interval: 30s
+      timeout: 5s
+      start_period: 10s
+      retries: 3

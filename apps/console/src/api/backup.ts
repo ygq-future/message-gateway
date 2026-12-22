@@ -44,6 +44,7 @@ export const backupApi = {
   previewBackup: (payload: string, passphrase?: string) =>
     requestJson<BackupPreviewResponse>('/api/backup/preview', {
       method: 'POST',
+      ignoreUnauthorizedCodes: ['passphrase_required', 'invalid_passphrase'],
       body: JSON.stringify({ payload, ...(passphrase ? { passphrase } : {}) }),
     }),
 
@@ -55,6 +56,7 @@ export const backupApi = {
   }) =>
     requestJson<BackupImportResponse>('/api/backup/import', {
       method: 'POST',
+      ignoreUnauthorizedCodes: ['passphrase_required', 'invalid_passphrase'],
       body: JSON.stringify({
         payload: params.payload,
         sections: params.sections,

@@ -1,11 +1,17 @@
 import type { GuardStatus } from '@mg/shared/contracts';
 import type { DetectedSpan, RedactionDetector } from '../types';
 import type { GuardDownloadOptions, GuardFetch } from './download';
-import type { loadModel } from './inference';
+import type { GuardModel } from './inference';
 import type { GuardModelBuffers } from './model-store';
 
+export interface GuardLoadOptions {
+  dataDir?: string;
+  fetchImpl?: GuardFetch;
+  wasmDir?: string;
+}
+
 export interface GuardInferenceModule {
-  loadModel: typeof loadModel;
+  loadModel(files: GuardModelBuffers, options?: GuardLoadOptions): Promise<GuardModel>;
 }
 
 /** Storage seam so lifecycle tests can run without 39 MB fixtures. */

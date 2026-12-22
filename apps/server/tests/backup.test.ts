@@ -522,7 +522,7 @@ describe('backup & restore', () => {
       } catch (err) {
         missingErr = err;
       }
-      expect(missingErr).toMatchObject({ code: 'passphrase_required' });
+      expect(missingErr).toMatchObject({ code: 'passphrase_required', httpStatus: 400 });
 
       let wrongErr: unknown;
       try {
@@ -530,7 +530,7 @@ describe('backup & restore', () => {
       } catch (err) {
         wrongErr = err;
       }
-      expect(wrongErr).toMatchObject({ code: 'invalid_passphrase' });
+      expect(wrongErr).toMatchObject({ code: 'invalid_passphrase', httpStatus: 422 });
 
       const preview = await previewBackup(dst.runtime, rawJson, 'Correct-Horse!1');
       expect(preview.encrypted).toBe(true);

@@ -52,6 +52,7 @@ export class GuardManager implements AstrLinkGuardDetector {
   private readonly source: GuardModelSource;
   private readonly remoteFetch: GuardFetch;
   private readonly loadInference: () => Promise<GuardInferenceModule>;
+  private readonly fetchImpl?: GuardFetch;
   private readonly timers: GuardTimers;
   private readonly now: () => number;
   private readonly onError: ((error: unknown) => void) | undefined;
@@ -78,6 +79,7 @@ export class GuardManager implements AstrLinkGuardDetector {
     this.settings = { ...settings };
     this.source = options?.source ?? defaultGuardModelSource;
     this.remoteFetch = options?.remoteFetchImpl ?? options?.fetchImpl ?? fetch;
+    this.fetchImpl = options?.fetchImpl;
     this.loadInference = options?.loadInference ?? importInference;
     this.timers = options?.timers ?? defaultTimers;
     this.now = options?.now ?? Date.now;
@@ -581,7 +583,10 @@ export class GuardManager implements AstrLinkGuardDetector {
 
     let model: GuardModel;
     try {
-      model = await inference.loadModel(files);
+      model = await inference.loadModel(files, {
+        dataDir: this.dataDir,
+        ...(this.fetchImpl ? { fetchImpl: this.fetchImpl } : {}),
+      });
     } catch (error) {
       if (this.closed || this.deleting || !this.settings.enabled) return null;
       this.failOrtLoad(error);

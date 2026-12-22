@@ -148,6 +148,8 @@ export interface TabsProps {
   value?: string;
   defaultValue?: string;
   onValueChange?: (value: string) => void;
+  /** Optional trailing controls aligned on the same baseline as the tab bar. */
+  actions?: ReactNode;
   /** Fill the parent flex column's remaining height so active tab panels can scroll internally. */
   fill?: boolean;
   className?: string;
@@ -158,6 +160,7 @@ export function Tabs({
   value,
   defaultValue,
   onValueChange,
+  actions,
   fill = false,
   className,
 }: TabsProps) {
@@ -175,6 +178,27 @@ export function Tabs({
     </BaseTabs.Panel>
   ));
 
+  const tabList = (
+    <BaseTabs.List className="relative flex min-w-0 flex-1 scrollbar-none items-center gap-1 overflow-x-auto overflow-y-hidden pb-px [&::-webkit-scrollbar]:hidden">
+      {items.map((item) => (
+        <BaseTabs.Tab
+          key={item.value}
+          value={item.value}
+          disabled={item.disabled}
+          className="relative inline-flex min-h-8 shrink-0 cursor-pointer items-center gap-1.5 px-3 py-1.5 text-[13px] font-medium whitespace-nowrap text-fg-muted transition-colors hover:text-fg disabled:cursor-not-allowed disabled:opacity-45 data-active:text-fg"
+        >
+          <span>{item.label}</span>
+          {item.badge !== undefined ? (
+            <span className="rounded bg-subtle px-1.5 py-0.5 font-mono text-[11px] text-fg-muted tabular-nums">
+              {item.badge}
+            </span>
+          ) : null}
+        </BaseTabs.Tab>
+      ))}
+      <BaseTabs.Indicator className="pointer-events-none absolute bottom-0 left-0 h-0.5 w-(--active-tab-width) translate-x-(--active-tab-left) rounded-full bg-fg transition-[transform,width] duration-200 ease-[cubic-bezier(0.2,0,0,1)]" />
+    </BaseTabs.List>
+  );
+
   return (
     <BaseTabs.Root
       value={value}
@@ -186,24 +210,12 @@ export function Tabs({
       }}
       className={cn('flex flex-col gap-3', fill && 'min-h-0 flex-1', className)}
     >
-      <BaseTabs.List className="relative flex max-w-full shrink-0 items-center gap-1 overflow-x-auto border-b border-border pb-px">
-        {items.map((item) => (
-          <BaseTabs.Tab
-            key={item.value}
-            value={item.value}
-            disabled={item.disabled}
-            className="relative inline-flex min-h-8 shrink-0 cursor-pointer items-center gap-1.5 px-3 py-1.5 text-[13px] font-medium whitespace-nowrap text-fg-muted transition-colors hover:text-fg disabled:cursor-not-allowed disabled:opacity-45 data-active:text-fg"
-          >
-            <span>{item.label}</span>
-            {item.badge !== undefined ? (
-              <span className="rounded bg-subtle px-1.5 py-0.5 font-mono text-[11px] text-fg-muted tabular-nums">
-                {item.badge}
-              </span>
-            ) : null}
-          </BaseTabs.Tab>
-        ))}
-        <BaseTabs.Indicator className="pointer-events-none absolute bottom-0 left-0 h-0.5 w-(--active-tab-width) translate-x-(--active-tab-left) rounded-full bg-fg transition-[transform,width] duration-200 ease-[cubic-bezier(0.2,0,0,1)]" />
-      </BaseTabs.List>
+      <div className="flex max-w-full shrink-0 items-center justify-between gap-3 border-b border-border">
+        {tabList}
+        {actions ? (
+          <div className="flex shrink-0 items-center gap-1.5 pb-1.5">{actions}</div>
+        ) : null}
+      </div>
 
       {panels}
     </BaseTabs.Root>

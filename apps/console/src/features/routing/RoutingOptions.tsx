@@ -95,6 +95,7 @@ export function RoutingOptions({
 
           <FormField
             label={t('hub.routing.section.format')}
+            asGroup
             hint={t(ROUTING_PRESET_HINT_KEYS[draft.contentPreset])}
           >
             {() => (

@@ -191,7 +191,7 @@ export async function openBackupEnvelope(
     throw new BackupError(
       'passphrase_required',
       'Passphrase is required to decrypt this backup file',
-      401,
+      400,
     );
   }
   const salt = Buffer.from(envelope.kdf.salt, 'base64url');
@@ -216,7 +216,7 @@ export async function openBackupEnvelope(
     throw new BackupError(
       'invalid_passphrase',
       'Incorrect backup passphrase or corrupted file',
-      401,
+      422,
       {
         cause: err,
       },

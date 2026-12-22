@@ -8,11 +8,21 @@ import { defineConfig, type Plugin } from 'vite';
 function injectThemeAntiFoucScript(): Plugin {
   return {
     name: 'mg-inject-theme-anti-fouc',
+    configureServer(server) {
+      server.middlewares.use('/theme-init.js', (_req, res) => {
+        res.setHeader('Content-Type', 'text/javascript; charset=utf-8');
+        res.end(THEME_ANTI_FOUC_SCRIPT);
+      });
+    },
+    generateBundle() {
+      this.emitFile({
+        type: 'asset',
+        fileName: 'theme-init.js',
+        source: THEME_ANTI_FOUC_SCRIPT,
+      });
+    },
     transformIndexHtml(html) {
-      return html.replace(
-        '<!--MG_THEME_ANTI_FOUC-->',
-        `<script>${THEME_ANTI_FOUC_SCRIPT}</script>`,
-      );
+      return html.replace('<!--MG_THEME_ANTI_FOUC-->', '<script src="/theme-init.js"></script>');
     },
   };
 }

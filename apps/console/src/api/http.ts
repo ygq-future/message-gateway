@@ -68,9 +68,12 @@ export function setUnauthorizedListener(fn: (() => void) | null): void {
 
 export async function requestJson<T>(
   path: string,
-  init?: RequestInit & { skipUnauthorizedEvent?: boolean },
+  init?: RequestInit & {
+    skipUnauthorizedEvent?: boolean;
+    ignoreUnauthorizedCodes?: readonly string[];
+  },
 ): Promise<T> {
-  const { skipUnauthorizedEvent, ...fetchInit } = init ?? {};
+  const { skipUnauthorizedEvent, ignoreUnauthorizedCodes, ...fetchInit } = init ?? {};
   const headers = new Headers(fetchInit.headers);
   if (fetchInit.body !== undefined && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');
@@ -82,10 +85,6 @@ export async function requestJson<T>(
     headers,
   });
 
-  if (response.status === 401 && !skipUnauthorizedEvent) {
-    unauthorizedListener?.();
-  }
-
   let parsed: unknown = null;
   const rawText = await response.text();
   if (rawText.trim().length > 0) {
@@ -96,24 +95,29 @@ export async function requestJson<T>(
     }
   }
 
+  const data =
+    parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : undefined;
+  const code = data && typeof data.code === 'string' ? data.code : undefined;
+
+  if (
+    response.status === 401 &&
+    !skipUnauthorizedEvent &&
+    !(code !== undefined && ignoreUnauthorizedCodes?.includes(code))
+  ) {
+    unauthorizedListener?.();
+  }
+
   if (!response.ok) {
     const errorMessage =
-      parsed &&
-      typeof parsed === 'object' &&
-      'error' in parsed &&
-      typeof parsed.error === 'string' &&
-      parsed.error.trim().length > 0
-        ? parsed.error
+      data && typeof data.error === 'string' && data.error.trim().length > 0
+        ? data.error
         : `HTTP ${response.status}`;
     const issues =
-      parsed && typeof parsed === 'object' && 'issues' in parsed && Array.isArray(parsed.issues)
-        ? (parsed.issues as Array<{ path: string; message: string }>)
+      data && Array.isArray(data.issues)
+        ? (data.issues as Array<{ path: string; message: string }>)
         : undefined;
-    const data =
-      parsed && typeof parsed === 'object' && !Array.isArray(parsed)
-        ? (parsed as Record<string, unknown>)
-        : undefined;
-    const code = data && typeof data.code === 'string' ? data.code : undefined;
     throw new HubApiError(errorMessage, response.status, issues, code, data);
   }
 

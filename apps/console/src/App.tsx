@@ -20,9 +20,15 @@ import { AiPage } from './pages/AiPage';
 import { AuditsPage } from './pages/AuditsPage';
 import { DestinationsPage } from './pages/DestinationsPage';
 import { DryRunPage, type DryRunSeed } from './pages/DryRunPage';
-import { RedactionPage } from './pages/RedactionPage';
 import { RoutingPage } from './pages/RoutingPage';
 import { SettingsPage } from './pages/SettingsPage';
+import {
+  readCachedSettingsTab,
+  resolveSettingsTabFromPath,
+  settingsTabPath,
+  writeCachedSettingsTab,
+  type SettingsTab,
+} from './pages/settings-tabs';
 import { SourcesPage } from './pages/SourcesPage';
 
 const HUB_SECTIONS = [
@@ -32,15 +38,51 @@ const HUB_SECTIONS = [
   'audits',
   'ai',
   'settings',
-  'redaction',
   'dryRun',
 ] as const;
 
 type HubSection = (typeof HUB_SECTIONS)[number];
 
+function resolveHubSection(pathname: string): HubSection {
+  const segments = pathname.split('/').filter(Boolean);
+  const first = (segments[0] ?? '').toLowerCase();
+  if (first === 'settings' || first === 'redaction') return 'settings';
+  for (const candidate of HUB_SECTIONS) {
+    if (candidate.toLowerCase() === first) return candidate;
+  }
+  return 'sources';
+}
+
 function HubConsole() {
   const { t } = useI18n();
-  const { section, navigate, canGoBack, goBack } = useSectionRoute(HUB_SECTIONS, 'sources');
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>(() => {
+    if (typeof window === 'undefined') return 'privacy';
+    const fromPath = resolveSettingsTabFromPath(window.location.pathname);
+    if (fromPath) {
+      writeCachedSettingsTab(fromPath);
+      return fromPath;
+    }
+    return readCachedSettingsTab();
+  });
+  const { section, navigate, setSubPath, canGoBack, goBack } = useSectionRoute(
+    HUB_SECTIONS,
+    'sources',
+    {
+      resolvePath: resolveHubSection,
+      formatPath: (target) =>
+        target === 'settings' ? settingsTabPath(settingsTab) : sectionPath(target),
+      onPopState: (pathname, nextSection) => {
+        if (nextSection !== 'settings') return;
+        const fromPath = resolveSettingsTabFromPath(pathname);
+        if (fromPath) {
+          writeCachedSettingsTab(fromPath);
+          setSettingsTab(fromPath);
+        } else {
+          setSettingsTab(readCachedSettingsTab());
+        }
+      },
+    },
+  );
   const [authStatus, setAuthStatus] = useState<AuthStatus | null>(null);
   const [authSubmitting, setAuthSubmitting] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
@@ -89,12 +131,12 @@ function HubConsole() {
       id: 'settings',
       label: t('hub.nav.settings'),
       icon: <Settings className="size-4" />,
-      href: sectionPath('settings'),
+      href: settingsTabPath(settingsTab),
     },
   ];
 
   const activeTitle =
-    section === 'redaction'
+    section === 'settings' && settingsTab === 'redaction'
       ? t('hub.nav.redaction')
       : section === 'dryRun'
         ? t('hub.nav.dryRun')
@@ -238,15 +280,22 @@ function HubConsole() {
           version={APP_VERSION}
           navItems={navItems}
           pageKey={section}
-          activeNavId={section === 'redaction' || section === 'dryRun' ? 'settings' : section}
-          onSelectNav={(id) => navigate(id as HubSection)}
+          activeNavId={section === 'dryRun' ? 'settings' : section}
+          onSelectNav={(id) => {
+            if (id === 'settings') {
+              const targetTab = readCachedSettingsTab();
+              setSettingsTab(targetTab);
+              navigate('settings', settingsTabPath(targetTab));
+              return;
+            }
+            navigate(id as HubSection);
+          }}
           onBack={goBack}
           canGoBack={canGoBack}
           onLogout={handleLogout}
         >
           {section === 'sources' ? <SourcesPage onNavigate={navigate} /> : null}
           {section === 'destinations' ? <DestinationsPage /> : null}
-          {section === 'redaction' ? <RedactionPage /> : null}
           {section === 'ai' ? <AiPage /> : null}
           {section === 'routing' ? <RoutingPage /> : null}
           {section === 'dryRun' ? (
@@ -262,6 +311,11 @@ function HubConsole() {
           ) : null}
           {section === 'settings' ? (
             <SettingsPage
+              activeTab={settingsTab}
+              onTabChange={(nextTab) => {
+                setSettingsTab(nextTab);
+                setSubPath(settingsTabPath(nextTab));
+              }}
               onOpenDryRun={() => navigate('dryRun')}
               onSignedOutAll={handleSignedOutAll}
             />

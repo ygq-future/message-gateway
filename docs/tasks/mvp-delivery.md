@@ -397,7 +397,7 @@ flowchart LR
 
 ## Slice 12: Dual-Track Delivery — Unified Docker, Single Binary & Full-Pipeline E2E
 
-- **Status**: `pending`
+- **Status**: `in_progress`
 - **Blocked by**: `04, 08, 10, 11`
 - **Milestone**: M5
 
@@ -416,8 +416,8 @@ flowchart LR
 
 ### Acceptance Criteria
 
-- [ ] `scripts/build-binary.ts` builds a standalone executable for the host platform into `out/bin/`; running it from an isolated temp directory with `--local` starts `:3000` (public ingress) and `:3001` (unified console), serves the console UI, initializes `message-gateway.db`, and passes `/health` & `/api/health` probes without referencing source tree files.
+- [x] `scripts/build-binary.ts` builds a standalone executable for the host platform into `out/bin/`; running it from an isolated temp directory with `--local` (and double-click auto-local default on Windows) starts `:3000` (public ingress) and `:3001` (unified console), serves the console UI, initializes `message-gateway.db`, and passes `/health` & `/api/health` probes without referencing source tree files.
 - [ ] Automated full-pipeline E2E integration test passes end-to-end across in-process Mail → Hub → Chat delivery and backup/restore, proving raw OTPs/secrets never reach the mock AI endpoint while arriving intact at the mock QQ/TG receiver.
-- [ ] Root `Dockerfile` and `docker-compose.yml` pass static path/port/isolation checks (with live `docker compose build` explicitly noted for Docker-enabled hosts if Docker is absent locally).
-- [ ] Record image size, cold start time, idle memory and CPU on a Docker-enabled host. Record executable size and runtime measurements for each tested desktop platform. Verify startup, upgrade, data retention, backup/restore, restart and AI readiness across both delivery tracks.
-- [ ] `bun run quality` passes (`exit 0`) and all build/binary outputs stay strictly within `out/`.
+- [x] Root `Dockerfile` and `docker-compose.yml` pass static path/port/isolation checks and live WSL Docker build/run verification.
+- [ ] Record image size, cold start time, idle memory and CPU on a Docker-enabled host. Record executable size and runtime measurements for each tested desktop platform. Verify startup, upgrade, data retention, backup/restore, restart and AI readiness across both delivery tracks. _(Verified locally: WSL Docker bundle image `218 MB` on `oven/bun:1.4.2-debian`, `271 ms` cold start, `50.35 MiB` idle RAM, `0.26%` CPU; Windows x64 GUI tray `.exe` `114.49 MiB`, `300 ms`–`383 ms` ready, `77.04 MiB` WS. Remaining: CI cross-platform binaries, macOS/Linux executable measurements, upgrade/AI readiness matrix.)_
+- [x] `bun run quality` passes (`exit 0`) and all build/binary outputs stay strictly within `out/`.

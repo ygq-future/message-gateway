@@ -1,5 +1,13 @@
 import { DEFAULT_PUSH } from '../defaults';
 import { z } from 'zod';
+
+/**
+ * Disables Zod's `new Function()` JIT capability probe in strict-CSP browser environments
+ * so DevTools does not log a CSP violation for the caught probe.
+ */
+export function enableZodJitless(): void {
+  z.config({ jitless: true });
+}
 import { CANONICAL_EVENT_SCHEMA_VERSION } from './mail-jobs';
 
 export * from './deliveries';

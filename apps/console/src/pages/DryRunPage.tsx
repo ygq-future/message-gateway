@@ -272,7 +272,7 @@ export function DryRunPage({ seed }: DryRunPageProps) {
               </Button>
               <span className="text-[11px] text-fg-muted">{t('hub.dryRun.modeHint')}</span>
             </div>
-            <FormField label={t('hub.dryRun.aiMode')}>
+            <FormField label={t('hub.dryRun.aiMode')} asGroup>
               {() => (
                 <div className="flex flex-col gap-2">
                   <RadioGroup

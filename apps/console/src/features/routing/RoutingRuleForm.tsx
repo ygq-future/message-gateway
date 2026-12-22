@@ -379,7 +379,7 @@ export function RoutingRuleForm({
           <div id={filtersId} className="mg-disclosure" inert={!filtersOpen}>
             <div>
               <div className="flex flex-col gap-2 border-t border-border p-2.5">
-                <FormField label={t('hub.routing.conditions.sourceTypes')}>
+                <FormField label={t('hub.routing.conditions.sourceTypes')} asGroup>
                   {() => (
                     <div className="flex flex-wrap gap-x-3 gap-y-1.5">
                       {sourceTypeItems.map((type) => (

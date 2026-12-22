@@ -96,7 +96,7 @@ export function SourceIdentityFields({
           className="min-h-8 shrink-0"
         />
       </div>
-      <FormField label={t('hub.sources.field.format')}>
+      <FormField label={t('hub.sources.field.format')} asGroup>
         {() => <AdapterPicker value={adapterType} onChange={onAdapterTypeChange} />}
       </FormField>
     </section>

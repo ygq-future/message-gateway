@@ -9,13 +9,32 @@ import {
   isGuardModelInstalled,
   readGuardModelFiles,
 } from './model-store';
+import { ensureOrtWasm } from './ort-runtime';
+
+function resolveInferenceWorkerUrl(): URL {
+  if (Bun.isStandaloneExecutable) {
+    return new URL('./redaction/astrlink-guard/inference.ts', import.meta.url);
+  }
+  if (import.meta.url.endsWith('.js')) {
+    return new URL('./redaction/astrlink-guard/inference.js', import.meta.url);
+  }
+  return new URL('./inference.ts', import.meta.url);
+}
 
 export const defaultGuardModelSource: GuardModelSource = {
   totalBytes: GUARD_MODEL_TOTAL_BYTES,
   isInstalled: isGuardModelInstalled,
   read: readGuardModelFiles,
   install: installGuardModel,
-  download: downloadGuardModel,
+  async download(options) {
+    await downloadGuardModel(options);
+    await ensureOrtWasm({
+      dataDir: options.dataDir,
+      ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
+      ...(options.signal ? { signal: options.signal } : {}),
+      ...(options.onError ? { onError: options.onError } : {}),
+    });
+  },
   remove: deleteGuardModel,
 };
 
@@ -26,15 +45,23 @@ export const defaultTimers: GuardTimers = {
 
 export function importInference(): Promise<GuardInferenceModule> {
   return Promise.resolve<GuardInferenceModule>({
-    async loadModel(files) {
-      const worker = new TaskWorker<GuardTask, GuardDetectedSpan[]>(
-        new URL('./inference.ts', import.meta.url),
-      );
+    async loadModel(files, options) {
+      const wasmDir =
+        options?.wasmDir ??
+        (options?.dataDir
+          ? await ensureOrtWasm({
+              dataDir: options.dataDir,
+              ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
+            })
+          : undefined);
+      const worker = new TaskWorker<GuardTask, GuardDetectedSpan[]>(resolveInferenceWorkerUrl());
       try {
         const buffers = Object.values(files)
           .map((file: Uint8Array) => file.buffer)
           .filter((buffer): buffer is ArrayBuffer => buffer instanceof ArrayBuffer);
-        await worker.run({ operation: 'load', files }, [...new Set(buffers)]);
+        await worker.run({ operation: 'load', files, ...(wasmDir ? { wasmDir } : {}) }, [
+          ...new Set(buffers),
+        ]);
       } catch (error) {
         await worker.close();
         throw error;

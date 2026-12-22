@@ -316,7 +316,7 @@ export function MailDedupSettings() {
 
       <div className="divide-y divide-border/60">
         <div className="grid grid-cols-1 gap-4 py-3 md:grid-cols-[minmax(0,1fr)_14rem] md:items-start">
-          <FormField label={t('hub.settings.dedup.mode')}>
+          <FormField label={t('hub.settings.dedup.mode')} asGroup>
             {() => (
               <RadioGroup<MailDedupSettings['mode']>
                 value={draft.mode}
@@ -357,7 +357,7 @@ export function MailDedupSettings() {
         </div>
 
         <div className="flex flex-col gap-3 py-3">
-          <FormField label={t('hub.settings.dedup.scope')}>
+          <FormField label={t('hub.settings.dedup.scope')} asGroup>
             {() => (
               <RadioGroup<MailDedupSettings['scope']>
                 value={draft.scope}
