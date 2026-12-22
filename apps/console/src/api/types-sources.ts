@@ -59,7 +59,7 @@ export interface OverviewResponse {
     aiProviders: number;
     routingRules: number;
   };
-  settings: { auditRetentionDays: number };
+  settings: { messageRetentionDays: number };
 }
 
 export interface SourceAuthNone {
@@ -142,8 +142,6 @@ export interface AdminSource {
   dedupWindowSeconds: number;
   dedupHeaderName: string | null;
   reply: SourceReply;
-  retainRawPayload: boolean;
-  rawRetentionDays: number;
   createdAt: string;
   updatedAt: string;
 }
@@ -162,8 +160,6 @@ export interface SourceInput {
   dedupWindowSeconds: number;
   dedupHeaderName?: string | null;
   reply: SourceReply;
-  retainRawPayload: boolean;
-  rawRetentionDays: number;
 }
 
 export interface RedactionRule {
@@ -213,12 +209,7 @@ export interface RedactionTestResult {
 export interface HubSettings {
   ok: true;
   defaultProxyUrl: string | null;
-  auditRetentionDays: number;
-  internalMailRetention: {
-    retainRawPayload: boolean;
-    rawRetentionDays: number;
-    sourceSpecific?: boolean;
-  };
+  messageRetentionDays: number;
 }
 
 export interface MailDedupSettingsResponse {

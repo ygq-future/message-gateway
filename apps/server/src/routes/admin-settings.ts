@@ -7,38 +7,26 @@ import {
   readJsonBody,
   redactProxyCredentials,
 } from '@mg/shared';
-import { INTERNAL_MAIL_RETENTION_DAYS_MAX } from '@mg/shared/contracts';
 import { mailDedupSummary, saveMailDedup, clearMailDedup } from '../ingress/mail-dedup';
 import {
-  getAuditRetentionDays,
   getDefaultProxyUrl,
-  getInternalMailRetention,
-  setAuditRetentionDays,
+  getMessageRetentionDays,
   setDefaultProxyUrl,
-  setInternalMailRetention,
+  setMessageRetentionDays,
   SettingValidationError,
 } from '../settings';
 import { z } from 'zod';
 import type { WebhookHubRuntime } from '../runtime';
 
-const internalMailRetentionSchema = z.object({
-  retainRawPayload: z.boolean(),
-  rawRetentionDays: z.number().int().min(1).max(INTERNAL_MAIL_RETENTION_DAYS_MAX),
-});
-
 const updateSettingsSchema = z
   .object({
     defaultProxyUrl: z.union([z.string().trim().max(PROXY_URL_MAX_LENGTH), z.null()]).optional(),
-    auditRetentionDays: z.number().int().optional(),
-    internalMailRetention: internalMailRetentionSchema.optional(),
+    messageRetentionDays: z.number().int().optional(),
   })
   .refine(
-    (value) =>
-      value.defaultProxyUrl !== undefined ||
-      value.auditRetentionDays !== undefined ||
-      value.internalMailRetention !== undefined,
+    (value) => value.defaultProxyUrl !== undefined || value.messageRetentionDays !== undefined,
     {
-      error: 'Provide defaultProxyUrl, auditRetentionDays and/or internalMailRetention',
+      error: 'Provide defaultProxyUrl and/or messageRetentionDays',
     },
   );
 
@@ -46,8 +34,7 @@ function readSettings(runtime: WebhookHubRuntime) {
   const rawProxy = getDefaultProxyUrl(runtime.db, runtime.secrets.encryptKey);
   return {
     defaultProxyUrl: rawProxy ? redactProxyCredentials(rawProxy) : null,
-    auditRetentionDays: getAuditRetentionDays(runtime.db),
-    internalMailRetention: getInternalMailRetention(runtime.db),
+    messageRetentionDays: getMessageRetentionDays(runtime.db),
   };
 }
 
@@ -110,11 +97,8 @@ export function registerAdminSettingsRoutes(
         );
         if (previous !== saved) onProxyChanged?.();
       }
-      if (parsed.data.auditRetentionDays !== undefined) {
-        setAuditRetentionDays(runtime.db, parsed.data.auditRetentionDays, runtime.now());
-      }
-      if (parsed.data.internalMailRetention !== undefined) {
-        setInternalMailRetention(runtime.db, parsed.data.internalMailRetention, runtime.now());
+      if (parsed.data.messageRetentionDays !== undefined) {
+        setMessageRetentionDays(runtime.db, parsed.data.messageRetentionDays, runtime.now());
       }
     } catch (err) {
       if (err instanceof SettingValidationError) {

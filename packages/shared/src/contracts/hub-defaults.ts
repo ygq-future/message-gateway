@@ -55,10 +55,8 @@ export const AUDIT_STATUSES = [
 ] as const;
 export type AuditStatus = (typeof AUDIT_STATUSES)[number];
 
-export const DEFAULT_AUDIT_RETENTION_DAYS = 30;
-export const AUDIT_RETENTION_OPTIONS = [7, 30, 90] as const;
-export const DEFAULT_INTERNAL_MAIL_RETENTION_DAYS = 7;
-export const INTERNAL_MAIL_RETENTION_DAYS_MAX = 30;
+export const DEFAULT_MESSAGE_RETENTION_DAYS = 30;
+export const MESSAGE_RETENTION_OPTIONS = [7, 30, 90] as const;
 
 /* ------------------------------------------------------------------- audit */
 
@@ -161,8 +159,6 @@ export const SOURCE_DEFAULTS = {
   mappingContentPath: 'content',
   trustedInternal: false,
   dedupWindowSeconds: 300,
-  retainRawPayload: true,
-  rawRetentionDays: 7,
 } as const;
 
 export const DEFAULT_SOURCE_RATE_LIMIT = { limit: 120, windowSeconds: 60 } as const;

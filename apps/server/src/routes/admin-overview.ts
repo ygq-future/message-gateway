@@ -8,7 +8,7 @@ import { AUDIT_FILTER_STATUSES } from '../audit/types';
 import { getAiReadiness } from '../ai/readiness';
 import { aiProviders, eventAudits, redactionRules, routingRules, sources } from '../db/schema';
 import type { WebhookHubRuntime } from '../runtime';
-import { getAuditRetentionDays } from '../settings';
+import { getMessageRetentionDays } from '../settings';
 
 const overviewQuerySchema = z.object({
   hours: z.coerce.number().int().min(1).max(MAX_OVERVIEW_HOURS).default(DEFAULT_OVERVIEW_HOURS),
@@ -78,7 +78,7 @@ export function registerAdminOverviewRoutes(app: Hono, runtime: WebhookHubRuntim
         routingRules: Number(routingRow?.value ?? 0),
       },
       settings: {
-        auditRetentionDays: getAuditRetentionDays(runtime.db),
+        messageRetentionDays: getMessageRetentionDays(runtime.db),
       },
     });
   });

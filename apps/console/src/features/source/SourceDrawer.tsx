@@ -268,7 +268,6 @@ export function SourceDrawer({
       { id: 'source-rate-window', value: Number(draft.rateWindow) },
       { id: 'source-dedup-window', value: Number(draft.dedupWindow) },
       { id: 'source-reply-status', value: Number(draft.replyStatus) },
-      { id: 'source-retention-days', value: Number(draft.rawRetentionDays) },
       { id: 'source-hmac-tolerance', value: Number(draft.hmac.timestampToleranceSeconds) },
     ];
     const invalidNumber = numericFields.find((field) => !Number.isInteger(field.value));

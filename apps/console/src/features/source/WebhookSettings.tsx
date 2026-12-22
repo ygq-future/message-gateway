@@ -1,4 +1,4 @@
-import { Button, CodeBlock, FormField, Input, Select, Switch, Textarea, useI18n } from '@mg/ui';
+import { Button, CodeBlock, FormField, Input, Select, Textarea, useI18n } from '@mg/ui';
 import { ChevronDown, QrCode } from 'lucide-react';
 import type { AdminSource, SourceType } from '../../api';
 import { AdapterSection } from './AdapterSection';
@@ -236,29 +236,6 @@ export function WebhookSettings({
                 )}
               </FormField>
             </div>
-          </section>
-
-          <section className="flex flex-col gap-3">
-            <h3 className="text-xs font-semibold text-fg">{t('hub.sources.retain.title')}</h3>
-            <Switch
-              checked={draft.retainRawPayload}
-              onCheckedChange={(checked) => patch({ retainRawPayload: checked })}
-              label={t('hub.sources.retain.enabled')}
-              description={t('hub.sources.retain.enabledHint')}
-            />
-            {draft.retainRawPayload ? (
-              <FormField label={t('hub.sources.retain.days')} htmlFor="source-retention-days">
-                {({ id }) => (
-                  <Input
-                    id={id}
-                    value={draft.rawRetentionDays}
-                    inputMode="numeric"
-                    mono
-                    onChange={(event) => patch({ rawRetentionDays: event.target.value })}
-                  />
-                )}
-              </FormField>
-            ) : null}
           </section>
         </div>
       </details>

@@ -182,7 +182,7 @@ function insertHistoricalAudit(
         contentType: null,
         bodyBytes: 0,
         headers: {},
-        rawPayload: 'disabled',
+        rawPayload: 'omitted',
         rawPayloadTruncated: false,
       }),
       stageNormalizedJson: JSON.stringify({
@@ -211,7 +211,6 @@ function insertHistoricalAudit(
       }),
       stageRoutingJson: JSON.stringify(input.routing),
       rawPayloadEnc: null,
-      rawPayloadExpiresAt: null,
       createdAt: input.createdAt,
     })
     .run();

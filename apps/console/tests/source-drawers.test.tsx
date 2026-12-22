@@ -312,9 +312,10 @@ describe('Source drawer configuration layout', () => {
     ]) {
       expect(basic).toContain(content);
     }
-    for (const content of ['id="source-key"', '鉴权', '限流', '去重', '原始报文']) {
+    for (const content of ['id="source-key"', '鉴权', '限流', '去重']) {
       expect(advanced).toContain(content);
     }
+    expect(advanced).not.toContain('原始报文');
     expect(advanced).not.toContain('source-mapping-content');
     expect(advanced).not.toContain('source-reply-status');
     expect(advanced).not.toContain('source-reply-body');

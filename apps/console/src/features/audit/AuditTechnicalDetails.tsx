@@ -98,9 +98,6 @@ export function AuditTechnicalDetails({
               <DetailField label={t('hub.dryRun.ingress.bodyBytes')}>
                 {audit.ingress.bodyBytes}
               </DetailField>
-              <DetailField label={t('hub.dryRun.ingress.rawPayload')}>
-                {t(audit.hasRawPayload ? 'hub.audits.rawRetained' : 'hub.audits.rawExpired')}
-              </DetailField>
               <DetailField label={t('hub.dryRun.ai.policy')}>{audit.ai.policy}</DetailField>
               <DetailField label={t('hub.dryRun.ai.latency')}>{audit.ai.latencyMs}ms</DetailField>
               <DetailField label={t('hub.dryRun.ai.external')}>

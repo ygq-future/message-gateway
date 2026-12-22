@@ -7,7 +7,7 @@ import { runAuditRetentionPass } from '../../src/audit/retention';
 import { findEventAudit, listEventAudits, readAuditRawPayload } from '../../src/audit/store';
 import { createRoutingRule } from '../../src/routing/store';
 import { routingRuleInputSchema, type RoutingRuleInput } from '../../src/routing/types';
-import { setAuditRetentionDays, setInternalMailRetention } from '../../src/settings';
+import { setMessageRetentionDays } from '../../src/settings';
 import type { DetectedSpan, RedactionDetector } from '../../src/redaction/types';
 import {
   createFakeChatGatewayPort,
@@ -311,7 +311,7 @@ describe('hub event processor', () => {
         completionTokens: 8,
         totalTokens: 20,
       });
-      setAuditRetentionDays(runtime.db, 7, NOW_MS);
+      setMessageRetentionDays(runtime.db, 7, NOW_MS);
       expect(runAuditRetentionPass(runtime.db, NOW_MS + 8 * DAY_MS).deleted).toBe(1);
       expect(findEventAudit(runtime.db, result.auditId)).toBeUndefined();
       expect(listAiProviders(runtime.db)[0]?.stats).toMatchObject({
@@ -737,7 +737,7 @@ describe('hub event processor', () => {
     }
   });
 
-  it('isolates internal mail raw retention from external source keys', async () => {
+  it('retains replay payloads alongside message records until message retention expires', async () => {
     const harness = createHarness();
     const runtime = createTestRuntime({
       now: () => NOW_MS,
@@ -745,70 +745,19 @@ describe('hub event processor', () => {
       gateway: harness.gateway,
     });
     try {
-      seedSourceWith(runtime, {
-        key: 'mail-collector',
-        retainRawPayload: true,
-        rawRetentionDays: 7,
-      });
+      seedSourceWith(runtime);
       seedRule(runtime, { aiPolicy: 'skip_fast_path' });
-      setInternalMailRetention(
-        runtime.db,
-        { retainRawPayload: false, rawRetentionDays: 7 },
-        NOW_MS,
-      );
-
-      const internalEvent = makeEvent({
-        sourceType: 'email',
-        sourceKey: 'mail-collector',
-        metadata: { accountId: 'mailbox-1' },
-      });
-      const hidden = await runtime.processEvent(internalEvent, {
-        origin: 'internal',
-        sourceKey: internalEvent.sourceKey,
-        receivedAt: internalEvent.receivedAt,
-        rawBody: Buffer.from('{"secret":"mail-body"}', 'utf8'),
-        contentType: 'application/json',
-      });
-      expect(findEventAudit(runtime.db, hidden.auditId)?.hasRawPayload).toBe(false);
-
-      setInternalMailRetention(runtime.db, { retainRawPayload: true, rawRetentionDays: 3 }, NOW_MS);
-      const retained = await runtime.processEvent(internalEvent, {
-        origin: 'internal',
-        sourceKey: internalEvent.sourceKey,
-        receivedAt: internalEvent.receivedAt,
-        rawBody: Buffer.from('{"secret":"mail-body"}', 'utf8'),
-        contentType: 'application/json',
-      });
-      const audit = findEventAudit(runtime.db, retained.auditId);
-      expect(audit?.hasRawPayload).toBe(true);
-      expect(audit?.rawPayloadExpiresAt).toBe(NOW_MS + 3 * DAY_MS);
-    } finally {
-      runtime.close();
-    }
-  });
-
-  it('prunes expired raw payloads before deleting expired audits', async () => {
-    const harness = createHarness();
-    const runtime = createTestRuntime({
-      now: () => NOW_MS,
-      fetchImpl: harness.fetchImpl,
-      gateway: harness.gateway,
-    });
-    try {
-      seedSourceWith(runtime, { retainRawPayload: true, rawRetentionDays: 7 });
-      seedRule(runtime, { aiPolicy: 'skip_fast_path' });
+      setMessageRetentionDays(runtime.db, 7, NOW_MS);
 
       const result = await process(runtime, makeEvent());
       const created = listEventAudits(runtime.db, { limit: 10, offset: 0 });
       expect(created.items[0]?.hasRawPayload).toBe(true);
       expect(readAuditRawPayload(runtime.db, result.auditId, TEST_ENCRYPT_KEY)).toBeDefined();
 
-      const afterRawExpiry = runAuditRetentionPass(runtime.db, NOW_MS + 8 * DAY_MS);
-      expect(afterRawExpiry.deleted).toBe(0);
-      expect(afterRawExpiry.rawPayloadsCleared).toBe(1);
-      expect(findEventAudit(runtime.db, result.auditId)?.hasRawPayload).toBe(false);
+      const beforeExpiry = runAuditRetentionPass(runtime.db, NOW_MS + 6 * DAY_MS);
+      expect(beforeExpiry.deleted).toBe(0);
+      expect(findEventAudit(runtime.db, result.auditId)?.hasRawPayload).toBe(true);
 
-      setAuditRetentionDays(runtime.db, 7, NOW_MS);
       const afterRetention = runAuditRetentionPass(runtime.db, NOW_MS + 8 * DAY_MS);
       expect(afterRetention.deleted).toBe(1);
       expect(findEventAudit(runtime.db, result.auditId)).toBeUndefined();

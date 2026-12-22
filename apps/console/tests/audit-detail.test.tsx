@@ -157,7 +157,6 @@ const AUDIT_RECORD: AuditRecord = {
       },
     ],
   },
-  rawPayloadExpiresAt: null,
 };
 
 const MAIL: OutboxEntry = {

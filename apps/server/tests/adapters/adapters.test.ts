@@ -18,8 +18,6 @@ function testSource(adapter: SourceAdapter, overrides?: Partial<SourceConfig>): 
     dedupWindowSeconds: 300,
     dedupHeaderName: null,
     reply: { status: 200, headers: {}, body: { ok: true }, bodyType: 'json' },
-    retainRawPayload: false,
-    rawRetentionDays: 7,
     createdAt: '2026-12-11T00:00:00.000Z',
     updatedAt: '2026-12-11T00:00:00.000Z',
     ...overrides,

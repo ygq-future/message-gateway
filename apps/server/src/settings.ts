@@ -17,10 +17,8 @@ import {
 } from '@mg/shared/proxy';
 import { eq } from 'drizzle-orm';
 import {
-  AUDIT_RETENTION_OPTIONS,
-  DEFAULT_AUDIT_RETENTION_DAYS,
-  DEFAULT_INTERNAL_MAIL_RETENTION_DAYS,
-  INTERNAL_MAIL_RETENTION_DAYS_MAX,
+  DEFAULT_MESSAGE_RETENTION_DAYS,
+  MESSAGE_RETENTION_OPTIONS,
   SYSTEM_ONE_DEFAULTS,
   defaultGuardSettings,
   guardSettingsSchema,
@@ -35,18 +33,11 @@ import type { WebhookHubDbHandle } from './db';
 import { systemSettings } from './db/schema';
 
 export const OUTBOUND_PROXY_SETTING_KEY = GLOBAL_PROXY_SETTING_KEY;
-export const AUDIT_RETENTION_SETTING_KEY = 'audit.retentionDays';
+export const MESSAGE_RETENTION_SETTING_KEY = 'message.retentionDays';
 export const GUARD_SETTINGS_SETTING_KEY = 'guard.settings';
 export const SYSTEM_ONE_SETTING_KEY = 'ai.systemOne';
 const SYSTEM_ONE_API_KEY_AAD = 'mg:systemone:api-key:v1';
 const SYSTEM_ONE_PROXY_AAD = 'mg:systemone:proxy:v1';
-export const INTERNAL_MAIL_RETAIN_RAW_SETTING_KEY = 'internalMail.retainRawPayload';
-export const INTERNAL_MAIL_RETENTION_DAYS_SETTING_KEY = 'internalMail.rawRetentionDays';
-export interface InternalMailRetention {
-  retainRawPayload: boolean;
-  rawRetentionDays: number;
-  sourceSpecific?: boolean;
-}
 
 export class SettingValidationError extends Error {
   constructor(message: string, options?: ErrorOptions) {
@@ -118,101 +109,29 @@ export function setDefaultProxyUrl(
   return normalized;
 }
 
-export function getAuditRetentionDays(handle: WebhookHubDbHandle): number {
-  const value = readSetting(handle, AUDIT_RETENTION_SETTING_KEY);
-  if (typeof value === 'number' && (AUDIT_RETENTION_OPTIONS as readonly number[]).includes(value)) {
+export function getMessageRetentionDays(handle: WebhookHubDbHandle): number {
+  const value = readSetting(handle, MESSAGE_RETENTION_SETTING_KEY);
+  if (
+    typeof value === 'number' &&
+    (MESSAGE_RETENTION_OPTIONS as readonly number[]).includes(value)
+  ) {
     return value;
   }
-  return DEFAULT_AUDIT_RETENTION_DAYS;
+  return DEFAULT_MESSAGE_RETENTION_DAYS;
 }
 
-export function setAuditRetentionDays(
+export function setMessageRetentionDays(
   handle: WebhookHubDbHandle,
   days: number,
   nowMs = Date.now(),
 ): number {
-  if (!(AUDIT_RETENTION_OPTIONS as readonly number[]).includes(days)) {
+  if (!(MESSAGE_RETENTION_OPTIONS as readonly number[]).includes(days)) {
     throw new SettingValidationError(
-      `Audit retention must be one of ${AUDIT_RETENTION_OPTIONS.join(', ')} days`,
+      `Message retention must be one of ${MESSAGE_RETENTION_OPTIONS.join(', ')} days`,
     );
   }
-  writeSetting(handle, AUDIT_RETENTION_SETTING_KEY, days, nowMs);
+  writeSetting(handle, MESSAGE_RETENTION_SETTING_KEY, days, nowMs);
   return days;
-}
-
-/**
- * Raw-payload retention for internal Mail Collector events is isolated from external source keys:
- * an external source that happens to share `sourceKey` can never change mail privacy behaviour.
- */
-export function getInternalMailRetention(
-  handle: WebhookHubDbHandle,
-  sourceKey?: string,
-): InternalMailRetention {
-  const retainRawPayload = readSetting(handle, INTERNAL_MAIL_RETAIN_RAW_SETTING_KEY);
-  if (retainRawPayload === undefined) {
-    const policies = readSetting(handle, 'internalMail.sourceRetention');
-    if (policies && typeof policies === 'object') {
-      if (sourceKey === undefined)
-        return {
-          sourceSpecific: true,
-          retainRawPayload: false,
-          rawRetentionDays: DEFAULT_INTERNAL_MAIL_RETENTION_DAYS,
-        };
-      const days: unknown = Object.hasOwn(policies, sourceKey)
-        ? Reflect.get(policies, sourceKey)
-        : undefined;
-      if (
-        typeof days === 'number' &&
-        Number.isInteger(days) &&
-        days >= 1 &&
-        days <= INTERNAL_MAIL_RETENTION_DAYS_MAX
-      ) {
-        return { retainRawPayload: true, rawRetentionDays: days };
-      }
-      return { retainRawPayload: false, rawRetentionDays: DEFAULT_INTERNAL_MAIL_RETENTION_DAYS };
-    }
-  }
-  const rawRetentionDays = readSetting(handle, INTERNAL_MAIL_RETENTION_DAYS_SETTING_KEY);
-  const validDays =
-    typeof rawRetentionDays === 'number' &&
-    Number.isInteger(rawRetentionDays) &&
-    rawRetentionDays >= 1 &&
-    rawRetentionDays <= INTERNAL_MAIL_RETENTION_DAYS_MAX;
-  return {
-    retainRawPayload: retainRawPayload !== false,
-    rawRetentionDays: validDays ? rawRetentionDays : DEFAULT_INTERNAL_MAIL_RETENTION_DAYS,
-  };
-}
-
-export function setInternalMailRetention(
-  handle: WebhookHubDbHandle,
-  retention: InternalMailRetention,
-  nowMs = Date.now(),
-): InternalMailRetention {
-  if (
-    !Number.isInteger(retention.rawRetentionDays) ||
-    retention.rawRetentionDays < 1 ||
-    retention.rawRetentionDays > INTERNAL_MAIL_RETENTION_DAYS_MAX
-  ) {
-    throw new SettingValidationError(
-      `Internal mail retention must be between 1 and ${INTERNAL_MAIL_RETENTION_DAYS_MAX} days`,
-    );
-  }
-  handle.db.transaction((tx) => {
-    const updatedAt = new Date(nowMs).toISOString();
-    for (const [key, value] of [
-      [INTERNAL_MAIL_RETAIN_RAW_SETTING_KEY, retention.retainRawPayload],
-      [INTERNAL_MAIL_RETENTION_DAYS_SETTING_KEY, retention.rawRetentionDays],
-    ] as const) {
-      const valueJson = JSON.stringify(value);
-      tx.insert(systemSettings)
-        .values({ key, valueJson, updatedAt })
-        .onConflictDoUpdate({ target: systemSettings.key, set: { valueJson, updatedAt } })
-        .run();
-    }
-    tx.delete(systemSettings).where(eq(systemSettings.key, 'internalMail.sourceRetention')).run();
-  });
-  return retention;
 }
 
 /**

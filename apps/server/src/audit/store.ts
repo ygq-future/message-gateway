@@ -42,7 +42,6 @@ export interface AuditWriteInput {
   ai: AuditAiStage;
   routing: AuditRoutingStage;
   rawPayloadEnc: string | null;
-  rawPayloadExpiresAt: number | null;
   createdAt: number;
 }
 
@@ -96,7 +95,6 @@ function rowToRecord(row: EventAuditRow): EventAuditRecord & AuditListPreview {
     redaction: parseJsonColumn<AuditRedactionStage>(row.stageRedactionJson, 'stage_redaction_json'),
     ai: parseJsonColumn<AuditAiStage>(row.stageAiJson, 'stage_ai_json'),
     routing: parseJsonColumn<AuditRoutingStage>(row.stageRoutingJson, 'stage_routing_json'),
-    rawPayloadExpiresAt: row.rawPayloadExpiresAt,
   };
 }
 
@@ -123,7 +121,6 @@ export function insertEventAudit(handle: WebhookHubDbHandle, input: AuditWriteIn
       stageAiJson: JSON.stringify(input.ai),
       stageRoutingJson: JSON.stringify(input.routing),
       rawPayloadEnc: input.rawPayloadEnc,
-      rawPayloadExpiresAt: input.rawPayloadExpiresAt,
       createdAt: input.createdAt,
     })
     .run();
@@ -195,7 +192,7 @@ export function recordMailDuplicate(
       contentType: null,
       bodyBytes: 0,
       headers: {},
-      rawPayload: 'disabled',
+      rawPayload: 'omitted',
       rawPayloadTruncated: false,
     },
     normalized: {
@@ -224,7 +221,6 @@ export function recordMailDuplicate(
     },
     routing,
     rawPayloadEnc: null,
-    rawPayloadExpiresAt: null,
     createdAt: nowMs,
   });
 }
@@ -519,12 +515,10 @@ export function readAuditRawPayload(
 
 export interface AuditPruneResult {
   deleted: number;
-  rawPayloadsCleared: number;
 }
 
 /**
- * Deletes audit rows past their overall retention and clears expired raw-payload columns. Both
- * operations are idempotent and return row counts for logging.
+ * Deletes message record rows past the retention window along with their encrypted replay payload.
  */
 export function pruneAudits(
   handle: WebhookHubDbHandle,
@@ -536,11 +530,5 @@ export function pruneAudits(
     .where(lt(eventAudits.createdAt, cutoff))
     .returning({ id: eventAudits.id })
     .all().length;
-  const rawPayloadsCleared = handle.db
-    .update(eventAudits)
-    .set({ rawPayloadEnc: null, rawPayloadExpiresAt: null })
-    .where(lte(eventAudits.rawPayloadExpiresAt, options.nowMs))
-    .returning({ id: eventAudits.id })
-    .all().length;
-  return { deleted, rawPayloadsCleared };
+  return { deleted };
 }

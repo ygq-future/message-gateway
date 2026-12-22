@@ -317,7 +317,6 @@ describe('AuditDetailContent fastPath stage', () => {
         },
       },
       routing: { suppressed: false, matchedRules: [], routes: [] },
-      rawPayloadExpiresAt: null,
     };
     const group: MessageDeliveryGroup = {
       key: 'event:evt-1',

@@ -57,8 +57,6 @@ describe('centralized configuration defaults', () => {
     expect(source.mode).toBe(SOURCE_DEFAULTS.mode);
     expect(source.rateLimit).toEqual(DEFAULT_SOURCE_RATE_LIMIT);
     expect(source.dedupWindowSeconds).toBe(SOURCE_DEFAULTS.dedupWindowSeconds);
-    expect(source.retainRawPayload).toBe(true);
-    expect(source.rawRetentionDays).toBe(SOURCE_DEFAULTS.rawRetentionDays);
     expect(source.reply.status).toBe(SOURCE_REPLY_DEFAULTS.status);
     expect(source.reply.bodyType).toBe(SOURCE_REPLY_DEFAULTS.bodyType);
 
@@ -79,8 +77,6 @@ describe('centralized configuration defaults', () => {
   it('keeps Drizzle column fallbacks on the same values', () => {
     expect(sources.mode.default).toBe(SOURCE_DEFAULTS.mode);
     expect(sources.dedupWindowSeconds.default).toBe(SOURCE_DEFAULTS.dedupWindowSeconds);
-    expect(sources.retainRawPayload.default).toBe(SOURCE_DEFAULTS.retainRawPayload);
-    expect(sources.rawRetentionDays.default).toBe(SOURCE_DEFAULTS.rawRetentionDays);
     expect(routingRules.priority.default).toBe(ROUTING_RULE_DEFAULTS.priority);
     expect(routingRules.mode.default).toBe(ROUTING_RULE_DEFAULTS.mode);
   });

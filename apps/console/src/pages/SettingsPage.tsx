@@ -1,10 +1,6 @@
 import { useEffect, useState, type SubmitEvent } from 'react';
 import { MIN_ADMIN_PASSWORD_LENGTH } from '@mg/shared/defaults';
-import {
-  AUDIT_RETENTION_OPTIONS,
-  DEFAULT_AUDIT_RETENTION_DAYS,
-  INTERNAL_MAIL_RETENTION_DAYS_MAX,
-} from '@mg/shared/contracts';
+import { DEFAULT_MESSAGE_RETENTION_DAYS, MESSAGE_RETENTION_OPTIONS } from '@mg/shared/contracts';
 import {
   Button,
   FormField,
@@ -13,7 +9,6 @@ import {
   PageHeader,
   RadioGroup,
   SecretInput,
-  Select,
   Skeleton,
   Tabs,
   ThemeToggle,
@@ -146,10 +141,7 @@ export function SettingsPage({
   };
 
   const changeRetention = async (
-    update: Pick<
-      Parameters<typeof hubApi.updateSettings>[0],
-      'auditRetentionDays' | 'internalMailRetention'
-    >,
+    update: Pick<Parameters<typeof hubApi.updateSettings>[0], 'messageRetentionDays'>,
   ) => {
     if (!settings || retentionSaving) return;
     setRetentionSaving(true);
@@ -226,76 +218,26 @@ export function SettingsPage({
             label: t('hub.settings.tab.privacy'),
             content: (
               <div className="flex flex-col gap-4">
-                <section className="flex flex-wrap items-start gap-x-8 gap-y-3 rounded-lg border border-border bg-surface p-4">
-                  <div className="flex min-w-0 flex-col gap-2">
-                    <div className="flex items-center gap-2">
-                      <ShieldCheck className="size-4 text-fg-muted" aria-hidden="true" />
-                      <h2 className="text-sm font-semibold text-fg">
-                        {t('hub.settings.retentionTitle')}
-                      </h2>
-                    </div>
-                    <RadioGroup
-                      value={String(settings?.auditRetentionDays ?? DEFAULT_AUDIT_RETENTION_DAYS)}
-                      options={AUDIT_RETENTION_OPTIONS.map((days) => ({
-                        value: String(days),
-                        label: t('hub.settings.retentionDays', { days }),
-                      }))}
-                      onValueChange={(value) => {
-                        void changeRetention({ auditRetentionDays: Number(value) });
-                      }}
-                      aria-label={t('hub.settings.retentionTitle')}
-                      className={retentionSaving ? 'pointer-events-none opacity-60' : undefined}
-                    />
-                    <p className="text-xs text-fg-muted">{t('hub.settings.retentionDesc')}</p>
+                <section className="flex flex-col gap-2 rounded-lg border border-border bg-surface p-4">
+                  <div className="flex items-center gap-2">
+                    <ShieldCheck className="size-4 text-fg-muted" aria-hidden="true" />
+                    <h2 className="text-sm font-semibold text-fg">
+                      {t('hub.settings.retentionTitle')}
+                    </h2>
                   </div>
-                  {settings && (
-                    <FormField
-                      className="max-w-full min-w-0 flex-1 basis-72 gap-2 [&>div:first-child]:min-h-5 [&>div:first-child]:items-center"
-                      label={t('hub.settings.mailRetention')}
-                      hint={t('hub.settings.mailRetentionHint')}
-                    >
-                      {({ id, describedBy }) => (
-                        <Select
-                          id={id}
-                          aria-describedby={describedBy}
-                          className="my-0.5 w-full max-w-64"
-                          disabled={retentionSaving}
-                          value={
-                            settings.internalMailRetention.sourceSpecific
-                              ? 'specific'
-                              : settings.internalMailRetention.retainRawPayload
-                                ? String(settings.internalMailRetention.rawRetentionDays)
-                                : '0'
-                          }
-                          options={[
-                            ...(settings.internalMailRetention.sourceSpecific
-                              ? [
-                                  {
-                                    value: 'specific',
-                                    label: t('hub.settings.mailRetentionSpecific'),
-                                    disabled: true,
-                                  },
-                                ]
-                              : []),
-                            { value: '0', label: t('hub.settings.mailRetentionOff') },
-                            ...Array.from({ length: INTERNAL_MAIL_RETENTION_DAYS_MAX }, (_, i) => ({
-                              value: String(i + 1),
-                              label: t('hub.settings.retentionDays', { days: i + 1 }),
-                            })),
-                          ]}
-                          onValueChange={(value) =>
-                            void changeRetention({
-                              internalMailRetention: {
-                                retainRawPayload: value !== '0',
-                                rawRetentionDays:
-                                  Number(value) || settings.internalMailRetention.rawRetentionDays,
-                              },
-                            })
-                          }
-                        />
-                      )}
-                    </FormField>
-                  )}
+                  <RadioGroup
+                    value={String(settings?.messageRetentionDays ?? DEFAULT_MESSAGE_RETENTION_DAYS)}
+                    options={MESSAGE_RETENTION_OPTIONS.map((days) => ({
+                      value: String(days),
+                      label: t('hub.settings.retentionDays', { days }),
+                    }))}
+                    onValueChange={(value) => {
+                      void changeRetention({ messageRetentionDays: Number(value) });
+                    }}
+                    aria-label={t('hub.settings.retentionTitle')}
+                    className={retentionSaving ? 'pointer-events-none opacity-60' : undefined}
+                  />
+                  <p className="text-xs text-fg-muted">{t('hub.settings.retentionDesc')}</p>
                 </section>
 
                 <MailDedupSettings />

@@ -401,7 +401,7 @@ describe('Dry-Run simulator', () => {
       fetchImpl: () => Promise.resolve(new Response('not found', { status: 404 })),
     });
     try {
-      seedSourceWith(runtime, { retainRawPayload: true, rawRetentionDays: 7 });
+      seedSourceWith(runtime);
       seedRule(runtime, { aiPolicy: 'skip_fast_path' });
       const event = makeEvent();
       const processed = await runtime.processEvent(event, {

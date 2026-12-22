@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import { INTERNAL_MAIL_SOURCE_KEY } from '@mg/shared';
-import { getInternalMailRetention, setInternalMailRetention } from '../../src/settings';
+import { getMessageRetentionDays, setMessageRetentionDays } from '../../src/settings';
 import {
   adminCookieHeader,
   createFakeMailSourcePort,
@@ -69,27 +69,20 @@ describe('internal source discovery API', () => {
     }
   });
 
-  it('exposes isolated internal mail retention in settings', async () => {
+  it('exposes unified message retention without legacy internal mail retention fields', async () => {
     const runtime = createTestRuntime({ now: () => NOW_MS });
     try {
-      setInternalMailRetention(
-        runtime.db,
-        { retainRawPayload: true, rawRetentionDays: 14 },
-        NOW_MS,
-      );
+      setMessageRetentionDays(runtime.db, 90, NOW_MS);
       const app = createTestAdminApp(runtime);
       const res = await app.request('/api/settings', { headers: adminHeaders() });
       expect(res.status).toBe(200);
-      const payload = (await res.json()) as {
-        internalMailRetention: { retainRawPayload: boolean; rawRetentionDays: number };
-      };
-      expect(payload.internalMailRetention).toEqual({
-        retainRawPayload: true,
-        rawRetentionDays: 14,
-      });
+      const payload = (await res.json()) as { messageRetentionDays: number };
+      expect(payload.messageRetentionDays).toBe(90);
+      expect(payload).not.toHaveProperty('internalMailRetention');
+      expect(payload).not.toHaveProperty('auditRetentionDays');
       expect(payload).not.toHaveProperty('gatewayBaseUrl');
       expect(payload).not.toHaveProperty('gatewayPaired');
-      expect(getInternalMailRetention(runtime.db).rawRetentionDays).toBe(14);
+      expect(getMessageRetentionDays(runtime.db)).toBe(90);
     } finally {
       runtime.close();
     }

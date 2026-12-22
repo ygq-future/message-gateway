@@ -55,11 +55,11 @@
 所有模块表均位于同一 SQLite 文件 `message-gateway.db` 中，迁移账本各自隔离：
 
 - `mail_accounts` / `mailbox_cursors` / `push_outbox` / `poll_logs` / `mail_collector_system_settings`：多邮箱 IMAP 凭据（`secret_enc` AES-256-GCM 加密，编辑留空沿用）、服务商预设、IDLE/轮询调度、UID/UIDVALIDITY 游标、出站交接与轮询记录。
-- `sources` / `source_notification_states`：接入源配置、入站验签、IP 限流、Adapter 预设/dot-path 映射、`pipeline`/`reply` 模式、可选加密保留原文开关与来源通知状态。
+- `sources` / `source_notification_states`：接入源配置、入站验签、IP 限流、Adapter 预设/dot-path 映射、`pipeline`/`reply` 模式与来源通知状态。
 - `dedup_keys` / `mail_body_claims`：Webhook 持久化幂等去重键与跨账号邮件标准化正文去重认领。
 - `redaction_rules`：本地脱敏规则（Gitleaks 精选密钥 / 中文个人隐私 / 自定义正则）、启用开关、占位符类型前缀、校验器标识（请求级占位符映射仅驻留内存，不落盘；历史 `redaction_mappings` 表已移除）。
 - `ai_providers` / `ai_failures`：OpenAI 兼容多节点配置（含连通性探测结论、累计用量，不随审计清理丢失）以及失败分析/探测请求的加密详情记录（默认保留 7 天）。
-- `routing_rules` / `event_audits` / `webhook_hub_system_settings`：路由规则（优先级、AI 策略、降级策略、多目标派发、模板）、全链路审计日志（总体默认 30 天滚动清理），以及全局 AI/System One/AstrLink Guard/审计保留/出网代理/管理员 2FA 与防爆破锁状态。
+- `routing_rules` / `event_audits` / `webhook_hub_system_settings`：路由规则（优先级、AI 策略、降级策略、多目标派发、模板）、统一消息记录（默认 30 天滚动清理，加密回放数据随记录同周期销毁），以及全局 AI/System One/AstrLink Guard/消息记录保留/出网代理/管理员 2FA 与防爆破锁状态。
 - `provider_accounts` / `channel_aliases` / `channel_bindings` / `delivery_jobs` / `quota_counters` / `chat_gateway_system_settings`：推送机器人凭证（加密）与代理、抽象频道与接收位置/接收组绑定、持久化投递队列（指数退避重试，最多 5 次转死信）及 QQ 每日配额计数。
 
 ---

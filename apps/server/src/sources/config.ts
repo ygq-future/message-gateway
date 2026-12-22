@@ -160,8 +160,6 @@ export const sourceDefinitionObjectSchema = z.object({
     .default(SOURCE_DEFAULTS.dedupWindowSeconds),
   dedupHeaderName: z.string().trim().min(1).max(128).nullable().optional(),
   reply: sourceReplySchema,
-  retainRawPayload: z.boolean().default(SOURCE_DEFAULTS.retainRawPayload),
-  rawRetentionDays: z.number().int().min(1).max(30).default(SOURCE_DEFAULTS.rawRetentionDays),
 });
 
 type SourceDefinition = z.infer<typeof sourceDefinitionObjectSchema>;
@@ -208,8 +206,6 @@ export const updateSourceSchema = z.object({
   dedupWindowSeconds: z.number().int().min(0).max(604_800).optional(),
   dedupHeaderName: z.string().trim().min(1).max(128).nullable().optional(),
   reply: sourceReplySchema.optional(),
-  retainRawPayload: z.boolean().optional(),
-  rawRetentionDays: z.number().int().min(1).max(30).optional(),
 });
 export type UpdateSourceInput = z.infer<typeof updateSourceSchema>;
 
@@ -228,8 +224,6 @@ export interface SourceConfig {
   dedupWindowSeconds: number;
   dedupHeaderName: string | null;
   reply: SourceReply;
-  retainRawPayload: boolean;
-  rawRetentionDays: number;
   createdAt: string;
   updatedAt: string;
 }
@@ -285,8 +279,6 @@ export function rowToSourceConfig(row: SourceRow): SourceConfig {
     dedupWindowSeconds: row.dedupWindowSeconds,
     dedupHeaderName: row.dedupHeaderName,
     reply,
-    retainRawPayload: row.retainRawPayload,
-    rawRetentionDays: row.rawRetentionDays,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   };
@@ -309,8 +301,6 @@ export function toAdminSource(source: SourceConfig) {
     dedupWindowSeconds: source.dedupWindowSeconds,
     dedupHeaderName: source.dedupHeaderName,
     reply: source.reply,
-    retainRawPayload: source.retainRawPayload,
-    rawRetentionDays: source.rawRetentionDays,
     createdAt: source.createdAt,
     updatedAt: source.updatedAt,
   };

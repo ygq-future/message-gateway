@@ -1,6 +1,6 @@
 export const hubNotificationsZhCn = {
   'sources.advanced': '高级设置',
-  'sources.advancedHint': '自动 Key、鉴权签名、限流、去重与原始报文。',
+  'sources.advancedHint': '自动 Key、鉴权签名、限流与去重。',
   'sources.field.format': '接收格式',
   'sources.format.android': '短信转发',
   'sources.format.shoutrrr': 'Shoutrrr',
@@ -262,7 +262,7 @@ export const hubNotificationsZhCn = {
   'audits.detail.technical': '技术信息',
   'audits.detail.normalized': '标准化事件与脱敏',
   'audits.detail.aiOutputTitle': 'AI 模型输出',
-  'audits.detail.auditId': '审计 ID',
+  'audits.detail.auditId': '记录 ID',
   'audits.detail.sourceKey': '接入源',
   'audits.detail.mailId': '邮件 ID',
   'audits.detail.format': '推送格式',
@@ -271,7 +271,7 @@ export const hubNotificationsZhCn = {
 
 export const hubNotificationsEnUs = {
   'sources.advanced': 'Advanced settings',
-  'sources.advancedHint': 'Auto key, auth/signature, rate limits, dedup and raw payload.',
+  'sources.advancedHint': 'Auto key, auth/signature, rate limits and dedup.',
   'sources.field.format': 'Payload format',
   'sources.format.android': 'SMS relay',
   'sources.format.shoutrrr': 'Shoutrrr',
@@ -496,7 +496,8 @@ export const hubNotificationsEnUs = {
   'sources.paused.resume': 'Resume notifications',
   'sources.paused.resumedToast': 'Resumed notifications for "{name}"',
   'sources.mailbox.pollBtn': 'Poll now',
-  'sources.mailbox.deleteConfirm': 'Delete mailbox "{name}"? Existing audit records remain intact.',
+  'sources.mailbox.deleteConfirm':
+    'Delete mailbox "{name}"? Existing message records remain intact.',
 
   // Phase 4 Overview, Settings Tabs & Unified Audits
   'home.pollFailed': 'Last sync failed',
@@ -553,7 +554,7 @@ export const hubNotificationsEnUs = {
   'audits.detail.technical': 'Technical details',
   'audits.detail.normalized': 'Normalized event & redaction',
   'audits.detail.aiOutputTitle': 'AI model output',
-  'audits.detail.auditId': 'Audit ID',
+  'audits.detail.auditId': 'Record ID',
   'audits.detail.sourceKey': 'Source',
   'audits.detail.mailId': 'Mail ID',
   'audits.detail.format': 'Push format',

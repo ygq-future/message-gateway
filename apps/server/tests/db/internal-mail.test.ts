@@ -10,7 +10,7 @@ import {
   WEBHOOK_HUB_MIGRATIONS_TABLE,
 } from '../../src/db';
 import { sources, systemSettings } from '../../src/db/schema';
-import { getInternalMailRetention, setInternalMailRetention } from '../../src/settings';
+import { getMessageRetentionDays } from '../../src/settings';
 import { listAiProviders } from '../../src/ai/providers';
 import { listRoutingRules } from '../../src/routing/store';
 
@@ -48,7 +48,7 @@ function insertSource(
 }
 
 describe('internal mail source migration', () => {
-  it('removes legacy mail adapter sources and isolates their retention settings', () => {
+  it('removes legacy mail adapter sources and consolidates retention settings', () => {
     const dbPath = createTempDbPath();
     const legacy = openSqliteDatabase({
       path: dbPath,
@@ -72,6 +72,12 @@ describe('internal mail source migration', () => {
         retain: false,
         days: 7,
       });
+      legacy.client
+        .query(
+          `INSERT INTO webhook_hub_system_settings (key, value_json, updated_at)
+           VALUES ('audit.retentionDays', '90', '2026-12-12T00:00:00.000Z')`,
+        )
+        .run();
     } finally {
       legacy.close();
     }
@@ -86,18 +92,26 @@ describe('internal mail source migration', () => {
       const values = Object.fromEntries(
         settings.map((row) => [row.key, JSON.parse(row.valueJson) as unknown]),
       );
-      expect(values['internalMail.sourceRetention']).toEqual({ 'legacy-mail': 14 });
-      expect(getInternalMailRetention(runtime, 'legacy-mail')).toEqual({
-        retainRawPayload: true,
-        rawRetentionDays: 14,
-      });
-      expect(getInternalMailRetention(runtime, 'mail-collector').retainRawPayload).toBe(false);
-      expect(getInternalMailRetention(runtime).sourceSpecific).toBe(true);
-      setInternalMailRetention(runtime, { retainRawPayload: false, rawRetentionDays: 7 });
-      expect(getInternalMailRetention(runtime, 'legacy-mail').retainRawPayload).toBe(false);
+      expect(values['internalMail.sourceRetention']).toBeUndefined();
+      expect(values['internalMail.retainRawPayload']).toBeUndefined();
+      expect(values['internalMail.rawRetentionDays']).toBeUndefined();
+      expect(values['audit.retentionDays']).toBeUndefined();
+      expect(values['message.retentionDays']).toBe(90);
+      expect(getMessageRetentionDays(runtime)).toBe(90);
       expect(runtime.client.query('SELECT key FROM archived_mail_sources').all()).toEqual([
         { key: 'legacy-mail' },
       ]);
+      const sourceColumns = runtime.client
+        .query<{ name: string }, []>('PRAGMA table_info(sources)')
+        .all()
+        .map((row) => row.name);
+      expect(sourceColumns).not.toContain('retain_raw_payload');
+      expect(sourceColumns).not.toContain('raw_retention_days');
+      const auditColumns = runtime.client
+        .query<{ name: string }, []>('PRAGMA table_info(event_audits)')
+        .all()
+        .map((row) => row.name);
+      expect(auditColumns).not.toContain('raw_payload_expires_at');
       expect(
         runtime.db.select().from(sources).where(eq(sources.key, 'mail-collector')).get()?.id,
       ).toBe('external-mail');
@@ -201,13 +215,17 @@ it('backfills archived mail sources on legacy databases', () => {
   const legacy = openWebhookHubDatabase(dbPath);
   try {
     legacy.client.run('DROP TABLE archived_mail_sources');
-    insertSource(legacy, {
-      id: 'archived',
-      key: 'legacy-mail',
-      adapterType: 'mail_collector',
-      retain: true,
-      days: 14,
-    });
+    legacy.client
+      .query(
+        `INSERT INTO sources (
+          id, key, name, enabled, source_type, mode, auth_type, auth_config_json, secret_enc,
+          trusted_internal, adapter_type, adapter_config_json, rate_limit_json,
+          dedup_window_seconds, dedup_header_name, reply_config_json, created_at, updated_at
+        ) VALUES ('archived', 'legacy-mail', 'legacy-mail', 1, 'webhook', 'pipeline', 'none', '{}',
+          NULL, 1, 'mail_collector', '{}', '{}', 300, NULL, '{}',
+          '2026-12-12T00:00:00.000Z', '2026-12-12T00:00:00.000Z')`,
+      )
+      .run();
   } finally {
     legacy.close();
   }
@@ -217,7 +235,7 @@ it('backfills archived mail sources on legacy databases', () => {
       { id: 'archived' },
     ]);
     expect(hub.db.select().from(sources).all()).toEqual([]);
-    expect(getInternalMailRetention(hub, 'legacy-mail').rawRetentionDays).toBe(14);
+    expect(hub.db.select().from(systemSettings).all()).toEqual([]);
     expect(
       hub.client
         .query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='redaction_mappings'")

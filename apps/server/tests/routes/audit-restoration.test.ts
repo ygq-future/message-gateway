@@ -2,7 +2,6 @@ import { describe, expect, it } from 'bun:test';
 import { canonicalEventSchema } from '@mg/shared';
 import type { FetchLike } from '../../src/ai/types';
 import { findEventAudit } from '../../src/audit/store';
-import { setInternalMailRetention } from '../../src/settings';
 import type { ChatGatewayPort } from '../../src/runtime';
 import { createRoutingRule } from '../../src/routing/store';
 import { routingRuleInputSchema } from '../../src/routing/types';
@@ -122,50 +121,46 @@ function seedRestoreRuntime(now: () => number) {
   return runtime;
 }
 describe('audit data and AI requests', () => {
-  for (const retainRawPayload of [false, true]) {
-    it(`keeps unrouted mail readable without AI processing (raw storage ${retainRawPayload})`, async () => {
-      const runtime = createTestRuntime({ now: () => NOW_MS });
-      try {
-        setInternalMailRetention(runtime.db, { retainRawPayload, rawRetentionDays: 1 }, NOW_MS);
-        const event = canonicalEventSchema.parse({
-          ...makeEvent(),
-          sourceKey: 'mail-collector',
-          sourceType: 'email',
-          metadata: {
-            accountName: 'inbox@example.org',
-            folder: 'INBOX',
-            nested: { password: 'secret', address: EMAIL },
-          },
-        });
-        const result = await runtime.processEvent(event, {
-          sourceKey: event.sourceKey,
-          origin: 'internal',
-          headers: { cookie: 'session' },
-          receivedAt: event.receivedAt,
-          rawBody: Buffer.from(JSON.stringify(event)),
-        });
-        expect(result).toMatchObject({ status: 'unrouted', aiStatus: 'skipped' });
-        const record = findEventAudit(runtime.db, result.auditId);
-        expect(record?.redaction).toEqual({ hits: [], totalHits: 0, byType: {}, byField: {} });
-        expect(record?.normalized.event).toMatchObject({
-          content: event.content,
-          title: event.title,
-          sender: event.sender,
-          metadata: { nested: { password: '[redacted]', address: EMAIL } },
-        });
-        expect(record?.ingress.headers.cookie).toBe('[redacted]');
-        const app = createTestAdminApp(runtime);
-        const list = await app.request('/api/audits?limit=5', { headers: headers() });
-        expect(await list.json()).toMatchObject({
-          items: [
-            { subject: event.title, sourceMailbox: 'inbox@example.org', senderAddress: EMAIL },
-          ],
-        });
-      } finally {
-        runtime.close();
-      }
-    });
-  }
+  it('keeps unrouted mail readable without AI processing and retains replay payload', async () => {
+    const runtime = createTestRuntime({ now: () => NOW_MS });
+    try {
+      const event = canonicalEventSchema.parse({
+        ...makeEvent(),
+        sourceKey: 'mail-collector',
+        sourceType: 'email',
+        metadata: {
+          accountName: 'inbox@example.org',
+          folder: 'INBOX',
+          nested: { password: 'secret', address: EMAIL },
+        },
+      });
+      const result = await runtime.processEvent(event, {
+        sourceKey: event.sourceKey,
+        origin: 'internal',
+        headers: { cookie: 'session' },
+        receivedAt: event.receivedAt,
+        rawBody: Buffer.from(JSON.stringify(event)),
+      });
+      expect(result).toMatchObject({ status: 'unrouted', aiStatus: 'skipped' });
+      const record = findEventAudit(runtime.db, result.auditId);
+      expect(record?.redaction).toEqual({ hits: [], totalHits: 0, byType: {}, byField: {} });
+      expect(record?.normalized.event).toMatchObject({
+        content: event.content,
+        title: event.title,
+        sender: event.sender,
+        metadata: { nested: { password: '[redacted]', address: EMAIL } },
+      });
+      expect(record?.ingress.headers.cookie).toBe('[redacted]');
+      const app = createTestAdminApp(runtime);
+      const list = await app.request('/api/audits?limit=5', { headers: headers() });
+      expect(await list.json()).toMatchObject({
+        items: [{ subject: event.title, sourceMailbox: 'inbox@example.org', senderAddress: EMAIL }],
+      });
+    } finally {
+      runtime.close();
+    }
+  });
+
   it('stores restored AI output and redacted ingress headers on the audit detail', async () => {
     const now = NOW_MS;
     const runtime = seedRestoreRuntime(() => now);

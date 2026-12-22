@@ -55,8 +55,6 @@ export interface SourceDraft {
   replyStatus: string;
   replyBodyType: 'json' | 'text';
   replyBody: string;
-  retainRawPayload: boolean;
-  rawRetentionDays: string;
 }
 
 const EMPTY_MAPPING: SourceDraft['mapping'] = {
@@ -108,8 +106,6 @@ export function emptyDraft(): SourceDraft {
     replyStatus: String(SOURCE_REPLY_DEFAULTS.status),
     replyBodyType: SOURCE_REPLY_DEFAULTS.bodyType,
     replyBody: '{\n  "ok": true\n}',
-    retainRawPayload: SOURCE_DEFAULTS.retainRawPayload,
-    rawRetentionDays: String(SOURCE_DEFAULTS.rawRetentionDays),
   };
 }
 
@@ -184,8 +180,6 @@ export function draftFromSource(source: AdminSource): SourceDraft {
           ? source.reply.body
           : ''
         : JSON.stringify(source.reply.body, null, 2),
-    retainRawPayload: source.retainRawPayload,
-    rawRetentionDays: String(source.rawRetentionDays),
   };
 }
 
@@ -286,8 +280,6 @@ export function buildSourcePayload(draft: SourceDraft, replyBody: unknown): Sour
       body: replyBody,
       bodyType: draft.replyBodyType,
     },
-    retainRawPayload: draft.retainRawPayload,
-    rawRetentionDays: Number(draft.rawRetentionDays),
   };
 }
 

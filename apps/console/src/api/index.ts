@@ -472,11 +472,7 @@ export const hubApi = {
 
   // Settings
   getSettings: () => requestJson<HubSettings>('/api/settings'),
-  updateSettings: (payload: {
-    defaultProxyUrl?: string | null;
-    auditRetentionDays?: number;
-    internalMailRetention?: { retainRawPayload: boolean; rawRetentionDays: number };
-  }) =>
+  updateSettings: (payload: { defaultProxyUrl?: string | null; messageRetentionDays?: number }) =>
     requestJson<HubSettings>('/api/settings', {
       method: 'PUT',
       body: JSON.stringify(payload),

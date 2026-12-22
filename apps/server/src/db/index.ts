@@ -15,6 +15,7 @@ import personalNotificationsSql from './migrations/0012_personal_notifications.s
 import routingPushLocaleSql from './migrations/0013_routing_push_locale.sql' with { type: 'text' };
 import aiProviderProxySql from './migrations/0014_ai_provider_proxy.sql' with { type: 'text' };
 import dropRedactionMappingsSql from './migrations/0015_drop_redaction_mappings.sql' with { type: 'text' };
+import messageRetentionCleanupSql from './migrations/0016_message_retention_cleanup.sql' with { type: 'text' };
 import journal from './migrations/meta/_journal.json';
 import { aiFailures } from './ai-failures-schema';
 import {
@@ -48,6 +49,7 @@ export const WEBHOOK_HUB_MIGRATIONS = buildEmbeddedMigrations(journal, {
   '0013_routing_push_locale': routingPushLocaleSql,
   '0014_ai_provider_proxy': aiProviderProxySql,
   '0015_drop_redaction_mappings': dropRedactionMappingsSql,
+  '0016_message_retention_cleanup': messageRetentionCleanupSql,
 });
 
 export const webhookHubSchema = {
@@ -74,9 +76,11 @@ function reconcileAuditSchema({ client }: WebhookHubDbHandle): void {
   if (archive) return;
   client
     .transaction(() => {
-      for (const statement of internalMailSourcesSql.split('--> statement-breakpoint')) {
-        client.run(statement);
-      }
+      client.run(
+        `CREATE TABLE archived_mail_sources AS
+         SELECT * FROM sources WHERE adapter_type = 'mail_collector'`,
+      );
+      client.run(`DELETE FROM sources WHERE adapter_type = 'mail_collector'`);
     })
     .immediate();
 }

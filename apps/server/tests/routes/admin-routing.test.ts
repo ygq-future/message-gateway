@@ -133,25 +133,25 @@ describe('routing admin API', () => {
       const app = createTestAdminApp(runtime);
       const initial = (await (
         await app.request('/api/settings', { headers: headers() })
-      ).json()) as { auditRetentionDays: number };
-      expect(initial.auditRetentionDays).toBe(30);
+      ).json()) as { messageRetentionDays: number };
+      expect(initial.messageRetentionDays).toBe(30);
 
       const updated = await app.request('/api/settings', {
         method: 'PUT',
         headers: headers(),
-        body: JSON.stringify({ auditRetentionDays: 7 }),
+        body: JSON.stringify({ messageRetentionDays: 7 }),
       });
       expect(updated.status).toBe(200);
       const body = (await updated.json()) as {
-        auditRetentionDays: number;
+        messageRetentionDays: number;
       };
-      expect(body.auditRetentionDays).toBe(7);
+      expect(body.messageRetentionDays).toBe(7);
       expect(body).not.toHaveProperty('gatewayBaseUrl');
 
       const invalid = await app.request('/api/settings', {
         method: 'PUT',
         headers: headers(),
-        body: JSON.stringify({ auditRetentionDays: 8 }),
+        body: JSON.stringify({ messageRetentionDays: 8 }),
       });
       expect(invalid.status).toBe(400);
     } finally {

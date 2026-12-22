@@ -88,10 +88,6 @@ export const hubSourcesZhCn = {
   'sources.reply.bodyType.text': '纯文本',
   'sources.reply.body': '响应内容',
   'sources.reply.bodyHint': 'JSON 类型需填写合法 JSON。',
-  'sources.retain.title': '原始报文',
-  'sources.retain.enabled': '保留原始报文',
-  'sources.retain.enabledHint': '保留后可在 Dry-Run 中精确回放，报文按天过期。',
-  'sources.retain.days': '保留天数',
   'sources.guide.title': 'App 配置指引',
   'sources.guide.android':
     '在 SmsForwarder 中新建「Webhook 转发」渠道：\n1. 请求地址填下方的接入地址；\n2. 请求方法选择 POST；\n3. 请求体模板使用字段 from / text / sentStamp。\n\n地址：{url}\n\n示例请求体：\n{sample}',
@@ -196,11 +192,6 @@ export const hubSourcesEnUs = {
   'sources.reply.bodyType.text': 'Plain text',
   'sources.reply.body': 'Response body',
   'sources.reply.bodyHint': 'JSON responses must be valid JSON.',
-  'sources.retain.title': 'Raw payload',
-  'sources.retain.enabled': 'Retain raw payload',
-  'sources.retain.enabledHint':
-    'Enables exact Dry-Run replay; payloads expire after the retention window.',
-  'sources.retain.days': 'Retention days',
   'sources.guide.title': 'App setup guide',
   'sources.guide.android':
     'Create a Webhook channel in SmsForwarder:\n1. Set the request URL to the endpoint below;\n2. Choose POST as the method;\n3. Use the from / text / sentStamp body fields.\n\nURL: {url}\n\nSample body:\n{sample}',

@@ -36,12 +36,6 @@ export const sources = sqliteTable(
       .default(SOURCE_DEFAULTS.dedupWindowSeconds),
     dedupHeaderName: text('dedup_header_name'),
     replyConfigJson: text('reply_config_json').notNull().default('{}'),
-    retainRawPayload: integer('retain_raw_payload', { mode: 'boolean' })
-      .notNull()
-      .default(SOURCE_DEFAULTS.retainRawPayload),
-    rawRetentionDays: integer('raw_retention_days')
-      .notNull()
-      .default(SOURCE_DEFAULTS.rawRetentionDays),
     createdAt: text('created_at').notNull(),
     updatedAt: text('updated_at').notNull(),
   },
@@ -208,7 +202,6 @@ export const eventAudits = sqliteTable(
     stageAiJson: text('stage_ai_json').notNull(),
     stageRoutingJson: text('stage_routing_json').notNull(),
     rawPayloadEnc: text('raw_payload_enc'),
-    rawPayloadExpiresAt: integer('raw_payload_expires_at'),
     createdAt: integer('created_at').notNull(),
   },
   (table) => [
@@ -216,7 +209,6 @@ export const eventAudits = sqliteTable(
     index('idx_event_audits_source').on(table.sourceKey, table.createdAt),
     index('idx_event_audits_status').on(table.status, table.createdAt),
     index('idx_event_audits_ai_status').on(table.aiStatus, table.createdAt),
-    index('idx_event_audits_raw_expiry').on(table.rawPayloadExpiresAt),
   ],
 );
 

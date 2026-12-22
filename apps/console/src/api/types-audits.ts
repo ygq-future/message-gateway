@@ -91,7 +91,7 @@ export interface AuditRecord extends AuditListItem {
     receivedAt: string;
     bodyBytes: number;
     headers: Record<string, string>;
-    rawPayload: 'retained' | 'disabled' | 'omitted';
+    rawPayload: 'retained' | 'omitted';
     rawPayloadTruncated: boolean;
   };
   normalized: { event: CanonicalEvent };
@@ -133,7 +133,6 @@ export interface AuditRecord extends AuditListItem {
     }>;
     dedup?: MailDedupMatch;
   };
-  rawPayloadExpiresAt: number | null;
 }
 
 export interface MatchedRuleSummary {

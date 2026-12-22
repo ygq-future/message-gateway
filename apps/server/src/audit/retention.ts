@@ -2,7 +2,7 @@ import type { ServiceLogger } from '@mg/shared';
 import { lte } from 'drizzle-orm';
 import { mailBodyClaims, type WebhookHubDbHandle } from '../db';
 import { DEFAULT_RETENTION_INTERVAL_MS } from '@mg/shared/contracts';
-import { getAuditRetentionDays } from '../settings';
+import { getMessageRetentionDays } from '../settings';
 import { pruneAiFailures } from './ai-failures';
 import { pruneAudits, type AuditPruneResult } from './store';
 
@@ -42,7 +42,7 @@ export function runAuditRetentionPass(
   handle: WebhookHubDbHandle,
   nowMs: number,
 ): AuditRetentionPassResult {
-  const retentionDays = getAuditRetentionDays(handle);
+  const retentionDays = getMessageRetentionDays(handle);
   const cutoffIso = new Date(nowMs - retentionDays * DAY_MS).toISOString();
   handle.db.delete(mailBodyClaims).where(lte(mailBodyClaims.expiresAt, nowMs)).run();
   const dedupDeleted = handle.client
@@ -95,11 +95,10 @@ export function startAuditRetentionWorker(options: AuditRetentionWorkerOptions):
   const timer = setInterval(() => {
     try {
       const result = runAuditRetentionPass(options.db, options.now());
-      if (result.deleted > 0 || result.rawPayloadsCleared > 0 || result.aiFailuresDeleted > 0) {
-        options.logger.info('audit', 'Pruned event audits', {
+      if (result.deleted > 0 || result.aiFailuresDeleted > 0) {
+        options.logger.info('audit', 'Pruned message records', {
           retentionDays: result.retentionDays,
           deleted: result.deleted,
-          rawPayloadsCleared: result.rawPayloadsCleared,
           aiFailuresDeleted: result.aiFailuresDeleted,
         });
       }

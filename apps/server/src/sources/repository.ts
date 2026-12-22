@@ -44,8 +44,6 @@ function serializeSourceValues(input: {
   dedupWindowSeconds: number;
   dedupHeaderName?: string | null;
   reply: SourceConfig['reply'];
-  retainRawPayload: boolean;
-  rawRetentionDays: number;
 }) {
   return {
     name: input.name,
@@ -62,8 +60,6 @@ function serializeSourceValues(input: {
     dedupWindowSeconds: input.dedupWindowSeconds,
     dedupHeaderName: input.dedupHeaderName ?? null,
     replyConfigJson: JSON.stringify(input.reply),
-    retainRawPayload: input.retainRawPayload,
-    rawRetentionDays: input.rawRetentionDays,
   };
 }
 
@@ -146,8 +142,6 @@ export function updateSource(
     dedupHeaderName:
       patch.dedupHeaderName === undefined ? existing.dedupHeaderName : patch.dedupHeaderName,
     reply: patch.reply ?? existing.reply,
-    retainRawPayload: patch.retainRawPayload ?? existing.retainRawPayload,
-    rawRetentionDays: patch.rawRetentionDays ?? existing.rawRetentionDays,
   });
 
   let secretEnc = existing.secretEnc;

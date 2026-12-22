@@ -42,9 +42,7 @@ import { isSourceNotificationPaused, sourceRefFromEvent } from '../routing/sourc
 import { listEnabledRoutingRules } from '../routing/store';
 import type { RoutingAiPolicy, RoutingRule } from '../routing/types';
 import { findSourceByKey } from '../sources/repository';
-import { getInternalMailRetention, getSystemOneConfig } from '../settings';
-
-const DAY_MS = 24 * 60 * 60 * 1000;
+import { getSystemOneConfig } from '../settings';
 
 export interface EventProcessingContext {
   origin: 'hook' | 'internal';
@@ -201,28 +199,18 @@ export async function processEvent(
   const auditId = randomUUID();
   const source =
     context.origin === 'internal' ? undefined : findSourceByKey(deps.db, context.sourceKey);
-  const retention =
-    context.origin === 'internal'
-      ? getInternalMailRetention(deps.db, context.sourceKey)
-      : source
-        ? { retainRawPayload: source.retainRawPayload, rawRetentionDays: source.rawRetentionDays }
-        : undefined;
   const bodyBytes = context.rawBody?.byteLength ?? 0;
   const rawPayloadTruncated = bodyBytes > RAW_PAYLOAD_BODY_CAP_BYTES;
   let rawPayloadEnc: string | null = null;
-  let rawPayloadExpiresAt: number | null = null;
-  let rawPayloadState: 'retained' | 'disabled' | 'omitted' = 'disabled';
-  if (retention?.retainRawPayload && context.rawBody) {
+  let rawPayloadState: 'retained' | 'omitted' = 'omitted';
+  if (context.rawBody) {
     const capped = context.rawBody.subarray(0, RAW_PAYLOAD_BODY_CAP_BYTES);
     rawPayloadEnc = encryptSecret(
       capped.toString('base64'),
       deps.secrets.encryptKey,
       auditRawPayloadAad(auditId),
     );
-    rawPayloadExpiresAt = nowMs + retention.rawRetentionDays * DAY_MS;
     rawPayloadState = 'retained';
-  } else if (context.rawBody) {
-    rawPayloadState = 'omitted';
   }
 
   const sourceRef = sourceRefFromEvent(event, context.origin);
@@ -269,7 +257,6 @@ export async function processEvent(
         routes: [],
       },
       rawPayloadEnc,
-      rawPayloadExpiresAt,
       createdAt: nowMs,
     });
     return {
@@ -519,7 +506,6 @@ export async function processEvent(
       routes: outcomes,
     },
     rawPayloadEnc,
-    rawPayloadExpiresAt,
     createdAt: nowMs,
   });
 

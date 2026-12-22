@@ -38,7 +38,7 @@ export interface AuditIngressStage {
   receivedAt: string;
   bodyBytes: number;
   headers: Record<string, string>;
-  rawPayload: 'retained' | 'disabled' | 'omitted';
+  rawPayload: 'retained' | 'omitted';
   rawPayloadTruncated: boolean;
 }
 
@@ -152,7 +152,6 @@ export interface EventAuditRecord {
   ai: AuditAiStage;
   routing: AuditRoutingStage;
   hasRawPayload: boolean;
-  rawPayloadExpiresAt: number | null;
   createdAt: number;
 }
 

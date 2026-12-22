@@ -30,7 +30,7 @@ function seedAudit(
       receivedAt,
       bodyBytes: 12,
       headers: {},
-      rawPayload: 'disabled',
+      rawPayload: 'omitted',
       rawPayloadTruncated: false,
     },
     normalized: {
@@ -59,7 +59,6 @@ function seedAudit(
     },
     routing: { suppressed: false, matchedRules: [], routes: [] },
     rawPayloadEnc: null,
-    rawPayloadExpiresAt: null,
     createdAt,
   });
 }
@@ -93,7 +92,7 @@ describe('admin overview aggregation', () => {
         audits: { ingress: number; filtered: number; degraded: number; dispatched: number };
         aiMasterEnabled: boolean;
         counts: { sources: number; sourcesEnabled: number; redactionRules: number };
-        settings: { auditRetentionDays: number };
+        settings: { messageRetentionDays: number };
       };
 
       expect(payload.ok).toBe(true);
@@ -109,7 +108,7 @@ describe('admin overview aggregation', () => {
       expect(payload.counts.sources).toBe(1);
       expect(payload.counts.sourcesEnabled).toBe(1);
       expect(payload.counts.redactionRules).toBeGreaterThan(0);
-      expect(payload.settings).toEqual({ auditRetentionDays: 30 });
+      expect(payload.settings).toEqual({ messageRetentionDays: 30 });
     } finally {
       runtime.close();
     }

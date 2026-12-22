@@ -53,7 +53,7 @@ export const hubAiZhCn = {
   'ai.usage.tokens': '{count} Token',
   'ai.usage.rate': '成功 {rate}',
   'ai.usage.hint':
-    '统计口径：仅计入真实流水线中向该节点发出的分析请求，Token 取供应商返回值，缺失时用输入 + 输出相加，不做估算。Dry-Run 模拟与连通性测试不计入。累计数随节点保存，不受审计日志保留期清理影响。',
+    '统计口径：仅计入真实流水线中向该节点发出的分析请求，Token 取供应商返回值，缺失时用输入 + 输出相加，不做估算。Dry-Run 模拟与连通性测试不计入。累计数随节点保存，不受消息记录保留期清理影响。',
   'ai.test': '测试连通性',
   'ai.testing': '测试中…',
   'ai.testOk': '连通正常（{latencyMs}ms）',
@@ -293,7 +293,7 @@ export const hubAiEnUs = {
   'ai.usage.tokens': '{count} tokens',
   'ai.usage.rate': '{rate} success',
   'ai.usage.hint':
-    'Counting rules: only pipeline analysis requests sent to this node count. Tokens come from the provider response; when the total is absent it is prompt + completion, never estimated. Dry-run simulations and connectivity tests are excluded. Totals live with the node and survive audit-log retention.',
+    'Counting rules: only pipeline analysis requests sent to this node count. Tokens come from the provider response; when the total is absent it is prompt + completion, never estimated. Dry-run simulations and connectivity tests are excluded. Totals live with the node and survive message retention.',
   'ai.test': 'Test connectivity',
   'ai.testing': 'Testing…',
   'ai.testOk': 'Connected ({latencyMs}ms)',
