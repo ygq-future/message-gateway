@@ -25,6 +25,7 @@ import {
   ProxyHealthMonitor,
   checkEffectiveProxy,
 } from '../src/proxy-monitor';
+import { probeHttpProxy } from '../src/backup/proxy-probe';
 import { getDefaultProxyUrl, setDefaultProxyUrl } from '../src/settings';
 import { SystemAlertNotifier } from '../src/system-alerts';
 import { createTestSecrets } from './testing';
@@ -57,7 +58,55 @@ async function startUnreachablePort(): Promise<number> {
 }
 
 describe('ProxyHealthMonitor', () => {
-  test('debounces proxy_down transitions, deduplicates refs, and emits recovery', async () => {
+  test('probes Cloudflare first, falls back to gstatic on transient failure, and stops immediately on HTTP 407', async () => {
+    const server = Bun.serve({
+      hostname: '127.0.0.1',
+      port: 0,
+      fetch: () => new Response('', { status: 204 }),
+    });
+    const proxyUrl = `http://127.0.0.1:${server.port}`;
+    try {
+      const fallbackUrls: string[] = [];
+      const recovered = await probeHttpProxy(proxyUrl, {
+        tcpTimeoutMs: 500,
+        httpTimeoutMs: 500,
+        fetchImpl: (input) => {
+          const url =
+            typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+          fallbackUrls.push(url);
+          if (url.includes('cp.cloudflare.com')) {
+            return Promise.reject(new Error('timeout'));
+          }
+          return Promise.resolve(new Response(null, { status: 204 }));
+        },
+      });
+      expect(recovered.ok).toBe(true);
+      expect(recovered.statusCode).toBe(204);
+      expect(fallbackUrls).toEqual([
+        'https://cp.cloudflare.com/generate_204',
+        'https://www.gstatic.com/generate_204',
+      ]);
+
+      const authUrls: string[] = [];
+      const authFailed = await probeHttpProxy(proxyUrl, {
+        tcpTimeoutMs: 500,
+        httpTimeoutMs: 500,
+        fetchImpl: (input) => {
+          const url =
+            typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+          authUrls.push(url);
+          return Promise.resolve(new Response(null, { status: 407 }));
+        },
+      });
+      expect(authFailed.ok).toBe(false);
+      expect(authFailed.statusCode).toBe(407);
+      expect(authUrls).toEqual(['https://cp.cloudflare.com/generate_204']);
+    } finally {
+      await server.stop(true);
+    }
+  });
+
+  test('debounces proxy_down and proxy_recovered transitions, deduplicates refs, and suppresses manual alerts', async () => {
     let nowMs = 1_000_000;
     let healthy = false;
     let calls = 0;
@@ -77,8 +126,10 @@ describe('ProxyHealthMonitor', () => {
         ],
         getGlobalProxyUrl: () => proxyUrl,
         now: () => nowMs,
-        failureThreshold: 2,
+        failureThreshold: 3,
+        recoveryThreshold: 2,
         probeOptions: {
+          targetUrl: 'https://cp.cloudflare.com/generate_204',
           tcpTimeoutMs: 500,
           httpTimeoutMs: 500,
           fetchImpl: () => {
@@ -89,46 +140,55 @@ describe('ProxyHealthMonitor', () => {
         onTransition: (event) => transitions.push(`${event.kind}:${event.sources.join(',')}`),
       });
 
-      // 1st failure: below threshold -> stays unknown, no alert yet.
+      // 1st & 2nd failures: below threshold -> stays unknown, no alert yet.
       await monitor.refresh();
-      expect(calls).toBe(1);
-      expect(monitor.getState(proxyUrl)).toBe('unknown');
-      expect(transitions).toEqual([]);
-
-      // 2nd failure: reaches threshold -> unhealthy + proxy_down transition.
       nowMs += 60_000;
       await monitor.refresh();
       expect(calls).toBe(2);
+      expect(monitor.getState(proxyUrl)).toBe('unknown');
+      expect(transitions).toEqual([]);
+
+      // 3rd failure: reaches threshold -> unhealthy + proxy_down transition.
+      nowMs += 60_000;
+      await monitor.refresh();
+      expect(calls).toBe(3);
       expect(monitor.getState(proxyUrl)).toBe('unhealthy');
       expect(transitions).toEqual(['proxy_down:global,ai:Primary']);
 
       // Fresh cache check skips another probe.
       const cached = await monitor.checkUrl(proxyUrl, { maxAgeMs: 15_000 });
       expect(cached.ok).toBe(false);
-      expect(calls).toBe(2);
+      expect(calls).toBe(3);
 
-      // Manual check (immediateFailure + suppressAlerts) never emits proxy_down or proxy_recovered.
+      // Single background success does NOT emit recovery yet (recoveryThreshold = 2).
+      healthy = true;
+      nowMs += 60_000;
+      await monitor.refresh();
+      expect(monitor.getState(proxyUrl)).toBe('unhealthy');
+      expect(transitions).toEqual(['proxy_down:global,ai:Primary']);
+
+      // A failure resets the recovery streak.
+      healthy = false;
+      nowMs += 60_000;
+      await monitor.refresh();
+      expect(monitor.getState(proxyUrl)).toBe('unhealthy');
+      expect(transitions).toEqual(['proxy_down:global,ai:Primary']);
+
+      // Manual check updates UI state immediately without clearing alertedDown or emitting recovery.
       healthy = true;
       const manualOk = await monitor.checkUrl(proxyUrl, {
         immediateFailure: true,
         suppressAlerts: true,
       });
       expect(manualOk.ok).toBe(true);
+      expect(monitor.getState(proxyUrl)).toBe('healthy');
       expect(transitions).toEqual(['proxy_down:global,ai:Primary']);
 
-      // Background refresh emits proxy_recovered on healthy transition.
-      healthy = false;
-      nowMs += 60_000;
-      await monitor.refresh();
-      nowMs += 60_000;
-      await monitor.refresh();
-      expect(transitions).toEqual(['proxy_down:global,ai:Primary', 'proxy_down:global,ai:Primary']);
-      healthy = true;
+      // Next background success reaches recoveryThreshold (2) and emits proxy_recovered once.
       nowMs += 60_000;
       await monitor.refresh();
       expect(monitor.getState(proxyUrl)).toBe('healthy');
       expect(transitions).toEqual([
-        'proxy_down:global,ai:Primary',
         'proxy_down:global,ai:Primary',
         'proxy_recovered:global,ai:Primary',
       ]);

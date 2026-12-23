@@ -10,7 +10,8 @@ import { normalizeHttpProxyUrl, redactProxyCredentials } from '@mg/shared/proxy'
 import { probeHttpProxy, type ProbeHttpProxyOptions } from './backup/proxy-probe';
 
 export const DEFAULT_PROXY_MONITOR_INTERVAL_MS = 60_000;
-export const DEFAULT_PROXY_MONITOR_FAILURE_THRESHOLD = 2;
+export const DEFAULT_PROXY_MONITOR_FAILURE_THRESHOLD = 3;
+export const DEFAULT_PROXY_MONITOR_RECOVERY_THRESHOLD = 2;
 export const DEFAULT_PROXY_CACHE_TTL_MS = 15_000;
 export const PROXY_UNAVAILABLE_MESSAGE = '请先配置可用代理或使用直连';
 
@@ -99,6 +100,7 @@ export interface ProxyHealthMonitorOptions {
   onTransition?: (event: ProxyTransitionEvent) => void;
   intervalMs?: number;
   failureThreshold?: number;
+  recoveryThreshold?: number;
   now?: () => number;
   logger?: ServiceLogger;
   probeOptions?: ProbeHttpProxyOptions;
@@ -114,6 +116,7 @@ interface TrackedEntry {
   lastCheckedAtMs: number | null;
   unhealthySinceMs: number | null;
   consecutiveFailures: number;
+  consecutiveSuccesses: number;
   alertedDown: boolean;
   sources: string[];
 }
@@ -138,6 +141,7 @@ export class ProxyHealthMonitor {
   private readonly inFlight = new Map<string, Promise<BackupProxyTestResponse>>();
   private readonly intervalMs: number;
   private readonly failureThreshold: number;
+  private readonly recoveryThreshold: number;
   private readonly now: () => number;
   private readonly logger: ServiceLogger;
   private timer: ReturnType<typeof setInterval> | null = null;
@@ -149,6 +153,7 @@ export class ProxyHealthMonitor {
   constructor(private readonly options: ProxyHealthMonitorOptions) {
     this.intervalMs = options.intervalMs ?? DEFAULT_PROXY_MONITOR_INTERVAL_MS;
     this.failureThreshold = options.failureThreshold ?? DEFAULT_PROXY_MONITOR_FAILURE_THRESHOLD;
+    this.recoveryThreshold = options.recoveryThreshold ?? DEFAULT_PROXY_MONITOR_RECOVERY_THRESHOLD;
     this.now = options.now ?? (() => Date.now());
     this.logger = options.logger ?? createSilentLogger('proxy-monitor');
   }
@@ -211,6 +216,7 @@ export class ProxyHealthMonitor {
           lastCheckedAtMs: null,
           unhealthySinceMs: null,
           consecutiveFailures: 0,
+          consecutiveSuccesses: 0,
           alertedDown: false,
           sources: info.sources,
         });
@@ -332,18 +338,29 @@ export class ProxyHealthMonitor {
       entry.statusCode = result.statusCode;
 
       if (result.ok) {
-        const wasAlertedDown = entry.alertedDown;
-        entry.state = 'healthy';
         entry.consecutiveFailures = 0;
-        entry.unhealthySinceMs = null;
-        entry.error = undefined;
-        entry.alertedDown = false;
+        entry.consecutiveSuccesses += 1;
         this.lastCheckedAtMs = nowMs;
-        if (wasAlertedDown && !opts.suppressAlerts) {
+        const canUpdateState =
+          entry.state !== 'unhealthy' ||
+          opts.immediateFailure ||
+          entry.consecutiveSuccesses >= this.recoveryThreshold;
+        if (canUpdateState) {
+          entry.state = 'healthy';
+          entry.unhealthySinceMs = null;
+          entry.error = undefined;
+        }
+        if (
+          entry.alertedDown &&
+          !opts.suppressAlerts &&
+          entry.consecutiveSuccesses >= this.recoveryThreshold
+        ) {
+          entry.alertedDown = false;
           this.logger.info('proxy-monitor', 'Proxy recovered', {
             proxyUrl: entry.redactedUrl,
             sources: entry.sources,
             latencyMs: result.latencyMs,
+            consecutiveSuccesses: entry.consecutiveSuccesses,
           });
           this.options.onTransition?.({
             kind: 'proxy_recovered',
@@ -357,6 +374,7 @@ export class ProxyHealthMonitor {
         return result;
       }
 
+      entry.consecutiveSuccesses = 0;
       entry.consecutiveFailures += 1;
       entry.error = result.error ?? 'Proxy probe failed';
       this.lastCheckedAtMs = nowMs;

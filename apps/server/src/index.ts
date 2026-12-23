@@ -356,6 +356,7 @@ function composeRuntimes(options: {
     return refs;
   };
 
+  const alertedProxyDownKeys = new Set<string>();
   const proxyMonitor = new ProxyHealthMonitor({
     listMonitoredProxies: collectMonitoredProxies,
     getGlobalProxyUrl: () => getDefaultProxyUrl(runtime.db, secrets.encryptKey),
@@ -366,22 +367,25 @@ function composeRuntimes(options: {
     },
     onTransition: (event) => {
       const targetList = event.sources.join(', ');
+      const downKey = `proxy_down:${event.redactedUrl}`;
       if (event.kind === 'proxy_down') {
-        void alerts.notify({
-          key: `proxy_down:${event.redactedUrl}`,
-          kind: 'proxy_down',
-          title: '代理不可用告警',
-          content: `检测到代理 **\`${event.redactedUrl}\`** 连续探测失败，已影响：${targetList || '未知模块'}。\n\n- 原因：${event.error ?? '探测失败'}\n- 系统已优先通过直连渠道（或直连绕过代理）发送此告警，请及时检查代理或切换直连。`,
-          preferDirect: true,
-        });
-      } else {
+        void alerts
+          .notify({
+            key: downKey,
+            kind: 'proxy_down',
+            title: '代理不可用告警',
+            content: `检测到代理 **\`${event.redactedUrl}\`** 连续探测失败，已影响：${targetList || '未知模块'}。\n\n- 原因：${event.error ?? '探测失败'}\n- 系统已优先通过直连渠道（或直连绕过代理）发送此告警，请及时检查代理或切换直连。`,
+            preferDirect: true,
+          })
+          .then((summary) => {
+            if (summary) alertedProxyDownKeys.add(downKey);
+          });
+      } else if (alertedProxyDownKeys.delete(downKey)) {
         void alerts.notify({
           key: `proxy_recovered:${event.redactedUrl}`,
-          clearCooldownKey: `proxy_down:${event.redactedUrl}`,
-          bypassCooldown: true,
           kind: 'proxy_recovered',
           title: '代理已恢复可用',
-          content: `代理 **\`${event.redactedUrl}\`** 已恢复连通（延迟 ${event.latencyMs} ms），相关模块：${targetList || '未知模块'}。`,
+          content: `代理 **\`${event.redactedUrl}\`** 已连续稳定恢复（延迟 ${event.latencyMs} ms），相关模块：${targetList || '未知模块'}。`,
           preferDirect: false,
         });
       }

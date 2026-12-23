@@ -5,12 +5,17 @@ import type { FetchLike } from '../ai/types';
 import { withOutboundProxy } from '../outbound-proxy';
 
 const DEFAULT_PROXY_TCP_TIMEOUT_MS = 3_000;
-const DEFAULT_PROXY_HTTP_TIMEOUT_MS = 5_000;
-const DEFAULT_PROXY_PROBE_TARGET = 'https://www.gstatic.com/generate_204';
+const DEFAULT_PROXY_HTTP_TIMEOUT_MS = 8_000;
+const DEFAULT_PROXY_PROBE_TARGETS = [
+  'https://cp.cloudflare.com/generate_204',
+  'https://www.gstatic.com/generate_204',
+] as const;
 
 export interface ProbeHttpProxyOptions {
   /** Override outbound HTTP probe target (useful for isolated tests). */
   targetUrl?: string;
+  /** Override fallback HTTP probe targets tried only after a non-407 failure. */
+  fallbackTargetUrls?: string[];
   /** Override TCP handshake timeout in ms. */
   tcpTimeoutMs?: number;
   /** Override HTTP probe timeout in ms. */
@@ -64,70 +69,87 @@ export async function probeHttpProxy(
   const port = parsed.port ? Number(parsed.port) : parsed.protocol === 'https:' ? 443 : 80;
   const tcpTimeoutMs = options?.tcpTimeoutMs ?? DEFAULT_PROXY_TCP_TIMEOUT_MS;
   const httpTimeoutMs = options?.httpTimeoutMs ?? DEFAULT_PROXY_HTTP_TIMEOUT_MS;
-  const targetUrl = options?.targetUrl ?? DEFAULT_PROXY_PROBE_TARGET;
+  const targets = options?.targetUrl
+    ? [options.targetUrl, ...(options.fallbackTargetUrls ?? [])]
+    : [...DEFAULT_PROXY_PROBE_TARGETS];
   const fetchImpl: FetchLike = options?.fetchImpl ?? fetch;
 
-  const startedAt = performance.now();
+  const tcpStartedAt = performance.now();
   const tcpError = await checkTcpPort(host, port, tcpTimeoutMs);
   if (tcpError !== null) {
     return {
       ok: false,
       proxyUrl: redacted,
       reachable: false,
-      latencyMs: Math.max(0, Math.round(performance.now() - startedAt)),
+      latencyMs: Math.max(0, Math.round(performance.now() - tcpStartedAt)),
       error: tcpError,
     };
   }
 
-  try {
-    const response = await fetchImpl(
-      targetUrl,
-      withOutboundProxy(
-        {
-          method: 'HEAD',
-          redirect: 'manual',
-          signal: AbortSignal.timeout(httpTimeoutMs),
-        },
-        normalized,
-      ),
-    );
-    const latencyMs = Math.max(0, Math.round(performance.now() - startedAt));
-    if (response.status === 407) {
+  let lastFailure: BackupProxyTestResponse | null = null;
+  for (const targetUrl of targets) {
+    const attemptStartedAt = performance.now();
+    try {
+      const response = await fetchImpl(
+        targetUrl,
+        withOutboundProxy(
+          {
+            method: 'HEAD',
+            redirect: 'manual',
+            signal: AbortSignal.timeout(httpTimeoutMs),
+          },
+          normalized,
+        ),
+      );
+      const latencyMs = Math.max(0, Math.round(performance.now() - attemptStartedAt));
+      if (response.status === 407) {
+        return {
+          ok: false,
+          proxyUrl: redacted,
+          reachable: true,
+          latencyMs,
+          statusCode: 407,
+          error: 'Proxy authentication required (HTTP 407)',
+        };
+      }
+      if (response.status >= 500) {
+        lastFailure = {
+          ok: false,
+          proxyUrl: redacted,
+          reachable: true,
+          latencyMs,
+          statusCode: response.status,
+          error: `Proxy upstream returned HTTP ${response.status}`,
+        };
+        continue;
+      }
       return {
-        ok: false,
-        proxyUrl: redacted,
-        reachable: true,
-        latencyMs,
-        statusCode: 407,
-        error: 'Proxy authentication required (HTTP 407)',
-      };
-    }
-    if (response.status >= 500) {
-      return {
-        ok: false,
+        ok: true,
         proxyUrl: redacted,
         reachable: true,
         latencyMs,
         statusCode: response.status,
-        error: `Proxy upstream returned HTTP ${response.status}`,
+      };
+    } catch (err) {
+      const latencyMs = Math.max(0, Math.round(performance.now() - attemptStartedAt));
+      const message = err instanceof Error ? err.message : String(err);
+      lastFailure = {
+        ok: false,
+        proxyUrl: redacted,
+        reachable: true,
+        latencyMs,
+        error: message,
       };
     }
-    return {
-      ok: true,
-      proxyUrl: redacted,
-      reachable: true,
-      latencyMs,
-      statusCode: response.status,
-    };
-  } catch (err) {
-    const latencyMs = Math.max(0, Math.round(performance.now() - startedAt));
-    const message = err instanceof Error ? err.message : String(err);
-    return {
+  }
+
+  return (
+    lastFailure ?? {
       ok: false,
       proxyUrl: redacted,
       reachable: true,
-      latencyMs,
-      error: message,
-    };
-  }
+      latencyMs: 0,
+      error: 'Proxy probe failed',
+    }
+  );
 }
