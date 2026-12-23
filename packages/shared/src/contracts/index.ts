@@ -94,8 +94,7 @@ export const INTERNAL_REQUEST_ID_HEADER = 'x-request-id';
 
 export const isoDateTimeSchema = z.iso.datetime({ offset: true });
 
-export const sourceTypeSchema = z.enum(['email', 'sms', 'webhook', 'custom']);
-export type SourceType = z.infer<typeof sourceTypeSchema>;
+import { pushFormatSchema, pushUrgencySchema, sourceTypeSchema } from './hub-types';
 
 export const eventSenderSchema = z.object({
   name: z.string().min(1).optional(),
@@ -138,12 +137,6 @@ export const eventIngestAcceptedResponseSchema = eventIngestResponseSchema.exten
 export type EventIngestAcceptedResponse = z.infer<typeof eventIngestAcceptedResponseSchema>;
 
 import { pushProviderTypeSchema, pushTargetTypeSchema } from './deliveries';
-
-export const pushFormatSchema = z.enum(['markdown', 'text']);
-export type PushFormat = z.infer<typeof pushFormatSchema>;
-
-export const pushUrgencySchema = z.enum(['low', 'normal', 'high', 'critical']);
-export type PushUrgency = z.infer<typeof pushUrgencySchema>;
 
 export const pushDispatchRequestSchema = z.object({
   schemaVersion: z.literal(CANONICAL_EVENT_SCHEMA_VERSION).default(CANONICAL_EVENT_SCHEMA_VERSION),

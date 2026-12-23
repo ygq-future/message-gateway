@@ -2,63 +2,38 @@ import { z } from 'zod';
 import type { $RefinementCtx } from 'zod/v4/core';
 import {
   DEFAULT_SOURCE_RATE_LIMIT,
+  SOURCE_ADAPTER_TYPES,
   SOURCE_AUTH_DEFAULTS,
   SOURCE_DEFAULTS,
-  SOURCE_REPLY_DEFAULTS,
+  sourceAdapterSchema,
+  sourceAuthSchema,
+  sourceModeSchema,
+  sourceRateLimitSchema,
+  sourceReplySchema,
+  type GenericMapping,
+  type SourceAdapter,
+  type SourceAuth,
+  type SourceMode,
+  type SourceRateLimit,
+  type SourceReply,
 } from '@mg/shared/contracts';
 import type { SourceRow } from '../db/schema';
 
 export const SOURCE_KEY_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/;
 
-export const sourceModeSchema = z.enum(['pipeline', 'reply']);
-export type SourceMode = z.infer<typeof sourceModeSchema>;
-
-export const sourceAuthSchema = z.discriminatedUnion('type', [
-  z.object({ type: z.literal('none') }),
-  z.object({ type: z.literal('bearer') }),
-  z.object({
-    type: z.literal('header_token'),
-    headerName: z.string().trim().min(1).max(128).default(SOURCE_AUTH_DEFAULTS.headerName),
-  }),
-  z.object({
-    type: z.literal('query_token'),
-    queryParam: z.string().trim().min(1).max(128).default(SOURCE_AUTH_DEFAULTS.queryParam),
-  }),
-  z.object({
-    type: z.literal('hmac'),
-    algorithm: z.enum(['sha256', 'sha1', 'sha512']).default(SOURCE_AUTH_DEFAULTS.algorithm),
-    encoding: z.enum(['hex', 'base64']).default(SOURCE_AUTH_DEFAULTS.encoding),
-    payloadMode: z
-      .enum(['raw-body', 'raw-body+ts', 'query', 'header'])
-      .default(SOURCE_AUTH_DEFAULTS.payloadMode),
-    payloadHeaderName: z.string().trim().min(1).max(128).optional(),
-    signatureHeader: z
-      .string()
-      .trim()
-      .min(1)
-      .max(128)
-      .default(SOURCE_AUTH_DEFAULTS.signatureHeader),
-    signatureQueryParam: z.string().trim().min(1).max(128).optional(),
-    signaturePrefix: z.string().max(32).optional(),
-    timestampHeader: z
-      .string()
-      .trim()
-      .min(1)
-      .max(128)
-      .default(SOURCE_AUTH_DEFAULTS.timestampHeader),
-    timestampQueryParam: z.string().trim().min(1).max(128).optional(),
-    timestampToleranceSeconds: z
-      .number()
-      .int()
-      .min(1)
-      .max(86_400)
-      .default(SOURCE_AUTH_DEFAULTS.timestampToleranceSeconds),
-    timestampUnit: z.enum(['auto', 's', 'ms', 'iso']).default(SOURCE_AUTH_DEFAULTS.timestampUnit),
-    timestampOrder: z.enum(['body-first', 'ts-first']).default(SOURCE_AUTH_DEFAULTS.timestampOrder),
-    timestampSeparator: z.string().min(1).max(8).default(SOURCE_AUTH_DEFAULTS.timestampSeparator),
-  }),
-]);
-export type SourceAuth = z.infer<typeof sourceAuthSchema>;
+export {
+  sourceAdapterSchema,
+  sourceAuthSchema,
+  sourceModeSchema,
+  sourceRateLimitSchema,
+  sourceReplySchema,
+  type GenericMapping,
+  type SourceAdapter,
+  type SourceAuth,
+  type SourceMode,
+  type SourceRateLimit,
+  type SourceReply,
+};
 
 const sourceAuthTypeSchema = z.enum(['none', 'bearer', 'header_token', 'query_token', 'hmac']);
 
@@ -68,69 +43,7 @@ export function sourceAuthConfigStorage(auth: SourceAuth): Record<string, unknow
   return rest;
 }
 
-export const sourceRateLimitSchema = z.object({
-  limit: z.number().int().min(1).max(1_000_000).default(DEFAULT_SOURCE_RATE_LIMIT.limit),
-  windowSeconds: z
-    .number()
-    .int()
-    .min(1)
-    .max(86_400)
-    .default(DEFAULT_SOURCE_RATE_LIMIT.windowSeconds),
-});
-export type SourceRateLimit = z.infer<typeof sourceRateLimitSchema>;
-
-export const sourceReplySchema = z
-  .object({
-    status: z.number().int().min(200).max(599).default(SOURCE_REPLY_DEFAULTS.status),
-    headers: z.record(z.string().min(1), z.string()).default(SOURCE_REPLY_DEFAULTS.headers),
-    body: z.unknown().default(SOURCE_REPLY_DEFAULTS.body),
-    bodyType: z.enum(['json', 'text']).default(SOURCE_REPLY_DEFAULTS.bodyType),
-  })
-  .superRefine((value, ctx) => {
-    if (value.bodyType === 'text' && typeof value.body !== 'string') {
-      ctx.addIssue({
-        code: 'custom',
-        path: ['body'],
-        message: 'Text reply bodies must be strings',
-      });
-    }
-  })
-  .default(SOURCE_REPLY_DEFAULTS);
-export type SourceReply = z.infer<typeof sourceReplySchema>;
-
-const genericMappingSchema = z.object({
-  senderNamePath: z.string().trim().min(1).max(256).optional(),
-  senderAddressPath: z.string().trim().min(1).max(256).optional(),
-  senderPlatformIdPath: z.string().trim().min(1).max(256).optional(),
-  titlePath: z.string().trim().min(1).max(256).optional(),
-  contentPath: z.string().trim().min(1).max(256),
-  occurredAtPath: z.string().trim().min(1).max(256).optional(),
-  tagsPath: z.string().trim().min(1).max(256).optional(),
-  metadataPath: z.string().trim().min(1).max(256).optional(),
-});
-export type GenericMapping = z.infer<typeof genericMappingSchema>;
-
-export const sourceAdapterSchema = z.discriminatedUnion('type', [
-  z.object({ type: z.literal('android_income_sms_gateway_webhook') }),
-  z.object({ type: z.literal('generic_json'), mapping: genericMappingSchema }),
-  z.object({ type: z.literal('generic_form'), mapping: genericMappingSchema }),
-  z.object({
-    type: z.literal('generic_text'),
-    title: z.string().max(500).optional(),
-    senderName: z.string().max(256).optional(),
-    senderAddress: z.string().max(256).optional(),
-    senderPlatformId: z.string().max(256).optional(),
-    occurredAt: z.union([z.string(), z.number()]).optional(),
-  }),
-]);
-export type SourceAdapter = z.infer<typeof sourceAdapterSchema>;
-
-const sourceAdapterTypeSchema = z.enum([
-  'android_income_sms_gateway_webhook',
-  'generic_json',
-  'generic_form',
-  'generic_text',
-]);
+const sourceAdapterTypeSchema = z.enum(SOURCE_ADAPTER_TYPES);
 
 /** Storage payload excludes `type`; the `adapter_type` column is the single source of truth. */
 export function sourceAdapterConfigStorage(adapter: SourceAdapter): Record<string, unknown> {

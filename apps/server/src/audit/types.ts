@@ -6,12 +6,20 @@ import type { MatchedRuleSummary } from '../routing/engine';
 
 import {
   AUDIT_FILTER_STATUSES,
+  type AuditDedupMailbox,
+  type AuditDedupReference,
   type AuditFilterStatus,
   type AuditStatus,
   type FastPathLayer,
   type FastPathSummary,
 } from '@mg/shared/contracts';
-export { AUDIT_FILTER_STATUSES, AUDIT_STATUSES, type AuditStatus } from '@mg/shared/contracts';
+export {
+  AUDIT_FILTER_STATUSES,
+  AUDIT_STATUSES,
+  type AuditDedupMailbox,
+  type AuditDedupReference,
+  type AuditStatus,
+} from '@mg/shared/contracts';
 
 export function isAuditFilterStatus(
   status: string | null | undefined,
@@ -116,24 +124,6 @@ export interface AuditRoutingStage {
   routes: AuditRouteOutcome[];
   /** Present when the event was skipped because its mail body matched an earlier event. */
   dedup?: MailDedupMatch;
-}
-
-/** Reference envelope fields from the first email in a deduplicated mail audit. */
-export interface AuditDedupReference {
-  mailbox?: AuditDedupMailbox;
-  eventId: string;
-  /** False when the original audit row is no longer retained. */
-  available: boolean;
-  subject: string;
-  senderName: string | null;
-  senderAddress: string | null;
-}
-
-/** Mailbox that collected the duplicate, resolved from the event's accountId. */
-export interface AuditDedupMailbox {
-  accountId: string;
-  name: string | null;
-  address: string | null;
 }
 
 export interface EventAuditRecord {

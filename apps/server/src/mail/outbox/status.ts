@@ -1,21 +1,12 @@
+import {
+  OUTBOX_HUB_STATUSES as MAIL_HUB_STATUSES,
+  type OutboxHubStatus as MailHubStatus,
+  type OutboxPendingPhase,
+  type OutboxRetryMode,
+} from '@mg/shared/contracts';
 import type { PushOutboxRow } from '../db';
 
-/**
- * Hub outcome stored on `push_outbox.hub_status`.
- *
- * `processing` and `legacy` remain in the union so historical database rows deserialize cleanly.
- */
-export const MAIL_HUB_STATUSES = [
-  'processing',
-  'dispatched',
-  'partial',
-  'suppressed',
-  'deduplicated',
-  'unrouted',
-  'failed',
-  'legacy',
-] as const;
-export type MailHubStatus = (typeof MAIL_HUB_STATUSES)[number];
+export { MAIL_HUB_STATUSES, type MailHubStatus, type OutboxPendingPhase, type OutboxRetryMode };
 
 /** Statuses that mean Hub processing did not (fully) succeed, so a manual replay is offered. */
 const REPLAYABLE_HUB_STATUSES: Record<string, true> = {
@@ -41,9 +32,6 @@ export function isReplayable(row: PushOutboxRow): boolean {
 export function isPendingRetryable(row: { status: string }): boolean {
   return row.status === 'pending';
 }
-
-/** How an operator retry acts on a row: pull a queued row forward, or replay a settled one. */
-export type OutboxRetryMode = 'immediate' | 'replay';
 
 /** Retry mode for a row, or `null` when the row cannot be retried right now. */
 export function retryModeFor(row: PushOutboxRow): OutboxRetryMode | null {
@@ -71,8 +59,6 @@ export function isPurgeable(row: { status: string }): boolean {
  * The console needs the difference: a first-time row has no error to show, while a waiting row is
  * counting down to an automatic retry that the operator can also trigger right away.
  */
-export type OutboxPendingPhase = 'first' | 'retry';
-
 export function pendingPhase(row: {
   status: string;
   attemptCount: number;

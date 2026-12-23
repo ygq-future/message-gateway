@@ -1,18 +1,16 @@
-import { AI_DEFAULTS } from '@mg/shared/contracts';
+import { AI_DEFAULTS, type AiProbeStatus } from '@mg/shared/contracts';
 import { extractJsonObject } from './parsing';
 import { requestChatCompletionDetailed, requestModelList } from './openai-client';
 import {
   classifyAiError,
   AiHttpError,
-  type AiFailureStatus,
   type AiProviderConfig,
   type ChatMessage,
   type FetchLike,
   type RawProviderResponse,
 } from './types';
 
-/** Closed probe outcome vocabulary shared by the admin API and the node UI. */
-export type AiProbeStatus = 'ok' | AiFailureStatus;
+export type { AiProbeStatus };
 
 export interface AiProbeResult {
   ok: boolean;

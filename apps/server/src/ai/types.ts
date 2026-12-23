@@ -7,11 +7,12 @@ import {
   isAiResponseLanguagePreset,
   type AiResponseLanguagePreset,
 } from '@mg/shared/contracts';
+import { AI_REQUEST_FAILURES, pushUrgencySchema, type AiUrgency } from '@mg/shared/contracts';
 import { z } from 'zod';
 import type { AiSafeEvent } from '../redaction/ai-safe-event';
 
-export const AI_URGENCIES = ['low', 'normal', 'high', 'critical'] as const;
-export type AiUrgency = (typeof AI_URGENCIES)[number];
+export const AI_URGENCIES = pushUrgencySchema.options;
+export type { AiUrgency };
 
 const LANGUAGE_INSTRUCTIONS: Record<AiResponseLanguagePreset, string> = {
   'zh-CN': 'Write every natural-language field in Simplified Chinese (简体中文).',
@@ -163,13 +164,8 @@ export class AiParseError extends AiError {
   }
 }
 
-export const AI_REQUEST_FAILURES = [
-  'timeout',
-  'http_error',
-  'request_error',
-  'parse_error',
-] as const;
-export type AiFailureStatus = (typeof AI_REQUEST_FAILURES)[number];
+export { AI_REQUEST_FAILURES };
+export type AiRequestFailure = (typeof AI_REQUEST_FAILURES)[number];
 
 export interface AiTokenUsage {
   promptTokens?: number;
@@ -178,7 +174,7 @@ export interface AiTokenUsage {
 }
 
 /** Maps any thrown AI-layer error to the pipeline's degradation status. */
-export function classifyAiError(err: unknown): AiFailureStatus {
+export function classifyAiError(err: unknown): AiRequestFailure {
   if (err instanceof AiTimeoutError) return 'timeout';
   if (err instanceof AiHttpError) return 'http_error';
   if (err instanceof AiParseError) return 'parse_error';

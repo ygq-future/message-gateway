@@ -1,31 +1,10 @@
 import type { PushProviderType } from '@mg/shared';
+import type { PushErrorDiagnostic } from '@mg/shared/contracts';
 import { PROVIDER_DEFAULTS, QUOTA_DEFAULTS } from './defaults';
 import { PushDeliveryError } from './providers/types';
 
-export type DiagnosticCategory =
-  | 'auth'
-  | 'permission'
-  | 'target'
-  | 'format'
-  | 'quota'
-  | 'rate_limit'
-  | 'network'
-  | 'conflict'
-  | 'unknown';
-
-export interface PushErrorDiagnostic {
-  code: string;
-  providerType: PushProviderType;
-  retryable: boolean;
-  httpStatus?: number;
-  providerCode?: number;
-  rawMessage: string;
-  titleZh: string;
-  titleEn: string;
-  hintZh: string;
-  hintEn: string;
-  category: DiagnosticCategory;
-}
+export type DiagnosticCategory = PushErrorDiagnostic['category'];
+export type { PushErrorDiagnostic };
 
 export interface ErrorDiagnosticInput {
   code?: string;

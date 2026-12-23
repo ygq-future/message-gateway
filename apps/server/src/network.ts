@@ -6,16 +6,15 @@ import { ALL_IPV4_BIND_HOST, LOOPBACK_BIND_HOST, NETWORK_DEFAULTS } from '@mg/sh
 import type { WebhookHubDbHandle } from './db';
 import { systemSettings } from './db/schema';
 
+import {
+  networkModeSchema,
+  type NetworkInterfaceAddress,
+  type NetworkMode,
+} from '@mg/shared/contracts';
+
 export const INGRESS_NETWORK_SETTING_KEY = 'network.ingress';
 
-export const networkModeSchema = z.enum(['loopback', 'lan', 'all', 'custom']);
-export type NetworkMode = z.infer<typeof networkModeSchema>;
-
-/** One IPv4 address the machine can bind to. */
-export interface NetworkInterfaceAddress {
-  name: string;
-  address: string;
-}
+export { networkModeSchema, type NetworkInterfaceAddress, type NetworkMode };
 
 export interface IngressNetworkSettings {
   mode: NetworkMode;

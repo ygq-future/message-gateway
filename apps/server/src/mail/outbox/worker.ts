@@ -2,6 +2,7 @@ import {
   createSilentLogger,
   mailOutboxStatusSchema,
   type MailHubOutcome,
+  type OutboxStatus,
   type ServiceLogger,
 } from '@mg/shared';
 import { and, asc, eq, inArray, lte } from 'drizzle-orm';
@@ -10,7 +11,7 @@ import { pushOutbox, type MailCollectorDbHandle, type PushOutboxRow } from '../d
 import { isPurgeable, isRetryable, retryModeFor, type OutboxRetryMode } from './status';
 
 export const OUTBOX_STATUSES = mailOutboxStatusSchema.options;
-export type OutboxStatus = (typeof OUTBOX_STATUSES)[number];
+export type { OutboxStatus };
 
 export interface HubDeliveryInput {
   payloadJson: string;

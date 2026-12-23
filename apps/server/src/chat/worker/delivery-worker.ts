@@ -1,4 +1,4 @@
-import { createSilentLogger, type ServiceLogger } from '@mg/shared';
+import { createSilentLogger, type DeliveryJobStatus, type ServiceLogger } from '@mg/shared';
 import { DEFAULT_PUSH } from '@mg/shared/defaults';
 import { and, asc, eq, inArray, lte } from 'drizzle-orm';
 import { DELIVERY_DEFAULTS, PAGINATION_DEFAULTS } from '../defaults';
@@ -19,7 +19,7 @@ import {
   type PushProviderRegistry,
 } from '../providers';
 
-export type DeliveryJobStatus = 'pending' | 'processing' | 'delivered' | 'retrying' | 'dead_letter';
+export type { DeliveryJobStatus };
 
 export interface DeliveryWorkerOptions {
   db: ChatGatewayDbHandle;

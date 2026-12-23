@@ -1,11 +1,19 @@
-import { pushUrgencySchema, sourceTypeSchema } from '@mg/shared';
 import { z } from 'zod';
 import {
   DEFAULT_MESSAGE_TEMPLATE,
+  ROUTING_CONTENT_PRESETS,
+  ROUTING_MODES,
   ROUTING_RULE_DEFAULTS,
   ROUTING_RULE_PUSH_LOCALES,
-  SOURCE_ADAPTER_TYPES,
+  ROUTING_TEXT_MATCH_MODES,
+  routingConditionsSchema,
+  type RoutingConditions,
+  type RoutingContentPreset,
+  type RoutingMode,
+  type RoutingRule,
   type RoutingRulePushLocale,
+  type RoutingTextMatchMode,
+  type TextCondition as RoutingTextCondition,
 } from '@mg/shared/contracts';
 
 export const ROUTING_AI_POLICIES = ['inherit', 'force_on', 'skip_fast_path'] as const;
@@ -14,8 +22,7 @@ export type RoutingAiPolicy = (typeof ROUTING_AI_POLICIES)[number];
 export const ROUTING_AI_FAILURE_FALLBACKS = ['pause', 'forward_original', 'drop'] as const;
 export type RoutingAiFailureFallback = (typeof ROUTING_AI_FAILURE_FALLBACKS)[number];
 
-export const ROUTING_TEXT_MATCH_MODES = ['contains', 'equals', 'regex'] as const;
-export type RoutingTextMatchMode = (typeof ROUTING_TEXT_MATCH_MODES)[number];
+export { ROUTING_TEXT_MATCH_MODES, type RoutingTextMatchMode };
 
 /**
  * User-facing notification policy.
@@ -23,8 +30,7 @@ export type RoutingTextMatchMode = (typeof ROUTING_TEXT_MATCH_MODES)[number];
  * - `ai_organize`: always notify; AI output only reorganizes the message (never suppresses it).
  * - `ai_filter`: AI decides whether the message is worth notifying (`shouldNotify`).
  */
-export const ROUTING_MODES = ['direct', 'ai_organize', 'ai_filter'] as const;
-export type RoutingMode = (typeof ROUTING_MODES)[number];
+export { ROUTING_MODES, type RoutingMode };
 
 export const ROUTING_NAME_LIMIT = 120;
 export const ROUTING_MODE_LABELS: Record<RoutingMode, string> = {
@@ -34,35 +40,9 @@ export const ROUTING_MODE_LABELS: Record<RoutingMode, string> = {
 };
 
 /** How the outbound push body is produced. `custom` keeps the legacy template editor. */
-export const ROUTING_CONTENT_PRESETS = ['smart', 'summary_original', 'original', 'custom'] as const;
-export type RoutingContentPreset = (typeof ROUTING_CONTENT_PRESETS)[number];
+export { ROUTING_CONTENT_PRESETS, type RoutingContentPreset };
 
-const routingTextConditionSchema = z.object({
-  mode: z.enum(ROUTING_TEXT_MATCH_MODES).default('contains'),
-  value: z.string().trim().min(1).max(2000),
-  caseSensitive: z.boolean().default(false),
-});
-export type RoutingTextCondition = z.infer<typeof routingTextConditionSchema>;
-
-export const routingConditionsSchema = z.object({
-  /** Mixed selections opt into union matching. Existing stored filters remain conjunctive. */
-  sourceMatch: z.literal('any').optional(),
-  /** External webhook source keys. Internal mail routing should use `mailboxIds`. */
-  sourceKeys: z.array(z.string().trim().min(1).max(128)).max(50).optional(),
-  /** Internal Mail Collector mailbox ids (`event.metadata.accountId`). */
-  mailboxIds: z.array(z.string().trim().min(1).max(128)).max(50).optional(),
-  sourceTypes: z.array(sourceTypeSchema).max(4).optional(),
-  /** Optional webhook format sub-filter derived from the source adapter type. */
-  adapterTypes: z.array(z.enum(SOURCE_ADAPTER_TYPES)).max(SOURCE_ADAPTER_TYPES.length).optional(),
-  sender: routingTextConditionSchema.optional(),
-  title: routingTextConditionSchema.optional(),
-  content: routingTextConditionSchema.optional(),
-  aiCategories: z.array(z.string().trim().min(1).max(64)).max(50).optional(),
-  aiExcludedCategories: z.array(z.string().trim().min(1).max(64)).max(50).optional(),
-  aiUrgencies: z.array(pushUrgencySchema).max(4).optional(),
-  aiShouldNotify: z.boolean().optional(),
-});
-export type RoutingConditions = z.infer<typeof routingConditionsSchema>;
+export { routingConditionsSchema, type RoutingConditions, type RoutingTextCondition };
 
 const channelAliasEntrySchema = z.string().trim().min(1).max(120);
 
@@ -231,26 +211,7 @@ export const routingRuleOrderSchema = z.object({
 });
 export type RoutingRuleOrderInput = z.infer<typeof routingRuleOrderSchema>;
 
-export interface RoutingRule {
-  id: string;
-  name: string;
-  enabled: boolean;
-  priority: number;
-  stopOnMatch: boolean;
-  conditions: RoutingConditions;
-  mode: RoutingMode;
-  aiPolicy: RoutingAiPolicy;
-  aiFailureFallback: RoutingAiFailureFallback;
-  aiFailureFallbackExplicit: boolean;
-  targetChannelAlias: string;
-  targetChannelAliases: string[];
-  contentPreset: RoutingContentPreset;
-  pushLocale: RoutingRulePushLocale;
-  messageTemplate: string;
-  version: number;
-  createdAt: string;
-  updatedAt: string;
-}
+export type { RoutingRule };
 
 /** True when the rule needs AI output (category/urgency/shouldNotify) to be evaluated. */
 export function hasAiConditions(conditions: RoutingConditions): boolean {

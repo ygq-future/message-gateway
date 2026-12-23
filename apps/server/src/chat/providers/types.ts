@@ -1,6 +1,7 @@
 import {
   decryptSecret,
   decryptStoredProxyUrl,
+  proxyModeOf,
   pushProviderTypeSchema,
   redactProxyCredentials,
   pushTargetTypeSchema,
@@ -8,6 +9,7 @@ import {
   type PushProviderType,
   type PushUrgency,
 } from '@mg/shared';
+import type { ProviderAccount } from '@mg/shared/contracts';
 import { z } from 'zod';
 import type { GatewaySettings, ProviderAccountRow } from '../db';
 import type { PushContentFormatter } from './formatting';
@@ -49,19 +51,7 @@ export interface ProviderAccountRuntime<
   secret: TSecret;
 }
 
-export interface PublicProviderAccount {
-  id: string;
-  providerType: PushProviderType;
-  name: string;
-  enabled: boolean;
-  config: ProviderConfigObject;
-  proxyMode: string;
-  proxyUrl: string | null;
-  hasSecret: true;
-  bindingCount?: number;
-  createdAt: string;
-  updatedAt: string;
-}
+export type PublicProviderAccount = ProviderAccount;
 
 export interface PushProviderTypeMetadata {
   type: PushProviderType;
@@ -263,7 +253,7 @@ export class PushProviderRegistry {
       name: row.name,
       enabled: row.enabled,
       config,
-      proxyMode: row.proxyMode,
+      proxyMode: proxyModeOf(row),
       proxyUrl: (() => {
         const plain = decryptStoredProxyUrl(
           row.proxyUrl,

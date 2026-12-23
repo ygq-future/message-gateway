@@ -1,27 +1,12 @@
 import type { GatewayDeliveryStatusItem } from '@mg/shared';
+import {
+  MESSAGE_OUTCOMES,
+  type MessageDeliveryOutcomeSummary,
+  type MessageOutcome,
+} from '@mg/shared/contracts';
 import { isAuditFilterStatus, type AuditRoutingStage, type AuditStatus } from './types';
 
-export const MESSAGE_OUTCOMES = [
-  'collected_only',
-  'ignored',
-  'dispatched',
-  'delivered',
-  'partial_delivered',
-  'retrying',
-  'failed',
-  'result_unavailable',
-] as const;
-export type MessageOutcome = (typeof MESSAGE_OUTCOMES)[number];
-
-export interface MessageDeliveryOutcomeSummary {
-  outcome: MessageOutcome;
-  reason?: string;
-  deliveredCount: number;
-  failedCount: number;
-  retryingCount: number;
-  pendingCount: number;
-  totalTargets: number;
-}
+export { MESSAGE_OUTCOMES, type MessageDeliveryOutcomeSummary, type MessageOutcome };
 
 export type OutcomeTarget = Pick<
   GatewayDeliveryStatusItem,

@@ -1,5 +1,10 @@
 import type { CanonicalEvent } from '@mg/shared';
-import type { AiPolicy } from '@mg/shared/contracts';
+import {
+  AI_PIPELINE_STATUSES,
+  type AiPipelinePolicy,
+  type AiPipelineStatus,
+  type AiPolicy,
+} from '@mg/shared/contracts';
 import type { WebhookHubDbHandle } from '../db';
 import {
   buildAiSafeEvent,
@@ -36,17 +41,7 @@ import {
   type FetchLike,
 } from './types';
 
-export type AiPipelinePolicy = 'inherit' | 'force_on' | 'skip_fast_path';
-
-export const AI_PIPELINE_STATUSES = [
-  'ok',
-  'skipped',
-  'no_provider',
-  ...AI_FAILURE_STATUSES,
-  'redaction_error',
-  'provider_error',
-] as const;
-export type AiPipelineStatus = (typeof AI_PIPELINE_STATUSES)[number];
+export { AI_PIPELINE_STATUSES, type AiPipelinePolicy, type AiPipelineStatus };
 
 function isRecordableFailure(status: AiPipelineStatus): status is AiFailureStatus {
   return (AI_FAILURE_STATUSES as readonly AiPipelineStatus[]).includes(status);

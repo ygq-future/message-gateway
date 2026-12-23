@@ -13,8 +13,9 @@ import type {
   MessageDeliveryOutcomeSummary,
   PlaceholderType,
   RedactionSpanReport,
+  SourceType,
 } from './hub-types';
-import type { CanonicalEvent, MailDedupMatch, SourceType } from './index';
+import type { CanonicalEvent, MailDedupMatch } from './index';
 import type { FastPathLayer, FastPathSummary } from './systemone';
 
 export interface AuditDedupMailbox {

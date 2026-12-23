@@ -1,4 +1,4 @@
-import { guardEntityByLabel } from '@mg/shared/contracts';
+import { GUARD_ENTITY_TYPES, guardEntityByLabel, type GuardEntityType } from '@mg/shared/contracts';
 
 /**
  * AstrLink Guard label decoding.
@@ -8,20 +8,7 @@ import { guardEntityByLabel } from '@mg/shared/contracts';
  * so window and sub-token boundaries cannot silently glue unrelated values together.
  */
 
-export const GUARD_ENTITY_TYPES = [
-  'NAME',
-  'ADDRESS',
-  'ACCOUNT',
-  'SECRET',
-  'PHONE',
-  'EMAIL',
-  'DATE',
-  'BANK_CARD',
-  'IP',
-  'URL',
-] as const;
-
-export type GuardEntityType = (typeof GUARD_ENTITY_TYPES)[number];
+export { GUARD_ENTITY_TYPES, type GuardEntityType };
 
 export interface GuardPrediction {
   labelId: number;

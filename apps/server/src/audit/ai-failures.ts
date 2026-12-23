@@ -2,12 +2,18 @@ import { randomUUID } from 'node:crypto';
 import { decryptSecret, encryptSecret } from '@mg/shared';
 import { and, count, desc, eq, gte, lte, or, sql, type SQL } from 'drizzle-orm';
 import type { SQLiteColumn } from 'drizzle-orm/sqlite-core';
-import { AI_REQUEST_FAILURES } from '../ai/types';
 import type { WebhookHubDbHandle } from '../db';
 import { aiFailures, type AiFailureRow } from '../db/ai-failures-schema';
 import {
+  AI_FAILURE_KINDS,
   AI_FAILURE_RETENTION_OPTIONS,
+  AI_FAILURE_STATUSES,
   DEFAULT_AI_FAILURE_RETENTION_DAYS,
+  type AiFailureDetail,
+  type AiFailureFilter as SharedAiFailureFilter,
+  type AiFailureKind,
+  type AiFailureListItem,
+  type AiFailureStatus,
 } from '@mg/shared/contracts';
 import { readSetting, SettingValidationError, writeSetting } from '../settings';
 
@@ -15,57 +21,16 @@ export const AI_FAILURE_RETENTION_SETTING_KEY = 'ai.failureRetentionDays';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-/** `analysis` is a pipeline call, `probe` an operator-initiated connectivity test. */
-export const AI_FAILURE_KINDS = ['analysis', 'probe'] as const;
-export type AiFailureKind = (typeof AI_FAILURE_KINDS)[number];
+export {
+  AI_FAILURE_KINDS,
+  AI_FAILURE_STATUSES,
+  type AiFailureDetail,
+  type AiFailureKind,
+  type AiFailureListItem,
+  type AiFailureStatus,
+};
 
-/**
- * Closed failure vocabulary shared by the pipeline, the probe and the UI. A successful exchange is
- * never stored, so `ok` is deliberately absent.
- */
-export const AI_FAILURE_STATUSES = [...AI_REQUEST_FAILURES, 'corrupted_placeholder'] as const;
-export type AiFailureStatus = (typeof AI_FAILURE_STATUSES)[number];
-
-/** Public projection: metadata only, never the sealed prompt or provider body. */
-export interface AiFailureListItem {
-  id: string;
-  providerId: string | null;
-  providerName: string;
-  model: string;
-  kind: AiFailureKind;
-  status: AiFailureStatus;
-  eventId: string | null;
-  sourceKey: string | null;
-  httpStatus: number | null;
-  latencyMs: number;
-  error: string;
-  /** True when a provider body was captured and sealed; derived without reading the blob. */
-  hasResponse: boolean;
-  createdAt: number;
-  expiresAt: number;
-}
-
-/** Decrypted diagnostic payload; operator-only material behind the authenticated admin API. */
-export interface AiFailureDetail extends AiFailureListItem {
-  /** Complete system prompt exactly as it was sent, including every policy clause. */
-  systemPrompt: string;
-  /** Placeholder-safe user message exactly as it was sent. */
-  userMessage: string;
-  /** Raw provider body (non-2xx included); null when no reply was received. */
-  rawResponse: string | null;
-}
-
-export interface AiFailureFilter {
-  /** Free-text search across provider name, model, event id, source key and error text. */
-  query?: string;
-  providerId?: string;
-  kind?: AiFailureKind;
-  status?: AiFailureStatus;
-  eventId?: string;
-  /** Epoch milliseconds lower bound (inclusive). */
-  from?: number;
-  /** Epoch milliseconds upper bound (inclusive). */
-  to?: number;
+export interface AiFailureFilter extends SharedAiFailureFilter {
   limit: number;
   offset: number;
 }

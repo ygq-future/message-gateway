@@ -1,25 +1,12 @@
 import type { PushProviderType, ServiceLogger } from '@mg/shared';
+import type { BindingSessionSnapshot, CapturedBindingTarget } from '@mg/shared/contracts';
 import type { PushErrorDiagnostic } from '../diagnostics';
-import type {
-  FetchLike,
-  ProviderAccountRuntime,
-  ProviderTargetType,
-  PushProviderRegistry,
-} from '../providers';
+import type { FetchLike, ProviderAccountRuntime, PushProviderRegistry } from '../providers';
 
 export const QQ_INTENT_GROUP_AND_C2C_EVENT = 1 << 25;
 
-export type BindingSessionStatus =
-  'starting' | 'listening' | 'matched' | 'expired' | 'cancelled' | 'failed';
-
-export interface CapturedBindingTarget {
-  targetType: ProviderTargetType;
-  targetId: string;
-  senderName: string | null;
-  chatKind?: 'private' | 'group';
-  rawEventType?: string;
-  capturedAt: string;
-}
+export type BindingSessionStatus = BindingSessionSnapshot['status'];
+export type { CapturedBindingTarget };
 
 export interface PublicBindingSession {
   id: string;

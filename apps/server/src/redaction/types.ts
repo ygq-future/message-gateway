@@ -1,25 +1,24 @@
-export const PLACEHOLDER_TYPES = [
-  'OTP',
-  'SECRET',
-  'ID_CARD',
-  'BANK_CARD',
-  'PHONE',
-  'EMAIL',
-  'NAME',
-  'ADDRESS',
-  'ACCOUNT',
-  'DATE',
-  'IP',
-  'URL',
-  'CUSTOM',
-] as const;
-export type PlaceholderType = (typeof PLACEHOLDER_TYPES)[number];
+import {
+  PLACEHOLDER_TYPES,
+  REDACTION_CATEGORIES,
+  RULE_VALIDATORS,
+  type FieldRedactionReport,
+  type PlaceholderType,
+  type RedactionCategory,
+  type RedactionSpanReport,
+  type RuleValidator,
+} from '@mg/shared/contracts';
 
-export const REDACTION_CATEGORIES = ['gitleaks', 'cn_privacy', 'custom'] as const;
-export type RedactionCategory = (typeof REDACTION_CATEGORIES)[number];
-
-export const RULE_VALIDATORS = ['none', 'cn_id', 'luhn'] as const;
-export type RuleValidator = (typeof RULE_VALIDATORS)[number];
+export {
+  PLACEHOLDER_TYPES,
+  REDACTION_CATEGORIES,
+  RULE_VALIDATORS,
+  type FieldRedactionReport,
+  type PlaceholderType,
+  type RedactionCategory,
+  type RedactionSpanReport,
+  type RuleValidator,
+};
 
 export interface DetectedSpan {
   start: number;
@@ -45,19 +44,4 @@ export interface SyncRedactionDetector extends RedactionDetector {
   detect(text: string): DetectedSpan[];
 }
 
-export interface RedactionSpanReport {
-  start: number;
-  end: number;
-  type: PlaceholderType;
-  placeholder: string;
-  ruleId: string;
-  ruleKey: string;
-}
-
-export type SafeEventField =
-  'title' | 'content' | 'sender.name' | 'sender.address' | 'sender.platformId';
-
-export interface FieldRedactionReport {
-  field: SafeEventField;
-  spans: RedactionSpanReport[];
-}
+export type SafeEventField = FieldRedactionReport['field'];

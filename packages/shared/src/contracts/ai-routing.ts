@@ -1,20 +1,26 @@
+import { z } from 'zod';
 import type { ProxyMode } from '../proxy';
 import type { AiPolicy } from './ai-policy';
-import type { PushLocale, RoutingRulePushLocale, SourceAdapterType } from './hub-defaults';
-import type { AiFailureDetail, AiFailureFilter, AiFailureListItem } from './hub-types';
-import type { PushUrgency, SourceType } from './index';
+import { SOURCE_ADAPTER_TYPES, type PushLocale, type RoutingRulePushLocale } from './hub-defaults';
+import {
+  AI_FAILURE_STATUSES,
+  pushUrgencySchema,
+  sourceTypeSchema,
+  type AiFailureDetail,
+  type AiFailureFilter,
+  type AiFailureListItem,
+  type PushUrgency,
+} from './hub-types';
 
-export type AiPipelineStatus =
-  | 'ok'
-  | 'skipped'
-  | 'no_provider'
-  | 'timeout'
-  | 'http_error'
-  | 'request_error'
-  | 'parse_error'
-  | 'redaction_error'
-  | 'provider_error'
-  | 'corrupted_placeholder';
+export const AI_PIPELINE_STATUSES = [
+  'ok',
+  'skipped',
+  'no_provider',
+  ...AI_FAILURE_STATUSES,
+  'redaction_error',
+  'provider_error',
+] as const;
+export type AiPipelineStatus = (typeof AI_PIPELINE_STATUSES)[number];
 export type AiPipelinePolicy = 'inherit' | 'force_on' | 'skip_fast_path';
 export type AiUrgency = PushUrgency;
 export type AiFailureFallback = 'pause' | 'forward_original' | 'drop';
@@ -28,9 +34,11 @@ export type AiReadinessReason =
   | 'all_tests_failed';
 
 /** How a rule treats the message: plain forward, AI organizing, or AI deciding to suppress. */
-export type RoutingMode = 'direct' | 'ai_organize' | 'ai_filter';
+export const ROUTING_MODES = ['direct', 'ai_organize', 'ai_filter'] as const;
+export type RoutingMode = (typeof ROUTING_MODES)[number];
 /** Rendered push body: smart summary, summary plus original, plain original, or a template. */
-export type RoutingContentPreset = 'smart' | 'summary_original' | 'original' | 'custom';
+export const ROUTING_CONTENT_PRESETS = ['smart', 'summary_original', 'original', 'custom'] as const;
+export type RoutingContentPreset = (typeof ROUTING_CONTENT_PRESETS)[number];
 export type RoutingPushLocale = PushLocale;
 export type AiMode = 'live' | 'mock' | 'skip';
 
@@ -153,26 +161,35 @@ export interface AiPolicyResponse {
   defaults: AiPolicy;
 }
 
-export interface TextCondition {
-  mode: 'contains' | 'equals' | 'regex';
-  value: string;
-  caseSensitive: boolean;
-}
+export const ROUTING_TEXT_MATCH_MODES = ['contains', 'equals', 'regex'] as const;
+export type RoutingTextMatchMode = (typeof ROUTING_TEXT_MATCH_MODES)[number];
 
-export interface RoutingConditions {
-  sourceMatch?: 'any';
-  sourceKeys?: string[];
-  mailboxIds?: string[];
-  sourceTypes?: SourceType[];
-  adapterTypes?: SourceAdapterType[];
-  sender?: TextCondition;
-  title?: TextCondition;
-  content?: TextCondition;
-  aiCategories?: string[];
-  aiExcludedCategories?: string[];
-  aiUrgencies?: AiUrgency[];
-  aiShouldNotify?: boolean;
-}
+export const routingTextConditionSchema = z.object({
+  mode: z.enum(ROUTING_TEXT_MATCH_MODES).default('contains'),
+  value: z.string().trim().min(1).max(2000),
+  caseSensitive: z.boolean().default(false),
+});
+export type TextCondition = z.infer<typeof routingTextConditionSchema>;
+
+export const routingConditionsSchema = z.object({
+  /** Mixed selections opt into union matching. Existing stored filters remain conjunctive. */
+  sourceMatch: z.literal('any').optional(),
+  /** External webhook source keys. Internal mail routing should use `mailboxIds`. */
+  sourceKeys: z.array(z.string().trim().min(1).max(128)).max(50).optional(),
+  /** Internal Mail Collector mailbox ids (`event.metadata.accountId`). */
+  mailboxIds: z.array(z.string().trim().min(1).max(128)).max(50).optional(),
+  sourceTypes: z.array(sourceTypeSchema).max(4).optional(),
+  /** Optional webhook format sub-filter derived from the source adapter type. */
+  adapterTypes: z.array(z.enum(SOURCE_ADAPTER_TYPES)).max(SOURCE_ADAPTER_TYPES.length).optional(),
+  sender: routingTextConditionSchema.optional(),
+  title: routingTextConditionSchema.optional(),
+  content: routingTextConditionSchema.optional(),
+  aiCategories: z.array(z.string().trim().min(1).max(64)).max(50).optional(),
+  aiExcludedCategories: z.array(z.string().trim().min(1).max(64)).max(50).optional(),
+  aiUrgencies: z.array(pushUrgencySchema).max(4).optional(),
+  aiShouldNotify: z.boolean().optional(),
+});
+export type RoutingConditions = z.infer<typeof routingConditionsSchema>;
 
 export interface RoutingRule {
   id: string;

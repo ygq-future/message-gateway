@@ -2,15 +2,17 @@ import type { ProxyMode } from '../proxy';
 import type { MailMonitoringSnapshot } from './events';
 
 export type OutboxStatus = 'pending' | 'processing' | 'delivered' | 'failed';
-export type OutboxHubStatus =
-  | 'processing'
-  | 'dispatched'
-  | 'partial'
-  | 'suppressed'
-  | 'deduplicated'
-  | 'unrouted'
-  | 'failed'
-  | 'legacy';
+export const OUTBOX_HUB_STATUSES = [
+  'processing',
+  'dispatched',
+  'partial',
+  'suppressed',
+  'deduplicated',
+  'unrouted',
+  'failed',
+  'legacy',
+] as const;
+export type OutboxHubStatus = (typeof OUTBOX_HUB_STATUSES)[number];
 export type OutboxRetryMode = 'immediate' | 'replay';
 export type OutboxPendingPhase = 'first' | 'retry';
 
@@ -43,7 +45,8 @@ export interface OutboxEntry {
 
 export type MailProviderPresetId = 'qq' | 'mail_163' | 'gmail' | 'icloud' | 'outlook' | 'custom';
 export type FirstSyncPolicy = 'future_only' | 'latest_n';
-export type PollLogStatus = 'success' | 'baseline' | 'uidvalidity_reset' | 'error';
+export const POLL_LOG_STATUSES = ['success', 'baseline', 'uidvalidity_reset', 'error'] as const;
+export type PollLogStatus = (typeof POLL_LOG_STATUSES)[number];
 
 export interface MailProviderPreset {
   id: MailProviderPresetId;

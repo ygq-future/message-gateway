@@ -1,3 +1,14 @@
+import { z } from 'zod';
+
+export const sourceTypeSchema = z.enum(['email', 'sms', 'webhook', 'custom']);
+export type SourceType = z.infer<typeof sourceTypeSchema>;
+
+export const pushFormatSchema = z.enum(['markdown', 'text']);
+export type PushFormat = z.infer<typeof pushFormatSchema>;
+
+export const pushUrgencySchema = z.enum(['low', 'normal', 'high', 'critical']);
+export type PushUrgency = z.infer<typeof pushUrgencySchema>;
+
 export const PLACEHOLDER_TYPES = [
   'OTP',
   'SECRET',

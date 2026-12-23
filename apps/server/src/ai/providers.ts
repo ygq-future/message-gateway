@@ -1,4 +1,10 @@
-import { AI_DEFAULTS, AI_LIMITS } from '@mg/shared/contracts';
+import {
+  AI_DEFAULTS,
+  AI_LIMITS,
+  type AiProviderAdmin as AiProviderAdminView,
+  type AiProviderStats,
+  type AiProviderTestState,
+} from '@mg/shared/contracts';
 import { AI_POLICY_DEFAULTS, AI_POLICY_MAX_CHARS, type AiPolicy } from '@mg/shared/contracts';
 import { randomUUID } from 'node:crypto';
 import {
@@ -27,7 +33,6 @@ import {
   redactProxyCredentials,
   resolveCreateProxy,
   resolveProxyPatch,
-  type ProxyMode,
 } from '@mg/shared/proxy';
 
 export const AI_MASTER_SWITCH_SETTING_KEY = 'ai.master.enabled';
@@ -89,44 +94,7 @@ export const updateAiProviderSchema = z.object({
 });
 export type UpdateAiProviderInput = z.infer<typeof updateAiProviderSchema>;
 
-export type AiProviderTestState = 'passed' | 'untested' | 'failed' | 'stale';
-
-/** Lifetime counters shown per node; they survive audit retention by living on the node row. */
-export interface AiProviderStats {
-  analysisCount: number;
-  successCount: number;
-  failureCount: number;
-  promptTokens: number;
-  completionTokens: number;
-  totalTokens: number;
-  /** ISO time of the last counted attempt (or the migration backfill marker). */
-  updatedAt: string | null;
-}
-
-export interface AiProviderAdminView {
-  id: string;
-  name: string;
-  baseUrl: string;
-  model: string;
-  responseLanguage: string;
-  timeoutMs: number;
-  priority: number;
-  enabled: boolean;
-  proxyMode: ProxyMode;
-  proxyUrl: string | null;
-  hasApiKey: boolean;
-  configVersion: number;
-  testState: AiProviderTestState;
-  qualified: boolean;
-  lastTestStatus: string | null;
-  lastTestAt: string | null;
-  lastTestError: string | null;
-  lastTestConfigVersion: number | null;
-  lastTestLatencyMs: number | null;
-  createdAt: string;
-  updatedAt: string;
-  stats: AiProviderStats;
-}
+export type { AiProviderAdminView, AiProviderStats, AiProviderTestState };
 
 function providerAad(id: string): string {
   return `webhook-hub:ai-provider:${id}`;

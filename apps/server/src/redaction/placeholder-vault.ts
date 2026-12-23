@@ -1,6 +1,9 @@
 import { createHmac, randomBytes } from 'node:crypto';
+import type { RestoreDetailedResult, RestoredSpan } from '@mg/shared/contracts';
 import { resolveDetectedSpans } from './regex-detector';
 import type { DetectedSpan, PlaceholderType, RedactionSpanReport } from './types';
+
+export type { RestoreDetailedResult, RestoredSpan };
 
 const DIGEST_LENGTH_STEPS = [12, 16, 24, 32, 64] as const;
 
@@ -9,19 +12,6 @@ export interface RestoreResult {
   restoredCount: number;
   /** Placeholder-like tokens the AI corrupted or invented; the caller must fall back to the original. */
   corrupted: string[];
-}
-
-/** Location of a restored placeholder in the pre-restoration text; never carries the raw value. */
-export interface RestoredSpan {
-  start: number;
-  end: number;
-  placeholder: string;
-  type: PlaceholderType;
-  restoredLength: number;
-}
-
-export interface RestoreDetailedResult extends RestoreResult {
-  spans: RestoredSpan[];
 }
 
 export interface ProtectResult {

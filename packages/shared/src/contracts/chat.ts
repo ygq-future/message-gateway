@@ -3,8 +3,7 @@ import type { AiPipelineStatus } from './ai-routing';
 import type { AuditListItem } from './audits';
 import type { DeliveryJobStatus, PushProviderType, PushTargetType } from './deliveries';
 import type { AuditStatus } from './hub-defaults';
-import type { MessageOutcome } from './hub-types';
-import type { PushFormat } from './index';
+import type { MessageOutcome, PushFormat } from './hub-types';
 import type { OutboxEntry, OutboxStatus } from './mail';
 
 export interface PushErrorDiagnostic {

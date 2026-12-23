@@ -1,44 +1,17 @@
+import type { AiReadinessReason, AiReadinessState } from '@mg/shared/contracts';
 import type { WebhookHubDbHandle } from '../db';
 import { listRoutingRules } from '../routing/store';
 import {
   hasAiConditions,
   type RoutingConditions,
-  type RoutingMode,
   type RoutingRule,
   type RoutingRulePatch,
 } from '../routing/types';
 import { getAiMasterSwitch, listAiProviders } from './providers';
 
-export type AiReadinessReason =
-  | 'ready'
-  | 'master_off'
-  | 'no_providers'
-  | 'no_enabled_providers'
-  | 'untested_providers'
-  | 'all_tests_failed';
+export type { AiReadinessReason, AiReadinessState };
 
-export interface AiAffectedRuleSummary {
-  id: string;
-  name: string;
-  enabled: boolean;
-  mode: RoutingMode;
-}
-
-export interface AiReadinessState {
-  ready: boolean;
-  canEnableMaster: boolean;
-  masterEnabled: boolean;
-  reason: AiReadinessReason;
-  totalProviderCount: number;
-  enabledProviderCount: number;
-  qualifiedProviderCount: number;
-  qualifiedProviderIds: string[];
-  untestedEnabledCount: number;
-  staleEnabledCount: number;
-  failedEnabledCount: number;
-  affectedRuleCount: number;
-  affectedRules: AiAffectedRuleSummary[];
-}
+export type AiAffectedRuleSummary = AiReadinessState['affectedRules'][number];
 
 const AI_TEMPLATE_VAR_RE = /\{\{\s*ai\./;
 

@@ -10,7 +10,7 @@ import {
 import { and, eq } from 'drizzle-orm';
 import { MAIL_DIAGNOSTICS_LIMITS, MAIL_POLLER_DEFAULTS } from '../defaults';
 import type { AccountWatch } from './scheduler';
-import { type FIRST_SYNC_POLICY_VALUES, mailAccountProxyAad, parseFoldersJson } from '../accounts';
+import { mailAccountProxyAad, parseFoldersJson } from '../accounts';
 import {
   mailAccounts,
   mailboxCursors,
@@ -23,6 +23,7 @@ import { TaskError, TaskWorker } from '@mg/shared/task-worker';
 import type { ParseRequest, ParsedMailSummary } from './parser';
 import { readAccountSecret } from './probe';
 import { getStoredGlobalMailProxyUrl, resolveMailProxyUrl } from '../proxy';
+import { POLL_LOG_STATUSES, type FirstSyncPolicy, type PollLogStatus } from '@mg/shared/contracts';
 import {
   ImapConnectionError,
   type MailAttachmentSummary,
@@ -31,10 +32,7 @@ import {
   type RawMailMessage,
 } from './types';
 
-export type FirstSyncPolicy = (typeof FIRST_SYNC_POLICY_VALUES)[number];
-
-export const POLL_LOG_STATUSES = ['success', 'baseline', 'uidvalidity_reset', 'error'] as const;
-export type PollLogStatus = (typeof POLL_LOG_STATUSES)[number];
+export { POLL_LOG_STATUSES, type FirstSyncPolicy, type PollLogStatus };
 
 function buildMailIdempotencyKey(
   accountId: string,

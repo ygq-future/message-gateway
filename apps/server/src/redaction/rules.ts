@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { asc, eq } from 'drizzle-orm';
 import { z } from 'zod';
-import { REDACTION_RULE_DEFAULTS } from '@mg/shared/contracts';
+import { REDACTION_RULE_DEFAULTS, type RedactionRule } from '@mg/shared/contracts';
 import type { WebhookHubDbHandle } from '../db';
 import { redactionRules, type RedactionRuleInsert, type RedactionRuleRow } from '../db/schema';
 import { assertCaptureGroupIndex, compileSafePattern, RedactionRuleError } from './regex-safety';
@@ -14,23 +14,7 @@ import {
   type RuleValidator,
 } from './types';
 
-export interface RedactionRule {
-  id: string;
-  key: string;
-  name: string;
-  description: string;
-  category: RedactionCategory;
-  placeholderType: PlaceholderType;
-  pattern: string;
-  flags: string;
-  validator: RuleValidator;
-  captureGroup: number;
-  enabled: boolean;
-  builtIn: boolean;
-  sortOrder: number;
-  createdAt: string;
-  updatedAt: string;
-}
+export type { RedactionRule };
 
 interface BuiltInRuleDefinition {
   key: string;
