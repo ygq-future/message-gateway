@@ -132,7 +132,6 @@ export interface AdminSource {
   key: string;
   name: string;
   enabled: boolean;
-  sourceType: SourceType;
   mode: SourceMode;
   auth: SourceAuth;
   hasAuthSecret: boolean;
@@ -150,7 +149,6 @@ export interface SourceInput {
   key: string;
   name: string;
   enabled: boolean;
-  sourceType: SourceType;
   mode: SourceMode;
   auth: SourceAuth;
   authSecret?: string;

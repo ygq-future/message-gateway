@@ -1,6 +1,7 @@
+import { Database } from 'bun:sqlite';
 import { describe, expect, test } from 'bun:test';
 import { Hono } from 'hono';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import {
@@ -31,6 +32,7 @@ import {
 } from '../src/settings';
 import { probeHttpProxy } from '../src/backup/proxy-probe';
 import { exportBackup, getBackupSummary, importBackup, previewBackup } from '../src/backup/service';
+import { openWebhookHubDatabase } from '../src/db';
 import { registerAdminBackupRoutes } from '../src/routes/admin-backup';
 import { mailAccountProxyAad } from '../src/mail/accounts';
 import { mailAccountSecretAad } from '../src/mail/imap/probe';
@@ -99,7 +101,6 @@ describe('backup & restore', () => {
           key: 'github-ops',
           name: 'GitHub Ops',
           enabled: true,
-          sourceType: 'webhook',
           mode: 'pipeline',
           auth: {
             type: 'hmac',
@@ -498,7 +499,6 @@ describe('backup & restore', () => {
           key: 'vault-src',
           name: 'Vault Source',
           enabled: true,
-          sourceType: 'webhook',
           mode: 'pipeline',
           auth: { type: 'bearer' },
           authSecret: 'super-secret-bearer',
@@ -565,7 +565,6 @@ describe('backup & restore', () => {
           key: 'src-from-backup',
           name: 'From Backup',
           enabled: true,
-          sourceType: 'webhook',
           mode: 'pipeline',
           auth: { type: 'none' },
           trustedInternal: false,
@@ -582,7 +581,6 @@ describe('backup & restore', () => {
           key: 'src-existing',
           name: 'Existing',
           enabled: true,
-          sourceType: 'webhook',
           mode: 'pipeline',
           auth: { type: 'none' },
           trustedInternal: false,
@@ -1005,6 +1003,103 @@ describe('backup & restore', () => {
       expect(body.latencyMs).toBe(12);
     } finally {
       env.cleanup();
+    }
+  });
+
+  test('auto-migrates legacy sources.source_type column away and ignores it on backup import', async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'mg-drop-source-type-'));
+    try {
+      const dbPath = path.join(dir, 'legacy.db');
+      const initSql = readFileSync(
+        path.join(import.meta.dir, '../src/db/migrations/0000_init.sql'),
+        'utf8',
+      );
+      const rawDb = new Database(dbPath);
+      rawDb.run(initSql);
+      rawDb.run(
+        'CREATE TABLE IF NOT EXISTS "__drizzle_migrations" (id INTEGER PRIMARY KEY AUTOINCREMENT, hash TEXT NOT NULL, created_at numeric)',
+      );
+      rawDb
+        .query('INSERT INTO "__drizzle_migrations" (hash, created_at) VALUES (?, ?)')
+        .run('legacy-init', 1797375600000);
+      rawDb
+        .query(
+          `INSERT INTO sources (id, key, name, enabled, source_type, mode, auth_type, adapter_type, created_at, updated_at)
+           VALUES ('legacy-1', 'legacy-hook', 'Legacy Hook', 1, 'webhook', 'pipeline', 'none', 'generic_json', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')`,
+        )
+        .run();
+      rawDb.close();
+
+      const migrated = openWebhookHubDatabase(dbPath);
+      try {
+        const cols = (
+          migrated.client.query('PRAGMA table_info("sources")').all() as Array<{ name: string }>
+        ).map((c) => c.name);
+        expect(cols).not.toContain('source_type');
+
+        const row = migrated.client
+          .query('SELECT id, key, adapter_type FROM sources WHERE id = ?')
+          .get('legacy-1') as { id: string; key: string; adapter_type: string } | null;
+        expect(row).toEqual({
+          id: 'legacy-1',
+          key: 'legacy-hook',
+          adapter_type: 'generic_json',
+        });
+      } finally {
+        migrated.close();
+      }
+
+      const env = createTestEnv(TARGET_KEY);
+      try {
+        const oldBackup = JSON.stringify({
+          format: 'message-gateway-backup',
+          version: 1,
+          encrypted: false,
+          exportedAt: '2026-01-01T00:00:00.000Z',
+          appVersion: '0.1.0',
+          data: {
+            sources: {
+              sources: [
+                {
+                  id: 'old-1',
+                  key: 'old-hook',
+                  name: 'Old Hook',
+                  enabled: 1,
+                  source_type: 'email',
+                  mode: 'pipeline',
+                  auth_type: 'none',
+                  auth_config_json: '{}',
+                  secret_enc: null,
+                  trusted_internal: 1,
+                  adapter_type: 'generic_json',
+                  adapter_config_json: '{"mapping":{"contentPath":"text"}}',
+                  rate_limit_json: '{"limit":60,"windowSeconds":60}',
+                  dedup_window_seconds: 300,
+                  dedup_header_name: null,
+                  reply_config_json:
+                    '{"status":200,"headers":{},"body":{"ok":true},"bodyType":"json"}',
+                  created_at: '2026-01-01T00:00:00.000Z',
+                  updated_at: '2026-01-01T00:00:00.000Z',
+                },
+              ],
+            },
+          },
+        });
+        const imported = await importBackup(env.runtime, oldBackup, {
+          sections: ['sources'],
+          mode: 'merge',
+        });
+        expect(imported.ok).toBe(true);
+        expect(imported.outcomes[0]).toEqual({
+          id: 'sources',
+          status: 'imported',
+          importedCount: 1,
+        });
+      } finally {
+        env.cleanup();
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 });

@@ -34,7 +34,6 @@ function sourceSecretAad(id: string): string {
 function serializeSourceValues(input: {
   name: string;
   enabled: boolean;
-  sourceType: string;
   mode: string;
   auth: SourceConfig['auth'];
   secretEnc: string | null;
@@ -48,7 +47,6 @@ function serializeSourceValues(input: {
   return {
     name: input.name,
     enabled: input.enabled,
-    sourceType: input.sourceType,
     mode: input.mode,
     authType: input.auth.type,
     authConfigJson: JSON.stringify(sourceAuthConfigStorage(input.auth)),
@@ -132,7 +130,6 @@ export function updateSource(
     key: existing.key,
     name: patch.name ?? existing.name,
     enabled: patch.enabled ?? existing.enabled,
-    sourceType: patch.sourceType ?? existing.sourceType,
     mode: patch.mode ?? existing.mode,
     auth: patch.auth ?? existing.auth,
     trustedInternal: patch.trustedInternal ?? existing.trustedInternal,

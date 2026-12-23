@@ -143,6 +143,7 @@ function adaptAndroid(
       ...(payload.receivedStamp !== undefined ? { receivedStamp: payload.receivedStamp } : {}),
       ...(payload.sim !== undefined ? { sim: payload.sim } : {}),
       preset: source.adapter.type,
+      adapterType: source.adapter.type,
     },
   };
 }
@@ -150,7 +151,6 @@ function adaptAndroid(
 function adaptMapping(
   adapter: Extract<SourceAdapter, { mapping: GenericMapping }>,
   root: unknown,
-  source: SourceConfig,
   nowMs: number,
 ): NormalizedEvent {
   const mapping = adapter.mapping;
@@ -166,7 +166,7 @@ function adaptMapping(
     parseTimestampValue(occurredAtValue, 'occurredAt') ?? new Date(nowMs).toISOString();
 
   return {
-    sourceType: source.sourceType,
+    sourceType: 'webhook',
     sender: buildSender(
       mapping.senderNamePath
         ? readPathString(root, mapping.senderNamePath, 'senderName', false)
@@ -182,7 +182,7 @@ function adaptMapping(
     content: content ?? '',
     occurredAt,
     tags: readTags(root, mapping.tagsPath),
-    metadata: readMetadata(root, mapping.metadataPath),
+    metadata: { ...readMetadata(root, mapping.metadataPath), adapterType: adapter.type },
   };
 }
 
@@ -190,7 +190,7 @@ function adaptGenericJson(input: AdapterInput, root: unknown): NormalizedEvent {
   if (input.source.adapter.type !== 'generic_json') {
     throw new AdapterError('Adapter type mismatch');
   }
-  return adaptMapping(input.source.adapter, root, input.source, input.nowMs);
+  return adaptMapping(input.source.adapter, root, input.nowMs);
 }
 
 function adaptGenericForm(input: AdapterInput): NormalizedEvent {
@@ -202,7 +202,7 @@ function adaptGenericForm(input: AdapterInput): NormalizedEvent {
   for (const [key, value] of params.entries()) {
     if (!(key in root)) root[key] = value;
   }
-  return adaptMapping(input.source.adapter, root, input.source, input.nowMs);
+  return adaptMapping(input.source.adapter, root, input.nowMs);
 }
 
 function adaptGenericText(input: AdapterInput): NormalizedEvent {
@@ -214,13 +214,13 @@ function adaptGenericText(input: AdapterInput): NormalizedEvent {
     parseTimestampValue(adapter.occurredAt, 'occurredAt') ?? new Date(input.nowMs).toISOString();
 
   return {
-    sourceType: input.source.sourceType,
+    sourceType: 'webhook',
     sender: buildSender(adapter.senderName, adapter.senderAddress, adapter.senderPlatformId),
     title: adapter.title ?? '',
     content: input.rawBody.toString('utf8'),
     occurredAt,
     tags: [],
-    metadata: {},
+    metadata: { adapterType: adapter.type },
   };
 }
 

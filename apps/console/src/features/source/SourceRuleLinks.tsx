@@ -1,6 +1,7 @@
 import { useContext } from 'react';
 import { Badge, Select, sectionPath, useI18n } from '@mg/ui';
 import { Plus, Pencil } from 'lucide-react';
+import { withConsoleBasePath } from '../../shared/base-path';
 import { useAiReadiness } from '../ai/ai-readiness-context';
 import { parseRoutingSourceRef } from '../routing/selection';
 import {
@@ -10,9 +11,11 @@ import {
   type LinkedSourceRule,
 } from './rules';
 
+import type { SourceAdapterType } from '../../api';
+
 export interface SourceRuleLinksProps {
   sourceRef: string | null;
-  webhookType?: string;
+  adapterType?: SourceAdapterType;
   linkedRules: ReadonlyArray<LinkedSourceRule>;
   className?: string;
 }
@@ -20,7 +23,7 @@ export interface SourceRuleLinksProps {
 /** Lists rules linked to one source, with direct links to edit or create rules in Routing. */
 export function SourceRuleLinks({
   sourceRef,
-  webhookType,
+  adapterType,
   linkedRules,
   className,
 }: SourceRuleLinksProps) {
@@ -34,16 +37,18 @@ export function SourceRuleLinks({
       </div>
     );
   }
-  const newHref = `${sectionPath('routing')}?sourceRef=${encodeURIComponent(sourceRef)}`;
+  const newHref = withConsoleBasePath(
+    `${sectionPath('routing')}?sourceRef=${encodeURIComponent(sourceRef)}`,
+  );
   const source = parseRoutingSourceRef(sourceRef);
   const selected = linkedRules.map(({ rule }) => rule.id);
-  const sourceType =
-    source?.kind === 'webhook' ? (webhookType ?? editor?.sourceTypes.get(source.key)) : undefined;
+  const resolvedAdapterType =
+    source?.kind === 'webhook' ? (adapterType ?? editor?.adapterTypes.get(source.key)) : undefined;
   const options =
     editor && source
       ? editor.rules.map((rule) => {
           const active = selected.includes(rule.id);
-          const editable = canToggleRuleSource(rule, source, sourceType);
+          const editable = canToggleRuleSource(rule, source, resolvedAdapterType);
           const targets = rule.targetChannelAliases.map(
             (alias) => editor.destinations.get(alias) ?? alias,
           );
@@ -67,7 +72,7 @@ export function SourceRuleLinks({
     if (!editor || !source) return;
     const rule = editor.rules.find((r) => selected.includes(r.id) !== next.includes(r.id));
     if (!rule) return;
-    const conditions = toggleRuleSource(rule, source, sourceType);
+    const conditions = toggleRuleSource(rule, source, resolvedAdapterType);
     if (conditions) editor.save(rule, conditions);
   }
   const single = linkedRules.length === 1;
@@ -90,7 +95,9 @@ export function SourceRuleLinks({
       {linkedRules.map(({ rule, disabled, shared, allSources }) => (
         <div key={rule.id} className="flex min-w-0 items-center gap-1">
           <a
-            href={`${sectionPath('routing')}?ruleId=${encodeURIComponent(rule.id)}`}
+            href={withConsoleBasePath(
+              `${sectionPath('routing')}?ruleId=${encodeURIComponent(rule.id)}`,
+            )}
             title={rule.name}
             aria-label={t('common.action.edit') + ' · ' + rule.name}
             className="inline-flex min-w-0 items-center gap-1 rounded px-1 py-1 text-xs text-accent hover:bg-subtle focus-visible:outline-accent"

@@ -1,4 +1,3 @@
-import { sourceTypeSchema, type SourceType } from '@mg/shared';
 import { z } from 'zod';
 import type { $RefinementCtx } from 'zod/v4/core';
 import {
@@ -146,7 +145,6 @@ export const sourceDefinitionObjectSchema = z.object({
     .regex(SOURCE_KEY_RE, 'Source key must match ^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$'),
   name: z.string().trim().min(1).max(120),
   enabled: z.boolean().default(SOURCE_DEFAULTS.enabled),
-  sourceType: sourceTypeSchema.default(SOURCE_DEFAULTS.sourceType),
   mode: sourceModeSchema.default(SOURCE_DEFAULTS.mode),
   auth: sourceAuthSchema.default({ type: SOURCE_AUTH_DEFAULTS.type }),
   trustedInternal: z.boolean().default(SOURCE_DEFAULTS.trustedInternal),
@@ -196,7 +194,6 @@ export type CreateSourceInput = z.infer<typeof createSourceSchema>;
 export const updateSourceSchema = z.object({
   name: z.string().trim().min(1).max(120).optional(),
   enabled: z.boolean().optional(),
-  sourceType: sourceTypeSchema.optional(),
   mode: sourceModeSchema.optional(),
   auth: sourceAuthSchema.optional(),
   authSecret: z.string().trim().min(1).max(4096).optional(),
@@ -214,7 +211,6 @@ export interface SourceConfig {
   key: string;
   name: string;
   enabled: boolean;
-  sourceType: SourceType;
   mode: SourceMode;
   auth: SourceAuth;
   secretEnc: string | null;
@@ -269,7 +265,6 @@ export function rowToSourceConfig(row: SourceRow): SourceConfig {
     key: row.key,
     name: row.name,
     enabled: row.enabled,
-    sourceType: sourceTypeSchema.parse(row.sourceType),
     mode: sourceModeSchema.parse(row.mode),
     auth,
     secretEnc: row.secretEnc,
@@ -291,7 +286,6 @@ export function toAdminSource(source: SourceConfig) {
     key: source.key,
     name: source.name,
     enabled: source.enabled,
-    sourceType: source.sourceType,
     mode: source.mode,
     auth: source.auth,
     hasAuthSecret: source.secretEnc !== null,

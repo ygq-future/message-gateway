@@ -20,7 +20,6 @@ export const sources = sqliteTable(
     key: text('key').notNull(),
     name: text('name').notNull(),
     enabled: integer('enabled', { mode: 'boolean' }).notNull().default(SOURCE_DEFAULTS.enabled),
-    sourceType: text('source_type').notNull(),
     mode: text('mode').notNull().default(SOURCE_DEFAULTS.mode),
     authType: text('auth_type').notNull(),
     authConfigJson: text('auth_config_json').notNull().default('{}'),

@@ -219,7 +219,7 @@ export function Drawer({
                 <X className="size-4" aria-hidden="true" />
               </BaseDrawer.Close>
             </div>
-            <BaseDrawer.Content className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4">
+            <BaseDrawer.Content className="min-h-0 flex-1 scrollbar-gutter-stable overflow-y-auto overscroll-contain px-4 py-4">
               {children}
             </BaseDrawer.Content>
             {footer ? (

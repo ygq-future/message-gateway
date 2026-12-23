@@ -4,6 +4,7 @@ import {
   DEFAULT_MESSAGE_TEMPLATE,
   ROUTING_RULE_DEFAULTS,
   ROUTING_RULE_PUSH_LOCALES,
+  SOURCE_ADAPTER_TYPES,
   type RoutingRulePushLocale,
 } from '@mg/shared/contracts';
 
@@ -51,6 +52,8 @@ export const routingConditionsSchema = z.object({
   /** Internal Mail Collector mailbox ids (`event.metadata.accountId`). */
   mailboxIds: z.array(z.string().trim().min(1).max(128)).max(50).optional(),
   sourceTypes: z.array(sourceTypeSchema).max(4).optional(),
+  /** Optional webhook format sub-filter derived from the source adapter type. */
+  adapterTypes: z.array(z.enum(SOURCE_ADAPTER_TYPES)).max(SOURCE_ADAPTER_TYPES.length).optional(),
   sender: routingTextConditionSchema.optional(),
   title: routingTextConditionSchema.optional(),
   content: routingTextConditionSchema.optional(),

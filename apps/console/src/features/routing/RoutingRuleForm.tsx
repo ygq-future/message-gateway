@@ -16,13 +16,15 @@ import {
 import { ChevronDown, Trash2 } from 'lucide-react';
 import { AiDisabledNotice } from '../ai/ai-readiness';
 import { useAiReadiness } from '../ai/ai-readiness-context';
-import type { RoutingMode, SourceType, TextCondition } from '../../api';
+import { SOURCE_ADAPTER_TYPES } from '@mg/shared/contracts';
+import type { RoutingMode, SourceAdapterType, SourceType, TextCondition } from '../../api';
 import { RoutingOptions } from './RoutingOptions';
 import { NotificationModePicker } from './NotificationModePicker';
 import { RoutingAiControls } from './RoutingAiControls';
 import { RoutingTargetPicker } from './RoutingTargetPicker';
 import { applyRoutingModeChange, hasNotifyCondition } from './ai-filters';
 import {
+  ADAPTER_TYPE_KEYS,
   ROUTING_MODE_KEYS,
   SOURCE_TYPE_KEYS,
   resolveDraftChannels,
@@ -44,7 +46,7 @@ export interface RoutingPreviewState {
 export interface RoutingSourceOption {
   key: string;
   name: string;
-  sourceType: SourceType;
+  adapter: { type: SourceAdapterType };
   enabled?: boolean;
 }
 
@@ -176,6 +178,7 @@ export function RoutingRuleForm({
   const [internalFiltersOpen, setInternalFiltersOpen] = useState(() =>
     Boolean(
       draft.sourceTypes.length > 0 ||
+      draft.adapterTypes.length > 0 ||
       draft.sender.enabled ||
       draft.title.enabled ||
       draft.content.enabled,
@@ -226,7 +229,7 @@ export function RoutingRuleForm({
   })();
 
   const activeFilterCount =
-    (draft.sourceTypes.length > 0 ? 1 : 0) +
+    (draft.sourceTypes.length > 0 || draft.adapterTypes.length > 0 ? 1 : 0) +
     (draft.sender.enabled ? 1 : 0) +
     (draft.title.enabled ? 1 : 0) +
     (draft.content.enabled ? 1 : 0);
@@ -237,14 +240,15 @@ export function RoutingRuleForm({
     { value: 'regex', label: t('hub.routing.mode.regex') },
   ];
 
-  const sourceTypeItems: SourceType[] = ['email', 'sms', 'webhook', 'custom'];
+  const sourceTypeItems: SourceType[] = ['email', 'webhook'];
+  const webhookSelected = draft.sourceTypes.includes('webhook');
 
   const sourceOptions: SelectOption[] = buildRoutingSourceOptions({
     mailboxes,
     sources,
     unavailableMailboxIds: unavailableMailboxes,
     unknownSourceKeys,
-    sourceTypeLabel: (type) => t(SOURCE_TYPE_KEYS[type]),
+    adapterTypeLabel: (type) => t(ADAPTER_TYPE_KEYS[type]),
     unavailableMailboxLabel: (id) => t('hub.routing.conditions.unavailableMailbox', { id }),
   });
   const selectedSourceValues = [
@@ -277,10 +281,21 @@ export function RoutingRuleForm({
 
   const toggleSourceType = (type: SourceType, checked: boolean) => {
     setAllSources(false);
+    const nextTypes = checked
+      ? Array.from(new Set([...draft.sourceTypes, type]))
+      : draft.sourceTypes.filter((entry) => entry !== type);
     patch({
-      sourceTypes: checked
-        ? Array.from(new Set([...draft.sourceTypes, type]))
-        : draft.sourceTypes.filter((entry) => entry !== type),
+      sourceTypes: nextTypes,
+      ...(type === 'webhook' && !checked ? { adapterTypes: [] } : {}),
+    });
+  };
+
+  const toggleAdapterType = (adapter: SourceAdapterType, checked: boolean) => {
+    setAllSources(false);
+    patch({
+      adapterTypes: checked
+        ? Array.from(new Set([...draft.adapterTypes, adapter]))
+        : draft.adapterTypes.filter((entry) => entry !== adapter),
     });
   };
 
@@ -314,7 +329,9 @@ export function RoutingRuleForm({
               checked={allSourcesChecked}
               onCheckedChange={(checked) => {
                 setAllSources(checked);
-                if (checked) patch({ mailboxIds: [], sourceKeys: '', sourceTypes: [] });
+                if (checked) {
+                  patch({ mailboxIds: [], sourceKeys: '', sourceTypes: [], adapterTypes: [] });
+                }
               }}
               label={t('hub.routing.sources.all')}
             />
@@ -352,7 +369,13 @@ export function RoutingRuleForm({
             {draft.sourceTypes.length > 0 ? (
               <p className="pt-2 text-[11px] text-fg-muted">
                 {t('hub.routing.sources.legacyTypes', {
-                  types: draft.sourceTypes.map((type) => t(SOURCE_TYPE_KEYS[type])).join(', '),
+                  types: draft.sourceTypes
+                    .map((type) =>
+                      type === 'webhook' && draft.adapterTypes.length > 0
+                        ? `${t(SOURCE_TYPE_KEYS.webhook)} (${draft.adapterTypes.map((entry) => t(ADAPTER_TYPE_KEYS[entry])).join(', ')})`
+                        : t(SOURCE_TYPE_KEYS[type]),
+                    )
+                    .join(', '),
                 })}
               </p>
             ) : null}
@@ -381,15 +404,40 @@ export function RoutingRuleForm({
               <div className="flex flex-col gap-2 border-t border-border p-2.5">
                 <FormField label={t('hub.routing.conditions.sourceTypes')} asGroup>
                   {() => (
-                    <div className="flex flex-wrap gap-x-3 gap-y-1.5">
-                      {sourceTypeItems.map((type) => (
-                        <Checkbox
-                          key={type}
-                          checked={draft.sourceTypes.includes(type)}
-                          onCheckedChange={(checked) => toggleSourceType(type, checked)}
-                          label={t(SOURCE_TYPE_KEYS[type])}
-                        />
-                      ))}
+                    <div className="flex flex-col">
+                      <div className="flex flex-wrap gap-x-3 gap-y-1.5">
+                        {sourceTypeItems.map((type) => (
+                          <Checkbox
+                            key={type}
+                            checked={draft.sourceTypes.includes(type)}
+                            onCheckedChange={(checked) => toggleSourceType(type, checked)}
+                            label={t(SOURCE_TYPE_KEYS[type])}
+                          />
+                        ))}
+                      </div>
+                      <div
+                        className="mg-disclosure"
+                        inert={!webhookSelected}
+                        aria-hidden={!webhookSelected}
+                      >
+                        <div>
+                          <div className="pt-2">
+                            <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-md border border-border/70 bg-surface px-2.5 py-2 pl-3">
+                              <span className="text-[11px] text-fg-muted">
+                                {t('hub.routing.conditions.webhookFormats')}
+                              </span>
+                              {SOURCE_ADAPTER_TYPES.map((adapter) => (
+                                <Checkbox
+                                  key={adapter}
+                                  checked={draft.adapterTypes.includes(adapter)}
+                                  onCheckedChange={(checked) => toggleAdapterType(adapter, checked)}
+                                  label={t(ADAPTER_TYPE_KEYS[adapter])}
+                                />
+                              ))}
+                            </div>
+                          </div>
+                        </div>
+                      </div>
                     </div>
                   )}
                 </FormField>

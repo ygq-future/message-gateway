@@ -8,7 +8,7 @@ import type {
   AiFailureListItem as AiFailureItem,
   AiFailureStatus,
 } from '@mg/shared/contracts';
-import type { SourceType } from './types-sources';
+import type { SourceAdapterType, SourceType } from './types-sources';
 
 export type AiPipelineStatus =
   | 'ok'
@@ -171,6 +171,7 @@ export interface RoutingConditions {
   sourceKeys?: string[];
   mailboxIds?: string[];
   sourceTypes?: SourceType[];
+  adapterTypes?: SourceAdapterType[];
   sender?: TextCondition;
   title?: TextCondition;
   content?: TextCondition;

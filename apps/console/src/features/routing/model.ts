@@ -17,6 +17,7 @@ import type {
   RoutingRule,
   RoutingRuleInput,
   RoutingRulePushLocale,
+  SourceAdapterType,
   SourceType,
   TextCondition,
 } from '../../api';
@@ -75,6 +76,13 @@ export const SOURCE_TYPE_KEYS = {
   webhook: 'hub.sources.type.webhook',
   custom: 'hub.sources.type.custom',
 } as const satisfies Record<SourceType, TranslationKey>;
+
+export const ADAPTER_TYPE_KEYS = {
+  generic_json: 'hub.sources.format.json',
+  generic_form: 'hub.sources.format.form',
+  generic_text: 'hub.sources.format.text',
+  android_income_sms_gateway_webhook: 'hub.sources.format.android',
+} as const satisfies Record<SourceAdapterType, TranslationKey>;
 
 export const URGENCY_KEYS = {
   low: 'hub.routing.urgency.low',
@@ -243,7 +251,22 @@ export function describeConditions(
 ): string[] {
   const parts: string[] = [];
   if (conditions.sourceTypes && conditions.sourceTypes.length > 0) {
-    parts.push(conditions.sourceTypes.map((type) => t(SOURCE_TYPE_KEYS[type])).join(' / '));
+    const adapterSuffix = conditions.adapterTypes?.length
+      ? ` (${conditions.adapterTypes.map((type) => t(ADAPTER_TYPE_KEYS[type])).join(', ')})`
+      : '';
+    parts.push(
+      conditions.sourceTypes
+        .map((type) =>
+          type === 'webhook'
+            ? `${t(SOURCE_TYPE_KEYS.webhook)}${adapterSuffix}`
+            : t(SOURCE_TYPE_KEYS[type]),
+        )
+        .join(' / '),
+    );
+  } else if (conditions.adapterTypes && conditions.adapterTypes.length > 0) {
+    parts.push(
+      `${t(SOURCE_TYPE_KEYS.webhook)} (${conditions.adapterTypes.map((type) => t(ADAPTER_TYPE_KEYS[type])).join(', ')})`,
+    );
   }
   if (conditions.mailboxIds && conditions.mailboxIds.length > 0) {
     parts.push(
@@ -347,6 +370,7 @@ export interface RoutingDraft {
   sourceMatch?: 'any';
   sourceKeys: string;
   sourceTypes: SourceType[];
+  adapterTypes: SourceAdapterType[];
   mailboxIds: string[];
   sender: TextConditionDraft;
   title: TextConditionDraft;
@@ -411,7 +435,18 @@ export function toRoutingDraft(rule: RoutingRule | null, aiReady = false): Routi
     fallback: rule?.aiFailureFallback ?? ROUTING_RULE_DEFAULTS.aiFailureFallback,
     ...(conditions.sourceMatch ? { sourceMatch: conditions.sourceMatch } : {}),
     sourceKeys: conditions.sourceKeys?.join(', ') ?? '',
-    sourceTypes: conditions.sourceTypes ?? [],
+    sourceTypes: (() => {
+      const raw = conditions.sourceTypes ?? [];
+      if (raw.includes('sms') && !raw.includes('webhook')) {
+        return Array.from(new Set([...raw.filter((entry) => entry !== 'sms'), 'webhook']));
+      }
+      return [...raw];
+    })(),
+    adapterTypes: (() => {
+      if (conditions.adapterTypes?.length) return [...conditions.adapterTypes];
+      if (conditions.sourceTypes?.includes('sms')) return ['android_income_sms_gateway_webhook'];
+      return [];
+    })(),
     mailboxIds: conditions.mailboxIds ?? [],
     sender: textDraft(conditions.sender),
     title: textDraft(conditions.title),
@@ -452,6 +487,9 @@ export function buildConditions(draft: RoutingDraft): RoutingConditions {
       : {}),
     ...(sourceKeys.length > 0 ? { sourceKeys } : {}),
     ...(draft.sourceTypes.length > 0 ? { sourceTypes: draft.sourceTypes } : {}),
+    ...(draft.sourceTypes.includes('webhook') && draft.adapterTypes.length > 0
+      ? { adapterTypes: draft.adapterTypes }
+      : {}),
     ...(draft.mailboxIds.length > 0 ? { mailboxIds: draft.mailboxIds } : {}),
     ...(sender ? { sender } : {}),
     ...(title ? { title } : {}),

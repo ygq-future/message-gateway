@@ -335,6 +335,15 @@ export function AccountDrawer({
           void handleSubmit(event);
         }}
       >
+        <div className="flex items-center justify-between gap-3">
+          <Switch
+            id="account-enabled"
+            checked={form.enabled}
+            label={t('collector.accounts.form.enabled')}
+            onCheckedChange={(checked) => setForm((prev) => ({ ...prev, enabled: checked }))}
+          />
+        </div>
+
         <FormField
           label={t('collector.accounts.form.preset')}
           htmlFor="account-provider-preset"
@@ -503,12 +512,6 @@ export function AccountDrawer({
             </FormField>
           ) : null}
         </div>
-
-        <Switch
-          checked={form.enabled}
-          label={t('collector.accounts.form.enabled')}
-          onCheckedChange={(checked) => setForm((prev) => ({ ...prev, enabled: checked }))}
-        />
 
         {rulesSection}
 

@@ -54,6 +54,7 @@ function sourceTypeLabel(value: string | null, t: TranslateFn): string {
 function hasExtraConditions(draft: RoutingDraft): boolean {
   return Boolean(
     draft.sourceTypes.length > 0 ||
+    draft.adapterTypes.length > 0 ||
     draft.sender.enabled ||
     draft.title.enabled ||
     draft.content.enabled,

@@ -8,7 +8,6 @@ function testSource(adapter: SourceAdapter, overrides?: Partial<SourceConfig>): 
     key: 'source-1',
     name: 'Test source',
     enabled: true,
-    sourceType: 'webhook',
     mode: 'pipeline',
     auth: { type: 'none' },
     secretEnc: null,
@@ -95,7 +94,12 @@ describe('webhook adapters', () => {
     expect(normalized.content).toBe('World');
     expect(normalized.occurredAt).toBe(new Date(1_700_000_000_000).toISOString());
     expect(normalized.tags).toEqual(['inbound']);
-    expect(normalized.metadata).toEqual({ sentAt: 1_700_000_000, sim: 'SIM-2' });
+    expect(normalized.sourceType).toBe('webhook');
+    expect(normalized.metadata).toEqual({
+      sentAt: 1_700_000_000,
+      sim: 'SIM-2',
+      adapterType: 'generic_json',
+    });
   });
 
   it('maps generic form payloads', () => {

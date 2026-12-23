@@ -1,6 +1,6 @@
 import { INTERNAL_MAIL_SOURCE_KEY, type ChannelAliasSummary } from '@mg/shared/contracts';
 import type { SelectOption, TranslateFn } from '@mg/ui';
-import type { RoutingRule, SourceType } from '../../api';
+import type { RoutingRule, SourceAdapterType } from '../../api';
 import {
   describeChannelTarget,
   isSinglePersonalDestinationAutoSelectable,
@@ -72,6 +72,7 @@ export function draftHasSourceConstraint(draft: RoutingDraft): boolean {
   return (
     draft.mailboxIds.length > 0 ||
     draft.sourceTypes.length > 0 ||
+    draft.adapterTypes.length > 0 ||
     splitList(draft.sourceKeys).length > 0
   );
 }
@@ -143,7 +144,7 @@ export function mailboxListIdentity(
 export interface RoutingSourceOptionInput {
   key: string;
   name: string;
-  sourceType: SourceType;
+  adapter: { type: SourceAdapterType };
 }
 
 /**
@@ -155,7 +156,7 @@ export function buildRoutingSourceOptions(input: {
   sources: ReadonlyArray<RoutingSourceOptionInput>;
   unavailableMailboxIds: ReadonlyArray<string>;
   unknownSourceKeys: ReadonlyArray<string>;
-  sourceTypeLabel: (type: SourceType) => string;
+  adapterTypeLabel: (type: SourceAdapterType) => string;
   unavailableMailboxLabel: (id: string) => string;
 }): SelectOption<string>[] {
   const {
@@ -163,7 +164,7 @@ export function buildRoutingSourceOptions(input: {
     sources,
     unavailableMailboxIds,
     unknownSourceKeys,
-    sourceTypeLabel,
+    adapterTypeLabel,
     unavailableMailboxLabel,
   } = input;
   return [
@@ -182,12 +183,12 @@ export function buildRoutingSourceOptions(input: {
       keywords: [id],
     })),
     ...sources.map((source) => {
-      const typeLabel = sourceTypeLabel(source.sourceType);
+      const formatLabel = adapterTypeLabel(source.adapter.type);
       return {
         value: `source:${source.key}`,
         label: source.name,
-        description: `${source.key} · ${typeLabel}`,
-        keywords: [source.name, source.key, typeLabel],
+        description: `${source.key} · ${formatLabel}`,
+        keywords: [source.name, source.key, formatLabel],
       };
     }),
     ...unknownSourceKeys.map((key) => ({
@@ -324,6 +325,7 @@ export function applySourceRefToDraft(
       mailboxIds: [source.id],
       sourceKeys: '',
       sourceTypes: [],
+      adapterTypes: [],
     };
   }
   return {
@@ -331,5 +333,6 @@ export function applySourceRefToDraft(
     mailboxIds: [],
     sourceKeys: source.key,
     sourceTypes: [],
+    adapterTypes: [],
   };
 }

@@ -151,9 +151,16 @@ export type RoutingRulePushLocale = (typeof ROUTING_RULE_PUSH_LOCALES)[number];
 
 /* ----------------------------------------------------------------- sources */
 
+export const SOURCE_ADAPTER_TYPES = [
+  'generic_json',
+  'generic_form',
+  'generic_text',
+  'android_income_sms_gateway_webhook',
+] as const;
+export type SourceAdapterType = (typeof SOURCE_ADAPTER_TYPES)[number];
+
 export const SOURCE_DEFAULTS = {
   enabled: true,
-  sourceType: 'webhook',
   mode: 'pipeline',
   adapterType: 'android_income_sms_gateway_webhook',
   mappingContentPath: 'content',

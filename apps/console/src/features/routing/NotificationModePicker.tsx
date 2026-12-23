@@ -1,6 +1,7 @@
 import { Select, sectionPath, useI18n, type SelectOption } from '@mg/ui';
 import { BellRing, Forward, TextQuote } from 'lucide-react';
 import type { RoutingMode } from '../../api';
+import { withConsoleBasePath } from '../../shared/base-path';
 import { useAiReadiness } from '../ai/ai-readiness-context';
 import { ROUTING_MODE_DESC_KEYS, ROUTING_MODES } from './model';
 
@@ -35,7 +36,7 @@ export function NotificationModePicker({
     <>
       {reasonText || t('hub.ai.readiness.unknown')}{' '}
       <a
-        href={sectionPath('ai')}
+        href={withConsoleBasePath(sectionPath('ai'))}
         target="_blank"
         rel="noopener noreferrer"
         className="inline-block py-1 text-accent hover:underline focus-visible:outline-accent"

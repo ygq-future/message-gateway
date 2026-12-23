@@ -1,6 +1,6 @@
 import { Button, CodeBlock, FormField, Input, Select, Textarea, useI18n } from '@mg/ui';
 import { ChevronDown, QrCode } from 'lucide-react';
-import type { AdminSource, SourceType } from '../../api';
+import type { AdminSource } from '../../api';
 import { AdapterSection } from './AdapterSection';
 import { AuthSection } from './AuthSection';
 import type { SourceDraft } from './model';
@@ -27,42 +27,24 @@ export function WebhookSettings({
     patch({ hmac: { ...draft.hmac, ...data } });
   const patchMapping = (data: Partial<SourceDraft['mapping']>) =>
     patch({ mapping: { ...draft.mapping, ...data } });
-  const sourceTypeOptions: Array<{ value: SourceType; label: string }> = [
-    { value: 'webhook', label: t('hub.sources.type.webhook') },
-    { value: 'sms', label: t('hub.sources.type.sms') },
-    { value: 'email', label: t('hub.sources.type.email') },
-    { value: 'custom', label: t('hub.sources.type.custom') },
-  ];
   return (
     <>
       <section className="flex flex-col gap-3">
         <AdapterSection draft={draft} patch={patch} patchMapping={patchMapping} hookUrl={hookUrl} />
 
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <FormField label={t('hub.sources.field.sourceType')}>
-            {({ id }) => (
-              <Select
-                id={id}
-                value={draft.sourceType}
-                options={sourceTypeOptions}
-                onValueChange={(value) => patch({ sourceType: value })}
-              />
-            )}
-          </FormField>
-          <FormField label={t('hub.sources.field.mode')} hint={t('hub.sources.modeHint')}>
-            {({ id }) => (
-              <Select
-                id={id}
-                value={draft.mode}
-                options={[
-                  { value: 'pipeline', label: t('hub.sources.mode.pipeline') },
-                  { value: 'reply', label: t('hub.sources.mode.reply') },
-                ]}
-                onValueChange={(value) => patch({ mode: value })}
-              />
-            )}
-          </FormField>
-        </div>
+        <FormField label={t('hub.sources.field.mode')} hint={t('hub.sources.modeHint')}>
+          {({ id }) => (
+            <Select
+              id={id}
+              value={draft.mode}
+              options={[
+                { value: 'pipeline', label: t('hub.sources.mode.pipeline') },
+                { value: 'reply', label: t('hub.sources.mode.reply') },
+              ]}
+              onValueChange={(value) => patch({ mode: value })}
+            />
+          )}
+        </FormField>
 
         {draft.mode === 'reply' ? (
           <section className="flex flex-col gap-3">

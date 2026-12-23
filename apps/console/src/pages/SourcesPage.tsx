@@ -283,7 +283,7 @@ export function SourcesPage({
       hook,
     })),
   ];
-  const linkContext: SourceRuleLinkContext = new Map(sources.map((s) => [s.key, s.sourceType]));
+  const linkContext: SourceRuleLinkContext = new Map(sources.map((s) => [s.key, s.adapter.type]));
   const linkedByRef = new Map(
     rows.map((row) => [row.ref, linkedRulesForSource(rules, row.ref, linkContext)]),
   );
@@ -401,7 +401,7 @@ export function SourcesPage({
       value={{
         rules,
         destinations: destinationNames,
-        sourceTypes: linkContext,
+        adapterTypes: linkContext,
         busy: savingRule || loading || !!rulesError,
         save: (rule, conditions) => void saveRuleSource(rule, conditions),
       }}

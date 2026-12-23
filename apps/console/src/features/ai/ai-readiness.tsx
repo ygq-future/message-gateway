@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Button, sectionPath, useI18n } from '@mg/ui';
+import { withConsoleBasePath } from '../../shared/base-path';
 import {
   AiReadinessContext,
   formatAiReadinessReason,
@@ -119,7 +120,7 @@ export function AiDisabledNotice({
             if (onNavigateAi) {
               onNavigateAi();
             } else {
-              window.open(sectionPath('ai'), '_blank', 'noopener,noreferrer');
+              window.open(withConsoleBasePath(sectionPath('ai')), '_blank', 'noopener,noreferrer');
             }
           }}
         >

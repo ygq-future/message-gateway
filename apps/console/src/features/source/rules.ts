@@ -1,17 +1,17 @@
 import { createContext } from 'react';
 import { INTERNAL_MAIL_SOURCE_KEY } from '@mg/shared/contracts';
-import type { RoutingRule } from '../../api';
+import type { RoutingRule, SourceAdapterType } from '../../api';
 import { parseRoutingSourceRef, type RoutingSourceRef } from '../routing/selection';
 
 export const SourceRuleContext = createContext<{
   rules: readonly RoutingRule[];
   destinations: ReadonlyMap<string, string>;
-  sourceTypes: ReadonlyMap<string, string>;
+  adapterTypes: ReadonlyMap<string, SourceAdapterType>;
   busy: boolean;
   save: (rule: RoutingRule, conditions: RoutingRule['conditions']) => void;
 } | null>(null);
 
-export type SourceRuleLinkContext = ReadonlyMap<string, string>;
+export type SourceRuleLinkContext = ReadonlyMap<string, SourceAdapterType>;
 
 export interface LinkedSourceRule {
   rule: RoutingRule;
@@ -24,10 +24,24 @@ export function makeSourceRef(kind: RoutingSourceRef['kind'], idOrKey: string): 
   return `${kind}:${idOrKey}`;
 }
 
-function acceptsType(rule: RoutingRule, source: RoutingSourceRef, type: string | undefined) {
-  const types = rule.conditions.sourceTypes;
-  const eventType = source.kind === 'mailbox' ? 'email' : type;
-  return !types?.length || types.some((candidate) => candidate === eventType);
+function acceptsType(
+  rule: RoutingRule,
+  source: RoutingSourceRef,
+  adapterType: SourceAdapterType | undefined,
+) {
+  const { sourceTypes, adapterTypes } = rule.conditions;
+  if (source.kind === 'mailbox') {
+    return !sourceTypes?.length || sourceTypes.includes('email');
+  }
+  const eventType = adapterType === 'android_income_sms_gateway_webhook' ? 'sms' : 'webhook';
+  if (sourceTypes?.length) {
+    const typeOk = sourceTypes.includes(eventType) || sourceTypes.includes('webhook');
+    if (!typeOk) return false;
+  }
+  if (adapterTypes?.length) {
+    return adapterType !== undefined && adapterTypes.includes(adapterType);
+  }
+  return true;
 }
 
 function includesSource(rule: RoutingRule, source: RoutingSourceRef) {
@@ -56,18 +70,22 @@ export function linkedRulesForSource(
 ): LinkedSourceRule[] {
   const source = parseRoutingSourceRef(sourceRef);
   if (!source) return [];
-  const type = source.kind === 'webhook' ? context.get(source.key) : undefined;
+  const adapterType = source.kind === 'webhook' ? context.get(source.key) : undefined;
   return rules
-    .filter((rule) => acceptsType(rule, source, type) && includesSource(rule, source))
+    .filter((rule) => acceptsType(rule, source, adapterType) && includesSource(rule, source))
     .map((rule) => {
-      const { mailboxIds, sourceKeys, sourceTypes } = rule.conditions;
+      const { mailboxIds, sourceKeys, sourceTypes, adapterTypes } = rule.conditions;
       return {
         rule,
         disabled: !rule.enabled,
         shared:
           sourceCount(rule.conditions) !== 1 ||
           (!mailboxIds?.length && !!sourceKeys?.includes(INTERNAL_MAIL_SOURCE_KEY)),
-        allSources: !mailboxIds?.length && !sourceKeys?.length && !sourceTypes?.length,
+        allSources:
+          !mailboxIds?.length &&
+          !sourceKeys?.length &&
+          !sourceTypes?.length &&
+          !adapterTypes?.length,
       };
     });
 }
@@ -75,9 +93,9 @@ export function linkedRulesForSource(
 export function canToggleRuleSource(
   rule: RoutingRule,
   source: RoutingSourceRef,
-  type: string | undefined,
+  adapterType: SourceAdapterType | undefined,
 ) {
-  if (!acceptsType(rule, source, type)) return false;
+  if (!acceptsType(rule, source, adapterType)) return false;
   const { mailboxIds, sourceKeys, sourceMatch } = rule.conditions;
   // Editing a conjunctive legacy filter here would activate unrelated source keys.
   if (
@@ -98,9 +116,9 @@ export function canToggleRuleSource(
 export function toggleRuleSource(
   rule: RoutingRule,
   source: RoutingSourceRef,
-  type: string | undefined,
+  adapterType: SourceAdapterType | undefined,
 ) {
-  if (!canToggleRuleSource(rule, source, type)) return null;
+  if (!canToggleRuleSource(rule, source, adapterType)) return null;
   const conditions = { ...rule.conditions };
   const field = source.kind === 'mailbox' ? 'mailboxIds' : 'sourceKeys';
   const id = source.kind === 'mailbox' ? source.id : source.key;

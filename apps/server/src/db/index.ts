@@ -1,5 +1,6 @@
 import { buildEmbeddedMigrations, openSqliteDatabase, type SqliteDatabaseHandle } from '@mg/shared';
 import initSql from './migrations/0000_init.sql' with { type: 'text' };
+import dropSourceTypeSql from './migrations/0001_drop_sources_source_type.sql' with { type: 'text' };
 import journal from './migrations/meta/_journal.json';
 import { aiFailures } from './ai-failures-schema';
 import {
@@ -18,6 +19,7 @@ export const DATABASE_MIGRATIONS_TABLE = '__drizzle_migrations';
 
 export const DATABASE_MIGRATIONS = buildEmbeddedMigrations(journal, {
   '0000_init': initSql,
+  '0001_drop_sources_source_type': dropSourceTypeSql,
 });
 
 export const webhookHubSchema = {

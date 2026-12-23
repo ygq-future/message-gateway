@@ -12,7 +12,6 @@ import type {
   SourceAuth,
   SourceInput,
   SourceMode,
-  SourceType,
 } from '../../api';
 
 export const ANDROID_SAMPLE =
@@ -38,7 +37,6 @@ export interface SourceDraft {
   name: string;
   key: string;
   enabled: boolean;
-  sourceType: SourceType;
   mode: SourceMode;
   adapterType: SourceAdapterType | 'shoutrrr';
   mapping: Required<Pick<GenericMapping, 'contentPath'>> & GenericMapping;
@@ -89,7 +87,6 @@ export function emptyDraft(): SourceDraft {
     name: '',
     key: '',
     enabled: SOURCE_DEFAULTS.enabled,
-    sourceType: SOURCE_DEFAULTS.sourceType,
     mode: SOURCE_DEFAULTS.mode,
     adapterType: SOURCE_DEFAULTS.adapterType,
     mapping: { ...EMPTY_MAPPING },
@@ -141,7 +138,6 @@ export function draftFromSource(source: AdminSource): SourceDraft {
     name: source.name,
     key: source.key,
     enabled: source.enabled,
-    sourceType: source.sourceType,
     mode: source.mode,
     adapterType: sourceFormat(source),
     mapping,
@@ -265,7 +261,6 @@ export function buildSourcePayload(draft: SourceDraft, replyBody: unknown): Sour
     key: draft.key.trim(),
     name: draft.name.trim(),
     enabled: draft.enabled,
-    sourceType: draft.sourceType,
     mode: draft.mode,
     auth: buildAuth(draft),
     ...(draft.secret.trim() ? { authSecret: draft.secret.trim() } : {}),

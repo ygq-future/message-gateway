@@ -4,7 +4,9 @@ import { INTERNAL_MAIL_SOURCE_KEY } from '@mg/shared/contracts';
 import { knownAiCategory } from '@mg/shared/contracts';
 import {
   FILTER_URGENCIES,
+  SOURCE_ADAPTER_TYPES,
   type AuditFilterStatus as RoutingFilterReason,
+  type SourceAdapterType,
 } from '@mg/shared/contracts';
 import type { AiPatch } from '../ai/types';
 import { ruleUsesAi } from '../ai/readiness';
@@ -72,8 +74,29 @@ export function matchesStaticConditions(
       if (!matchesMailbox && !matchesWebhook) return false;
     } else if (!matchesMailbox || (sourceKeys && !matchesKey)) return false;
   } else if (sourceKeys && !matchesKey) return false;
-  if (conditions.sourceTypes && !conditions.sourceTypes.includes(event.sourceType)) {
-    return false;
+  const { sourceTypes, adapterTypes } = conditions;
+  const isEmail = event.sourceType === 'email';
+  const matchesAdapter = () => {
+    if (!adapterTypes?.length) return true;
+    const raw = event.metadata.adapterType;
+    const eventAdapter: SourceAdapterType | undefined =
+      typeof raw === 'string' && (SOURCE_ADAPTER_TYPES as readonly string[]).includes(raw)
+        ? (raw as SourceAdapterType)
+        : event.sourceType === 'sms'
+          ? 'android_income_sms_gateway_webhook'
+          : undefined;
+    return eventAdapter !== undefined && adapterTypes.includes(eventAdapter);
+  };
+  if (sourceTypes?.length) {
+    if (isEmail) {
+      if (!sourceTypes.includes('email')) return false;
+    } else {
+      const matchesWebhook =
+        sourceTypes.includes(event.sourceType) || sourceTypes.includes('webhook');
+      if (!matchesWebhook || !matchesAdapter()) return false;
+    }
+  } else if (adapterTypes?.length) {
+    if (isEmail || !matchesAdapter()) return false;
   }
   if (conditions.sender && !matchesSender(event, conditions.sender)) return false;
   if (conditions.title && !matchesText(event.title, conditions.title)) return false;

@@ -64,8 +64,8 @@ describe('Personal source setup', () => {
 
   it('links every associated rule, including disabled, shared and all-sources rules', () => {
     const context = new Map([
-      ['repo', 'webhook'],
-      ['sms', 'sms'],
+      ['repo', 'generic_json' as const],
+      ['sms', 'android_income_sms_gateway_webhook' as const],
     ]);
     const rules: RoutingRule[] = [
       { ...baseRule, id: 'own', name: 'Own rule', conditions: { sourceKeys: ['repo'] } },
@@ -111,42 +111,47 @@ describe('Personal source setup', () => {
       toggleRuleSource({ ...baseRule, conditions: { sourceKeys: ['repo'] } }, source, undefined),
     ).toEqual({ sourceKeys: ['repo'], mailboxIds: ['second'], sourceMatch: 'any' });
   });
-  it('preserves webhook type restrictions and refuses implicit all-source edits', () => {
+  it('preserves webhook format restrictions and refuses implicit all-source edits', () => {
     const source = { kind: 'webhook' as const, key: 'build', ref: 'webhook:build' };
     const rule = {
       ...baseRule,
-      conditions: { sourceKeys: ['repo'], sourceTypes: ['webhook' as const] },
+      conditions: {
+        sourceKeys: ['repo'],
+        sourceTypes: ['webhook' as const],
+        adapterTypes: ['generic_json' as const],
+      },
     };
-    expect(toggleRuleSource(rule, source, 'webhook')).toEqual({
+    expect(toggleRuleSource(rule, source, 'generic_json')).toEqual({
       sourceKeys: ['repo', 'build'],
       sourceTypes: ['webhook'],
+      adapterTypes: ['generic_json'],
     });
-    expect(toggleRuleSource(rule, source, 'sms')).toBeNull();
+    expect(toggleRuleSource(rule, source, 'android_income_sms_gateway_webhook')).toBeNull();
     const mailRule = { ...baseRule, conditions: { mailboxIds: ['first'] } };
-    const conditions = toggleRuleSource(mailRule, source, 'webhook');
+    const conditions = toggleRuleSource(mailRule, source, 'generic_json');
     if (!conditions) throw Error('Missing shared conditions');
     const shared = { ...baseRule, conditions };
     for (const ref of ['mailbox:first', 'webhook:build']) {
-      expect(linkedRulesForSource([shared], ref, new Map([['build', 'webhook']]))[0]?.shared).toBe(
-        true,
-      );
+      expect(
+        linkedRulesForSource([shared], ref, new Map([['build', 'generic_json']]))[0]?.shared,
+      ).toBe(true);
     }
-    expect(toggleRuleSource(shared, source, 'webhook')).toEqual(mailRule.conditions);
+    expect(toggleRuleSource(shared, source, 'generic_json')).toEqual(mailRule.conditions);
     expect(
       toggleRuleSource(shared, { kind: 'mailbox', id: 'first', ref: 'mailbox:first' }, undefined),
     ).toEqual({ sourceKeys: ['build'] });
   });
   for (const ref of ['mailbox:first', 'webhook:repo']) {
     it(`offers existing rules and creation until ${ref} has a rule`, () => {
-      const sourceTypes = new Map([['repo', 'webhook']]);
+      const adapterTypes = new Map([['repo', 'generic_json' as const]]);
       const render = (rules: RoutingRule[]) =>
         renderZh(
           <SourceRuleContext
-            value={{ rules, sourceTypes, destinations: new Map(), busy: false, save: () => {} }}
+            value={{ rules, adapterTypes, destinations: new Map(), busy: false, save: () => {} }}
           >
             <SourceRuleLinks
               sourceRef={ref}
-              linkedRules={linkedRulesForSource(rules, ref, sourceTypes)}
+              linkedRules={linkedRulesForSource(rules, ref, adapterTypes)}
             />
           </SourceRuleContext>,
         );
@@ -204,6 +209,52 @@ describe('Personal source setup', () => {
     expect(html).toContain('/routing?sourceRef=mailbox%3Ambx-1');
     expect(html).not.toContain('role="combobox"');
     expect(html).toContain('新建通知规则');
+  });
+
+  it('prefixes edit and new-rule links with the configured console base path', () => {
+    const prevDocument = Object.getOwnPropertyDescriptor(globalThis, 'document');
+    const stubDocument = {
+      querySelector(selector: string) {
+        if (selector !== 'meta[name="mg-base-path"]') return null;
+        return { getAttribute: (name: string) => (name === 'content' ? '/console' : null) };
+      },
+    };
+    Object.defineProperty(globalThis, 'document', {
+      configurable: true,
+      writable: true,
+      value: stubDocument,
+    });
+    try {
+      const editHtml = renderToStaticMarkup(
+        <MgUiProvider defaultLocale="zh-CN" defaultTheme="light">
+          <SourceRuleLinks
+            sourceRef="webhook:repo"
+            linkedRules={[
+              {
+                rule: { ...baseRule, id: 'rule/1', name: 'Repo alerts' },
+                disabled: false,
+                shared: false,
+                allSources: false,
+              },
+            ]}
+          />
+        </MgUiProvider>,
+      );
+      expect(editHtml).toContain('href="/console/routing?ruleId=rule%2F1"');
+
+      const newHtml = renderToStaticMarkup(
+        <MgUiProvider defaultLocale="zh-CN" defaultTheme="light">
+          <SourceRuleLinks sourceRef="mailbox:mbx-1" linkedRules={[]} />
+        </MgUiProvider>,
+      );
+      expect(newHtml).toContain('href="/console/routing?sourceRef=mailbox%3Ambx-1"');
+    } finally {
+      if (prevDocument === undefined) {
+        Reflect.deleteProperty(globalThis, 'document');
+      } else {
+        Object.defineProperty(globalThis, 'document', prevDocument);
+      }
+    }
   });
 });
 
@@ -303,7 +354,6 @@ describe('Source drawer configuration layout', () => {
     for (const content of [
       '字段映射',
       'id="source-mapping-content"',
-      '事件类型',
       '处理模式',
       '同步应答',
       'id="source-reply-status"',
@@ -312,6 +362,7 @@ describe('Source drawer configuration layout', () => {
     ]) {
       expect(basic).toContain(content);
     }
+    expect(basic).not.toContain('事件类型');
     for (const content of ['id="source-key"', '鉴权', '限流', '去重']) {
       expect(advanced).toContain(content);
     }

@@ -808,7 +808,7 @@ describe('Routing form simplification', () => {
       draft: { ...toRoutingDraft(null), channel: 'qq-work', channels: ['qq-work'] },
       isNewRule: true,
       mailboxes: [{ id: 'mbx-1', name: '工作邮箱', emailAddress: 'work@example.com' }],
-      sources: [{ key: 'github', name: 'GitHub', sourceType: 'webhook' }],
+      sources: [{ key: 'github', name: 'GitHub', adapter: { type: 'generic_json' } }],
     });
     expect(html).toContain('1. 消息来源');
     expect(html).toContain('2. 通知方式');
@@ -827,7 +827,7 @@ describe('Routing form simplification', () => {
     const selected = renderForm({
       draft: { ...toRoutingDraft(null), mailboxIds: ['mbx-1'], sourceKeys: 'github' },
       mailboxes: [{ id: 'mbx-1', name: '工作邮箱', emailAddress: 'work@example.com' }],
-      sources: [{ key: 'github', name: 'GitHub', sourceType: 'webhook' }],
+      sources: [{ key: 'github', name: 'GitHub', adapter: { type: 'generic_json' } }],
     });
     expect(selected).toContain('work@example.com');
     expect(selected).toContain('GitHub');
@@ -843,10 +843,10 @@ describe('Routing form simplification', () => {
         { id: 'mbx-2', name: 'same@example.com', emailAddress: 'same@example.com' },
         { id: 'mbx-3', name: 'alias', emailAddress: 'work@example.com' },
       ],
-      sources: [{ key: 'github', name: 'GitHub', sourceType: 'webhook' }],
+      sources: [{ key: 'github', name: 'GitHub', adapter: { type: 'generic_json' } }],
       unavailableMailboxIds: ['gone'],
       unknownSourceKeys: ['removed'],
-      sourceTypeLabel: () => 'Webhook',
+      adapterTypeLabel: () => 'JSON',
       unavailableMailboxLabel: (id) => `已移除邮箱 ${id}`,
     });
     expect(options.map((option) => option.value)).toEqual([
@@ -872,7 +872,7 @@ describe('Routing form simplification', () => {
     });
     expect(options[4]).toMatchObject({
       label: 'GitHub',
-      description: 'github · Webhook',
+      description: 'github · JSON',
     });
   });
 
@@ -1174,7 +1174,7 @@ describe('Routing deep links and source prefill', () => {
             draft={applySourceRefToDraft(toRoutingDraft(null, true), 'webhook:github')}
             patch={() => {}}
             channels={[]}
-            sources={[{ key: 'github', name: 'GitHub', sourceType: 'webhook' }]}
+            sources={[{ key: 'github', name: 'GitHub', adapter: { type: 'generic_json' } }]}
             isNewRule
             previewOptions={[]}
             previewAuditId=""

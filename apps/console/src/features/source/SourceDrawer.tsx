@@ -379,11 +379,11 @@ export function SourceDrawer({
           </section>
           <SourceRuleLinks
             sourceRef={makeSourceRef('webhook', created.source.key)}
-            webhookType={created.source.sourceType}
+            adapterType={created.source.adapter.type}
             linkedRules={linkedRulesForSource(
               rules,
               makeSourceRef('webhook', created.source.key),
-              new Map([[created.source.key, created.source.sourceType]]),
+              new Map([[created.source.key, created.source.adapter.type]]),
             )}
           />
           <StickyFormActions>

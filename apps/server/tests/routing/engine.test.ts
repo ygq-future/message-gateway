@@ -146,6 +146,49 @@ describe('routing condition matcher', () => {
       ),
     ).toBe(false);
     expect(matchesStaticConditions(hook, { ...selected, sourceTypes: ['email'] })).toBe(false);
+    // Plan A webhook format sub-categories:
+    const jsonHook = makeEvent({
+      sourceType: 'webhook',
+      metadata: { adapterType: 'generic_json' },
+    });
+    const smsHook = makeEvent({
+      sourceType: 'sms',
+      metadata: { adapterType: 'android_income_sms_gateway_webhook' },
+    });
+    expect(matchesStaticConditions(jsonHook, { sourceTypes: ['webhook'] })).toBe(true);
+    expect(matchesStaticConditions(smsHook, { sourceTypes: ['webhook'] })).toBe(true);
+    expect(matchesStaticConditions(mail, { sourceTypes: ['webhook'] }, { internal: true })).toBe(
+      false,
+    );
+    expect(
+      matchesStaticConditions(jsonHook, {
+        sourceTypes: ['webhook'],
+        adapterTypes: ['generic_json'],
+      }),
+    ).toBe(true);
+    expect(
+      matchesStaticConditions(smsHook, {
+        sourceTypes: ['webhook'],
+        adapterTypes: ['generic_json'],
+      }),
+    ).toBe(false);
+    // Selecting email AND webhook(json) matches all emails OR json webhooks.
+    expect(
+      matchesStaticConditions(
+        mail,
+        { sourceTypes: ['email', 'webhook'], adapterTypes: ['generic_json'] },
+        { internal: true },
+      ),
+    ).toBe(true);
+    expect(
+      matchesStaticConditions(smsHook, {
+        sourceTypes: ['email', 'webhook'],
+        adapterTypes: ['generic_json'],
+      }),
+    ).toBe(false);
+    // Legacy sms-only filter continues matching android SMS forwarder events.
+    expect(matchesStaticConditions(smsHook, { sourceTypes: ['sms'] })).toBe(true);
+    expect(matchesStaticConditions(jsonHook, { sourceTypes: ['sms'] })).toBe(false);
     expect(
       matchesStaticConditions(
         mail,
