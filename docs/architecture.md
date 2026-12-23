@@ -21,7 +21,7 @@ Message Gateway 在一个 Bun 进程内完成邮件采集、Webhook 接入、隐
 | Lifecycle & Gate       | `scripts/ctl.mjs`                                     | 唯一运维与质量门禁入口（`dev`/`start`/`stop`/`build`/`quality`/`unlock-auth`/`reset-2fa`/`commit-*`）    |
 | Binary Packaging       | `scripts/build-binary.ts`                             | 使用 `bun build --compile` 打包跨平台单文件可执行程序至 `out/bin/`（内嵌控制台与 ORT WASM）              |
 | Dev Server             | `scripts/dev.mjs`、`scripts/dev-worker.mjs`           | Vite HMR 管理控制台与可重启后端 Worker                                                                   |
-| Shared Contracts       | `packages/shared/src/contracts/`                      | 跨模块 Zod v4 契约（事件、投递、AI/System One 配置、Guard 状态、SSE 事件）                               |
+| Shared Contracts       | `packages/shared/src/contracts/`                      | 跨模块 Zod v4 契约（事件、投递、AI/System One 配置、Guard 状态、SSE 事件、全链路 `limits.ts`）           |
 | Shared Runtime         | `packages/shared/src/runtime/`                        | 双模式密钥加载、脱敏日志与滚动、`bun:sqlite` WAL + Drizzle 迁移执行器                                    |
 | Background Worker IPC  | `packages/shared/src/runtime/task-worker.ts`          | 独立线程请求响应与异常透传，供邮件解析指纹与 Guard WASM 推理共用                                         |
 | Shared Security        | `packages/shared/src/security/`                       | AES-256-GCM、scrypt、入站 HMAC 验签、会话 Cookie、TOTP 2FA 与防爆破退避锁                                |
@@ -35,12 +35,13 @@ Message Gateway 在一个 Bun 进程内完成邮件采集、Webhook 接入、隐
 | Backup & Restore       | `apps/server/src/backup/{envelope,tables,service}.ts` | 强制口令加密备份信封、跨 `ENCRYPT_KEY` 重加密与宿主机网卡兼容性跳过导入                                  |
 | Processing Pipeline    | `apps/server/src/processing/pipeline.ts`              | 全链路编排：入站 → 静态匹配 → 按需 AI 分析 → 规则筛选 → 派发 → 审计                                      |
 | Ingress & Mail Dedup   | `apps/server/src/ingress/internal-mail.ts`            | 内部邮件直通入口、跨账号正文去重（`mail-dedup.ts`）与 `push_outbox` 结果回写                             |
-| Privacy Firewall       | `apps/server/src/redaction/`                          | `AiSafeEvent` 类型边界、内存 `PlaceholderVault`（绝不落盘）、正则护栏与校验器                            |
+| Privacy Firewall       | `apps/server/src/redaction/`                          | `AiSafeEvent` 类型边界、内存 `PlaceholderVault`（绝不落盘）、前置 URL 参数折叠、正则护栏与校验器         |
 | AstrLink Guard         | `apps/server/src/redaction/astrlink-guard/`           | 本地模型下载/校验/WASM 推理/空闲回收，以及外部 URL（`/health` + `/detect`）远程推理                      |
 | AI & System One        | `apps/server/src/ai/`                                 | 多节点配置与就绪门槛判定（`readiness.ts`）、System One 双门控快判（`systemone.ts`）与故障切换            |
 | OTP Pre-Screen         | `apps/server/src/routing/otp-detection.ts`            | 始终启用的三态本地预筛（高置信直通、疑似告警升级、硬排除直交 AI），与渲染共用 OTP 提取                   |
 | Dry-Run Simulator      | `apps/server/src/dry-run/simulator.ts`                | 纯内存 5 阶段模拟、字符级脱敏/还原 Diff 与审计导入（零写库零派发）                                       |
 | Delivery Aggregation   | `apps/server/src/message-deliveries.ts`               | 按事件/派发 ID 聚合邮件出队、审计与目标投递，折叠重复邮件后分页                                          |
+| Mail Selective Fetch   | `apps/server/src/mail/imap/structure.ts`              | 基于 `ENVELOPE` + `BODYSTRUCTURE` 按分片拉取正文、跳过附件二进制并提取附件元数据                         |
 | Mail Body Hashes       | `apps/server/src/mail/imap/body-hashes.ts`            | 截断前计算精确/标准化/去转发头正文 SHA-256 指纹，供跨账号去重使用                                        |
 | Mail Outbox Receipts   | `apps/server/src/mail/outbox/status.ts`               | 区分传输与处理状态，判定回写结果及重试/删除资格                                                          |
 | Chat Destinations      | `apps/server/src/chat/destinations.ts`                | 接收位置/接收组投影、物理绑定去重、切换机器人校验与投递关联查询                                          |

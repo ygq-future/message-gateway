@@ -103,5 +103,17 @@ describe('AstrLink Guard model loading', () => {
       }),
       'Failed to create AstrLink Guard ONNX session',
     );
+    // Also exercises the multi-threaded session fallback path (`numThreads > 1` -> `1`).
+    await expectRejection(
+      loadModel(
+        {
+          tokenizer: tinyTokenizer(),
+          model: new Uint8Array([1, 2, 3, 4]),
+          data: new Uint8Array([0]),
+        },
+        { numThreads: 4 },
+      ),
+      'Failed to create AstrLink Guard ONNX session',
+    );
   });
 });

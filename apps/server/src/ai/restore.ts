@@ -48,9 +48,7 @@ function contextBeforeUrl(text: string, urlStart: number): string {
   return sameLine;
 }
 
-export function messageUrls(text: string): Generator<ConfirmationLinkMatch> {
-  return scanUrls(text);
-}
+export { scanUrls as messageUrls } from '../redaction/url-compaction';
 
 /**
  * Finds links that are explicitly framed as email confirmation/verification actions, ignoring
@@ -59,7 +57,7 @@ export function messageUrls(text: string): Generator<ConfirmationLinkMatch> {
 function findConfirmationLinks(text: string): ConfirmationLinkMatch[] {
   const found: ConfirmationLinkMatch[] = [];
   const seen = new Set<string>();
-  for (const match of messageUrls(text)) {
+  for (const match of scanUrls(text)) {
     const { url, start } = match;
     if (seen.has(url)) continue;
     const context = contextBeforeUrl(text, start);
@@ -86,7 +84,7 @@ export function confirmationUrlsInText(text: string): string[] {
 export function allowedSourceUrlsInText(text: string): string[] {
   const found: string[] = [];
   const seen = new Set<string>();
-  for (const { url, start } of messageUrls(text)) {
+  for (const { url, start } of scanUrls(text)) {
     if (seen.has(url)) continue;
     const context = contextBeforeUrl(text, start);
     const pathAndQuery = url.replace(/^https?:\/\/[^/?#]+/i, '');
@@ -128,7 +126,7 @@ function patchContainsLink(patch: AiPatch, url: string, token: string): boolean 
   const texts = [patch.title, patch.summary, ...patch.keyPoints, ...patch.actions];
   return texts.some((text) => {
     if (token !== url && text.includes(token)) return true;
-    for (const match of messageUrls(text)) {
+    for (const match of scanUrls(text)) {
       if (match.url === url) return true;
     }
     return false;

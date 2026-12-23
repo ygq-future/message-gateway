@@ -746,4 +746,98 @@ describe('MailPoller UID cursor and outbox seam', () => {
     expect(prunePollLogs(runtime.db, 2)).toBe(1);
     expect(runtime.db.db.select().from(pollLogs).all()).toHaveLength(2);
   });
+
+  it('preserves envelope, decoded text body, and attachment summaries for selectively fetched and attachment-only mail', async () => {
+    const folders = new Map<string, FakeFolder>([
+      [
+        'INBOX',
+        {
+          uidValidity: 100,
+          messages: [
+            {
+              uid: 1,
+              source: Buffer.from(
+                [
+                  'MIME-Version: 1.0',
+                  'Content-Type: text/plain; charset="utf-8"',
+                  'Content-Transfer-Encoding: base64',
+                  '',
+                  Buffer.from('请查收 5 月份电子发票。', 'utf8').toString('base64'),
+                ].join('\r\n'),
+                'utf8',
+              ),
+              internalDate: new Date('2026-12-23T08:00:00.000Z'),
+              size: 25 * 1024 * 1024,
+              envelope: {
+                subject: '5月电子发票',
+                fromName: '财务部',
+                fromAddress: 'billing@example.com',
+                toName: '收件人',
+                toAddress: 'me@example.com',
+                date: new Date('2026-12-23T08:00:00.000Z'),
+                messageId: '<inv-1@example.com>',
+              },
+              attachments: [
+                { filename: '发票.pdf', contentType: 'application/pdf', size: 327_680 },
+                { filename: '明细.xlsx', contentType: 'application/vnd.ms-excel', size: 1_258_291 },
+              ],
+            },
+            {
+              uid: 2,
+              source: Buffer.alloc(0),
+              internalDate: new Date('2026-12-23T08:01:00.000Z'),
+              size: 18 * 1024 * 1024,
+              envelope: {
+                subject: '仅附件扫描件',
+                fromName: 'Scanner',
+                fromAddress: 'scan@example.com',
+                toName: null,
+                toAddress: 'me@example.com',
+                date: new Date('2026-12-23T08:01:00.000Z'),
+                messageId: '<scan-2@example.com>',
+              },
+              attachments: [
+                { filename: 'scan.pdf', contentType: 'application/pdf', size: 12_000_000 },
+              ],
+            },
+          ],
+        },
+      ],
+    ]);
+
+    const runtime = createTestRuntime({
+      now: () => NOW_MS,
+      imapFactory: createFakeFactory(folders),
+    });
+    runtimes.push(runtime);
+    const accountId = insertAccount(runtime.db, runtime.secrets.encryptKey, {
+      firstSyncPolicy: 'latest_n',
+      latestN: 5,
+    });
+    await runtime.poller.pollAccount(accountId);
+
+    const rows = runtime.db.db.select().from(pushOutbox).all();
+    expect(rows).toHaveLength(2);
+    const events = rows
+      .map((row) => canonicalEventSchema.parse(JSON.parse(row.payloadJson)))
+      .sort((a, b) => Number(a.metadata.uid) - Number(b.metadata.uid));
+
+    expect(events[0]?.title).toBe('5月电子发票');
+    expect(events[0]?.sender).toEqual({ name: '财务部', address: 'billing@example.com' });
+    expect(events[0]?.content).toBe('请查收 5 月份电子发票。');
+    expect(events[0]?.metadata.attachmentCount).toBe(2);
+    expect(events[0]?.metadata.attachments).toEqual([
+      { filename: '发票.pdf', contentType: 'application/pdf', size: 327_680 },
+      { filename: '明细.xlsx', contentType: 'application/vnd.ms-excel', size: 1_258_291 },
+    ]);
+    expect(events[0]?.metadata.parseError).toBeNull();
+
+    expect(events[1]?.title).toBe('仅附件扫描件');
+    expect(events[1]?.content).toBe('');
+    expect(events[1]?.metadata.attachmentCount).toBe(1);
+    expect(events[1]?.metadata.attachments).toEqual([
+      { filename: 'scan.pdf', contentType: 'application/pdf', size: 12_000_000 },
+    ]);
+    expect(events[1]?.metadata.parseError).toBeNull();
+  });
 });

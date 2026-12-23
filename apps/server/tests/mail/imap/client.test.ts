@@ -552,3 +552,193 @@ describe('IMAP folder listing selectability', () => {
     }
   }, 10_000);
 });
+
+describe('IMAP selective text-part fetch for large attachments', () => {
+  it('downloads only text parts and extracts attachment metadata without fetching a 25 MiB attachment', async () => {
+    const commands: string[] = [];
+    const plainBody = Buffer.from('Please find your May invoice attached.', 'utf8').toString(
+      'base64',
+    );
+    const server = net.createServer((socket) => {
+      socket.setEncoding('utf8');
+      socket.write('* OK [CAPABILITY IMAP4rev1] fake selective IMAP ready\r\n');
+      let buffer = '';
+      socket.on('data', (chunk: string) => {
+        buffer += chunk;
+        let end = buffer.indexOf('\r\n');
+        while (end >= 0) {
+          const line = buffer.slice(0, end);
+          buffer = buffer.slice(end + 2);
+          commands.push(line);
+          const match = /^(\S+)\s+(\S+)(?:\s+(.*))?$/.exec(line);
+          const tag = match?.[1];
+          const verb = match?.[2]?.toUpperCase();
+          const rest = match?.[3] ?? '';
+          if (tag && verb) {
+            if (verb === 'CAPABILITY') {
+              socket.write(`* CAPABILITY IMAP4rev1\r\n${tag} OK CAPABILITY completed\r\n`);
+            } else if (verb === 'LOGIN') {
+              socket.write(`${tag} OK LOGIN completed\r\n`);
+            } else if (verb === 'SELECT' || verb === 'EXAMINE') {
+              socket.write(
+                `* 1 EXISTS\r\n* OK [UIDNEXT 2] next\r\n* OK [UIDVALIDITY 9] valid\r\n${tag} OK SELECT completed\r\n`,
+              );
+            } else if (verb === 'UID' && /BODYSTRUCTURE/i.test(rest)) {
+              const envelope =
+                '("Wed, 23 Dec 2026 08:00:00 +0000" "May Invoice" (("Billing" NIL "billing" "example.com")) NIL NIL (("Me" NIL "me" "example.com")) NIL NIL NIL "<inv-25mb@example.com>")';
+              const bodyStructure =
+                '(("TEXT" "PLAIN" ("CHARSET" "utf-8") NIL NIL "BASE64" 52 1 NIL NIL NIL)("APPLICATION" "PDF" ("NAME" "invoice-may.pdf") NIL NIL "BASE64" 26214400 NIL ("ATTACHMENT" ("FILENAME" "invoice-may.pdf")) NIL) "MIXED")';
+              socket.write(
+                `* 1 FETCH (UID 1 RFC822.SIZE 26220000 INTERNALDATE "23-Dec-2026 08:00:00 +0000" ENVELOPE ${envelope} BODYSTRUCTURE ${bodyStructure})\r\n`,
+              );
+              socket.write(`${tag} OK UID FETCH completed\r\n`);
+            } else if (verb === 'UID' && /BODY\.PEEK\[1\]/i.test(rest)) {
+              socket.write(`* 1 FETCH (UID 1 BODY[1] {${plainBody.length}}\r\n${plainBody})\r\n`);
+              socket.write(`${tag} OK UID FETCH completed\r\n`);
+            } else if (verb === 'LOGOUT') {
+              socket.write(`* BYE logging out\r\n${tag} OK LOGOUT completed\r\n`);
+              socket.end();
+            } else {
+              socket.write(`${tag} OK ${verb} completed\r\n`);
+            }
+          }
+          end = buffer.indexOf('\r\n');
+        }
+      });
+    });
+    const sockets = trackSockets(server);
+    const port = await listen(server);
+    const factory = createImapConnectionFactory({
+      connectionTimeoutMs: 2_000,
+      socketTimeoutMs: 2_000,
+      maxMessageBytes: 10 * 1024 * 1024,
+    });
+    try {
+      const connection = await factory.connect({
+        host: '127.0.0.1',
+        port,
+        secure: false,
+        username: 'user',
+        password: 'pass',
+        proxyUrl: null,
+      });
+      try {
+        const messages = await connection.fetchRange('INBOX', 1, 1);
+        expect(messages).toHaveLength(1);
+        const msg = messages[0]!;
+        expect(msg.oversized).toBeUndefined();
+        expect(msg.envelope).toMatchObject({
+          subject: 'May Invoice',
+          fromName: 'Billing',
+          fromAddress: 'billing@example.com',
+          messageId: '<inv-25mb@example.com>',
+        });
+        expect(msg.attachments).toEqual([
+          {
+            filename: 'invoice-may.pdf',
+            contentType: 'application/pdf',
+            size: Math.floor(26_214_400 * 0.75),
+          },
+        ]);
+        expect(msg.source.toString('utf8')).toContain(plainBody);
+        // Never requested full message body (`BODY.PEEK[]`) or the 25 MiB PDF attachment (`BODY.PEEK[2]`).
+        expect(commands.some((cmd) => /BODY\.PEEK\[1\]/i.test(cmd))).toBe(true);
+        expect(commands.some((cmd) => /BODY\.PEEK\[\]/i.test(cmd))).toBe(false);
+        expect(commands.some((cmd) => /BODY\.PEEK\[2\]/i.test(cmd))).toBe(false);
+      } finally {
+        await connection.close();
+      }
+    } finally {
+      for (const socket of sockets) socket.destroy();
+      await closeServer(server);
+    }
+  }, 10_000);
+
+  it('falls back to full-source fetch when selective bodyParts returns empty on a message with unknown size', async () => {
+    const commands: string[] = [];
+    const rawMessage = [
+      'From: Sender <sender@example.com>',
+      'Subject: Fallback Mail',
+      'Content-Type: text/plain; charset=utf-8',
+      '',
+      'Recovered via full source.',
+    ].join('\r\n');
+    const server = net.createServer((socket) => {
+      socket.setEncoding('utf8');
+      socket.write('* OK [CAPABILITY IMAP4rev1] fake fallback IMAP ready\r\n');
+      let buffer = '';
+      socket.on('data', (chunk: string) => {
+        buffer += chunk;
+        let end = buffer.indexOf('\r\n');
+        while (end >= 0) {
+          const line = buffer.slice(0, end);
+          buffer = buffer.slice(end + 2);
+          commands.push(line);
+          const match = /^(\S+)\s+(\S+)(?:\s+(.*))?$/.exec(line);
+          const tag = match?.[1];
+          const verb = match?.[2]?.toUpperCase();
+          const rest = match?.[3] ?? '';
+          if (tag && verb) {
+            if (verb === 'CAPABILITY') {
+              socket.write(`* CAPABILITY IMAP4rev1\r\n${tag} OK CAPABILITY completed\r\n`);
+            } else if (verb === 'LOGIN') {
+              socket.write(`${tag} OK LOGIN completed\r\n`);
+            } else if (verb === 'SELECT' || verb === 'EXAMINE') {
+              socket.write(
+                `* 1 EXISTS\r\n* OK [UIDNEXT 2] next\r\n* OK [UIDVALIDITY 9] valid\r\n${tag} OK SELECT completed\r\n`,
+              );
+            } else if (verb === 'UID' && /BODYSTRUCTURE/i.test(rest)) {
+              const bodyStructure =
+                '(("TEXT" "PLAIN" ("CHARSET" "utf-8") NIL NIL "7BIT" 26 1 NIL NIL NIL)("APPLICATION" "PDF" ("NAME" "a.pdf") NIL NIL "BASE64" 100 NIL ("ATTACHMENT" ("FILENAME" "a.pdf")) NIL) "MIXED")';
+              socket.write(
+                `* 1 FETCH (UID 1 INTERNALDATE "23-Dec-2026 08:00:00 +0000" BODYSTRUCTURE ${bodyStructure})\r\n`,
+              );
+              socket.write(`${tag} OK UID FETCH completed\r\n`);
+            } else if (verb === 'UID' && /BODY\.PEEK\[1\]/i.test(rest)) {
+              // Simulate a server returning no body part payload.
+              socket.write(`${tag} OK UID FETCH completed\r\n`);
+            } else if (verb === 'UID' && /BODY\.PEEK\[\]/i.test(rest)) {
+              socket.write(
+                `* 1 FETCH (UID 1 RFC822.SIZE ${rawMessage.length} BODY[] {${rawMessage.length}}\r\n${rawMessage})\r\n`,
+              );
+              socket.write(`${tag} OK UID FETCH completed\r\n`);
+            } else if (verb === 'LOGOUT') {
+              socket.write(`* BYE logging out\r\n${tag} OK LOGOUT completed\r\n`);
+              socket.end();
+            } else {
+              socket.write(`${tag} OK ${verb} completed\r\n`);
+            }
+          }
+          end = buffer.indexOf('\r\n');
+        }
+      });
+    });
+    const sockets = trackSockets(server);
+    const port = await listen(server);
+    const factory = createImapConnectionFactory({
+      connectionTimeoutMs: 2_000,
+      socketTimeoutMs: 2_000,
+    });
+    try {
+      const connection = await factory.connect({
+        host: '127.0.0.1',
+        port,
+        secure: false,
+        username: 'user',
+        password: 'pass',
+        proxyUrl: null,
+      });
+      try {
+        const messages = await connection.fetchRange('INBOX', 1, 1);
+        expect(messages).toHaveLength(1);
+        expect(messages[0]?.source.toString('utf8')).toContain('Recovered via full source.');
+        expect(commands.some((cmd) => /BODY\.PEEK\[\]/i.test(cmd))).toBe(true);
+      } finally {
+        await connection.close();
+      }
+    } finally {
+      for (const socket of sockets) socket.destroy();
+      await closeServer(server);
+    }
+  }, 10_000);
+});

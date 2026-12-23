@@ -7,7 +7,7 @@ import {
   DRY_RUN_RAW_BODY_MAX_CHARS,
   GUARD_TEST_LIMIT,
   INGRESS_LIMITS,
-  parseBoundedByteEnv,
+  parseBoundedIntEnv,
   RAW_PAYLOAD_BODY_CAP_BYTES,
   REDACTION_LIMITS,
   resolveGuardWasmThreads,
@@ -25,17 +25,17 @@ describe('centralized pipeline limits and env resolvers', () => {
     expect(GUARD_TEST_LIMIT).toBe(REDACTION_LIMITS.guardTestMaxChars);
   });
 
-  it('parses valid integer byte limits and clamps them within safe bounds', () => {
-    expect(parseBoundedByteEnv(undefined, 1000, 100, 5000)).toBe(1000);
-    expect(parseBoundedByteEnv('2048', 1000, 100, 5000)).toBe(2048);
-    expect(parseBoundedByteEnv('  3000  ', 1000, 100, 5000)).toBe(3000);
-    expect(parseBoundedByteEnv('10', 1000, 100, 5000)).toBe(100);
-    expect(parseBoundedByteEnv('999999', 1000, 100, 5000)).toBe(5000);
+  it('parses valid integer limits and clamps them within safe bounds', () => {
+    expect(parseBoundedIntEnv(undefined, 1000, 100, 5000)).toBe(1000);
+    expect(parseBoundedIntEnv('2048', 1000, 100, 5000)).toBe(2048);
+    expect(parseBoundedIntEnv('  3000  ', 1000, 100, 5000)).toBe(3000);
+    expect(parseBoundedIntEnv('10', 1000, 100, 5000)).toBe(100);
+    expect(parseBoundedIntEnv('999999', 1000, 100, 5000)).toBe(5000);
   });
 
   it('falls back to the default on malformed, negative, or non-integer env values', () => {
     for (const bad of ['', '   ', '-500', '12.5', '10MB', 'abc', '9999999999999999999999']) {
-      expect(parseBoundedByteEnv(bad, 1000, 100, 5000)).toBe(1000);
+      expect(parseBoundedIntEnv(bad, 1000, 100, 5000)).toBe(1000);
     }
   });
 

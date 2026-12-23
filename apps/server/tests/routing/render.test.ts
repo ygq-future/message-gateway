@@ -497,4 +497,75 @@ describe('routing preset renderer', () => {
     expect(formatPushTimestamp('2026-12-15T14:32:59.000Z', 'UTC')).toBe('2026-12-15 14:32');
     expect(formatPushTimestamp('not-a-date', 'UTC')).toBe('not-a-date');
   });
+
+  it('renders localized attachment summaries with Markdown escaping and omits them when empty', () => {
+    const withAttachments = makeEvent({
+      metadata: {
+        accountId: 'mailbox-work',
+        accountName: '工作邮箱',
+        attachmentCount: 4,
+        attachments: [
+          { filename: '发票_[5月].pdf', contentType: 'application/pdf', size: 327_680 },
+          { filename: '明细.xlsx', contentType: 'application/vnd.ms-excel', size: 1_258_291 },
+          { filename: 'note.txt', contentType: 'text/plain', size: 512 },
+          { filename: 'extra.zip', contentType: 'application/zip', size: 2_097_152 },
+        ],
+      },
+    });
+
+    const zh = renderRulePush(makeRule({ contentPreset: 'original' }), withAttachments, undefined, {
+      locale: 'zh-CN',
+    });
+    expect(zh.content).toContain(
+      '📎 附件 (4) · 发票\\_\\[5月\\].pdf (320 KB)、明细.xlsx (1.2 MB)、note.txt (512 B) 等 4 个',
+    );
+
+    const en = renderRulePush(
+      makeRule({ contentPreset: 'original', pushLocale: 'en-US' }),
+      withAttachments,
+      undefined,
+      { locale: 'en-US' },
+    );
+    expect(en.content).toContain(
+      '📎 Attachments (4) · 发票\\_\\[5月\\].pdf (320 KB), 明细.xlsx (1.2 MB), note.txt (512 B) (+1 more)',
+    );
+
+    const partialNamed = makeEvent({
+      metadata: {
+        accountId: 'mailbox-work',
+        attachmentCount: 4,
+        attachments: [{ filename: 'only-named.pdf', contentType: 'application/pdf', size: 1024 }],
+      },
+    });
+    const partialEn = renderRulePush(
+      makeRule({ contentPreset: 'original', pushLocale: 'en-US' }),
+      partialNamed,
+      undefined,
+      { locale: 'en-US' },
+    );
+    expect(partialEn.content).toContain('📎 Attachments (4) · only-named.pdf (1 KB) (+3 more)');
+
+    const threeWithOneNamed = makeEvent({
+      metadata: {
+        accountId: 'mailbox-work',
+        attachmentCount: 3,
+        attachments: [{ filename: 'one.pdf', contentType: 'application/pdf', size: 2048 }],
+      },
+    });
+    const threeEn = renderRulePush(
+      makeRule({ contentPreset: 'original', pushLocale: 'en-US' }),
+      threeWithOneNamed,
+      undefined,
+      { locale: 'en-US' },
+    );
+    expect(threeEn.content).toContain('📎 Attachments (3) · one.pdf (2 KB) (+2 more)');
+
+    const noAttachments = renderRulePush(
+      makeRule({ contentPreset: 'original' }),
+      makeEvent(),
+      undefined,
+      { locale: 'zh-CN' },
+    );
+    expect(noAttachments.content).not.toContain('📎');
+  });
 });

@@ -1,3 +1,7 @@
+import type { MailAttachmentSummary } from '@mg/shared/contracts';
+
+export type { MailAttachmentSummary };
+
 export type MailFailureCode =
   | 'auth_failed'
   | 'tls_error'
@@ -34,14 +38,30 @@ export interface MailboxState {
   uidValidity: number;
 }
 
+export interface SelectiveMailEnvelope {
+  subject: string | null;
+  fromName: string | null;
+  fromAddress: string | null;
+  toName: string | null;
+  toAddress: string | null;
+  date: Date | null;
+  messageId: string | null;
+}
+
 export interface RawMailMessage {
   uid: number;
   emailId?: string | undefined;
   source: Buffer;
   internalDate: Date | null;
   size: number | null;
-  /** True when the server-reported message size exceeded the configured fetch cap. */
+  /** True when the message (or its text body) exceeded the configured fetch cap. */
   oversized?: boolean;
+  /** Populated when selective `ENVELOPE` + `BODYSTRUCTURE` fetch omitted full message headers. */
+  envelope?: SelectiveMailEnvelope;
+  /** Attachment metadata discovered from `BODYSTRUCTURE` without downloading attachment binaries. */
+  attachments?: readonly MailAttachmentSummary[];
+  /** Total attachment count when `attachments` was capped at `MAIL_ATTACHMENT_LIMITS.maxSummaries`. */
+  attachmentCount?: number;
 }
 
 export interface MailConnection {

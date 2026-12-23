@@ -1,7 +1,9 @@
+import { MAIL_ATTACHMENT_LIMITS, type MailAttachmentSummary } from '@mg/shared/contracts';
 import { simpleParser, type ParsedMail } from 'mailparser';
 import { serveTasks } from '@mg/shared/task-worker';
 import { computeMailBodyHashes } from './body-hashes';
 import type { MailBodyHashes } from '@mg/shared';
+import { normalizeAttachmentSummary } from './structure';
 
 export interface ParseRequest {
   source: Uint8Array;
@@ -34,6 +36,7 @@ export interface ParsedMailSummary {
   date: Date | null;
   messageId: string | null;
   attachmentCount: number;
+  attachments: MailAttachmentSummary[];
 }
 
 const HTML_ENTITIES: Record<string, string> = {
@@ -146,6 +149,16 @@ async function parseMailSource({ source, maxChars }: ParseRequest): Promise<Pars
   const recipient = readFirstAddress(parsed.to);
   const text = parsed.text?.trim() ? parsed.text : parsed.html ? htmlToPlainText(parsed.html) : '';
 
+  const attachments: MailAttachmentSummary[] = parsed.attachments
+    .slice(0, MAIL_ATTACHMENT_LIMITS.maxSummaries)
+    .map((attachment) =>
+      normalizeAttachmentSummary({
+        filename: attachment.filename,
+        contentType: attachment.contentType,
+        size: attachment.size,
+      }),
+    );
+
   return {
     subject: parsed.subject?.trim() ?? '',
     body: truncateMailBody(text, maxChars),
@@ -157,6 +170,7 @@ async function parseMailSource({ source, maxChars }: ParseRequest): Promise<Pars
     date: parsed.date ?? null,
     messageId: parsed.messageId?.trim() ?? null,
     attachmentCount: parsed.attachments.length,
+    attachments,
   };
 }
 

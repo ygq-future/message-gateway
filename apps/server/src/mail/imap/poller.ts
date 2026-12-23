@@ -25,6 +25,7 @@ import { readAccountSecret } from './probe';
 import { getStoredGlobalMailProxyUrl, resolveMailProxyUrl } from '../proxy';
 import {
   ImapConnectionError,
+  type MailAttachmentSummary,
   type MailConnection,
   type MailConnectionFactory,
   type RawMailMessage,
@@ -483,15 +484,17 @@ export class MailPoller {
     message: RawMailMessage,
     parser: TaskWorker<ParseRequest, ParsedMailSummary>,
   ): Promise<CanonicalEvent> {
-    let subject = '';
+    const env = message.envelope;
+    let subject = env?.subject ?? '';
     let body = { content: '', truncated: false, originalLength: 0 };
-    let fromName: string | null = null;
-    let fromAddress: string | null = null;
-    let toName: string | null = null;
-    let toAddress: string | null = null;
-    let parsedDate: Date | null = null;
-    let messageId: string | null = null;
-    let attachmentCount = 0;
+    let fromName: string | null = env?.fromName ?? null;
+    let fromAddress: string | null = env?.fromAddress ?? null;
+    let toName: string | null = env?.toName ?? null;
+    let toAddress: string | null = env?.toAddress ?? null;
+    let parsedDate: Date | null = env?.date ?? null;
+    let messageId: string | null = env?.messageId ?? null;
+    let attachments: readonly MailAttachmentSummary[] = message.attachments ?? [];
+    let attachmentCount = message.attachmentCount ?? attachments.length;
     let parseError: string | null = null;
     let bodyHashes: MailBodyHashes | null = null;
 
@@ -504,21 +507,24 @@ export class MailPoller {
         uid: message.uid,
         size: message.size,
       });
-    } else {
+    } else if (message.source.byteLength > 0) {
       try {
         const parsed = await parser.run({
           source: message.source,
           maxChars: context.account.bodyMaxChars,
         });
-        subject = parsed.subject;
+        if (!subject && parsed.subject) subject = parsed.subject;
         body = parsed.body;
-        fromName = parsed.fromName;
-        fromAddress = parsed.fromAddress;
-        toName = parsed.toName;
-        toAddress = parsed.toAddress;
-        parsedDate = parsed.date;
-        messageId = parsed.messageId;
-        attachmentCount = parsed.attachmentCount;
+        fromName ??= parsed.fromName;
+        fromAddress ??= parsed.fromAddress;
+        toName ??= parsed.toName;
+        toAddress ??= parsed.toAddress;
+        parsedDate ??= parsed.date;
+        messageId ??= parsed.messageId;
+        if (message.attachments === undefined) {
+          attachments = parsed.attachments;
+          attachmentCount = parsed.attachmentCount;
+        }
         bodyHashes = parsed.bodyHashes;
       } catch (err) {
         // Infrastructure failures leave the cursor in place so the next poll retries the batch.
@@ -548,6 +554,7 @@ export class MailPoller {
       uidValidity: context.uidValidity,
       messageId,
       attachmentCount,
+      ...(attachments.length > 0 ? { attachments } : {}),
       size: message.size,
       truncated: body.truncated,
       originalLength: body.originalLength,

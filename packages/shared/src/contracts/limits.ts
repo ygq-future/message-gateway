@@ -56,7 +56,19 @@ export const DELIVERY_LIMITS = {
   messageContentMaxChars: 64 * 1024,
   telegramMaxChunkLength: 3_800,
   telegramRawPreSplitLength: 3_200,
+  pushVisibleAttachmentsMax: 3,
 } as const;
+
+export const MAIL_ATTACHMENT_LIMITS = {
+  maxSummaries: 50,
+  maxFilenameChars: 200,
+} as const;
+
+export interface MailAttachmentSummary {
+  filename: string;
+  contentType: string;
+  size: number | null;
+}
 
 export const AUDIT_LIMITS = {
   rawPayloadBodyCapBytes: 64 * 1024,
@@ -70,8 +82,8 @@ export const AUDIT_LIMITS = {
   dryRunRawBodyMaxChars: 256 * 1024,
 } as const;
 
-/** Parses a non-negative integer byte limit from env, falling back on invalid values and clamping to `[min, max]`. */
-export function parseBoundedByteEnv(
+/** Parses a non-negative integer limit from env, falling back on invalid values and clamping to `[min, max]`. */
+export function parseBoundedIntEnv(
   raw: string | undefined,
   fallback: number,
   min: number,
@@ -86,7 +98,7 @@ export function parseBoundedByteEnv(
 }
 
 export function resolveWebhookMaxBodyBytes(env: Record<string, string | undefined>): number {
-  return parseBoundedByteEnv(
+  return parseBoundedIntEnv(
     env['MG_WEBHOOK_MAX_BODY_BYTES'],
     INGRESS_LIMITS.webhookMaxBodyBytesDefault,
     INGRESS_LIMITS.webhookMaxBodyBytesMin,
@@ -95,7 +107,7 @@ export function resolveWebhookMaxBodyBytes(env: Record<string, string | undefine
 }
 
 export function resolveImapMaxMessageBytes(env: Record<string, string | undefined>): number {
-  return parseBoundedByteEnv(
+  return parseBoundedIntEnv(
     env['MG_IMAP_MAX_MESSAGE_BYTES'],
     INGRESS_LIMITS.imapMaxMessageBytesDefault,
     INGRESS_LIMITS.imapMaxMessageBytesMin,
@@ -116,7 +128,7 @@ export function resolveGuardWasmThreads(
     REDACTION_LIMITS.guardWasmThreadsDefaultCap,
     Math.max(REDACTION_LIMITS.guardWasmThreadsMin, Math.floor(safeCpus / 2)),
   );
-  return parseBoundedByteEnv(
+  return parseBoundedIntEnv(
     env['MG_GUARD_WASM_THREADS'],
     fallback,
     REDACTION_LIMITS.guardWasmThreadsMin,
