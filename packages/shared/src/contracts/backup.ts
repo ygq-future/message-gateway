@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { PROXY_URL_MAX_LENGTH } from '../proxy';
 
 export const BACKUP_FORMAT = 'message-gateway-backup' as const;
 export const BACKUP_VERSION = 1 as const;
@@ -167,6 +168,47 @@ export const backupPreviewRequestSchema = z.object({
 });
 export type BackupPreviewRequest = z.infer<typeof backupPreviewRequestSchema>;
 
+export const backupProxyOverrideSchema = z.object({
+  /** Global outbound proxy URL (`http://` or `https://`). Empty/null clears the global proxy (direct). */
+  globalProxyUrl: z.union([z.string().trim().max(PROXY_URL_MAX_LENGTH), z.null()]).optional(),
+  /** Rewrites imported `custom` proxy modes to `inherit` so all entries follow the global proxy. */
+  normalizeCustomToGlobal: z.boolean().default(true),
+});
+export type BackupProxyOverride = z.infer<typeof backupProxyOverrideSchema>;
+
+export const backupProxyTestRequestSchema = z.union([
+  z.object({
+    proxyUrl: z.string().trim().min(1).max(PROXY_URL_MAX_LENGTH),
+  }),
+  z.object({
+    useBackupGlobal: z.literal(true),
+    payload: z.string().min(1),
+    passphrase: backupPassphraseSchema,
+  }),
+]);
+export type BackupProxyTestRequest = z.infer<typeof backupProxyTestRequestSchema>;
+
+export interface BackupProxyTestResponse {
+  ok: boolean;
+  proxyUrl: string;
+  reachable: boolean;
+  latencyMs: number;
+  statusCode?: number;
+  error?: string;
+}
+
+export interface BackupPreviewProxySummary {
+  /** Redacted global proxy URL stored in the backup, if any. */
+  globalProxyUrl: string | null;
+  customCounts: {
+    mailAccounts: number;
+    providerAccounts: number;
+    aiProviders: number;
+    systemOne: boolean;
+  };
+  totalCustomCount: number;
+}
+
 export const backupImportRequestSchema = z.object({
   payload: z.string().min(1),
   passphrase: backupPassphraseSchema,
@@ -176,6 +218,7 @@ export const backupImportRequestSchema = z.object({
     .max(BACKUP_SECTION_IDS.length)
     .refine((ids) => new Set(ids).size === ids.length, 'Duplicate backup section ID'),
   mode: backupImportModeSchema.default('merge'),
+  proxyOverride: backupProxyOverrideSchema.optional(),
 });
 export type BackupImportRequest = z.infer<typeof backupImportRequestSchema>;
 
@@ -219,6 +262,7 @@ export interface BackupPreviewResponse {
   exportedAt: string;
   appVersion: string;
   sections: BackupPreviewSection[];
+  proxySummary?: BackupPreviewProxySummary;
 }
 
 export interface BackupSectionImportOutcome {
@@ -235,6 +279,8 @@ export interface BackupImportResponse {
   mode: BackupImportMode;
   restartRequired: boolean;
   outcomes: BackupSectionImportOutcome[];
+  globalProxyApplied?: boolean;
+  normalizedCustomProxyCount?: number;
 }
 
 export type BackupErrorCode =

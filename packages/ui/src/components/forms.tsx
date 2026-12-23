@@ -29,15 +29,15 @@ export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
 
 const BUTTON_VARIANTS: Record<ButtonVariant, string> = {
   primary:
-    'border-transparent bg-primary text-primary-fg hover:bg-primary-hover active:scale-[0.98] active:opacity-95 disabled:opacity-50 disabled:active:scale-100',
+    'border-transparent bg-primary text-primary-fg hover:bg-primary-hover active:scale-[0.97] active:opacity-95 data-[loading=true]:opacity-85 disabled:not-data-[loading=true]:opacity-50 disabled:not-data-[loading=true]:active:scale-100',
   secondary:
-    'border-border bg-subtle text-fg hover:border-border-strong hover:bg-elevated active:scale-[0.98] active:opacity-95 disabled:opacity-50 disabled:active:scale-100',
+    'border-border bg-subtle text-fg hover:border-border-strong hover:bg-elevated active:scale-[0.97] active:opacity-95 data-[loading=true]:opacity-85 disabled:not-data-[loading=true]:opacity-50 disabled:not-data-[loading=true]:active:scale-100',
   outline:
-    'border-border bg-surface text-fg hover:border-border-strong hover:bg-subtle active:scale-[0.98] active:opacity-95 disabled:opacity-50 disabled:active:scale-100',
+    'border-border bg-surface text-fg hover:border-border-strong hover:bg-subtle active:scale-[0.97] active:opacity-95 data-[loading=true]:opacity-85 disabled:not-data-[loading=true]:opacity-50 disabled:not-data-[loading=true]:active:scale-100',
   ghost:
-    'border-transparent bg-transparent text-fg-muted hover:bg-subtle hover:text-fg disabled:opacity-50',
+    'border-transparent bg-transparent text-fg-muted hover:bg-subtle hover:text-fg data-[loading=true]:opacity-85 disabled:not-data-[loading=true]:opacity-50',
   danger:
-    'border-transparent bg-danger text-accent-fg hover:opacity-90 active:scale-[0.98] active:opacity-85 disabled:opacity-50 disabled:active:scale-100',
+    'border-transparent bg-danger text-accent-fg hover:opacity-90 active:scale-[0.97] active:opacity-85 data-[loading=true]:opacity-85 disabled:not-data-[loading=true]:opacity-50 disabled:not-data-[loading=true]:active:scale-100',
 };
 
 const BUTTON_SIZES: Record<ButtonSize, string> = {
@@ -67,8 +67,9 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
       type={type}
       disabled={disabled || loading}
       aria-busy={loading || undefined}
+      data-loading={loading ? 'true' : undefined}
       className={cn(
-        'inline-flex shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-md border font-medium whitespace-nowrap transition-[color,background-color,border-color,opacity,box-shadow,scale] duration-150 ease-out select-none disabled:cursor-not-allowed',
+        'inline-flex shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-md border font-medium whitespace-nowrap transition-[color,background-color,border-color,opacity,box-shadow,scale] duration-100 ease-out select-none disabled:cursor-not-allowed',
         BUTTON_VARIANTS[variant],
         BUTTON_SIZES[size],
         className,

@@ -3,10 +3,19 @@ import {
   backupExportRequestSchema,
   backupImportRequestSchema,
   backupPreviewRequestSchema,
+  backupProxyTestRequestSchema,
+  type BackupProxyTestResponse,
 } from '@mg/shared/contracts';
 import type { Hono } from 'hono';
 import { BackupError } from '../backup/envelope';
-import { exportBackup, getBackupSummary, importBackup, previewBackup } from '../backup/service';
+import { probeHttpProxy } from '../backup/proxy-probe';
+import {
+  exportBackup,
+  getBackupGlobalProxyUrl,
+  getBackupSummary,
+  importBackup,
+  previewBackup,
+} from '../backup/service';
 import type { WebhookHubRuntime } from '../runtime';
 
 function backupFilename(nowMs: number): string {
@@ -18,8 +27,56 @@ export function registerAdminBackupRoutes(
   app: Hono,
   runtime: WebhookHubRuntime,
   onProxyChanged?: () => void,
+  probeProxy: (proxyUrl: string) => Promise<BackupProxyTestResponse> = probeHttpProxy,
 ): void {
   app.get('/api/backup/summary', (c) => c.json(getBackupSummary(runtime)));
+
+  app.post('/api/backup/proxy/test', async (c) => {
+    const rawBody = await readJsonBody(c);
+    if (rawBody === undefined) {
+      return c.json(
+        { ok: false, code: 'invalid_request', error: 'Invalid JSON request body' },
+        400,
+      );
+    }
+    const parsed = backupProxyTestRequestSchema.safeParse(rawBody);
+    if (!parsed.success) {
+      return c.json(
+        {
+          ok: false,
+          code: 'invalid_request',
+          error: 'Invalid proxy test request',
+          issues: formatZodIssues(parsed.error),
+        },
+        400,
+      );
+    }
+    if ('useBackupGlobal' in parsed.data) {
+      try {
+        const backupProxyUrl = await getBackupGlobalProxyUrl(
+          parsed.data.payload,
+          parsed.data.passphrase,
+        );
+        if (!backupProxyUrl) {
+          return c.json({
+            ok: true,
+            proxyUrl: '',
+            reachable: true,
+            latencyMs: 0,
+          });
+        }
+        const result = await probeProxy(backupProxyUrl);
+        return c.json(result);
+      } catch (err) {
+        if (err instanceof BackupError) {
+          return c.json({ ok: false, code: err.code, error: err.message }, err.httpStatus);
+        }
+        throw err;
+      }
+    }
+    const result = await probeProxy(parsed.data.proxyUrl);
+    return c.json(result);
+  });
 
   app.post('/api/backup/export', async (c) => {
     const rawBody = await readJsonBody(c);
@@ -116,6 +173,7 @@ export function registerAdminBackupRoutes(
         sections: parsed.data.sections,
         mode: parsed.data.mode,
         passphrase: parsed.data.passphrase,
+        proxyOverride: parsed.data.proxyOverride,
         onProxyChanged,
       });
       return c.json(result);

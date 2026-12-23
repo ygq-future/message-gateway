@@ -1,4 +1,10 @@
-import { APP_VERSION, GLOBAL_PROXY_SETTING_KEY } from '@mg/shared';
+import {
+  APP_VERSION,
+  GLOBAL_PROXY_SETTING_KEY,
+  preserveRedactedProxyUrl,
+  redactProxyCredentials,
+  validateHttpProxyUrl,
+} from '@mg/shared';
 import {
   BACKUP_FORMAT,
   BACKUP_SECTIONS,
@@ -7,8 +13,10 @@ import {
   type BackupCompatibilitySkipReason,
   type BackupImportMode,
   type BackupImportResponse,
+  type BackupPreviewProxySummary,
   type BackupPreviewResponse,
   type BackupPreviewSection,
+  type BackupProxyOverride,
   type BackupSectionId,
   type BackupSectionImportOutcome,
   type BackupSectionWarning,
@@ -27,7 +35,12 @@ import {
 } from '../network';
 import { ensureBuiltInRedactionRules } from '../redaction/rules';
 import type { WebhookHubRuntime } from '../runtime';
-import { GUARD_SETTINGS_SETTING_KEY, getGuardSettings } from '../settings';
+import {
+  GUARD_SETTINGS_SETTING_KEY,
+  SYSTEM_ONE_SETTING_KEY,
+  getGuardSettings,
+  setDefaultProxyUrl,
+} from '../settings';
 import {
   BackupError,
   openBackupEnvelope,
@@ -136,6 +149,83 @@ function detectGuardWarning(
     return 'guard_model_missing';
   }
   return undefined;
+}
+
+function readBackupGlobalProxyRaw(
+  sections: Partial<Record<BackupSectionId, unknown>>,
+): string | null {
+  const sys = sections.system_settings;
+  if (!sys || typeof sys !== 'object') return null;
+  const hubSettings = (sys as Record<string, unknown>).hubSettings;
+  if (!Array.isArray(hubSettings)) return null;
+  const entry = hubSettings.find(
+    (item) =>
+      typeof item === 'object' &&
+      item !== null &&
+      (item as Record<string, unknown>).key === GLOBAL_PROXY_SETTING_KEY,
+  ) as { value?: unknown } | undefined;
+  if (!entry || typeof entry.value !== 'string') return null;
+  const trimmed = entry.value.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
+function countCustomProxyRows(sectionData: unknown, field: string): number {
+  if (!sectionData || typeof sectionData !== 'object') return 0;
+  const rows = (sectionData as Record<string, unknown>)[field];
+  if (!Array.isArray(rows)) return 0;
+  let count = 0;
+  for (const row of rows) {
+    if (
+      typeof row === 'object' &&
+      row !== null &&
+      (row as Record<string, unknown>).proxy_mode === 'custom'
+    ) {
+      count += 1;
+    }
+  }
+  return count;
+}
+
+function hasSystemOneCustomProxy(sectionData: unknown): boolean {
+  if (!sectionData || typeof sectionData !== 'object') return false;
+  const hubSettings = (sectionData as Record<string, unknown>).hubSettings;
+  if (!Array.isArray(hubSettings)) return false;
+  const entry = hubSettings.find(
+    (item) =>
+      typeof item === 'object' &&
+      item !== null &&
+      (item as Record<string, unknown>).key === SYSTEM_ONE_SETTING_KEY,
+  ) as { value?: unknown } | undefined;
+  if (!entry || typeof entry.value !== 'object' || entry.value === null) return false;
+  return (entry.value as Record<string, unknown>).proxyMode === 'custom';
+}
+
+function summarizeBackupProxies(
+  sections: Partial<Record<BackupSectionId, unknown>>,
+): BackupPreviewProxySummary {
+  const rawGlobal = readBackupGlobalProxyRaw(sections);
+  const mailAccounts = countCustomProxyRows(sections.mail_accounts, 'mailAccounts');
+  const providerAccounts = countCustomProxyRows(sections.chat_channels, 'providerAccounts');
+  const aiProviders = countCustomProxyRows(sections.ai_config, 'aiProviders');
+  const systemOne = hasSystemOneCustomProxy(sections.ai_config);
+  return {
+    globalProxyUrl: rawGlobal ? redactProxyCredentials(rawGlobal) : null,
+    customCounts: { mailAccounts, providerAccounts, aiProviders, systemOne },
+    totalCustomCount: mailAccounts + providerAccounts + aiProviders + (systemOne ? 1 : 0),
+  };
+}
+
+function normalizeTableCustomProxies(rows: Array<Record<string, unknown>>): {
+  rows: Array<Record<string, unknown>>;
+  normalizedCount: number;
+} {
+  let normalizedCount = 0;
+  const next = rows.map((row) => {
+    if (row.proxy_mode !== 'custom') return row;
+    normalizedCount += 1;
+    return { ...row, proxy_mode: 'inherit', proxy_url: null };
+  });
+  return { rows: next, normalizedCount };
 }
 
 export function getBackupSummary(runtime: WebhookHubRuntime): BackupSummaryResponse {
@@ -286,6 +376,14 @@ export async function exportBackup(
   );
 }
 
+export async function getBackupGlobalProxyUrl(
+  rawText: string,
+  passphrase?: string,
+): Promise<string | null> {
+  const { sections } = await openBackupEnvelope(rawText, passphrase);
+  return readBackupGlobalProxyRaw(sections);
+}
+
 export async function previewBackup(
   runtime: WebhookHubRuntime,
   rawText: string,
@@ -343,6 +441,7 @@ export async function previewBackup(
     exportedAt: envelope.exportedAt,
     appVersion: envelope.appVersion,
     sections: previewSections,
+    proxySummary: summarizeBackupProxies(sections),
   };
 }
 
@@ -353,6 +452,7 @@ export async function importBackup(
     sections: readonly BackupSectionId[];
     mode: BackupImportMode;
     passphrase?: string;
+    proxyOverride?: BackupProxyOverride;
     onProxyChanged?: () => void;
   },
 ): Promise<BackupImportResponse> {
@@ -364,11 +464,32 @@ export async function importBackup(
   const interfaces = runtime.network.state().interfaces;
   const outcomes: BackupSectionImportOutcome[] = [];
   const selected = new Set(options.sections);
+  const normalizeCustomToGlobal = options.proxyOverride?.normalizeCustomToGlobal ?? false;
+
+  let overrideGlobalProxy: string | null | undefined;
+  if (options.proxyOverride && options.proxyOverride.globalProxyUrl !== undefined) {
+    const rawCandidate = options.proxyOverride.globalProxyUrl;
+    if (rawCandidate === null || rawCandidate.trim().length === 0) {
+      overrideGlobalProxy = null;
+    } else {
+      const backupGlobal = readBackupGlobalProxyRaw(sections);
+      const resolved = preserveRedactedProxyUrl(rawCandidate, backupGlobal);
+      if (!resolved) {
+        throw new BackupError('invalid_request', 'Global proxy URL is invalid or incomplete', 400);
+      }
+      const checked = validateHttpProxyUrl(resolved, { label: 'Global proxy URL' });
+      if (!checked.ok) {
+        throw new BackupError('invalid_request', checked.error, 400);
+      }
+      overrideGlobalProxy = checked.url;
+    }
+  }
 
   let proxyTouched = false;
   let guardTouched = false;
   let redactionTouched = false;
   let networkTouched = false;
+  let normalizedCustomProxyCount = 0;
 
   const replaceTables = (tables: readonly string[]) => {
     if (options.mode !== 'replace') return;
@@ -402,24 +523,24 @@ export async function importBackup(
       }
       case 'mail_accounts': {
         replaceTables(['mail_accounts']);
-        const count = insertTableRows(
-          client,
-          'mail_accounts',
-          parseTableArray(record.mailAccounts, 'mailAccounts'),
-          encryptKey,
-        );
+        const parsedRows = parseTableArray(record.mailAccounts, 'mailAccounts');
+        const normalized = normalizeCustomToGlobal
+          ? normalizeTableCustomProxies(parsedRows)
+          : { rows: parsedRows, normalizedCount: 0 };
+        normalizedCustomProxyCount += normalized.normalizedCount;
+        const count = insertTableRows(client, 'mail_accounts', normalized.rows, encryptKey);
         proxyTouched = true;
         outcomes.push({ id, status: 'imported', importedCount: count });
         return;
       }
       case 'chat_channels': {
         replaceTables(['channel_bindings', 'channel_aliases', 'provider_accounts']);
-        const n1 = insertTableRows(
-          client,
-          'provider_accounts',
-          parseTableArray(record.providerAccounts, 'providerAccounts'),
-          encryptKey,
-        );
+        const parsedAccounts = parseTableArray(record.providerAccounts, 'providerAccounts');
+        const normalized = normalizeCustomToGlobal
+          ? normalizeTableCustomProxies(parsedAccounts)
+          : { rows: parsedAccounts, normalizedCount: 0 };
+        normalizedCustomProxyCount += normalized.normalizedCount;
+        const n1 = insertTableRows(client, 'provider_accounts', normalized.rows, encryptKey);
         const n2 = insertTableRows(
           client,
           'channel_aliases',
@@ -432,6 +553,7 @@ export async function importBackup(
           parseTableArray(record.channelBindings, 'channelBindings'),
           encryptKey,
         );
+        if (normalized.normalizedCount > 0) proxyTouched = true;
         outcomes.push({ id, status: 'imported', importedCount: n1 + n2 + n3 });
         return;
       }
@@ -470,16 +592,42 @@ export async function importBackup(
         if (options.mode === 'replace') {
           deleteSettingKeys(client, WEBHOOK_HUB_SYSTEM_SETTINGS_TABLE, AI_SETTING_KEYS);
         }
-        const n1 = insertTableRows(
-          client,
-          'ai_providers',
-          parseTableArray(record.aiProviders, 'aiProviders'),
-          encryptKey,
-        );
+        const parsedProviders = parseTableArray(record.aiProviders, 'aiProviders');
+        const normalized = normalizeCustomToGlobal
+          ? normalizeTableCustomProxies(parsedProviders)
+          : { rows: parsedProviders, normalizedCount: 0 };
+        normalizedCustomProxyCount += normalized.normalizedCount;
+        const n1 = insertTableRows(client, 'ai_providers', normalized.rows, encryptKey);
         const settingsRows = parseSettingArray(record.hubSettings, 'ai_config.hubSettings');
         for (const row of settingsRows) {
+          if (
+            normalizeCustomToGlobal &&
+            row.key === SYSTEM_ONE_SETTING_KEY &&
+            typeof row.value === 'object' &&
+            row.value !== null &&
+            (row.value as Record<string, unknown>).proxyMode === 'custom'
+          ) {
+            normalizedCustomProxyCount += 1;
+            proxyTouched = true;
+            writeSettingRow(
+              client,
+              WEBHOOK_HUB_SYSTEM_SETTINGS_TABLE,
+              {
+                ...row,
+                value: {
+                  ...(row.value as Record<string, unknown>),
+                  proxyMode: 'inherit',
+                  proxyUrl: null,
+                },
+              },
+              encryptKey,
+              nowIso,
+            );
+            continue;
+          }
           writeSettingRow(client, WEBHOOK_HUB_SYSTEM_SETTINGS_TABLE, row, encryptKey, nowIso);
         }
+        if (normalized.normalizedCount > 0) proxyTouched = true;
         outcomes.push({ id, status: 'imported', importedCount: n1 + settingsRows.length });
         return;
       }
@@ -492,7 +640,10 @@ export async function importBackup(
         const chatRows = parseSettingArray(record.chatSettings, 'system_settings.chatSettings');
         let warning: BackupSectionWarning | undefined;
         for (const row of hubRows) {
-          if (row.key === GLOBAL_PROXY_SETTING_KEY) proxyTouched = true;
+          if (row.key === GLOBAL_PROXY_SETTING_KEY) {
+            proxyTouched = true;
+            if (overrideGlobalProxy !== undefined) continue;
+          }
           if (row.key === GUARD_SETTINGS_SETTING_KEY) {
             guardTouched = true;
             const parsed = guardSettingsSchema.safeParse(row.value);
@@ -639,6 +790,10 @@ export async function importBackup(
     for (const id of IMPORT_APPLY_ORDER) {
       if (selected.has(id)) applySection(id);
     }
+    if (overrideGlobalProxy !== undefined) {
+      setDefaultProxyUrl(runtime.db, overrideGlobalProxy, nowMs, encryptKey);
+      proxyTouched = true;
+    }
   });
 
   client.run('PRAGMA foreign_keys = OFF');
@@ -665,5 +820,7 @@ export async function importBackup(
     mode: options.mode,
     restartRequired: networkTouched ? runtime.network.state().restartRequired : false,
     outcomes,
+    ...(overrideGlobalProxy !== undefined ? { globalProxyApplied: true } : {}),
+    ...(normalizeCustomToGlobal ? { normalizedCustomProxyCount } : {}),
   };
 }

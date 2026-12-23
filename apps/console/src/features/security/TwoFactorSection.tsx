@@ -53,6 +53,7 @@ export function TwoFactorSection({ onSignedOutAll }: { onSignedOutAll?: () => vo
 
   const handleStartSetup = async (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (submitting) return;
     setError(null);
     setSubmitting(true);
     try {
@@ -68,6 +69,7 @@ export function TwoFactorSection({ onSignedOutAll }: { onSignedOutAll?: () => vo
 
   const handleConfirmSetup = async (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (submitting) return;
     setError(null);
     setSubmitting(true);
     try {
@@ -90,6 +92,7 @@ export function TwoFactorSection({ onSignedOutAll }: { onSignedOutAll?: () => vo
 
   const handleDisable = async (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (submitting) return;
     setError(null);
     setSubmitting(true);
     try {
@@ -107,6 +110,7 @@ export function TwoFactorSection({ onSignedOutAll }: { onSignedOutAll?: () => vo
 
   const handleRegen = async (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (submitting) return;
     setError(null);
     setSubmitting(true);
     try {
@@ -212,7 +216,7 @@ export function TwoFactorSection({ onSignedOutAll }: { onSignedOutAll?: () => vo
       {mode === 'idle' && status ? (
         <div className="flex flex-wrap gap-2">
           {!status.enabled ? (
-            <Button type="button" size="sm" onClick={() => setMode('setup')}>
+            <Button type="button" size="sm" variant="primary" onClick={() => setMode('setup')}>
               {t('hub.settings.twoFactor.enableBtn')}
             </Button>
           ) : (
@@ -269,10 +273,16 @@ export function TwoFactorSection({ onSignedOutAll }: { onSignedOutAll?: () => vo
             </p>
           ) : null}
           <div className="flex gap-2">
-            <Button type="submit" size="sm" loading={submitting}>
+            <Button type="submit" size="sm" variant="primary" loading={submitting}>
               {t('hub.settings.twoFactor.startSetup')}
             </Button>
-            <Button type="button" size="sm" variant="outline" onClick={resetForm}>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={submitting}
+              onClick={resetForm}
+            >
               {t('common.action.cancel')}
             </Button>
           </div>
@@ -328,10 +338,20 @@ export function TwoFactorSection({ onSignedOutAll }: { onSignedOutAll?: () => vo
             </p>
           ) : null}
           <div className="flex gap-2">
-            <Button type="submit" size="sm" loading={submitting}>
-              {t('hub.settings.twoFactor.confirmEnable')}
+            <Button type="submit" size="sm" variant="primary" loading={submitting}>
+              {t(
+                submitting
+                  ? 'hub.settings.twoFactor.enabling'
+                  : 'hub.settings.twoFactor.confirmEnable',
+              )}
             </Button>
-            <Button type="button" size="sm" variant="outline" onClick={resetForm}>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={submitting}
+              onClick={resetForm}
+            >
               {t('common.action.cancel')}
             </Button>
           </div>
@@ -378,14 +398,29 @@ export function TwoFactorSection({ onSignedOutAll }: { onSignedOutAll?: () => vo
             </p>
           ) : null}
           <div className="flex gap-2">
-            <Button type="submit" size="sm" loading={submitting}>
+            <Button
+              type="submit"
+              size="sm"
+              variant={mode === 'disable' ? 'danger' : 'primary'}
+              loading={submitting}
+            >
               {t(
                 mode === 'disable'
-                  ? 'hub.settings.twoFactor.confirmDisable'
-                  : 'hub.settings.twoFactor.confirmRegen',
+                  ? submitting
+                    ? 'hub.settings.twoFactor.disabling'
+                    : 'hub.settings.twoFactor.confirmDisable'
+                  : submitting
+                    ? 'hub.settings.twoFactor.regenerating'
+                    : 'hub.settings.twoFactor.confirmRegen',
               )}
             </Button>
-            <Button type="button" size="sm" variant="outline" onClick={resetForm}>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={submitting}
+              onClick={resetForm}
+            >
               {t('common.action.cancel')}
             </Button>
           </div>

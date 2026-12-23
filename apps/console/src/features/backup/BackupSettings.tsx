@@ -9,6 +9,7 @@ import {
   type BackupImportMode,
   type BackupImportResponse,
   type BackupPreviewResponse,
+  type BackupProxyTestResponse,
   type BackupSectionGroup,
   type BackupSectionId,
   type BackupSectionSummaryItem,
@@ -21,6 +22,7 @@ import {
   ConfirmDialog,
   Dialog,
   FormField,
+  Input,
   PASSWORD_MANAGER_IGNORE,
   RadioGroup,
   SecretInput,
@@ -28,7 +30,7 @@ import {
   useI18n,
   useToast,
 } from '@mg/ui';
-import { CheckCircle2, Download, FileUp, Lock, Upload } from 'lucide-react';
+import { CheckCircle2, Download, FileUp, Lock, Network, Upload } from 'lucide-react';
 import { backupApi } from '../../api/backup';
 import { HubApiError, formatTimestamp } from '../../api/http';
 
@@ -125,6 +127,18 @@ export function BackupSettings() {
   const [importMode, setImportMode] = useState<BackupImportMode>('merge');
   const [importing, setImporting] = useState(false);
   const [confirmReplaceOpen, setConfirmReplaceOpen] = useState(false);
+  const [confirmProxyFailOpen, setConfirmProxyFailOpen] = useState(false);
+  const previewSeqRef = useRef(0);
+  const [backupProxyChecking, setBackupProxyChecking] = useState(false);
+  const [backupProxyStatus, setBackupProxyStatus] = useState<BackupProxyTestResponse | null>(null);
+  const [proxyReconfigEnabled, setProxyReconfigEnabled] = useState(false);
+  const [importGlobalProxyUrl, setImportGlobalProxyUrl] = useState('');
+  const [normalizeCustomProxies, setNormalizeCustomProxies] = useState(true);
+  const [testingProxy, setTestingProxy] = useState(false);
+  const [proxyTestResult, setProxyTestResult] = useState<{
+    testedUrl: string;
+    response: BackupProxyTestResponse;
+  } | null>(null);
   const [importResult, setImportResult] = useState<BackupImportResponse | null>(null);
   const [dragging, setDragging] = useState(false);
 
@@ -237,6 +251,7 @@ export function BackupSettings() {
   };
 
   const clearImportFile = useCallback(() => {
+    previewSeqRef.current += 1;
     setFileName(null);
     setRawPayload(null);
     setImportPassphrase('');
@@ -246,6 +261,13 @@ export function BackupSettings() {
     setPreviewError(null);
     setImportSelected(new Set());
     setImportResult(null);
+    setBackupProxyChecking(false);
+    setBackupProxyStatus(null);
+    setProxyReconfigEnabled(false);
+    setImportGlobalProxyUrl('');
+    setNormalizeCustomProxies(true);
+    setProxyTestResult(null);
+    setConfirmProxyFailOpen(false);
     if (fileInputRef.current) fileInputRef.current.value = '';
   }, []);
 
@@ -263,6 +285,38 @@ export function BackupSettings() {
         setImportSelected(
           new Set(result.sections.filter((section) => section.compatible).map((s) => s.id)),
         );
+        const seq = ++previewSeqRef.current;
+        setImportGlobalProxyUrl('');
+        setNormalizeCustomProxies(true);
+        setProxyTestResult(null);
+        setProxyReconfigEnabled(false);
+        setBackupProxyStatus(null);
+        if (result.proxySummary?.globalProxyUrl) {
+          setBackupProxyChecking(true);
+          void backupApi
+            .testBackupProxy(payload, passphrase)
+            .then((probe) => {
+              if (previewSeqRef.current !== seq) return;
+              setBackupProxyStatus(probe);
+              setProxyReconfigEnabled(!probe.ok);
+            })
+            .catch((probeErr: unknown) => {
+              if (previewSeqRef.current !== seq) return;
+              setBackupProxyStatus({
+                ok: false,
+                proxyUrl: result.proxySummary?.globalProxyUrl ?? '',
+                reachable: false,
+                latencyMs: 0,
+                error: probeErr instanceof Error ? probeErr.message : String(probeErr),
+              });
+              setProxyReconfigEnabled(true);
+            })
+            .finally(() => {
+              if (previewSeqRef.current === seq) setBackupProxyChecking(false);
+            });
+        } else {
+          setBackupProxyChecking(false);
+        }
       } catch (err) {
         if (err instanceof HubApiError && err.code === 'passphrase_required') {
           setPreview(null);
@@ -330,16 +384,51 @@ export function BackupSettings() {
     if (file) void loadBackupFile(file);
   };
 
+  const runProxyTest = async (urlToTest: string): Promise<BackupProxyTestResponse | null> => {
+    const trimmed = urlToTest.trim();
+    if (!trimmed) {
+      setProxyTestResult(null);
+      return null;
+    }
+    setTestingProxy(true);
+    try {
+      const response = await backupApi.testProxy(trimmed);
+      setProxyTestResult({ testedUrl: trimmed, response });
+      return response;
+    } catch (err) {
+      const response: BackupProxyTestResponse = {
+        ok: false,
+        proxyUrl: trimmed,
+        reachable: false,
+        latencyMs: 0,
+        error: err instanceof Error ? err.message : String(err),
+      };
+      setProxyTestResult({ testedUrl: trimmed, response });
+      return response;
+    } finally {
+      setTestingProxy(false);
+    }
+  };
+
   const performImport = async () => {
     if (!rawPayload || importSelected.size === 0) return;
     setImporting(true);
     setPreviewError(null);
+    const trimmedProxy = importGlobalProxyUrl.trim();
     try {
       const result = await backupApi.importBackup({
         payload: rawPayload,
         sections: [...importSelected],
         mode: importMode,
         ...(importPassphrase ? { passphrase: importPassphrase } : {}),
+        ...(proxyReconfigEnabled
+          ? {
+              proxyOverride: {
+                globalProxyUrl: trimmedProxy.length > 0 ? trimmedProxy : null,
+                normalizeCustomToGlobal: normalizeCustomProxies,
+              },
+            }
+          : {}),
       });
       setImportResult(result);
       toast.notify({
@@ -352,19 +441,36 @@ export function BackupSettings() {
     } finally {
       setImporting(false);
       setConfirmReplaceOpen(false);
+      setConfirmProxyFailOpen(false);
     }
   };
 
-  const onClickImport = () => {
-    if (importSelected.size === 0) {
-      setPreviewError(t('hub.backup.importEmptySelection'));
-      return;
-    }
+  const continueImportAfterProxyCheck = () => {
     if (importMode === 'replace') {
       setConfirmReplaceOpen(true);
       return;
     }
     void performImport();
+  };
+
+  const onClickImport = async () => {
+    if (importSelected.size === 0) {
+      setPreviewError(t('hub.backup.importEmptySelection'));
+      return;
+    }
+    const trimmedProxy = importGlobalProxyUrl.trim();
+    if (proxyReconfigEnabled && trimmedProxy.length > 0) {
+      const cachedOk =
+        proxyTestResult?.testedUrl === trimmedProxy && proxyTestResult.response.ok === true;
+      if (!cachedOk) {
+        const result = await runProxyTest(trimmedProxy);
+        if (!result?.ok) {
+          setConfirmProxyFailOpen(true);
+          return;
+        }
+      }
+    }
+    continueImportAfterProxyCheck();
   };
 
   const skipLabel = (reason: BackupCompatibilitySkipReason, detail?: string) =>
@@ -633,6 +739,120 @@ export function BackupSettings() {
               ))}
             </div>
 
+            <div className="flex flex-col gap-2.5 rounded-md border border-border bg-surface p-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="inline-flex items-center gap-1.5">
+                  <Checkbox
+                    checked={proxyReconfigEnabled}
+                    onCheckedChange={setProxyReconfigEnabled}
+                    label={t('hub.backup.proxy.title')}
+                  />
+                  <Network className="size-3.5 shrink-0 text-fg-muted" aria-hidden="true" />
+                </div>
+                {(preview.proxySummary?.totalCustomCount ?? 0) > 0 ? (
+                  <Badge tone="warning">
+                    {t('hub.backup.proxy.customBadge', {
+                      count: preview.proxySummary?.totalCustomCount ?? 0,
+                    })}
+                  </Badge>
+                ) : null}
+              </div>
+
+              {backupProxyChecking ? (
+                <p role="status" className="pl-6 text-xs text-fg-muted">
+                  {t('hub.backup.proxy.checkingBackup')}
+                </p>
+              ) : backupProxyStatus ? (
+                <p
+                  role="status"
+                  className={`pl-6 text-xs ${
+                    backupProxyStatus.ok ? 'text-success' : 'text-warning'
+                  }`}
+                >
+                  {backupProxyStatus.ok
+                    ? t('hub.backup.proxy.backupOk', { ms: backupProxyStatus.latencyMs })
+                    : t('hub.backup.proxy.backupFailed', {
+                        error: backupProxyStatus.error ?? 'Unknown error',
+                      })}
+                </p>
+              ) : null}
+
+              {proxyReconfigEnabled ? (
+                <div className="flex flex-col gap-2.5 pl-6">
+                  <FormField
+                    label={t('hub.backup.proxy.globalUrlLabel')}
+                    hint={t('hub.backup.proxy.globalUrlHint')}
+                  >
+                    {({ id, describedBy }) => (
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Input
+                          id={id}
+                          type="url"
+                          mono
+                          aria-describedby={describedBy}
+                          value={importGlobalProxyUrl}
+                          onChange={(event) => {
+                            setImportGlobalProxyUrl(event.target.value);
+                            setProxyTestResult(null);
+                          }}
+                          placeholder={t('hub.backup.proxy.globalUrlPlaceholder')}
+                          autoCorrect="off"
+                          autoCapitalize="none"
+                          spellCheck={false}
+                          className="min-w-60 flex-1"
+                        />
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          loading={testingProxy}
+                          disabled={importGlobalProxyUrl.trim().length === 0}
+                          onClick={() => void runProxyTest(importGlobalProxyUrl)}
+                        >
+                          {t(
+                            testingProxy
+                              ? 'hub.backup.proxy.testingBtn'
+                              : 'hub.backup.proxy.testBtn',
+                          )}
+                        </Button>
+                      </div>
+                    )}
+                  </FormField>
+
+                  {preview.proxySummary?.globalProxyUrl ? (
+                    <p className="font-mono text-[11px] text-fg-muted">
+                      {t('hub.backup.proxy.backupHint', {
+                        url: preview.proxySummary.globalProxyUrl,
+                      })}
+                    </p>
+                  ) : null}
+
+                  {proxyTestResult && proxyTestResult.testedUrl === importGlobalProxyUrl.trim() ? (
+                    <p
+                      role="status"
+                      className={`text-xs ${
+                        proxyTestResult.response.ok ? 'text-success' : 'text-danger'
+                      }`}
+                    >
+                      {proxyTestResult.response.ok
+                        ? t('hub.backup.proxy.testOk', {
+                            ms: proxyTestResult.response.latencyMs,
+                          })
+                        : t('hub.backup.proxy.testFailed', {
+                            error: proxyTestResult.response.error ?? 'Unknown error',
+                          })}
+                    </p>
+                  ) : null}
+
+                  <Checkbox
+                    checked={normalizeCustomProxies}
+                    onCheckedChange={setNormalizeCustomProxies}
+                    label={t('hub.backup.proxy.normalizeLabel')}
+                  />
+                </div>
+              ) : null}
+            </div>
+
             <div className="flex flex-col gap-2">
               <span className="text-xs font-medium text-fg">
                 {t('hub.backup.importMode.label')}
@@ -651,10 +871,10 @@ export function BackupSettings() {
             <div>
               <Button
                 size="sm"
-                loading={importing}
+                loading={importing || testingProxy}
                 disabled={importSelected.size === 0}
                 leadingIcon={<Upload className="size-3.5" />}
-                onClick={onClickImport}
+                onClick={() => void onClickImport()}
               >
                 {t('hub.backup.action.import')}
               </Button>
@@ -670,6 +890,13 @@ export function BackupSettings() {
             </div>
             {importResult.restartRequired ? (
               <p className="text-xs text-warning">{t('hub.backup.restartRequired')}</p>
+            ) : null}
+            {(importResult.normalizedCustomProxyCount ?? 0) > 0 ? (
+              <p className="text-xs text-fg-muted">
+                {t('hub.backup.proxy.normalizedSummary', {
+                  count: importResult.normalizedCustomProxyCount ?? 0,
+                })}
+              </p>
             ) : null}
             <div className="flex flex-col gap-1.5">
               {importResult.outcomes.map((outcome) => (
@@ -766,6 +993,22 @@ export function BackupSettings() {
           ) : null}
         </form>
       </Dialog>
+
+      <ConfirmDialog
+        open={confirmProxyFailOpen}
+        onOpenChange={setConfirmProxyFailOpen}
+        title={t('hub.backup.proxy.confirmContinueTitle')}
+        description={t('hub.backup.proxy.confirmContinueDesc', {
+          error: proxyTestResult?.response.error ?? 'Unknown error',
+        })}
+        confirmLabel={t('hub.backup.proxy.confirmContinueAction')}
+        variant="danger"
+        loading={importing}
+        onConfirm={() => {
+          setConfirmProxyFailOpen(false);
+          continueImportAfterProxyCheck();
+        }}
+      />
 
       <ConfirmDialog
         open={confirmReplaceOpen}

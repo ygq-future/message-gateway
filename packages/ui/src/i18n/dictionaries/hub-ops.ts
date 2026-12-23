@@ -168,6 +168,7 @@ export const hubOpsZhCn = {
   'settings.twoFactor.verifyPlaceholder': '6 位动态码或恢复码',
   'settings.twoFactor.totpPlaceholder': '输入 6 位动态码',
   'settings.twoFactor.confirmEnable': '确认启用',
+  'settings.twoFactor.enabling': '启用中…',
   'settings.twoFactor.enabledToast': '两步验证已启用，请妥善保存恢复码',
   'settings.twoFactor.disabledToast': '两步验证已停用',
   'settings.twoFactor.regenToast': '已生成新恢复码，旧恢复码已失效',
@@ -176,7 +177,9 @@ export const hubOpsZhCn = {
   'settings.twoFactor.recoveryCopy': '复制全部恢复码',
   'settings.twoFactor.recoveryDone': '我已保存',
   'settings.twoFactor.confirmDisable': '确认停用',
+  'settings.twoFactor.disabling': '停用中…',
   'settings.twoFactor.confirmRegen': '确认重置',
+  'settings.twoFactor.regenerating': '重置中…',
 
   // Ingress network
   'network.title': '网络与访问',
@@ -425,6 +428,7 @@ export const hubOpsEnUs = {
   'settings.twoFactor.verifyPlaceholder': '6-digit code or recovery code',
   'settings.twoFactor.totpPlaceholder': 'Enter 6-digit code',
   'settings.twoFactor.confirmEnable': 'Confirm & enable',
+  'settings.twoFactor.enabling': 'Enabling…',
   'settings.twoFactor.enabledToast': '2FA enabled. Save your recovery codes now.',
   'settings.twoFactor.disabledToast': '2FA disabled',
   'settings.twoFactor.regenToast': 'New recovery codes generated. Previous codes are invalidated.',
@@ -434,7 +438,9 @@ export const hubOpsEnUs = {
   'settings.twoFactor.recoveryCopy': 'Copy all codes',
   'settings.twoFactor.recoveryDone': 'I have saved them',
   'settings.twoFactor.confirmDisable': 'Confirm disable',
+  'settings.twoFactor.disabling': 'Disabling…',
   'settings.twoFactor.confirmRegen': 'Confirm regenerate',
+  'settings.twoFactor.regenerating': 'Regenerating…',
 
   // Ingress network
   'network.title': 'Network & access',

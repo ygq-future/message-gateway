@@ -81,6 +81,25 @@ export const hubBackupZhCn = {
   'backup.section.admin_2fa': '管理员两步验证（2FA）',
   'backup.section.history_messages': '历史消息、投递记录与游标',
   'backup.section.ai_failures': 'AI 失败诊断记录',
+  'backup.proxy.title': '更换全局代理',
+  'backup.proxy.checkingBackup': '正在检测备份中的全局代理…',
+  'backup.proxy.backupOk': '备份中的全局代理可用（{ms} ms），可直接导入。',
+  'backup.proxy.backupFailed': '备份中的全局代理不可用（{error}），建议在下方更换新的全局代理。',
+  'backup.proxy.globalUrlLabel': '全局代理地址',
+  'backup.proxy.globalUrlHint': '留空表示直连；仅填写全局代理，避免沿用旧机器的失效地址。',
+  'backup.proxy.globalUrlPlaceholder': 'http://127.0.0.1:7890（留空为直连）',
+  'backup.proxy.backupHint': '备份内全局代理：{url}',
+  'backup.proxy.normalizeLabel': '将备份中的自定义代理统一改为全局代理',
+  'backup.proxy.customBadge': '{count} 处自定义代理',
+  'backup.proxy.testBtn': '检测代理',
+  'backup.proxy.testingBtn': '检测中…',
+  'backup.proxy.testOk': '代理可用（{ms} ms）',
+  'backup.proxy.testFailed': '代理不可用：{error}',
+  'backup.proxy.normalizedSummary': '已将 {count} 处自定义代理统一改为全局代理。',
+  'backup.proxy.confirmContinueTitle': '代理检测未通过，确定继续导入？',
+  'backup.proxy.confirmContinueDesc':
+    '当前代理检测失败：{error}。继续导入后，收信、发信与 AI 请求可能立即失败并产生错误日志。',
+  'backup.proxy.confirmContinueAction': '仍要继续导入',
 } as const;
 
 export const hubBackupEnUs = {
@@ -172,4 +191,25 @@ export const hubBackupEnUs = {
   'backup.section.admin_2fa': 'Admin two-factor auth (2FA)',
   'backup.section.history_messages': 'History messages, deliveries & cursors',
   'backup.section.ai_failures': 'AI failure diagnostics',
+  'backup.proxy.title': 'Replace global proxy',
+  'backup.proxy.checkingBackup': 'Checking global proxy from backup…',
+  'backup.proxy.backupOk': 'Global proxy from backup is reachable ({ms} ms). Ready to import.',
+  'backup.proxy.backupFailed':
+    'Global proxy from backup is unavailable ({error}). Please enter a new global proxy below.',
+  'backup.proxy.globalUrlLabel': 'Global proxy URL',
+  'backup.proxy.globalUrlHint':
+    'Leave blank for direct connection. Set only the global proxy to avoid stale addresses from the source host.',
+  'backup.proxy.globalUrlPlaceholder': 'http://127.0.0.1:7890 (blank for direct)',
+  'backup.proxy.backupHint': 'Proxy in backup: {url}',
+  'backup.proxy.normalizeLabel': 'Switch all custom proxies in backup to global proxy',
+  'backup.proxy.customBadge': '{count} custom proxies',
+  'backup.proxy.testBtn': 'Test proxy',
+  'backup.proxy.testingBtn': 'Testing…',
+  'backup.proxy.testOk': 'Proxy reachable ({ms} ms)',
+  'backup.proxy.testFailed': 'Proxy unavailable: {error}',
+  'backup.proxy.normalizedSummary': 'Switched {count} custom proxies to inherit the global proxy.',
+  'backup.proxy.confirmContinueTitle': 'Proxy check failed. Import anyway?',
+  'backup.proxy.confirmContinueDesc':
+    'Proxy check failed: {error}. Importing now may cause mail, chat, and AI workers to fail immediately and log errors.',
+  'backup.proxy.confirmContinueAction': 'Import anyway',
 } as const;

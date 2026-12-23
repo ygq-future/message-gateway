@@ -3,6 +3,8 @@ import type {
   BackupImportMode,
   BackupImportResponse,
   BackupPreviewResponse,
+  BackupProxyOverride,
+  BackupProxyTestResponse,
   BackupSectionId,
   BackupSummaryResponse,
 } from '@mg/shared/contracts';
@@ -49,11 +51,29 @@ export const backupApi = {
       body: JSON.stringify({ payload, ...(passphrase ? { passphrase } : {}) }),
     }),
 
+  testProxy: (proxyUrl: string) =>
+    requestJson<BackupProxyTestResponse>('/api/backup/proxy/test', {
+      method: 'POST',
+      body: JSON.stringify({ proxyUrl }),
+    }),
+
+  testBackupProxy: (payload: string, passphrase?: string) =>
+    requestJson<BackupProxyTestResponse>('/api/backup/proxy/test', {
+      method: 'POST',
+      ignoreUnauthorizedCodes: ['passphrase_required', 'invalid_passphrase'],
+      body: JSON.stringify({
+        useBackupGlobal: true,
+        payload,
+        ...(passphrase ? { passphrase } : {}),
+      }),
+    }),
+
   importBackup: (params: {
     payload: string;
     passphrase?: string;
     sections: BackupSectionId[];
     mode: BackupImportMode;
+    proxyOverride?: BackupProxyOverride;
   }) =>
     requestJson<BackupImportResponse>('/api/backup/import', {
       method: 'POST',
@@ -63,6 +83,7 @@ export const backupApi = {
         sections: params.sections,
         mode: params.mode,
         ...(params.passphrase ? { passphrase: params.passphrase } : {}),
+        ...(params.proxyOverride ? { proxyOverride: params.proxyOverride } : {}),
       }),
     }),
 };

@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { Hono } from 'hono';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -28,7 +29,9 @@ import {
   setMessageRetentionDays,
   setSystemOneConfig,
 } from '../src/settings';
+import { probeHttpProxy } from '../src/backup/proxy-probe';
 import { exportBackup, getBackupSummary, importBackup, previewBackup } from '../src/backup/service';
+import { registerAdminBackupRoutes } from '../src/routes/admin-backup';
 import { mailAccountProxyAad } from '../src/mail/accounts';
 import { mailAccountSecretAad } from '../src/mail/imap/probe';
 import { providerAccountProxyAad, providerAccountSecretAad } from '../src/chat/providers/types';
@@ -716,6 +719,290 @@ describe('backup & restore', () => {
       expect(importRes.status).toBe(200);
       const importBody = (await importRes.json()) as BackupImportResponse;
       expect(importBody.ok).toBe(true);
+    } finally {
+      env.cleanup();
+    }
+  });
+
+  test('summarizes custom proxies, overrides global proxy, and normalizes custom modes to inherit', async () => {
+    const src = createTestEnv(SOURCE_KEY);
+    const dst = createTestEnv(TARGET_KEY);
+    try {
+      const nowIso = '2026-12-22T08:00:00.000Z';
+      setDefaultProxyUrl(
+        src.runtime.db,
+        'http://user:pass@old-proxy.local:7890',
+        Date.now(),
+        SOURCE_KEY,
+      );
+
+      src.runtime.db.client
+        .query(
+          `INSERT INTO mail_accounts (
+            id, name, provider_preset, email_address, imap_host, imap_port, imap_secure,
+            username, secret_enc, auth_type, hub_source_key, folders_json, poll_interval_seconds,
+            first_sync_policy, latest_n, body_max_chars, enabled, proxy_mode, proxy_url, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?),
+                   (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(
+          'mail-custom',
+          'Custom Mail',
+          'custom',
+          'a@example.com',
+          'imap.example.com',
+          993,
+          1,
+          'a@example.com',
+          encryptSecret(
+            JSON.stringify({ password: 'secret-a' }),
+            SOURCE_KEY,
+            mailAccountSecretAad('mail-custom'),
+          ),
+          'password',
+          'mail-collector',
+          '["INBOX"]',
+          300,
+          'future_only',
+          10,
+          8000,
+          1,
+          'custom',
+          encryptStoredProxyUrl(
+            'http://127.0.0.1:1080',
+            SOURCE_KEY,
+            mailAccountProxyAad('mail-custom'),
+          ),
+          nowIso,
+          nowIso,
+          'mail-direct',
+          'Direct Mail',
+          'custom',
+          'b@example.com',
+          'imap.lan',
+          993,
+          1,
+          'b@example.com',
+          encryptSecret(
+            JSON.stringify({ password: 'secret-b' }),
+            SOURCE_KEY,
+            mailAccountSecretAad('mail-direct'),
+          ),
+          'password',
+          'mail-collector',
+          '["INBOX"]',
+          300,
+          'future_only',
+          10,
+          8000,
+          1,
+          'direct',
+          null,
+          nowIso,
+          nowIso,
+        );
+
+      src.runtime.db.client
+        .query(
+          `INSERT INTO provider_accounts
+           (id, provider_type, name, enabled, config_json, secret_enc, proxy_mode, proxy_url, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(
+          'prov-custom',
+          'telegram',
+          'TG Bot',
+          1,
+          '{}',
+          encryptSecret('tg-token', SOURCE_KEY, providerAccountSecretAad('prov-custom')),
+          'custom',
+          encryptStoredProxyUrl(
+            'http://127.0.0.1:1081',
+            SOURCE_KEY,
+            providerAccountProxyAad('prov-custom'),
+          ),
+          nowIso,
+          nowIso,
+        );
+
+      createAiProvider(
+        src.runtime.db,
+        {
+          name: 'Custom AI',
+          baseUrl: 'https://api.example.com/v1',
+          model: 'gpt-4o-mini',
+          apiKey: 'sk-test',
+          enabled: true,
+          priority: 1,
+          timeoutMs: 10_000,
+          proxyMode: 'custom',
+          proxyUrl: 'http://127.0.0.1:1082',
+        },
+        SOURCE_KEY,
+      );
+
+      setSystemOneConfig(
+        src.runtime.db,
+        {
+          enabled: false,
+          proxyMode: 'custom',
+          proxyUrl: 'http://127.0.0.1:1083',
+        },
+        SOURCE_KEY,
+      );
+
+      const rawJson = JSON.stringify(
+        await exportBackup(src.runtime, {
+          sections: ['mail_accounts', 'chat_channels', 'ai_config', 'system_settings'],
+          passphrase: TEST_PASSPHRASE,
+        }),
+      );
+
+      const preview = await previewBackup(dst.runtime, rawJson, TEST_PASSPHRASE);
+      expect(preview.proxySummary).toEqual({
+        globalProxyUrl: 'http://***@old-proxy.local:7890',
+        customCounts: {
+          mailAccounts: 1,
+          providerAccounts: 1,
+          aiProviders: 1,
+          systemOne: true,
+        },
+        totalCustomCount: 4,
+      });
+
+      let proxyChangedCalls = 0;
+      const result = await importBackup(dst.runtime, rawJson, {
+        sections: ['mail_accounts', 'chat_channels', 'ai_config'],
+        mode: 'merge',
+        passphrase: TEST_PASSPHRASE,
+        proxyOverride: {
+          globalProxyUrl: 'http://127.0.0.1:7890',
+          normalizeCustomToGlobal: true,
+        },
+        onProxyChanged: () => {
+          proxyChangedCalls += 1;
+        },
+      });
+
+      expect(result.globalProxyApplied).toBe(true);
+      expect(result.normalizedCustomProxyCount).toBe(4);
+      expect(proxyChangedCalls).toBe(1);
+      expect(getDefaultProxyUrl(dst.runtime.db, TARGET_KEY)).toBe('http://127.0.0.1:7890');
+
+      const mailCustom = dst.runtime.db.client
+        .query('SELECT proxy_mode, proxy_url FROM mail_accounts WHERE id = ?')
+        .get('mail-custom') as { proxy_mode: string; proxy_url: string | null };
+      expect(mailCustom).toEqual({ proxy_mode: 'inherit', proxy_url: null });
+
+      const mailDirect = dst.runtime.db.client
+        .query('SELECT proxy_mode, proxy_url FROM mail_accounts WHERE id = ?')
+        .get('mail-direct') as { proxy_mode: string; proxy_url: string | null };
+      expect(mailDirect).toEqual({ proxy_mode: 'direct', proxy_url: null });
+
+      const prov = dst.runtime.db.client
+        .query('SELECT proxy_mode, proxy_url FROM provider_accounts WHERE id = ?')
+        .get('prov-custom') as { proxy_mode: string; proxy_url: string | null };
+      expect(prov).toEqual({ proxy_mode: 'inherit', proxy_url: null });
+
+      const aiProviders = listAiProviders(dst.runtime.db, TARGET_KEY);
+      expect(aiProviders[0]?.proxyMode).toBe('inherit');
+      expect(aiProviders[0]?.proxyUrl).toBeNull();
+
+      const sysOne = getSystemOneConfig(dst.runtime.db, TARGET_KEY);
+      expect(sysOne.proxyMode).toBe('inherit');
+      expect(sysOne.proxyUrl).toBeNull();
+
+      // Passing null explicitly overrides the backup's old global proxy to direct.
+      await importBackup(dst.runtime, rawJson, {
+        sections: ['system_settings'],
+        mode: 'merge',
+        passphrase: TEST_PASSPHRASE,
+        proxyOverride: { globalProxyUrl: null, normalizeCustomToGlobal: true },
+      });
+      expect(getDefaultProxyUrl(dst.runtime.db, TARGET_KEY)).toBeNull();
+    } finally {
+      src.cleanup();
+      dst.cleanup();
+    }
+  });
+
+  test('probeHttpProxy reports invalid URLs, unreachable ports, HTTP 407, and success', async () => {
+    const invalid = await probeHttpProxy('ftp://bad-proxy:21');
+    expect(invalid.ok).toBe(false);
+    expect(invalid.reachable).toBe(false);
+
+    // Bind and immediately close a local port to get a deterministically unreachable endpoint.
+    const tmp = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response('ok') });
+    const closedPort = tmp.port;
+    await tmp.stop(true);
+    const dead = await probeHttpProxy(`http://127.0.0.1:${closedPort}`, { tcpTimeoutMs: 500 });
+    expect(dead.ok).toBe(false);
+    expect(dead.reachable).toBe(false);
+
+    const live = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response('ok') });
+    try {
+      const authRequired = await probeHttpProxy(`http://127.0.0.1:${live.port}`, {
+        fetchImpl: () => Promise.resolve(new Response(null, { status: 407 })),
+      });
+      expect(authRequired.ok).toBe(false);
+      expect(authRequired.reachable).toBe(true);
+      expect(authRequired.statusCode).toBe(407);
+
+      const ok = await probeHttpProxy(`http://127.0.0.1:${live.port}`, {
+        fetchImpl: () => Promise.resolve(new Response(null, { status: 204 })),
+      });
+      expect(ok.ok).toBe(true);
+      expect(ok.reachable).toBe(true);
+      expect(ok.statusCode).toBe(204);
+    } finally {
+      await live.stop(true);
+    }
+  });
+
+  test('POST /api/backup/proxy/test probes decrypted backup global proxy without leaking secrets', async () => {
+    const env = createTestEnv(SOURCE_KEY);
+    try {
+      setDefaultProxyUrl(
+        env.runtime.db,
+        'http://u:secret-pw@127.0.0.1:7890',
+        Date.now(),
+        SOURCE_KEY,
+      );
+      const payload = JSON.stringify(
+        await exportBackup(env.runtime, {
+          sections: ['system_settings'],
+          passphrase: TEST_PASSPHRASE,
+        }),
+      );
+
+      const app = new Hono();
+      let probedUrl: string | undefined;
+      registerAdminBackupRoutes(app, env.runtime, undefined, (url) => {
+        probedUrl = url;
+        return Promise.resolve({
+          ok: true,
+          proxyUrl: 'http://***@127.0.0.1:7890',
+          reachable: true,
+          latencyMs: 12,
+          statusCode: 204,
+        });
+      });
+
+      const res = await app.request('/api/backup/proxy/test', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          useBackupGlobal: true,
+          payload,
+          passphrase: TEST_PASSPHRASE,
+        }),
+      });
+      expect(res.status).toBe(200);
+      expect(probedUrl).toBe('http://u:secret-pw@127.0.0.1:7890');
+      const body = (await res.json()) as { ok: boolean; proxyUrl: string; latencyMs: number };
+      expect(body.ok).toBe(true);
+      expect(body.proxyUrl).toBe('http://***@127.0.0.1:7890');
+      expect(body.latencyMs).toBe(12);
     } finally {
       env.cleanup();
     }
