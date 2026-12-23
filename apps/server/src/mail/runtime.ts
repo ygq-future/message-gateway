@@ -44,6 +44,8 @@ export interface CreateMailCollectorRuntimeOptions {
   imapConnectionTimeoutMs?: number;
   /** IMAP socket inactivity timeout in ms. */
   imapSocketTimeoutMs?: number;
+  /** Hard byte limit enforced per raw IMAP message before downloading its body. */
+  imapMaxMessageBytes?: number;
   /** Emitted whenever mailbox monitoring state changes. */
   onMonitoringChange?: (monitoring: Record<string, MailMonitoring>) => void;
   /** Emitted whenever a poll log entry is persisted. */
@@ -89,6 +91,9 @@ export function createMailCollectorRuntime(
         : {}),
       ...(options?.imapSocketTimeoutMs !== undefined
         ? { socketTimeoutMs: options.imapSocketTimeoutMs }
+        : {}),
+      ...(options?.imapMaxMessageBytes !== undefined
+        ? { maxMessageBytes: options.imapMaxMessageBytes }
         : {}),
     });
 

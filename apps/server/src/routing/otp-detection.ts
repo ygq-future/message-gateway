@@ -1,10 +1,11 @@
 import type { CanonicalEvent } from '@mg/shared';
+import { AI_INPUT_WINDOW, PRE_SCREEN_LIMITS } from '@mg/shared/contracts';
 
-export const TRUSTED_OTP_MAX_CONTENT_CHARS = 600;
+export const TRUSTED_OTP_MAX_CONTENT_CHARS = PRE_SCREEN_LIMITS.trustedOtpMaxContentChars;
 
-const ESCALATION_HEAD_CHARS = 3200;
-const ESCALATION_TAIL_CHARS = 800;
-const ESCALATION_MAX_CHARS = ESCALATION_HEAD_CHARS + ESCALATION_TAIL_CHARS;
+const ESCALATION_HEAD_CHARS = AI_INPUT_WINDOW.headChars;
+const ESCALATION_TAIL_CHARS = AI_INPUT_WINDOW.tailChars;
+const ESCALATION_MAX_CHARS = AI_INPUT_WINDOW.maxChars;
 
 /**
  * Hard non-authentication indicators (marketing, coupons, orders, pickups, CI runs).

@@ -1,12 +1,18 @@
 import { DEFAULT_PUSH, renderTemplate, type CanonicalEvent } from '@mg/shared';
-import { aiCategoryZh, knownAiCategory } from '@mg/shared/contracts';
-import { DEFAULT_PUSH_LOCALE, PUSH_LOCALES, type PushLocale } from '@mg/shared/contracts';
+import {
+  aiCategoryZh,
+  DELIVERY_LIMITS,
+  DEFAULT_PUSH_LOCALE,
+  knownAiCategory,
+  PUSH_LOCALES,
+  type PushLocale,
+} from '@mg/shared/contracts';
 import { allowedSourceUrlsInText, isUnrelatedLink, messageUrls } from '../ai/restore';
 import type { AiPatch, AiUrgency } from '../ai/types';
 import { detectTrustedOtpCode } from './otp-detection';
 import type { RoutingRule } from './types';
 
-export const MESSAGE_CONTENT_MAX_CHARS = 64 * 1024;
+export const MESSAGE_CONTENT_MAX_CHARS = DELIVERY_LIMITS.messageContentMaxChars;
 
 /** Language of the locally rendered push body (AI text keeps its own configured language). */
 export { PUSH_LOCALES, type PushLocale };

@@ -1,6 +1,7 @@
 import { DEFAULT_HMAC_TOLERANCE_SECONDS, DEFAULT_LISTEN_HOST, DEFAULT_PORTS } from '../defaults';
 import type { MailDedupSettings } from './index';
 import type { GuardSettings } from './guard';
+import { AUDIT_LIMITS, REDACTION_LIMITS } from './limits';
 
 /**
  * Browser-safe configuration defaults for the Webhook Hub.
@@ -60,14 +61,14 @@ export const MESSAGE_RETENTION_OPTIONS = [7, 30, 90] as const;
 
 /* ------------------------------------------------------------------- audit */
 
-export const RAW_PAYLOAD_BODY_CAP_BYTES = 64 * 1024;
-export const AUDIT_TEXT_MAX_CHARS = 64 * 1024;
-export const AUDIT_HEADER_MAX_ENTRIES = 64;
-export const AUDIT_HEADER_VALUE_MAX_CHARS = 512;
-export const AUDIT_MAX_REDACTION_HITS = 2_000;
-export const AUDIT_METADATA_MAX_STRING_CHARS = 4_000;
-export const AUDIT_METADATA_MAX_ITEMS = 100;
-export const AUDIT_METADATA_MAX_DEPTH = 6;
+export const RAW_PAYLOAD_BODY_CAP_BYTES = AUDIT_LIMITS.rawPayloadBodyCapBytes;
+export const AUDIT_TEXT_MAX_CHARS = AUDIT_LIMITS.textMaxChars;
+export const AUDIT_HEADER_MAX_ENTRIES = AUDIT_LIMITS.headerMaxEntries;
+export const AUDIT_HEADER_VALUE_MAX_CHARS = AUDIT_LIMITS.headerValueMaxChars;
+export const AUDIT_MAX_REDACTION_HITS = AUDIT_LIMITS.maxRedactionHits;
+export const AUDIT_METADATA_MAX_STRING_CHARS = AUDIT_LIMITS.metadataMaxStringChars;
+export const AUDIT_METADATA_MAX_ITEMS = AUDIT_LIMITS.metadataMaxItems;
+export const AUDIT_METADATA_MAX_DEPTH = AUDIT_LIMITS.metadataMaxDepth;
 /** Bounds on untrusted display text surfaced in audit lists. */
 export const AUDIT_PREVIEW_LIMITS = {
   subjectChars: 160,
@@ -109,7 +110,7 @@ export const defaultGuardSettings = {
   idleMs: 300_000,
 } as const satisfies GuardSettings;
 
-export const GUARD_TEST_LIMIT = 2_000;
+export const GUARD_TEST_LIMIT = REDACTION_LIMITS.guardTestMaxChars;
 /** A failed model load or inference is not retried for this long, keeping CPU off the hot path. */
 export const GUARD_RETRY_COOLDOWN_MS = 30_000;
 
@@ -210,4 +211,4 @@ export const MAIL_ROUTE_REASON_MAX_CHARS = 300;
 /* ----------------------------------------------------------------- dry run */
 
 export const DEFAULT_DRY_RUN_AI_MODE = 'mock';
-export const DRY_RUN_RAW_BODY_MAX_CHARS = 256 * 1024;
+export const DRY_RUN_RAW_BODY_MAX_CHARS = AUDIT_LIMITS.dryRunRawBodyMaxChars;

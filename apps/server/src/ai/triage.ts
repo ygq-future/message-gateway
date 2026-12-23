@@ -1,22 +1,23 @@
 import {
   AI_CATEGORIES,
+  AI_INPUT_WINDOW,
   AI_POLICY_DEFAULTS,
   ignoreTerms,
   type AiPolicy,
 } from '@mg/shared/contracts';
 import { extractJsonObject, parseAiPatch } from './parsing';
 import { requestChatCompletionDetailed } from './openai-client';
-export const AI_INPUT_HEAD_CHARS = 3200;
-export const AI_INPUT_TAIL_CHARS = 800;
-export const AI_INPUT_OVERLAP_CHARS = 200;
-export const AI_INPUT_MAX_CHARS = AI_INPUT_HEAD_CHARS + AI_INPUT_TAIL_CHARS;
+export const AI_INPUT_HEAD_CHARS = AI_INPUT_WINDOW.headChars;
+export const AI_INPUT_TAIL_CHARS = AI_INPUT_WINDOW.tailChars;
+export const AI_INPUT_OVERLAP_CHARS = AI_INPUT_WINDOW.overlapChars;
+export const AI_INPUT_MAX_CHARS = AI_INPUT_WINDOW.maxChars;
 export const AI_REDACTION_WINDOW = {
-  headChars: AI_INPUT_HEAD_CHARS,
-  tailChars: AI_INPUT_TAIL_CHARS,
-  overlapChars: AI_INPUT_OVERLAP_CHARS,
+  headChars: AI_INPUT_WINDOW.headChars,
+  tailChars: AI_INPUT_WINDOW.tailChars,
+  overlapChars: AI_INPUT_WINDOW.overlapChars,
 } as const;
 
-const PLACEHOLDER_TOKEN_RE = /\{\{[A-Z][A-Z0-9_]*_[0-9a-f]{12}\}\}/g;
+const PLACEHOLDER_TOKEN_RE = /\{\{[A-Z][A-Z0-9_]*_[0-9a-f]{12,64}\}\}/g;
 
 /**
  * Keeps a 3200-character head and 800-character tail of the outbound AI input without splitting
@@ -24,7 +25,7 @@ const PLACEHOLDER_TOKEN_RE = /\{\{[A-Z][A-Z0-9_]*_[0-9a-f]{12}\}\}/g;
  */
 export function truncateForAi(text: string): string {
   if (text.length <= AI_INPUT_MAX_CHARS) return text;
-  let headEnd = AI_INPUT_HEAD_CHARS;
+  let headEnd: number = AI_INPUT_HEAD_CHARS;
   let tailStart = text.length - AI_INPUT_TAIL_CHARS;
   PLACEHOLDER_TOKEN_RE.lastIndex = 0;
   for (const match of text.matchAll(PLACEHOLDER_TOKEN_RE)) {

@@ -3,6 +3,7 @@ import { DEFAULT_PUSH } from '@mg/shared/defaults';
 import {
   AI_DEFAULTS,
   AI_LIMITS,
+  AI_OUTPUT_LIMITS,
   isAiResponseLanguagePreset,
   type AiResponseLanguagePreset,
 } from '@mg/shared/contracts';
@@ -91,22 +92,24 @@ export const aiPatchSchema = z.object({
     .string()
     .trim()
     .min(1)
-    .max(64)
+    .max(AI_OUTPUT_LIMITS.categoryMaxChars)
     .catch('other')
     .default('other')
     .transform((value): string => normalizeAiCategory(value)),
   /** Short structured headline; optional so older prompts keep working. */
   title: z
     .preprocess(
-      (value) => (typeof value === 'string' ? value.slice(0, 200) : value),
-      z.string().max(200),
+      (value) =>
+        typeof value === 'string' ? value.slice(0, AI_OUTPUT_LIMITS.titleMaxChars) : value,
+      z.string().max(AI_OUTPUT_LIMITS.titleMaxChars),
     )
     .catch('')
     .default(''),
   summary: z
     .preprocess(
-      (value) => (typeof value === 'string' ? value.slice(0, 4000) : value),
-      z.string().max(4000),
+      (value) =>
+        typeof value === 'string' ? value.slice(0, AI_OUTPUT_LIMITS.summaryMaxChars) : value,
+      z.string().max(AI_OUTPUT_LIMITS.summaryMaxChars),
     )
     .catch('')
     .default(''),
@@ -114,8 +117,9 @@ export const aiPatchSchema = z.object({
   actions: actionsSchema.catch([]).default([]),
   reason: z
     .preprocess(
-      (value) => (typeof value === 'string' ? value.slice(0, 2000) : value),
-      z.string().max(2000),
+      (value) =>
+        typeof value === 'string' ? value.slice(0, AI_OUTPUT_LIMITS.reasonMaxChars) : value,
+      z.string().max(AI_OUTPUT_LIMITS.reasonMaxChars),
     )
     .catch('')
     .default(''),

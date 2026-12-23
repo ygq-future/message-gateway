@@ -1,3 +1,5 @@
+import { DELIVERY_LIMITS } from '@mg/shared/contracts';
+
 /**
  * Browser-safe configuration defaults for chat-gateway.
  *
@@ -53,8 +55,8 @@ export const PROVIDER_DEFAULTS = {
   qqTokenUrl: 'https://api.bot.qq.com/app/getAppAccessToken',
   qqTokenEarlyRefreshMs: 60_000,
   telegramApiBaseUrl: 'https://api.telegram.org',
-  telegramMaxChunkLength: 3_800,
-  telegramRawPreSplitLength: 3_200,
+  telegramMaxChunkLength: DELIVERY_LIMITS.telegramMaxChunkLength,
+  telegramRawPreSplitLength: DELIVERY_LIMITS.telegramRawPreSplitLength,
   /** Provider error text captured for diagnostics before truncation. */
   errorMessageMaxChars: 300,
 } as const;

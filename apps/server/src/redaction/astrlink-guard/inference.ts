@@ -7,6 +7,7 @@
  * the build embedded (`--asset`) and points `env.wasm.wasmPaths` at them.
  */
 
+import { REDACTION_LIMITS } from '@mg/shared/contracts';
 import { serveTasks } from '@mg/shared/task-worker';
 import { join } from 'node:path';
 import * as ort from 'onnxruntime-web';
@@ -31,8 +32,8 @@ export interface GuardModel {
   release(): Promise<void>;
 }
 
-export const GUARD_WINDOW_TOKENS = 512;
-export const GUARD_WINDOW_OVERLAP = 128;
+export const GUARD_WINDOW_TOKENS = REDACTION_LIMITS.guardWindowTokens;
+export const GUARD_WINDOW_OVERLAP = REDACTION_LIMITS.guardWindowOverlapTokens;
 /** `<s>` and `</s>` occupy two of the model's 512 positions. */
 export const GUARD_WINDOW_CONTENT = GUARD_WINDOW_TOKENS - 2;
 const GUARD_RULE_ID = 'astrlink-guard';

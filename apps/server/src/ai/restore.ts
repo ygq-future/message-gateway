@@ -1,5 +1,6 @@
 import type { PlaceholderVault } from '../redaction/placeholder-vault';
 import type { FieldRedactionReport } from '../redaction/types';
+import { scanUrls, type UrlMatch } from '../redaction/url-compaction';
 import type { AiPatch } from './types';
 
 export interface RestoredAiPatch {
@@ -8,35 +9,7 @@ export interface RestoredAiPatch {
   corrupted: string[];
 }
 
-export interface ConfirmationLinkMatch {
-  url: string;
-  start: number;
-  end: number;
-}
-
-const URL_TOKEN_RE = /https?:\/\/[A-Za-z0-9\-._~:/?#@!$&()*+,;=%]+/gi;
-
-function hasUnbalancedClosingParen(url: string): boolean {
-  let balance = 0;
-  for (let i = 0; i < url.length; i += 1) {
-    const ch = url[i];
-    if (ch === '(') balance += 1;
-    else if (ch === ')') balance -= 1;
-  }
-  return balance < 0;
-}
-
-function trimTrailingUrlPunctuation(raw: string): string {
-  let url = raw;
-  while (url.length > 0) {
-    if (/[.,;:!?]$/.test(url) || (url.endsWith(')') && hasUnbalancedClosingParen(url))) {
-      url = url.slice(0, -1);
-      continue;
-    }
-    break;
-  }
-  return url;
-}
+export type ConfirmationLinkMatch = UrlMatch;
 
 const CONFIRMATION_CONTEXT_RE =
   /\b(?:confirm\w*|verif\w*|activat\w*|validat\w*|reset\s+password|set\s+password|sign[-\s]?in|log[-\s]?in|magic\s+link|accept\s+invitation|email\s+address)\b|确认|验证|激活|绑定|重置密码|登录链接|确认邮箱|验证邮箱/i;
@@ -75,12 +48,8 @@ function contextBeforeUrl(text: string, urlStart: number): string {
   return sameLine;
 }
 
-export function* messageUrls(text: string): Generator<ConfirmationLinkMatch> {
-  for (const match of text.matchAll(URL_TOKEN_RE)) {
-    const url = trimTrailingUrlPunctuation(match[0]);
-    if (url.length === 0) continue;
-    yield { url, start: match.index, end: match.index + url.length };
-  }
+export function messageUrls(text: string): Generator<ConfirmationLinkMatch> {
+  return scanUrls(text);
 }
 
 /**

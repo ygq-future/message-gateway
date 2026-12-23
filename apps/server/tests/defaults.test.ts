@@ -1,18 +1,22 @@
 import { describe, expect, it } from 'bun:test';
 import { DEFAULT_PORTS } from '@mg/shared';
 import {
+  AI_INPUT_WINDOW,
   DEFAULT_MESSAGE_TEMPLATE,
   DEFAULT_SOURCE_RATE_LIMIT,
+  INGRESS_LIMITS,
   NETWORK_DEFAULTS,
   ROUTING_RULE_DEFAULTS,
   SOURCE_AUTH_DEFAULTS,
   SOURCE_DEFAULTS,
   SOURCE_REPLY_DEFAULTS,
 } from '@mg/shared/contracts';
+import { AI_INPUT_HEAD_CHARS, AI_INPUT_MAX_CHARS, AI_INPUT_TAIL_CHARS } from '../src/ai/triage';
 import { routingRules, sources } from '../src/db/schema';
 import { buildIngressNetworkState } from '../src/network';
 import { routingRuleInputSchema } from '../src/routing/types';
 import { sourceDefinitionSchema } from '../src/sources/config';
+import { createTestRuntime } from './testing';
 
 /**
  * The defaults module is the single source of truth: the API schemas and the Drizzle columns must
@@ -79,5 +83,33 @@ describe('centralized configuration defaults', () => {
     expect(sources.dedupWindowSeconds.default).toBe(SOURCE_DEFAULTS.dedupWindowSeconds);
     expect(routingRules.priority.default).toBe(ROUTING_RULE_DEFAULTS.priority);
     expect(routingRules.mode.default).toBe(ROUTING_RULE_DEFAULTS.mode);
+  });
+
+  it('aligns AI window exports and reads bounded MG_WEBHOOK_MAX_BODY_BYTES from env', () => {
+    expect(AI_INPUT_HEAD_CHARS).toBe(AI_INPUT_WINDOW.headChars);
+    expect(AI_INPUT_TAIL_CHARS).toBe(AI_INPUT_WINDOW.tailChars);
+    expect(AI_INPUT_MAX_CHARS).toBe(AI_INPUT_WINDOW.maxChars);
+
+    const previous = Bun.env.MG_WEBHOOK_MAX_BODY_BYTES;
+    try {
+      Bun.env.MG_WEBHOOK_MAX_BODY_BYTES = '2097152';
+      const overridden = createTestRuntime();
+      try {
+        expect(overridden.webhookMaxBodyBytes).toBe(2_097_152);
+      } finally {
+        overridden.close();
+      }
+
+      Bun.env.MG_WEBHOOK_MAX_BODY_BYTES = '9999999999';
+      const clamped = createTestRuntime();
+      try {
+        expect(clamped.webhookMaxBodyBytes).toBe(INGRESS_LIMITS.webhookMaxBodyBytesMax);
+      } finally {
+        clamped.close();
+      }
+    } finally {
+      if (previous === undefined) delete Bun.env.MG_WEBHOOK_MAX_BODY_BYTES;
+      else Bun.env.MG_WEBHOOK_MAX_BODY_BYTES = previous;
+    }
   });
 });

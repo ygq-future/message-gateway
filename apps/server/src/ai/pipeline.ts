@@ -25,7 +25,7 @@ import {
   resolveQualifiedAiProviders,
 } from './providers';
 import { includeVerificationDetails, restoreAiPatch } from './restore';
-import { triageModule } from './triage';
+import { AI_REDACTION_WINDOW, triageModule } from './triage';
 import {
   classifyAiError,
   type AiExchangeRecorder,
@@ -227,7 +227,12 @@ export async function runAiPipeline(
       const detector = options.detector ?? new RegexDetector(listEnabledRedactionRules(handle));
       activeVault = new PlaceholderVault();
       vault = activeVault;
-      const built = await buildAiSafeEvent(options.event, detector, activeVault);
+      const built = await buildAiSafeEvent(
+        options.event,
+        detector,
+        activeVault,
+        AI_REDACTION_WINDOW,
+      );
       aiSafeEvent = built.aiSafeEvent;
       reports = built.reports;
     }

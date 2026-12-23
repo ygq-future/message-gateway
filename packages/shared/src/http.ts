@@ -1,7 +1,8 @@
 import type { Context, MiddlewareHandler } from 'hono';
 import type { z } from 'zod';
+import { INGRESS_LIMITS } from './contracts/limits';
 
-export const DEFAULT_OUTBOUND_MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
+export const DEFAULT_OUTBOUND_MAX_RESPONSE_BYTES = INGRESS_LIMITS.outboundMaxResponseBytes;
 export const ADMIN_CONSOLE_CSP =
   "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
 

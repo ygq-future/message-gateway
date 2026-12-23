@@ -1,3 +1,4 @@
+import { INGRESS_LIMITS, resolveImapMaxMessageBytes } from '@mg/shared/contracts';
 import { AuthenticationFailure, ImapFlow, type StatusQuery } from 'imapflow';
 import { MAIL_DIAGNOSTICS_LIMITS, MAIL_IMAP_DEFAULTS } from '../defaults';
 import { redactProxyCredentials } from '../proxy';
@@ -12,7 +13,7 @@ import {
   type RawMailMessage,
 } from './types';
 
-export const DEFAULT_IMAP_MAX_MESSAGE_BYTES = 10 * 1024 * 1024;
+export const DEFAULT_IMAP_MAX_MESSAGE_BYTES = INGRESS_LIMITS.imapMaxMessageBytesDefault;
 
 const TLS_ERROR_CODES: Record<string, true> = {
   DEPTH_ZERO_SELF_SIGNED_CERT: true,
@@ -183,6 +184,7 @@ function readStatusError(status: unknown): unknown {
 
 class ImapFlowConnection implements MailConnection {
   private readonly client: ImapFlow;
+  private readonly maxMessageBytes: number;
   private currentFolder: string | null = null;
   private onChange?: () => void;
   private pendingChange = false;
@@ -192,8 +194,9 @@ class ImapFlowConnection implements MailConnection {
     return this.idleConfirmed && this.client.idling && this.client.usable && !!this.onChange;
   }
 
-  constructor(client: ImapFlow) {
+  constructor(client: ImapFlow, maxMessageBytes = DEFAULT_IMAP_MAX_MESSAGE_BYTES) {
     this.client = client;
+    this.maxMessageBytes = maxMessageBytes;
     client.on('exists', ({ count, prevCount }) => {
       if (count <= prevCount) return;
       // EXISTS can arrive during the initial FETCH, before the cursor has been committed.
@@ -347,7 +350,7 @@ class ImapFlowConnection implements MailConnection {
             : typeof meta.internalDate === 'string'
               ? new Date(meta.internalDate)
               : null;
-        if (size !== null && size > DEFAULT_IMAP_MAX_MESSAGE_BYTES) {
+        if (size !== null && size > this.maxMessageBytes) {
           result.push({
             uid: meta.uid,
             emailId: meta.emailId,
@@ -373,7 +376,7 @@ class ImapFlowConnection implements MailConnection {
             throw new Error('IMAP server returned a message without a valid UID');
           }
           if (message.uid < fromUidInclusive || message.uid > toUidInclusive) continue;
-          if (message.source.byteLength > DEFAULT_IMAP_MAX_MESSAGE_BYTES) {
+          if (message.source.byteLength > this.maxMessageBytes) {
             result.push({
               uid: message.uid,
               emailId: message.emailId,
@@ -427,6 +430,7 @@ class ImapFlowConnection implements MailConnection {
 export interface CreateImapConnectionFactoryOptions {
   connectionTimeoutMs?: number;
   socketTimeoutMs?: number;
+  maxMessageBytes?: number;
 }
 
 /**
@@ -439,6 +443,7 @@ export function createImapConnectionFactory(
   const connectionTimeoutMs =
     options?.connectionTimeoutMs ?? MAIL_IMAP_DEFAULTS.connectionTimeoutMs;
   const socketTimeoutMs = options?.socketTimeoutMs ?? MAIL_IMAP_DEFAULTS.socketTimeoutMs;
+  const maxMessageBytes = options?.maxMessageBytes ?? resolveImapMaxMessageBytes(Bun.env);
 
   return {
     async connect(config: ImapConnectConfig): Promise<MailConnection> {
@@ -466,7 +471,7 @@ export function createImapConnectionFactory(
         client.close();
         throw toImapConnectionError(err, 'connection_failed');
       }
-      return new ImapFlowConnection(client);
+      return new ImapFlowConnection(client, maxMessageBytes);
     },
   };
 }

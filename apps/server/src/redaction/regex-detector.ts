@@ -1,10 +1,11 @@
+import { REDACTION_LIMITS } from '@mg/shared/contracts';
 import { compileSafePattern } from './regex-safety';
 import type { RedactionRule } from './rules';
 import type { DetectedSpan, RuleValidator, SyncRedactionDetector } from './types';
 import { isValidCnIdCard, isValidLuhn } from './validators';
 
-export const MAX_SCAN_TEXT_LENGTH = 250_000;
-export const MAX_MATCHES_PER_RULE = 500;
+export const MAX_SCAN_TEXT_LENGTH = REDACTION_LIMITS.maxScanTextLength;
+export const MAX_MATCHES_PER_RULE = REDACTION_LIMITS.maxMatchesPerRule;
 
 export class RedactionInputTooLargeError extends Error {
   constructor(length: number, limit: number) {

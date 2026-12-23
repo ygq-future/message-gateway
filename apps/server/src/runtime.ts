@@ -1,4 +1,4 @@
-import { DEFAULT_PORTS, DEFAULT_WEBHOOK_MAX_BODY_BYTES } from '@mg/shared/defaults';
+import { DEFAULT_PORTS } from '@mg/shared/defaults';
 import path from 'node:path';
 import {
   INTERNAL_MAIL_SOURCE_KEY,
@@ -15,7 +15,7 @@ import {
   type RuntimeSecrets,
   type ServiceLogger,
 } from '@mg/shared';
-import type { AiPolicy } from '@mg/shared/contracts';
+import { resolveWebhookMaxBodyBytes, type AiPolicy } from '@mg/shared/contracts';
 import type {
   GuardInstallation,
   GuardRemoteProbeResult,
@@ -294,7 +294,7 @@ export function createWebhookHubRuntime(
     options?.adminPort ?? Number(Bun.env.WEBHOOK_HUB_ADMIN_PORT ?? DEFAULT_PORTS.webhookHubAdmin);
   const trustedProxyIps =
     options?.trustedProxyIps ?? parseTrustedProxyIps(Bun.env.TRUSTED_PROXY_IPS);
-  const webhookMaxBodyBytes = options?.webhookMaxBodyBytes ?? DEFAULT_WEBHOOK_MAX_BODY_BYTES;
+  const webhookMaxBodyBytes = options?.webhookMaxBodyBytes ?? resolveWebhookMaxBodyBytes(Bun.env);
   const authSecurity = createHubAuthSecurity(db, secrets.encryptKey, { now });
   const network = createIngressNetwork({
     db,
