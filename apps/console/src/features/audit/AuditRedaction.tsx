@@ -1,6 +1,6 @@
+import type { AuditRecord } from '@mg/shared/contracts';
 import { Badge, Button, CodeBlock, useI18n, type DiffSegment } from '@mg/ui';
 import { Eye, EyeOff } from 'lucide-react';
-import type { AuditRecord } from '../../api';
 import { auditEventJson } from './audit-masking';
 
 const JSON_SEGMENT_STYLES: Record<DiffSegment['kind'], string> = {

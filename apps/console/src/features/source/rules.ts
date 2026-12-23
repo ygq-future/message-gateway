@@ -1,6 +1,6 @@
+import type { RoutingRule, SourceAdapterType } from '@mg/shared/contracts';
 import { createContext } from 'react';
 import { INTERNAL_MAIL_SOURCE_KEY } from '@mg/shared/contracts';
-import type { RoutingRule, SourceAdapterType } from '../../api';
 import { parseRoutingSourceRef, type RoutingSourceRef } from '../routing/selection';
 
 export const SourceRuleContext = createContext<{

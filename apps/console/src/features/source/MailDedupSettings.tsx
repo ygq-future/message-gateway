@@ -1,3 +1,5 @@
+import type { InternalMailbox, MailDedupSettingsResponse } from '@mg/shared/contracts';
+import { api } from '../../api';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   Badge,
@@ -20,7 +22,6 @@ import {
   type MailDedupSettings,
 } from '@mg/shared/contracts';
 import { Mails, Plus, Trash2, X } from 'lucide-react';
-import { hubApi, type InternalMailbox, type MailDedupSettingsResponse } from '../../api';
 
 export interface DraftGroup {
   key: string;
@@ -114,7 +115,7 @@ export function MailDedupSettings() {
         saveForm.setError(issueText(parsed.error.issues[0] ?? { path: [], message: '' }));
         return;
       }
-      const response = await hubApi.updateMailDedupSettings(parsed.data);
+      const response = await api.settings.updateMailDedup(parsed.data);
       setData(response);
       setDraft(draftFromSettings(response.settings));
       toast.notify({ tone: 'success', title: t('hub.settings.dedup.saved') });
@@ -127,7 +128,7 @@ export function MailDedupSettings() {
 
   useEffect(() => {
     let active = true;
-    void Promise.allSettled([hubApi.getMailDedupSettings(), hubApi.listMailboxes()]).then(
+    void Promise.allSettled([api.settings.getMailDedup(), api.routing.listMailboxes()]).then(
       ([settingsResult, mailboxResult]) => {
         if (!active) return;
         if (settingsResult.status === 'fulfilled') {
@@ -242,7 +243,7 @@ export function MailDedupSettings() {
     setError(null);
     setClearing(true);
     try {
-      const response = await hubApi.clearMailDedupRecords();
+      const response = await api.settings.clearMailDedupRecords();
       setData(response);
       if (!dirty) setDraft(draftFromSettings(response.settings));
       setConfirmClearOpen(false);

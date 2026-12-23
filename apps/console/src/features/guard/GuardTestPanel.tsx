@@ -1,8 +1,8 @@
+import { api } from '../../api';
 import { useReducer } from 'react';
 import { Badge, Button, FormField, Textarea, useI18n } from '@mg/ui';
 import { GUARD_TEST_LIMIT } from '@mg/shared/contracts';
 import type { GuardTestResult } from '@mg/shared/contracts';
-import { hubApi } from '../../api';
 import { INITIAL_GUARD_TEST_STATE, guardTestReducer } from './guard-model';
 
 function errorMessage(err: unknown): string {
@@ -141,7 +141,7 @@ export function GuardTestPanel({ onClose }: GuardTestPanelProps) {
     if (state.busy || text.trim().length === 0) return;
     dispatch({ type: 'start' });
     try {
-      const result = await hubApi.testGuard(text);
+      const result = await api.guard.test(text);
       dispatch({ type: 'success', text, result });
     } catch (err) {
       dispatch({

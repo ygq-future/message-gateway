@@ -215,7 +215,7 @@ flowchart LR
 
 - [x] **Phase 1**：统一前后端表单脏检、无变更不落库、防重提交与写操作幂等（含 3 处顺带 Bug 修复及行为测试）
 - [x] **Phase 2**：单 SQLite 连接、去进程内假异步 Port、简化 Mail→Hub 出队协议、Hono 原生路由挂载与旧路由清理
-- [ ] **Phase 3**：契约上提 `@mg/shared/contracts`、合并前端三套旧 API 客户端、删除 `ProvidersPage.tsx` 及孤立 i18n key
+- [x] **Phase 3**：契约上提 `@mg/shared/contracts`、合并前端三套旧 API 客户端、删除 `ProvidersPage.tsx` 及孤立 i18n key
 - [ ] **Phase 4**：共享路由校验 Helper、声明式备份分段表 + AAD SSOT、共享 Worker/Provider 底座
 - [ ] **Phase 5**：前端共享 hooks/helpers 与巨型组件内聚拆解
 - [ ] **收尾验收**：

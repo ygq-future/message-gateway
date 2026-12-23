@@ -1,3 +1,4 @@
+import { api, HubApiError, formatTimestamp } from '../../api';
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
 import {
   BACKUP_FORMAT,
@@ -31,8 +32,6 @@ import {
   useToast,
 } from '@mg/ui';
 import { CheckCircle2, Download, FileUp, Lock, Network, Upload } from 'lucide-react';
-import { backupApi } from '../../api/backup';
-import { HubApiError, formatTimestamp } from '../../api/http';
 
 const GROUP_ORDER: readonly BackupSectionGroup[] = [
   'ingress',
@@ -147,7 +146,7 @@ export function BackupSettings() {
 
   const loadSummary = useCallback(async () => {
     try {
-      const response = await backupApi.getSummary();
+      const response = await api.backup.getSummary();
       setSummary(response.sections);
     } catch (err) {
       toast.notify({
@@ -163,7 +162,7 @@ export function BackupSettings() {
 
   useEffect(() => {
     let active = true;
-    backupApi
+    api.backup
       .getSummary()
       .then((response) => {
         if (active) setSummary(response.sections);
@@ -232,7 +231,7 @@ export function BackupSettings() {
     setExportError(null);
     setExporting(true);
     try {
-      const { blob, filename } = await backupApi.exportBackup({
+      const { blob, filename } = await api.backup.exportBackup({
         sections: [...exportSelected],
         passphrase: exportPassphrase,
       });
@@ -286,7 +285,7 @@ export function BackupSettings() {
       setPassphraseDialogError(null);
       setImportResult(null);
       try {
-        const result = await backupApi.previewBackup(payload, passphrase);
+        const result = await api.backup.previewBackup(payload, passphrase);
         setPreview(result);
         setPassphraseDialogOpen(false);
         setPassphraseDialogError(null);
@@ -301,7 +300,7 @@ export function BackupSettings() {
         setBackupProxyStatus(null);
         if (result.proxySummary?.globalProxyUrl) {
           setBackupProxyChecking(true);
-          void backupApi
+          void api.backup
             .testBackupProxy(payload, passphrase)
             .then((probe) => {
               if (previewSeqRef.current !== seq) return;
@@ -401,7 +400,7 @@ export function BackupSettings() {
     }
     setTestingProxy(true);
     try {
-      const response = await backupApi.testProxy(trimmed);
+      const response = await api.backup.testProxy(trimmed);
       setProxyTestResult({ testedUrl: trimmed, response });
       return response;
     } catch (err) {
@@ -426,7 +425,7 @@ export function BackupSettings() {
     setPreviewError(null);
     const trimmedProxy = importGlobalProxyUrl.trim();
     try {
-      const result = await backupApi.importBackup({
+      const result = await api.backup.importBackup({
         payload: rawPayload,
         sections: [...importSelected],
         mode: importMode,

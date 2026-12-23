@@ -1,5 +1,5 @@
+import type { AdminSource } from '@mg/shared/contracts';
 import { CodeBlock, FormField, Input, RadioGroup, useI18n, type RadioOption } from '@mg/ui';
-import type { AdminSource } from '../../api';
 import { ANDROID_SAMPLE, sourceFormat, type SourceDraft } from './model';
 
 const formatKeys = {

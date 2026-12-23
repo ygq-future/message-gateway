@@ -1,7 +1,12 @@
+import type {
+  AiFailureListItem,
+  AuditListItem,
+  DryRunResult,
+  MailDedupMatch,
+} from '@mg/shared/contracts';
 import { describe, expect, it } from 'bun:test';
 import { createTranslator, MgUiProvider } from '@mg/ui';
 import { renderToStaticMarkup } from 'react-dom/server';
-import type { AiFailureItem, AuditListItem, DryRunResult, MailDedupMatch } from '../src/api';
 import { App } from '../src/App';
 import { AuditDedupSummary, AuditEnvelopeSection } from '../src/features/audit/AuditEnvelope';
 import {
@@ -180,7 +185,7 @@ const SURFACES = [
   <SettingsPage key="settings" />,
 ];
 
-const FAILURE_ITEMS: AiFailureItem[] = [
+const FAILURE_ITEMS: AiFailureListItem[] = [
   {
     id: 'fail-1',
     providerId: 'node-1',

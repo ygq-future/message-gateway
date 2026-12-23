@@ -1,6 +1,6 @@
+import type { AdminSource } from '@mg/shared/contracts';
 import { Button, CodeBlock, FormField, Input, Select, Textarea, useI18n } from '@mg/ui';
 import { ChevronDown, QrCode } from 'lucide-react';
-import type { AdminSource } from '../../api';
 import { AdapterSection } from './AdapterSection';
 import { AuthSection } from './AuthSection';
 import type { SourceDraft } from './model';

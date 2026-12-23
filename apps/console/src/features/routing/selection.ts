@@ -1,6 +1,6 @@
+import type { RoutingRule, SourceAdapterType } from '@mg/shared/contracts';
 import { INTERNAL_MAIL_SOURCE_KEY, type ChannelAliasSummary } from '@mg/shared/contracts';
 import type { SelectOption, TranslateFn } from '@mg/ui';
-import type { RoutingRule, SourceAdapterType } from '../../api';
 import {
   describeChannelTarget,
   isSinglePersonalDestinationAutoSelectable,

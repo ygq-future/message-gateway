@@ -1,9 +1,9 @@
+import type { MailAccount, MailProviderPreset, OutboxEntry } from '@mg/shared/contracts';
+import { HubApiError } from '../src/api';
 import { MAIL_ACCOUNT_DEFAULTS } from '@mg/shared/defaults';
 import { describe, expect, it } from 'bun:test';
 import { createTranslator, drawerDraftsEqual, MgUiProvider } from '@mg/ui';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { HubApiError } from '../src/api';
-import type { MailAccount, MailProviderPreset, OutboxEntry } from '../src/api/mail';
 import { MonitoringBadge } from '../src/features/mail/AccountDrawer';
 import { planAccountFormInit } from '../src/shared/mail-presentation';
 import { LogsPage } from '../src/features/mail/LogsPage';

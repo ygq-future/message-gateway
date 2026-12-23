@@ -1,3 +1,5 @@
+import type { AiReadinessState } from '@mg/shared/contracts';
+import { api } from '../../api';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Button, sectionPath, useI18n } from '@mg/ui';
 import { navigateAppPath } from '../../shared/navigation';
@@ -6,7 +8,6 @@ import {
   formatAiReadinessReason,
   useAiReadiness,
 } from './ai-readiness-context';
-import { hubApi, type AiReadinessState } from '../../api';
 
 export function AiReadinessProvider({
   children,
@@ -29,7 +30,7 @@ export function AiReadinessProvider({
     const id = ++request.current;
     setStatus((prev) => (prev === 'loaded' ? 'loaded' : 'loading'));
     try {
-      const res = await hubApi.getAiReadiness();
+      const res = await api.ai.getReadiness();
       if (id !== request.current) return;
       setReadiness(res.readiness);
       setStatus('loaded');
@@ -44,8 +45,8 @@ export function AiReadinessProvider({
     if (!authenticated || initialReadiness) return;
     let active = true;
     const id = ++request.current;
-    void hubApi
-      .getAiReadiness()
+    void api.ai
+      .getReadiness()
       .then((res) => {
         if (!active || id !== request.current) return;
         setReadiness(res.readiness);

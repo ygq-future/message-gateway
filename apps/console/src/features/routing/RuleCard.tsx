@@ -1,7 +1,7 @@
+import type { RoutingRule, InternalMailbox } from '@mg/shared/contracts';
 import { Badge, Button, ListItem, Switch, Tooltip, useI18n } from '@mg/ui';
 import { ArrowUp, ArrowDown } from 'lucide-react';
 import { type ChannelAliasSummary } from '@mg/shared/contracts';
-import type { RoutingRule, InternalMailbox } from '../../api';
 import { summarizeRoutingRule } from './model';
 
 export function RuleCard({

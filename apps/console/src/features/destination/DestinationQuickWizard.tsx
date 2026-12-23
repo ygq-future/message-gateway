@@ -1,6 +1,14 @@
+import type {
+  BindingSessionSnapshot,
+  ChannelAliasSummary,
+  ProviderAccount,
+  ProxyMode,
+  PushProviderType,
+  PushTargetType,
+} from '@mg/shared/contracts';
+import { normalizeHttpProxyUrl } from '@mg/shared/proxy';
+import { api, buildProviderProxyPayload } from '../../api';
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react';
-import type { ProxyMode } from '@mg/shared';
-import type { ChannelAliasSummary, PushProviderType } from '@mg/shared/contracts';
 import {
   DrawerPresence,
   Badge,
@@ -21,18 +29,7 @@ import {
 } from '@mg/ui';
 import { Check, Copy } from 'lucide-react';
 import { copyText } from '../../shared/presentation';
-import {
-  hubApi,
-  type BindingSessionSnapshot,
-  type GatewayProviderAccount,
-  type PushTargetType,
-} from '../../api';
 import { useServerEvent, useServerReconnect } from '../../api/events-context';
-import {
-  buildProviderProxyPayload,
-  isValidProviderProxyUrl,
-  type ProviderProxyMode,
-} from '../../api/chat';
 import { ProxyFields } from '../../shared/ProxyFields';
 
 export const DESTINATION_DRAFT_KEY = 'hub:destination:wizard';
@@ -62,7 +59,7 @@ interface DestinationQuickDraft {
   qqAppId: string;
   qqAppSecret: string;
   qqSandbox: boolean;
-  proxyMode: ProviderProxyMode;
+  proxyMode: ProxyMode;
   proxyUrlInput: string;
   captureMode: 'auto' | 'manual';
   target: WizardTargetDraft | null;
@@ -135,7 +132,7 @@ export interface DestinationQuickFormProps {
   onCompleted?: (destination: ChannelAliasSummary) => void;
   onCancel?: () => void;
   /** Preloaded providers (tests or callers that already fetched them). */
-  initialProviders?: GatewayProviderAccount[];
+  initialProviders?: ProviderAccount[];
   initialProviderId?: string;
   className?: string;
 }
@@ -164,7 +161,7 @@ export function DestinationQuickForm({
   const initialManualType: PushTargetType = initialPlatform === 'telegram' ? 'chat' : 'c2c';
   const [platform, setPlatform] = useState<WizardPlatform>(initialPlatform);
   const platformRef = useRef<WizardPlatform>(initialPlatform);
-  const [providers, setProviders] = useState<GatewayProviderAccount[]>(initialProviders ?? []);
+  const [providers, setProviders] = useState<ProviderAccount[]>(initialProviders ?? []);
   const [providersLoaded, setProvidersLoaded] = useState(Boolean(initialProviders));
   const [mode, setMode] = useState<'reuse' | 'new'>(initialMode);
   const [selectedProviderId, setSelectedProviderId] = useState<string>(initialSelectedProviderId);
@@ -173,7 +170,7 @@ export function DestinationQuickForm({
   const [qqAppId, setQqAppId] = useState('');
   const [qqAppSecret, setQqAppSecret] = useState('');
   const [qqSandbox, setQqSandbox] = useState(false);
-  const [proxyMode, setProxyMode] = useState<ProviderProxyMode>('inherit');
+  const [proxyMode, setProxyMode] = useState<ProxyMode>('inherit');
   const [proxyUrlInput, setProxyUrlInput] = useState('');
   const [globalProxyUrl, setGlobalProxyUrl] = useState<string | null>(null);
   const [captureMode, setCaptureMode] = useState<'auto' | 'manual'>('auto');
@@ -275,7 +272,7 @@ export function DestinationQuickForm({
       if (!sessionId) return;
       activeSessionIdRef.current = null;
       try {
-        await hubApi.cancelBindingSession(sessionId);
+        await api.chat.cancelBindingSession(sessionId);
       } catch (err) {
         toast.notify({ tone: 'error', title: err instanceof Error ? err.message : String(err) });
       }
@@ -285,8 +282,8 @@ export function DestinationQuickForm({
 
   useEffect(() => {
     let active = true;
-    void hubApi
-      .getSettings()
+    void api.settings
+      .get()
       .then((res) => {
         if (active) setGlobalProxyUrl(res.defaultProxyUrl ?? null);
       })
@@ -301,8 +298,8 @@ export function DestinationQuickForm({
   useEffect(() => {
     if (initialProviders) return;
     let active = true;
-    void hubApi
-      .listGatewayProviders()
+    void api.chat
+      .listProviders()
       .then((res) => {
         if (!active) return;
         const list = res.accounts ?? [];
@@ -373,7 +370,7 @@ export function DestinationQuickForm({
 
   const syncBindingSession = useCallback(
     (sessionId: string) => {
-      void hubApi
+      void api.chat
         .getBindingSession(sessionId)
         .then((res) => {
           if (!mounted.current || activeSessionIdRef.current !== sessionId) return;
@@ -462,7 +459,7 @@ export function DestinationQuickForm({
     setBusy('bind');
     setError(null);
     try {
-      const res = await hubApi.createBindingSession(providerId);
+      const res = await api.chat.createBindingSession(providerId);
       if (!mounted.current) {
         await stopSession(res.session.id);
         return;
@@ -495,7 +492,7 @@ export function DestinationQuickForm({
       setError(t('hub.dest.wizard.credentialRequired'));
       return null;
     }
-    if (proxyMode === 'custom' && !isValidProviderProxyUrl(proxyUrlInput)) {
+    if (proxyMode === 'custom' && normalizeHttpProxyUrl(proxyUrlInput) === null) {
       setError(t('gateway.providers.proxyUrlInvalid'));
       return null;
     }
@@ -509,7 +506,7 @@ export function DestinationQuickForm({
           ? { appSecret: qqAppSecret.trim() }
           : { botToken: botToken.trim() };
       const proxy = buildProviderProxyPayload(proxyMode, proxyUrlInput);
-      const verifyRes = await hubApi.verifyGatewayProvider({
+      const verifyRes = await api.chat.verifyProvider({
         providerType: platform,
         config,
         secret,
@@ -529,7 +526,7 @@ export function DestinationQuickForm({
             ? `@${telegramUsername}`
             : telegramName || `TG Bot${telegramUserId ? ` (${telegramUserId})` : ''}`
           : `QQ Bot (${qqAppId.trim().slice(0, 8)})`;
-      const created = await hubApi.createGatewayProvider({
+      const created = await api.chat.createProvider({
         providerType: platform,
         name: fallbackName,
         enabled: true,
@@ -614,7 +611,7 @@ export function DestinationQuickForm({
     busyRef.current = 'save';
     setError(null);
     try {
-      const res = await hubApi.createDestination({
+      const res = await api.chat.createDestination({
         providerAccountId: selectedProviderId,
         targetType: target.targetType,
         targetId: target.targetId.trim(),
@@ -789,7 +786,7 @@ export function DestinationQuickForm({
 
 interface DestinationCredentialSectionProps {
   platform: WizardPlatform;
-  matchingProviders: GatewayProviderAccount[];
+  matchingProviders: ProviderAccount[];
   mode: 'new' | 'reuse';
   selectedProviderId: string;
   botToken: string;
@@ -870,7 +867,11 @@ function DestinationCredentialSection({
               value={selectedProviderId || null}
               options={matchingProviders.map((p) => {
                 const suffix =
-                  p.providerType === 'qq_official' && p.appId ? ` (AppID ${p.appId})` : '';
+                  p.providerType === 'qq_official' &&
+                  typeof p.config.appId === 'string' &&
+                  p.config.appId
+                    ? ` (AppID ${p.config.appId})`
+                    : '';
                 return { value: p.id, label: `${p.name}${suffix}` };
               })}
               onValueChange={onProviderChange}

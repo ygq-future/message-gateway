@@ -27,7 +27,6 @@ export const hubBackupZhCn = {
   'backup.passphrase.dialogTitle': '输入备份解密口令',
   'backup.passphrase.dialogDesc': '已识别到加密备份文件「{name}」，输入口令后将解密并预览内容。',
   'backup.passphrase.importLabel': '输入备份解密口令',
-  'backup.passphrase.required': '该备份文件已加密，请输入口令后解锁预览。',
   'backup.passphrase.invalid': '解密口令错误或备份文件已损坏。',
   'backup.invalidFile': '无法识别的备份文件：请上传合法的 message-gateway .json 备份。',
   'backup.unsupportedVersion': '不支持的备份文件版本：v{version}',
@@ -133,7 +132,6 @@ export const hubBackupEnUs = {
   'backup.passphrase.dialogDesc':
     'Detected encrypted backup "{name}". Enter the passphrase to decrypt and preview its contents.',
   'backup.passphrase.importLabel': 'Backup passphrase',
-  'backup.passphrase.required': 'This backup file is encrypted. Enter its passphrase to preview.',
   'backup.passphrase.invalid': 'Incorrect passphrase or corrupted backup file.',
   'backup.invalidFile': 'Unrecognized backup file: upload a valid message-gateway .json backup.',
   'backup.unsupportedVersion': 'Unsupported backup version: v{version}',

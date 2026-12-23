@@ -1,10 +1,12 @@
-import type { TranslateFn } from '@mg/ui';
 import type {
   GatewayDeliveryStatusItem,
   AuditRecord,
   MessageDeliveryOutcomeSummary,
-} from '../../api';
-import type { DeliveryJob, DeliveryJobStatus, MessageDeliveryGroup } from '../../api/chat';
+  DeliveryJob,
+  DeliveryJobStatus,
+  MessageDeliveryGroup,
+} from '@mg/shared/contracts';
+import type { TranslateFn } from '@mg/ui';
 import { auditMessageDisplay } from '../../shared/presentation';
 
 export interface AuditDetailResponse {

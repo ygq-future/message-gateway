@@ -1,6 +1,6 @@
+import type { AiReadinessReason, AiReadinessState } from '@mg/shared/contracts';
 import { createContext, useContext } from 'react';
 import type { TranslateFn } from '@mg/ui';
-import type { AiReadinessReason, AiReadinessState } from '../../api';
 
 export interface AiReadinessContextValue {
   status: 'loading' | 'loaded' | 'error';

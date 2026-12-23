@@ -1,3 +1,5 @@
+import type { RedactionCategory, RedactionRule, RedactionTestResult } from '@mg/shared/contracts';
+import { api } from '../api';
 import { useEffect, useRef, useState } from 'react';
 import {
   DrawerPresence,
@@ -16,12 +18,6 @@ import {
 } from '@mg/ui';
 import { Plus, RefreshCw } from 'lucide-react';
 import { ListPresence, ListItem } from '@mg/ui';
-import {
-  hubApi,
-  type RedactionCategory,
-  type RedactionRule,
-  type RedactionTestResult,
-} from '../api';
 import { placeholderSegments } from '../shared/presentation';
 import { RedactionRuleDrawer } from '../features/redaction/RedactionRuleDrawer';
 import { GuardCard } from '../features/guard/GuardCard';
@@ -49,8 +45,8 @@ export function RedactionPage({ embedded = false }: { embedded?: boolean } = {})
 
   useEffect(() => {
     let active = true;
-    hubApi
-      .listRedactionRules()
+    api.redaction
+      .listRules()
       .then((response) => {
         if (active) setRules(response.rules);
       })
@@ -77,8 +73,8 @@ export function RedactionPage({ embedded = false }: { embedded?: boolean } = {})
     const timer = window.setTimeout(() => {
       setTesting(true);
       setTestError(null);
-      hubApi
-        .testRedaction(sample)
+      api.redaction
+        .test(sample)
         .then((result) => {
           if (active) {
             setTestResult(result);
@@ -111,7 +107,7 @@ export function RedactionPage({ embedded = false }: { embedded?: boolean } = {})
     ruleBusyRef.current.add(rule.id);
     setBusyId(rule.id);
     try {
-      const response = await hubApi.updateRedactionRule(rule.id, { enabled });
+      const response = await api.redaction.updateRule(rule.id, { enabled });
       setRules((prev) => prev.map((row) => (row.id === rule.id ? response.rule : row)));
       toast.notify({ tone: 'success', title: t('hub.redaction.toggleToast') });
     } catch (err) {
@@ -127,7 +123,7 @@ export function RedactionPage({ embedded = false }: { embedded?: boolean } = {})
     ruleBusyRef.current.add(rule.id);
     setBusyId(rule.id);
     try {
-      await hubApi.deleteRedactionRule(rule.id);
+      await api.redaction.deleteRule(rule.id);
       setRules((prev) => prev.filter((row) => row.id !== rule.id));
       toast.notify({ tone: 'success', title: t('hub.redaction.deletedToast') });
     } catch (err) {
@@ -246,8 +242,8 @@ export function RedactionPage({ embedded = false }: { embedded?: boolean } = {})
   const refreshRules = () => {
     setLoading(true);
     setError(null);
-    void hubApi
-      .listRedactionRules()
+    void api.redaction
+      .listRules()
       .then((response) => setRules(response.rules))
       .catch((err: unknown) =>
         setError(

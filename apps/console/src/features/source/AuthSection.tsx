@@ -1,3 +1,5 @@
+import type { SourceAuth } from '@mg/shared/contracts';
+import { api } from '../../api';
 import {
   Button,
   FormField,
@@ -9,7 +11,6 @@ import {
   type SelectOption,
 } from '@mg/ui';
 import { ChevronDown } from 'lucide-react';
-import { hubApi, type SourceAuth } from '../../api';
 import type { HmacDraft, SourceDraft } from './model';
 
 export interface AuthSectionProps {
@@ -265,7 +266,7 @@ export function AuthSection({ draft, isEdit, patch, patchHmac }: AuthSectionProp
                 size="sm"
                 variant="outline"
                 onClick={() => {
-                  void hubApi.generateSecret().then((result) => {
+                  void api.sources.generateSecret().then((result) => {
                     patch({ secret: result.secret });
                   });
                 }}

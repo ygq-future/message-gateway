@@ -1,9 +1,11 @@
+import type {
+  AuditRecord,
+  MessageDeliveryGroup,
+  SystemOneSettingsView,
+} from '@mg/shared/contracts';
 import { describe, expect, it } from 'bun:test';
 import { MgUiProvider } from '@mg/ui';
 import { renderToStaticMarkup } from 'react-dom/server';
-import type { SystemOneSettingsView } from '@mg/shared/contracts';
-import type { AuditRecord } from '../src/api';
-import type { MessageDeliveryGroup } from '../src/api/chat';
 import { AuditDetailContent } from '../src/features/audit/AuditDetailSections';
 import { MessageResultBadge } from '../src/features/chat/MessageDeliveryList';
 import { SystemOnePanelView } from '../src/features/ai/SystemOnePanel';

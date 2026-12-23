@@ -1,3 +1,14 @@
+import type {
+  AdminSource,
+  AuditListItem,
+  OverviewResponse,
+  PausedSourceNotification,
+  RoutingRule,
+  MailAccount,
+  MailAccountSnapshot,
+  MailProviderPreset,
+} from '@mg/shared/contracts';
+import { api, formatTimestamp } from '../api';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import {
   Badge,
@@ -24,15 +35,6 @@ import {
   type LinkedSourceRule,
   type SourceRuleLinkContext,
 } from '../features/source/rules';
-import {
-  formatTimestamp,
-  hubApi,
-  type AdminSource,
-  type AuditListItem,
-  type OverviewResponse,
-  type PausedSourceNotification,
-  type RoutingRule,
-} from '../api';
 import { useServerEvent, useServerReconnect } from '../api/events-context';
 import {
   auditMessageDisplay,
@@ -46,12 +48,6 @@ import { IngressQrDialog } from '../features/network/IngressQr';
 import { SourceDrawer } from '../features/source/SourceDrawer';
 import { useIngressBaseUrl } from '../features/network/model';
 import { WebhookSubtitle } from '../features/source/AdapterSection';
-import {
-  collectorApi,
-  type MailAccount,
-  type MailAccountSnapshot,
-  type MailProviderPreset,
-} from '../api/mail';
 import { MonitoringBadge } from '../features/mail/AccountDrawer';
 
 const RECENT_COLLAPSED_STORAGE_KEY = 'mg-sources-recent-collapsed';
@@ -130,9 +126,9 @@ export function SourcesPage({
   const loadRulesAndPaused = useCallback(() => {
     const id = ++rulesRequest.current;
     return Promise.allSettled([
-      hubApi.listRoutingRules(),
-      hubApi.listPausedSourceNotifications(),
-      hubApi.listDestinations(),
+      api.routing.listRules(),
+      api.sources.listPausedNotifications(),
+      api.chat.listDestinations(),
     ]).then(([ruleResult, pausedResult, targets]) => {
       if (id !== rulesRequest.current) return;
       if (targets.status === 'fulfilled')
@@ -163,7 +159,7 @@ export function SourcesPage({
   const refreshMailboxes = useCallback(() => {
     const id = ++mailRequest.current;
 
-    return collectorApi
+    return api.mail
       .listAccounts()
       .then((result) => {
         if (id === mailRequest.current) {
@@ -185,8 +181,8 @@ export function SourcesPage({
     void Promise.allSettled([
       refreshMailboxes(),
       Promise.all([
-        hubApi
-          .listSources()
+        api.sources
+          .list()
           .then((result) => {
             if (active) {
               setSources(result.sources);
@@ -203,7 +199,7 @@ export function SourcesPage({
     ]).finally(() => {
       if (active) setHasLoaded(true);
     });
-    void Promise.allSettled([hubApi.getOverview(), hubApi.listAudits({ limit: 5 })]).then(
+    void Promise.allSettled([api.overview.get(), api.audits.list({ limit: 5 })]).then(
       ([stats, messages]) => {
         if (!active) return;
         setOverview(stats.status === 'fulfilled' ? stats.value : null);
@@ -244,7 +240,7 @@ export function SourcesPage({
     if (!deletingMailbox) return;
     setMailboxDeleteBusy(true);
     try {
-      await hubApi.deleteMailbox(deletingMailbox.id);
+      await api.mail.deleteAccount(deletingMailbox.id);
       setDeletingMailbox(null);
       void refreshMailboxes().then(loadRulesAndPaused);
       toast.notify({ tone: 'success', title: t('hub.sources.deletedToast') });
@@ -259,7 +255,7 @@ export function SourcesPage({
     if (!deleting) return;
     setDeleteBusy(true);
     try {
-      await hubApi.deleteSource(deleting.id);
+      await api.sources.delete(deleting.id);
       setSources((prev) => prev.filter((row) => row.id !== deleting.id));
       toast.notify({ tone: 'success', title: t('hub.sources.deletedToast') });
       setDeleting(null);
@@ -290,7 +286,7 @@ export function SourcesPage({
   async function saveRuleSource(rule: RoutingRule, conditions: RoutingRule['conditions']) {
     setSavingRule(true);
     try {
-      const { rule: saved } = await hubApi.updateRoutingRule(rule.id, {
+      const { rule: saved } = await api.routing.updateRule(rule.id, {
         conditions,
         expectedVersion: rule.version,
       });
@@ -315,7 +311,7 @@ export function SourcesPage({
   };
   const empty = hasLoaded && !error && !rows.length;
   const openMailboxDrawer = (account: MailAccount | null) => {
-    void Promise.all([collectorApi.listPresets(), collectorApi.getSettings()])
+    void Promise.all([api.mail.listPresets(), api.mail.getSettings()])
       .then(([p, s]) => {
         setMailboxDrawer({
           account,
@@ -362,7 +358,7 @@ export function SourcesPage({
     if (!resettingAccount) return;
     setResetting(true);
     try {
-      const result = await collectorApi.resetCursors(resettingAccount.id);
+      const result = await api.mail.resetCursors(resettingAccount.id);
       toast.notify({
         tone: 'success',
         title: t('collector.accounts.resetCursorsDone', { count: result.deletedCount }),
@@ -383,7 +379,7 @@ export function SourcesPage({
   const handleResume = async (sourceRef: string) => {
     setResumingRef(sourceRef);
     try {
-      await hubApi.resumeSourceNotification(sourceRef);
+      await api.sources.resumeNotification(sourceRef);
       setPausedSources((prev) => prev.filter((item) => item.sourceRef !== sourceRef));
       toast.notify({
         tone: 'success',

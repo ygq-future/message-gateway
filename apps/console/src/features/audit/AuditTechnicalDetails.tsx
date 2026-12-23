@@ -1,6 +1,5 @@
+import type { AiPatch, AuditRecord, MessageDeliveryGroup } from '@mg/shared/contracts';
 import { CodeBlock, useI18n } from '@mg/ui';
-import type { AiPatch, AuditRecord } from '../../api';
-import type { MessageDeliveryGroup } from '../../api/chat';
 import type { TokenCountDisplay } from '../../shared/presentation';
 import { AuditEventJson } from './AuditRedaction';
 import type { ReactNode } from 'react';

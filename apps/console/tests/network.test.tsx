@@ -1,7 +1,7 @@
+import type { HubNetworkState, NetworkInterfaceAddress } from '@mg/shared/contracts';
 import { describe, expect, it } from 'bun:test';
 import { MgUiProvider } from '@mg/ui';
 import { renderToStaticMarkup } from 'react-dom/server';
-import type { HubNetworkState, NetworkInterfaceAddress } from '../src/api';
 import { IngressQr } from '../src/features/network/IngressQr';
 import {
   draftFromState,

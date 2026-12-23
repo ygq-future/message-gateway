@@ -1,5 +1,5 @@
+import type { AiPatch, AuditRecord, AuditSpanHit } from '@mg/shared/contracts';
 import type { DiffSegment } from '@mg/ui';
-import type { AiPatch, AuditRecord, AuditSpanHit } from '../../api';
 import { placeholderSegments } from '../../shared/presentation';
 
 const REDACTION_FIELDS = [

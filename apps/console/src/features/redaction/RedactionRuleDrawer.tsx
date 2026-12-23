@@ -1,3 +1,10 @@
+import type {
+  PlaceholderType,
+  RedactionRule,
+  RedactionRuleInput,
+  RuleValidator,
+} from '@mg/shared/contracts';
+import { api } from '../../api';
 import { useMemo, useRef, useState, type SubmitEvent } from 'react';
 import {
   FormDrawer,
@@ -13,13 +20,6 @@ import {
   useToast,
 } from '@mg/ui';
 import { REDACTION_RULE_DEFAULTS } from '@mg/shared/contracts';
-import {
-  hubApi,
-  type PlaceholderType,
-  type RedactionRule,
-  type RedactionRuleInput,
-  type RuleValidator,
-} from '../../api';
 
 const REDACTION_FORM_ID = 'redaction-rule-form';
 
@@ -101,8 +101,8 @@ export function RedactionRuleDrawer({
         return;
       }
       const saved = rule
-        ? await hubApi.updateRedactionRule(rule.id, draft)
-        : await hubApi.createRedactionRule(draft);
+        ? await api.redaction.updateRule(rule.id, draft)
+        : await api.redaction.createRule(draft);
       toast.notify({ tone: 'success', title: t('hub.redaction.savedToast') });
       const normalized = toDraft(saved.rule);
       setDraft(normalized);

@@ -1,6 +1,6 @@
+import type { PushErrorDiagnostic } from '@mg/shared/contracts';
 import { Badge, useI18n } from '@mg/ui';
 import { AlertTriangle } from 'lucide-react';
-import type { PushErrorDiagnostic } from '../../api/chat';
 
 export interface DiagnosticBannerProps {
   diagnostic: PushErrorDiagnostic;

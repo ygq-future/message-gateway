@@ -1,13 +1,10 @@
+import type { ProviderAccount, PushErrorDiagnostic } from '@mg/shared/contracts';
+import { proxyModeOf as providerProxyModeOf } from '@mg/shared/proxy';
+import { api } from '../../api';
 import { useState } from 'react';
 import type { ChannelAliasSummary } from '@mg/shared/contracts';
 import { Badge, Button, ConfirmDialog, EmptyState, Switch, cn, useI18n, useToast } from '@mg/ui';
 import { Bot, Link2, Pencil, Send, Settings2, ShieldCheck, Trash2 } from 'lucide-react';
-import {
-  gatewayApi,
-  providerProxyModeOf,
-  type ProviderAccount,
-  type PushErrorDiagnostic,
-} from '../../api/chat';
 import { DiagnosticBanner } from '../chat/DiagnosticBanner';
 import { TARGET_TYPE_KEYS } from '../routing/model';
 
@@ -63,7 +60,7 @@ export function BotDestinationsPanel({
   const handleToggleProvider = async (acc: ProviderAccount, enabled: boolean) => {
     setBusyProviderId(acc.id);
     try {
-      await gatewayApi.updateProvider(acc.id, { enabled });
+      await api.chat.updateProvider(acc.id, { enabled });
       await onRefresh();
     } catch (err) {
       toast.notify({
@@ -81,7 +78,7 @@ export function BotDestinationsPanel({
     setVerifyingId(acc.id);
     setLastDiagnostic(null);
     try {
-      const res = await gatewayApi.verifySavedProvider(acc.id);
+      const res = await api.chat.verifySavedProvider(acc.id);
       if (res.ok && res.result) {
         toast.notify({
           tone: 'success',
@@ -117,7 +114,7 @@ export function BotDestinationsPanel({
     if (!deletingAccount) return;
     setDeleting(true);
     try {
-      await gatewayApi.deleteProvider(deletingAccount.id);
+      await api.chat.deleteProvider(deletingAccount.id);
       setDeletingAccount(null);
       await onRefresh();
       toast.notify({ tone: 'success', title: t('gateway.providers.deletedToast') });

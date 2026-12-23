@@ -1,3 +1,4 @@
+import type { AiPatch, AuditRecord, AuditSpanHit } from '@mg/shared/contracts';
 import { describe, it, expect } from 'bun:test';
 import { CodeBlock, MgUiProvider } from '@mg/ui';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -8,7 +9,6 @@ import {
   maskAiOutput,
   maskAuditEvent,
 } from '../src/features/audit/audit-masking';
-import type { AiPatch, AuditRecord, AuditSpanHit } from '../src/api';
 
 const contentText = 'Verify 482913 now';
 const addressText = 'alice@example.com';

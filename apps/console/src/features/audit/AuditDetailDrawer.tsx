@@ -1,9 +1,8 @@
+import type { MessageDeliveryGroup } from '@mg/shared/contracts';
+import { api, isRedrivableDelivery } from '../../api';
 import { useEffect, useRef, useState } from 'react';
 import { Button, ConfirmDialog, Drawer, useI18n, useToast } from '@mg/ui';
-import { gatewayApi, isRedrivableDelivery, type MessageDeliveryGroup } from '../../api/chat';
-import { hubApi } from '../../api';
 import { useServerEvent, useServerReconnect } from '../../api/events-context';
-import { collectorApi } from '../../api/mail';
 import { AuditDetailContent } from './AuditDetailSections';
 import {
   messageDetailTitle,
@@ -65,8 +64,8 @@ export function AuditDetailDrawer({
   useEffect(() => {
     if (!auditId) return;
     let active = true;
-    void hubApi
-      .getAudit(auditId)
+    void api.audits
+      .get(auditId)
       .then((response) => {
         if (!active) return;
         setDetail(response);
@@ -88,7 +87,7 @@ export function AuditDetailDrawer({
     setRetryingId(target.id);
     try {
       if (target.source === 'gateway' && group.audit) {
-        const result = await hubApi.retryAuditDelivery(group.audit.id, target.id);
+        const result = await api.audits.retryDelivery(group.audit.id, target.id);
         if (!result.ok) {
           toast.notify({
             tone: 'error',
@@ -98,7 +97,7 @@ export function AuditDetailDrawer({
         }
         toast.notify({ tone: 'success', title: t('hub.audits.detail.retrySuccess') });
       } else {
-        await gatewayApi.redriveDelivery(target.id);
+        await api.chat.redriveDelivery(target.id);
         toast.notify({ tone: 'success', title: t('gateway.deliveries.redriveSingleToast') });
       }
       onRefresh();
@@ -118,7 +117,7 @@ export function AuditDetailDrawer({
     if (!mail || !mail.retryable) return;
     setMailBusy('retry');
     try {
-      await collectorApi.retryOutboxEntry(mail.id);
+      await api.mail.retryOutboxEntry(mail.id);
       toast.notify({
         tone: 'success',
         title: t('collector.logs.outbox.retried', { count: 1 }),
@@ -140,7 +139,7 @@ export function AuditDetailDrawer({
     if (!mail || !mail.purgeable) return;
     setMailBusy('purge');
     try {
-      const result = await collectorApi.purgeOutbox({ ids: [mail.id] });
+      const result = await api.mail.purgeOutbox({ ids: [mail.id] });
       toast.notify({
         tone: 'success',
         title: t('collector.logs.outbox.purged', { count: result.purgedCount }),

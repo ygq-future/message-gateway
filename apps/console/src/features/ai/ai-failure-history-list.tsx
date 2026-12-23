@@ -1,3 +1,5 @@
+import type { AiFailureDetail, AiFailureListItem, AiFailureStatus } from '@mg/shared/contracts';
+import { formatTimestamp } from '../../api';
 import { DEFAULT_PAGE_SIZE } from '@mg/shared/contracts';
 import {
   Badge,
@@ -12,12 +14,6 @@ import {
   useI18n,
 } from '@mg/ui';
 import { Eye, Trash2 } from 'lucide-react';
-import {
-  formatTimestamp,
-  type AiFailureDetail,
-  type AiFailureItem,
-  type AiFailureStatus,
-} from '../../api';
 import { Pager } from '../../shared/Pager';
 
 const PAGE_SIZE = DEFAULT_PAGE_SIZE;
@@ -38,7 +34,7 @@ export interface AiFailureDetailView {
 }
 
 export interface AiFailureHistoryViewProps {
-  items: ReadonlyArray<AiFailureItem>;
+  items: ReadonlyArray<AiFailureListItem>;
   total: number;
   offset: number;
   loading: boolean;
@@ -46,13 +42,13 @@ export interface AiFailureHistoryViewProps {
   /** Active detail drawer state; the container owns the request. */
   detail: AiFailureDetailView | null;
   deleting: boolean;
-  onInspectDetail: (item: AiFailureItem) => void;
+  onInspectDetail: (item: AiFailureListItem) => void;
   onCloseDetail: () => void;
-  onDeleteOne: (item: AiFailureItem) => void;
+  onDeleteOne: (item: AiFailureListItem) => void;
   onPageChange: (offset: number) => void;
 }
 
-function FailureMetaLine({ item }: { item: AiFailureItem }) {
+function FailureMetaLine({ item }: { item: AiFailureListItem }) {
   const { t, locale } = useI18n();
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-2 text-[11px] text-fg-muted">
@@ -81,7 +77,7 @@ export function AiFailureDetailContent({
   item,
   detail,
 }: {
-  item: AiFailureItem;
+  item: AiFailureListItem;
   detail: AiFailureDetailView;
 }) {
   const { t } = useI18n();
@@ -129,7 +125,13 @@ export function AiFailureDetailContent({
   );
 }
 
-function FailureRow({ item, props }: { item: AiFailureItem; props: AiFailureHistoryViewProps }) {
+function FailureRow({
+  item,
+  props,
+}: {
+  item: AiFailureListItem;
+  props: AiFailureHistoryViewProps;
+}) {
   const { t } = useI18n();
   const isLoading = props.detail?.id === item.id && props.detail.loading;
 

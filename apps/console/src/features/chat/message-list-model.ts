@@ -1,15 +1,18 @@
+import type {
+  AiPipelineStatus,
+  AuditStatus,
+  MessageOutcome,
+  OutboxStatus,
+  DeliveryJob,
+  DeliveryJobStatus,
+  MessageDeliveryBucket,
+  MessageDeliveryGroup,
+  MessageDeliveryResult,
+  MessageDeliverySummary,
+} from '@mg/shared/contracts';
+import { isRedrivableDelivery } from '../../api';
 import type { BadgeTone, TranslateFn } from '@mg/ui';
-import type { AiPipelineStatus, AuditStatus, MessageOutcome, OutboxStatus } from '../../api';
 import { auditMessageDisplay, auditStatusBadge } from '../../shared/presentation';
-import {
-  isRedrivableDelivery,
-  type DeliveryJob,
-  type DeliveryJobStatus,
-  type MessageDeliveryBucket,
-  type MessageDeliveryGroup,
-  type MessageDeliveryResult,
-  type MessageDeliverySummary,
-} from '../../api/chat';
 
 export function deliveryGroupTitle(group: MessageDeliveryGroup, t: TranslateFn): string {
   if (group.audit) {

@@ -1,8 +1,3 @@
-import { drawerDraftsEqual } from '@mg/ui';
-import type { TranslateFn, TranslationKey } from '@mg/ui';
-import { MAIL_ACCOUNT_DEFAULTS, MAIL_ACCOUNT_LIMITS } from '@mg/shared/defaults';
-import { normalizeHttpProxyUrl } from '@mg/shared/proxy';
-import { HubApiError } from '../api';
 import type {
   FirstSyncPolicy,
   MailAccount,
@@ -10,12 +5,17 @@ import type {
   MailAccountUpdate,
   MailProviderPreset,
   MailProviderPresetId,
-  MailProxyMode,
+  ProxyMode,
   OutboxEntry,
   OutboxHubStatus,
   OutboxStatus,
   PollLogStatus,
-} from '../api/mail';
+} from '@mg/shared/contracts';
+import { HubApiError } from '../api';
+import { drawerDraftsEqual } from '@mg/ui';
+import type { TranslateFn, TranslationKey } from '@mg/ui';
+import { MAIL_ACCOUNT_DEFAULTS, MAIL_ACCOUNT_LIMITS } from '@mg/shared/defaults';
+import { normalizeHttpProxyUrl } from '@mg/shared/proxy';
 
 export interface AccountFormState {
   name: string;
@@ -26,7 +26,7 @@ export interface AccountFormState {
   imapSecure: boolean;
   username: string;
   password: string;
-  proxyMode: MailProxyMode;
+  proxyMode: ProxyMode;
   proxyUrl: string;
   folders: string[];
   pollIntervalSeconds: string;

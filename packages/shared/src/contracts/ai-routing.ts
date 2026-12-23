@@ -1,14 +1,8 @@
-import type { PushProviderType, PushTargetType, PushUrgency } from '@mg/shared/contracts';
-import type { AiPolicy } from '@mg/shared/contracts';
-import type { AuditStatus } from '@mg/shared/contracts';
-import type {
-  AiFailureDetail,
-  AiFailureFilter,
-  AiFailureKind,
-  AiFailureListItem as AiFailureItem,
-  AiFailureStatus,
-} from '@mg/shared/contracts';
-import type { SourceAdapterType, SourceType } from './types-sources';
+import type { ProxyMode } from '../proxy';
+import type { AiPolicy } from './ai-policy';
+import type { PushLocale, RoutingRulePushLocale, SourceAdapterType } from './hub-defaults';
+import type { AiFailureDetail, AiFailureFilter, AiFailureListItem } from './hub-types';
+import type { PushUrgency, SourceType } from './index';
 
 export type AiPipelineStatus =
   | 'ok'
@@ -33,6 +27,13 @@ export type AiReadinessReason =
   | 'untested_providers'
   | 'all_tests_failed';
 
+/** How a rule treats the message: plain forward, AI organizing, or AI deciding to suppress. */
+export type RoutingMode = 'direct' | 'ai_organize' | 'ai_filter';
+/** Rendered push body: smart summary, summary plus original, plain original, or a template. */
+export type RoutingContentPreset = 'smart' | 'summary_original' | 'original' | 'custom';
+export type RoutingPushLocale = PushLocale;
+export type AiMode = 'live' | 'mock' | 'skip';
+
 export interface AiReadinessState {
   ready: boolean;
   canEnableMaster: boolean;
@@ -53,15 +54,6 @@ export interface AiReadinessState {
     mode: RoutingMode;
   }>;
 }
-/** How a rule treats the message: plain forward, AI organizing, or AI deciding to suppress. */
-export type RoutingMode = 'direct' | 'ai_organize' | 'ai_filter';
-/** Rendered push body: smart summary, summary plus original, plain original, or a template. */
-export type RoutingContentPreset = 'smart' | 'summary_original' | 'original' | 'custom';
-export type RoutingPushLocale = 'zh-CN' | 'en-US';
-/** Per-rule push-body language; `inherit` follows the global persisted language. */
-export type RoutingRulePushLocale = 'inherit' | RoutingPushLocale;
-export type { AuditStatus };
-export type AiMode = 'live' | 'mock' | 'skip';
 
 export interface AiProviderStats {
   analysisCount: number;
@@ -83,7 +75,7 @@ export interface AiProviderAdmin {
   timeoutMs: number;
   priority: number;
   enabled: boolean;
-  proxyMode: 'inherit' | 'direct' | 'custom';
+  proxyMode: ProxyMode;
   proxyUrl: string | null;
   hasApiKey: boolean;
   configVersion: number;
@@ -109,7 +101,7 @@ export interface AiProviderInput {
   timeoutMs?: number;
   priority: number;
   enabled: boolean;
-  proxyMode?: 'inherit' | 'direct' | 'custom';
+  proxyMode?: ProxyMode;
   proxyUrl?: string | null;
 }
 
@@ -124,12 +116,11 @@ export interface AiProviderTestResult {
   proxyError?: string;
 }
 
-export type { AiFailureDetail, AiFailureItem, AiFailureKind, AiFailureStatus };
 export type AiFailureQuery = Partial<AiFailureFilter>;
 
 export interface AiFailureListResponse {
   ok: true;
-  items: AiFailureItem[];
+  items: AiFailureListItem[];
   total: number;
   limit: number;
   offset: number;
@@ -155,8 +146,6 @@ export interface AiModelListResult {
   error?: string;
   proxyError?: string;
 }
-
-export type { AiPolicy };
 
 export interface AiPolicyResponse {
   ok: true;
@@ -221,83 +210,4 @@ export interface RoutingRuleInput {
   targetChannelAliases?: string[];
   messageTemplate?: string;
   expectedVersion?: number;
-}
-
-export interface PausedSourceNotification {
-  sourceRef: string;
-  paused: boolean;
-  pausedAt: string | null;
-  updatedAt: string;
-}
-
-export interface GatewayProviderAccount {
-  id: string;
-  name: string;
-  providerType: PushProviderType;
-  enabled: boolean;
-  appId?: string | null;
-  sandbox?: boolean;
-  apiBaseUrl?: string | null;
-  proxyMode?: string;
-  proxyUrl?: string | null;
-  bindingCount?: number;
-  createdAt: string;
-  updatedAt: string;
-}
-
-export interface CapturedBindingTarget {
-  targetType: PushTargetType;
-  targetId: string;
-  senderName: string | null;
-  chatKind?: 'private' | 'group';
-  rawEventType?: string;
-  capturedAt: string;
-}
-
-export interface BindingSessionSnapshot {
-  id: string;
-  providerAccountId: string;
-  providerAccountName?: string;
-  providerType: PushProviderType;
-  code?: string;
-  command: string;
-  commandText?: string;
-  status: 'starting' | 'listening' | 'matched' | 'expired' | 'cancelled' | 'failed';
-  ttlSeconds?: number;
-  expiresAt: string;
-  remainingMs: number;
-  remainingSeconds: number;
-  matchedTarget: CapturedBindingTarget | null;
-  error?: string | null;
-}
-
-export interface InternalMailbox {
-  id: string;
-  name: string;
-  emailAddress: string;
-  providerPreset: string;
-  enabled: boolean;
-  folders: string[];
-  pollIntervalSeconds: number;
-  lastPolledAt: string | null;
-  lastPollStatus: string | null;
-  lastError: string | null;
-  imapHost?: string;
-  imapPort?: number;
-  imapSecure?: boolean;
-  username?: string;
-  proxyMode?: string;
-  proxyUrl?: string | null;
-  firstSyncPolicy?: 'future_only' | 'latest_n';
-  createdAt: string;
-  updatedAt: string;
-}
-
-export interface MailboxDiscovery {
-  ok: true;
-  sourceKey: string;
-  mailboxes: InternalMailbox[];
-  fetchedAt: number | null;
-  stale: boolean;
-  error?: string;
 }

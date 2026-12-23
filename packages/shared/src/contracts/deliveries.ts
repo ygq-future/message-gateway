@@ -17,6 +17,14 @@ export const deliveryJobStatusSchema = z.enum([
 ]);
 export type DeliveryJobStatus = z.infer<typeof deliveryJobStatusSchema>;
 
+export const DELIVERY_STATUS_ORDER: ReadonlyArray<DeliveryJobStatus> = [
+  'pending',
+  'processing',
+  'retrying',
+  'delivered',
+  'dead_letter',
+];
+
 export const mailOutboxStatusSchema = z.enum(['pending', 'processing', 'delivered', 'failed']);
 
 export const messageDeliveryQuerySchema = z.object({

@@ -1,4 +1,4 @@
-import { AI_DEFAULTS } from '@mg/shared/contracts';
+import { AI_DEFAULTS, type AiProviderAdmin } from '@mg/shared/contracts';
 import { describe, expect, it } from 'bun:test';
 import {
   canFetchProviderModels,
@@ -7,7 +7,6 @@ import {
   toProviderPayload,
   validateProviderDraft,
 } from '../src/features/ai/ai-provider-model';
-import type { AiProviderAdmin } from '../src/api';
 
 const PROVIDER: AiProviderAdmin = {
   id: 'provider-1',

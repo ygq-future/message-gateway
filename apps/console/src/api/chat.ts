@@ -1,323 +1,156 @@
-import { normalizeHttpProxyUrl, proxyModeOf, redactProxyCredentials } from '@mg/shared/proxy';
-import type { PushFormat, PushProviderType } from '@mg/shared/contracts';
-import {
-  formatTimestamp as formatShortTimestamp,
-  queryString,
-  requestJson as hubRequestJson,
-  type AiPipelineStatus,
-  type AuditListItem,
-  type AuditStatus,
-  type MessageOutcome,
-  type OutboxEntry,
-  type OutboxStatus,
-} from './';
+import type {
+  BindingSessionSnapshot,
+  ChannelAlias,
+  ChannelAliasSummary,
+  DeliveryJob,
+  DeliveryJobStatus,
+  GatewaySettings,
+  GatewaySettingsResponse,
+  MessageDeliveryListParams,
+  MessageDeliveryListResponse,
+  ProviderAccount,
+  ProviderAccountCreateInput,
+  ProviderAccountUpdateInput,
+  ProviderVerifyInput,
+  ProxyMode,
+  PushProviderType,
+  PushTargetType,
+  VerifyCredentialsResponse,
+} from '@mg/shared/contracts';
+import { queryString, requestJson } from './http';
 
-export type ProviderProxyMode = 'inherit' | 'direct' | 'custom';
-export type ProviderTargetType = 'c2c' | 'group' | 'chat';
-export type DeliveryJobStatus = 'pending' | 'processing' | 'delivered' | 'retrying' | 'dead_letter';
-export const DELIVERY_STATUS_ORDER: ReadonlyArray<DeliveryJobStatus> = [
-  'pending',
-  'processing',
-  'retrying',
-  'delivered',
-  'dead_letter',
-];
-
-export interface PushErrorDiagnostic {
-  code: string;
-  providerType: PushProviderType;
-  retryable: boolean;
-  httpStatus?: number;
-  providerCode?: number;
-  rawMessage: string;
-  titleZh: string;
-  titleEn: string;
-  hintZh: string;
-  hintEn: string;
-  category:
-    | 'auth'
-    | 'permission'
-    | 'target'
-    | 'format'
-    | 'quota'
-    | 'rate_limit'
-    | 'network'
-    | 'conflict'
-    | 'unknown';
-}
-
-export interface ProviderAccount {
-  id: string;
-  providerType: PushProviderType;
-  name: string;
-  enabled: boolean;
-  config: Record<string, unknown>;
-  proxyMode: ProviderProxyMode;
-  proxyUrl: string | null;
-  hasSecret: true;
-  bindingCount?: number;
-  createdAt: string;
-  updatedAt: string;
-}
-
-export interface ChannelBinding {
-  id: string;
-  channelAliasId: string;
-  channelAlias?: string;
-  providerAccountId: string;
-  providerAccountName: string;
-  providerType: PushProviderType;
-  providerAccountEnabled?: boolean;
-  targetType: ProviderTargetType;
-  targetId: string;
-  targetLabel: string | null;
-  chatKind?: 'auto' | 'private' | 'group';
-  enabled: boolean;
-  createdAt: string;
-  updatedAt: string;
-}
-
-export interface ChannelAlias {
-  id: string;
-  alias: string;
-  displayName: string;
-  description: string | null;
-  kind?: 'destination' | 'group' | 'legacy';
-  chatKind?: 'auto' | 'private' | 'group';
-  enabled: boolean;
-  bindingCount: number;
-  activeBindingCount: number;
-  bindings: ChannelBinding[];
-  createdAt: string;
-  updatedAt: string;
-}
-
-export interface DeliveryJob {
-  id: string;
-  dispatchId: string;
-  eventId: string | null;
-  requestId: string | null;
-  channelAliasId: string;
-  channelAlias: string;
-  bindingId: string;
-  providerAccountId: string;
-  providerType: PushProviderType;
-  targetType: ProviderTargetType;
-  targetId: string;
-  title: string | null;
-  content: string;
-  format: PushFormat;
-  urgency: string;
-  metadataJson: string;
-  status: DeliveryJobStatus;
-  attemptCount: number;
-  maxAttempts: number;
-  nextAttemptAt: number;
-  lastError: string | null;
-  lastErrorCode: string | null;
-  providerMessageId: string | null;
-  usedFallbackFormat: boolean;
-  chunkCount: number;
-  quotaWarning: boolean;
-  createdAt: string;
-  updatedAt: string;
-  deliveredAt: string | null;
-}
-
-export type MessageDeliveryBucket = 'delivered' | 'skipped' | 'processing' | 'error';
-
-export type MessageDeliveryResult =
-  | AuditStatus
-  | 'pending'
-  | 'processing'
-  | 'retrying'
-  | 'delivered'
-  | 'partial'
-  | 'dead_letter'
-  | 'mail_failed'
-  | 'unknown';
-
-export interface MessageDeliveryGroup {
-  key: string;
-  eventId: string | null;
-  mail: OutboxEntry | null;
-  deliveries: DeliveryJob[];
-  audit: AuditListItem | null;
-  receivedAt: string;
-  sourceKey: string;
-  jobStatus: string | null;
-  result: MessageDeliveryResult;
-  bucket: MessageDeliveryBucket;
-  duplicates: MessageDeliveryGroup[];
-}
-
-export interface MessageDeliverySummary {
-  all: number;
-  delivered: number;
-  skipped: number;
-  processing: number;
-  error: number;
-}
-
-export interface MessageDeliveryListResponse {
-  ok: true;
-  items: MessageDeliveryGroup[];
-  total: number;
-  limit: number;
-  offset: number;
-  summary: MessageDeliverySummary;
-}
-
-export interface MessageDeliveryListParams {
-  limit?: number;
-  offset?: number;
-  status?: DeliveryJobStatus;
-  channelAlias?: string;
-  mailStatus?: OutboxStatus;
-  sourceKey?: string;
-  aiStatus?: AiPipelineStatus;
-  auditStatus?: AuditStatus;
-  from?: number;
-  to?: number;
-  q?: string;
-  bucket?: MessageDeliveryBucket;
-  outcome?: MessageOutcome;
-}
-
-export interface GatewaySettings {
-  defaultProxyUrl: string | null;
-  qqDailyQuotaLimit: number;
-  qqDailyQuotaWarningThreshold: number;
-  httpTimeoutMs: number;
-}
-
-export interface SettingsResponse {
-  ok: true;
-  settings: GatewaySettings;
-  runtime: {
-    mode: 'production' | 'local';
-    canChangePassword: boolean;
-  };
-}
-
-export interface VerifyCredentialsResponse {
-  ok: boolean;
-  verified: boolean;
-  latencyMs?: number;
-  result?: {
-    providerType: PushProviderType;
-    identity: {
-      id?: string;
-      name?: string;
-      username?: string;
-      sandbox?: boolean;
-      tokenExpiresInSec?: number;
-    };
-    latencyMs: number;
-  };
-  error?: string;
-  diagnostic?: PushErrorDiagnostic;
-}
-
-export interface TestPushResponse {
-  ok: boolean;
-  delivered: boolean;
-  latencyMs: number;
-  result?: {
-    providerMessageId?: string;
-    usedFallbackFormat: boolean;
-    chunkCount: number;
-    quota?: {
-      quotaDate: string;
-      sentCount: number;
-      dailyLimit: number;
-      warningThreshold: number;
-      warningTriggered: boolean;
-    };
-  };
-  error?: string;
-  diagnostic?: PushErrorDiagnostic;
-}
-
-function requestJson<T>(
-  path: string,
-  init?: RequestInit & { skipUnauthorizedEvent?: boolean },
-): Promise<T> {
-  return hubRequestJson<T>(path.replace(/^\/api/, '/api/chat'), init);
-}
-
-export const gatewayApi = {
+export const chatApi = {
   // Providers
-  listProviders: () => requestJson<{ ok: true; accounts: ProviderAccount[] }>('/api/providers'),
-  createProvider: (payload: {
-    providerType: PushProviderType;
-    name: string;
-    enabled?: boolean;
-    config: Record<string, unknown>;
-    secret: Record<string, unknown>;
-    proxyMode?: ProviderProxyMode;
-    proxyUrl?: string | null;
-  }) =>
-    requestJson<{ ok: true; account: ProviderAccount }>('/api/providers', {
+  listProviders: (providerType?: PushProviderType) =>
+    requestJson<{ ok: true; accounts: ProviderAccount[] }>(
+      `/api/chat/providers${queryString({ providerType })}`,
+    ),
+  createProvider: (payload: ProviderAccountCreateInput) =>
+    requestJson<{ ok: true; account: ProviderAccount }>('/api/chat/providers', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
-  updateProvider: (
-    id: string,
-    payload: {
-      name?: string;
-      enabled?: boolean;
-      config?: Record<string, unknown>;
-      secret?: Record<string, unknown>;
-      proxyMode?: ProviderProxyMode;
-      proxyUrl?: string | null;
-    },
-  ) =>
+  updateProvider: (id: string, payload: ProviderAccountUpdateInput) =>
     requestJson<{ ok: true; account: ProviderAccount }>(
-      `/api/providers/${encodeURIComponent(id)}`,
+      `/api/chat/providers/${encodeURIComponent(id)}`,
       {
         method: 'PATCH',
         body: JSON.stringify(payload),
       },
     ),
   deleteProvider: (id: string) =>
-    requestJson<{ ok: true; deletedId: string }>(`/api/providers/${encodeURIComponent(id)}`, {
+    requestJson<{ ok: true; deletedId: string }>(`/api/chat/providers/${encodeURIComponent(id)}`, {
       method: 'DELETE',
     }),
-  verifySavedProvider: (
-    id: string,
-    overrides?: {
-      config?: Record<string, unknown>;
-      secret?: Record<string, unknown>;
-      proxyMode?: ProviderProxyMode;
-      proxyUrl?: string | null;
-    },
-  ) =>
-    requestJson<VerifyCredentialsResponse>(`/api/providers/${encodeURIComponent(id)}/verify`, {
-      method: 'POST',
-      body: JSON.stringify(overrides ?? {}),
-    }),
-  testPush: (
-    id: string,
-    payload: {
-      targetType: ProviderTargetType;
-      targetId: string;
-      title?: string;
-      content?: string;
-      format?: PushFormat;
-    },
-  ) =>
-    requestJson<TestPushResponse>(`/api/providers/${encodeURIComponent(id)}/test-push`, {
+  verifyProvider: (payload: ProviderVerifyInput) =>
+    requestJson<VerifyCredentialsResponse>('/api/chat/providers/verify', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+  verifySavedProvider: (id: string, overrides?: Omit<ProviderVerifyInput, 'providerAccountId'>) =>
+    requestJson<VerifyCredentialsResponse>(`/api/chat/providers/${encodeURIComponent(id)}/verify`, {
+      method: 'POST',
+      body: JSON.stringify(overrides ?? {}),
+    }),
+
+  // Destinations & groups
+  listDestinations: () =>
+    requestJson<{
+      ok: boolean;
+      destinations: ChannelAliasSummary[];
+      stale: boolean;
+      offline?: boolean;
+      error?: string;
+    }>('/api/chat/destinations'),
+  createDestination: (payload: {
+    providerAccountId: string;
+    targetType: PushTargetType;
+    targetId: string;
+    targetLabel?: string | null;
+    chatKind?: 'auto' | 'private' | 'group';
+    displayName?: string;
+    enabled?: boolean;
+    reuseExisting?: boolean;
+  }) =>
+    requestJson<{ ok: true; destination: ChannelAliasSummary }>('/api/chat/destinations', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateDestination: (
+    id: string,
+    payload: { displayName?: string; targetLabel?: string | null; enabled?: boolean },
+  ) =>
+    requestJson<{ ok: true; destination: ChannelAliasSummary }>(
+      `/api/chat/destinations/${encodeURIComponent(id)}`,
+      { method: 'PATCH', body: JSON.stringify(payload) },
+    ),
+  deleteDestination: (id: string) =>
+    requestJson<{ ok: true }>(`/api/chat/channels/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+  testDestination: (
+    id: string,
+    payload?: {
+      bindingId?: string;
+      title?: string;
+      content?: string;
+      format?: 'markdown' | 'text';
+    },
+  ) =>
+    requestJson<{
+      ok: boolean;
+      delivered?: boolean;
+      latencyMs?: number;
+      error?: string;
+    }>(`/api/chat/destinations/${encodeURIComponent(id)}/test`, {
+      method: 'POST',
+      body: JSON.stringify(payload ?? {}),
+    }),
+  createDestinationGroup: (payload: {
+    displayName: string;
+    description?: string | null;
+    enabled?: boolean;
+    memberAliases: string[];
+  }) =>
+    requestJson<{ ok: true; group: ChannelAliasSummary }>('/api/chat/destination-groups', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateDestinationGroup: (
+    id: string,
+    payload: {
+      displayName?: string;
+      description?: string | null;
+      enabled?: boolean;
+      memberAliases?: string[];
+    },
+  ) =>
+    requestJson<{ ok: true; group: ChannelAliasSummary }>(
+      `/api/chat/destination-groups/${encodeURIComponent(id)}`,
+      { method: 'PATCH', body: JSON.stringify(payload) },
+    ),
+
+  // Guided binding sessions
+  createBindingSession: (providerAccountId: string) =>
+    requestJson<{ ok: true; session: BindingSessionSnapshot }>('/api/chat/binding-sessions', {
+      method: 'POST',
+      body: JSON.stringify({ providerAccountId }),
+    }),
+  getBindingSession: (id: string) =>
+    requestJson<{ ok: true; session: BindingSessionSnapshot }>(
+      `/api/chat/binding-sessions/${encodeURIComponent(id)}`,
+    ),
+  cancelBindingSession: (id: string) =>
+    requestJson<{ ok: true }>(`/api/chat/binding-sessions/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
 
   // Channels
-  listChannels: () => requestJson<{ ok: true; channels: ChannelAlias[] }>('/api/channels'),
+  listChannels: () => requestJson<{ ok: true; channels: ChannelAlias[] }>('/api/chat/channels'),
 
   // Unified message deliveries (audit history + mail outbox + target deliveries)
   listMessageDeliveries: (params?: MessageDeliveryListParams) =>
-    hubRequestJson<MessageDeliveryListResponse>(
+    requestJson<MessageDeliveryListResponse>(
       `/api/message-deliveries${queryString({
         limit: params?.limit,
         offset: params?.offset,
@@ -336,7 +169,7 @@ export const gatewayApi = {
     ),
   redriveDelivery: (id: string) =>
     requestJson<{ ok: true; delivery: DeliveryJob }>(
-      `/api/deliveries/${encodeURIComponent(id)}/redrive`,
+      `/api/chat/deliveries/${encodeURIComponent(id)}/redrive`,
       { method: 'POST' },
     ),
   redriveDeliveriesBatch: (payload: {
@@ -344,15 +177,18 @@ export const gatewayApi = {
     status?: 'dead_letter' | 'retrying';
     channelAlias?: string;
   }) =>
-    requestJson<{ ok: true; redrivenCount: number; ids: string[] }>('/api/deliveries/redrive', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    }),
+    requestJson<{ ok: true; redrivenCount: number; ids: string[] }>(
+      '/api/chat/deliveries/redrive',
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      },
+    ),
 
-  // Settings & Internal Token
-  getSettings: () => requestJson<SettingsResponse>('/api/settings'),
+  // Settings
+  getSettings: () => requestJson<GatewaySettingsResponse>('/api/chat/settings'),
   updateSettings: (patch: Partial<GatewaySettings>) =>
-    requestJson<{ ok: true; settings: GatewaySettings }>('/api/settings', {
+    requestJson<{ ok: true; settings: GatewaySettings }>('/api/chat/settings', {
       method: 'PATCH',
       body: JSON.stringify(patch),
     }),
@@ -401,23 +237,14 @@ export function isRedrivableDelivery(status: DeliveryJobStatus): boolean {
   return status === 'dead_letter' || status === 'retrying';
 }
 
-export { formatShortTimestamp };
-
-/** Same HTTP/HTTPS contract the server enforces for global and per-account proxy URLs. */
-export function isValidProviderProxyUrl(raw: string): boolean {
-  return normalizeHttpProxyUrl(raw) !== null;
-}
-
-export { redactProxyCredentials as redactProxyUrlCredentials, proxyModeOf as providerProxyModeOf };
-
 /**
  * Builds the proxy fields for a create/update payload: a non-custom mode never carries a URL, so a
  * stale value can never be stored behind an `inherit` or `direct` selection.
  */
 export function buildProviderProxyPayload(
-  mode: ProviderProxyMode,
+  mode: ProxyMode,
   proxyUrl: string,
-): { proxyMode: ProviderProxyMode; proxyUrl: string | null } {
+): { proxyMode: ProxyMode; proxyUrl: string | null } {
   return {
     proxyMode: mode,
     proxyUrl: mode === 'custom' ? proxyUrl.trim() : null,

@@ -1,7 +1,3 @@
-import { describe, expect, it } from 'bun:test';
-import { MgUiProvider, createTranslator } from '@mg/ui';
-import type { ReactNode } from 'react';
-import { renderToStaticMarkup } from 'react-dom/server';
 import type {
   AiPatch,
   AuditListItem,
@@ -9,10 +5,15 @@ import type {
   AuditSpanHit,
   GatewayDeliveryStatusItem,
   MessageDeliveryOutcomeSummary,
-} from '../src/api';
-import type { DeliveryJob, MessageDeliveryGroup } from '../src/api/chat';
-import type { OutboxEntry } from '../src/api/mail';
-import { formatTimestamp } from '../src/api/mail';
+  DeliveryJob,
+  MessageDeliveryGroup,
+  OutboxEntry,
+} from '@mg/shared/contracts';
+import { formatTimestamp } from '../src/api';
+import { describe, expect, it } from 'bun:test';
+import { MgUiProvider, createTranslator } from '@mg/ui';
+import type { ReactNode } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import {
   AuditDetailContent,
   type AuditDetailContentProps,

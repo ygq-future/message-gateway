@@ -1,13 +1,13 @@
+import type { AiProviderAdmin, AiProviderInput } from '@mg/shared/contracts';
+import { normalizeHttpProxyUrl } from '@mg/shared/proxy';
 import {
   AI_DEFAULTS,
   AI_LIMITS,
   isAiResponseLanguagePreset,
   type AiResponseLanguagePreset,
+  type ProxyMode,
 } from '@mg/shared/contracts';
-import type { ProxyMode } from '@mg/shared';
 import type { TranslationKey } from '@mg/ui';
-import type { AiProviderAdmin, AiProviderInput } from '../../api';
-import { isValidProviderProxyUrl } from '../../api/chat';
 
 /** `custom` is a UI-only sentinel; the stored value is the operator's own instruction text. */
 export type LanguageChoice = AiResponseLanguagePreset | 'custom';
@@ -111,7 +111,7 @@ export function validateProviderDraft(
   if (!Number.isInteger(priority)) {
     return { field: 'priority', errorKey: 'hub.ai.error.number' };
   }
-  if (draft.proxyMode === 'custom' && !isValidProviderProxyUrl(draft.proxyUrl)) {
+  if (draft.proxyMode === 'custom' && normalizeHttpProxyUrl(draft.proxyUrl) === null) {
     return { field: 'proxy', errorKey: 'gateway.providers.proxyUrlInvalid' };
   }
   return undefined;

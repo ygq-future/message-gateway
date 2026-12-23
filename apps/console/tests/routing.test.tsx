@@ -1,9 +1,9 @@
+import type { AiReadinessState, RoutingRule } from '@mg/shared/contracts';
 import { describe, expect, it } from 'bun:test';
 import { MgUiProvider, createTranslator } from '@mg/ui';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { ChannelAliasSummary } from '@mg/shared/contracts';
 import { AiReadinessProvider } from '../src/features/ai/ai-readiness';
-import type { AiReadinessState, RoutingRule } from '../src/api';
 import { RoutingRuleForm } from '../src/features/routing/RoutingRuleForm';
 import { AI_CATEGORIES } from '@mg/shared/contracts';
 import { DEFAULT_MESSAGE_TEMPLATE } from '@mg/shared/contracts';

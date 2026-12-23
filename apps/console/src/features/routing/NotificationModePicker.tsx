@@ -1,6 +1,6 @@
+import type { RoutingMode } from '@mg/shared/contracts';
 import { Select, sectionPath, useI18n, type SelectOption } from '@mg/ui';
 import { BellRing, Forward, TextQuote } from 'lucide-react';
-import type { RoutingMode } from '../../api';
 import { withConsoleBasePath } from '../../shared/base-path';
 import { handleInAppLinkClick } from '../../shared/navigation';
 import { useAiReadiness } from '../ai/ai-readiness-context';

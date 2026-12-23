@@ -1,3 +1,5 @@
+import type { TwoFactorSetupResponse, TwoFactorStatus } from '@mg/shared/contracts';
+import { api } from '../../api';
 import { useEffect, useRef, useState, type SubmitEvent } from 'react';
 import {
   Badge,
@@ -10,7 +12,6 @@ import {
   useToast,
 } from '@mg/ui';
 import { Copy, LogOut, ShieldCheck } from 'lucide-react';
-import { hubApi, type TwoFactorSetupResponse, type TwoFactorStatus } from '../../api';
 import { IngressQr } from '../network/IngressQr';
 
 type PanelMode = 'idle' | 'setup' | 'disable' | 'regen';
@@ -31,7 +32,7 @@ export function TwoFactorSection({ onSignedOutAll }: { onSignedOutAll?: () => vo
 
   useEffect(() => {
     let active = true;
-    hubApi
+    api.auth
       .getTwoFactorStatus()
       .then((res) => {
         if (active) setStatus(res);
@@ -59,7 +60,7 @@ export function TwoFactorSection({ onSignedOutAll }: { onSignedOutAll?: () => vo
     setError(null);
     setSubmitting(true);
     try {
-      const res = await hubApi.setupTwoFactor(currentPassword);
+      const res = await api.auth.setupTwoFactor(currentPassword);
       setSetupData(res);
       setCode('');
     } catch (err) {
@@ -77,7 +78,7 @@ export function TwoFactorSection({ onSignedOutAll }: { onSignedOutAll?: () => vo
     setError(null);
     setSubmitting(true);
     try {
-      const res = await hubApi.confirmTwoFactor(code.trim());
+      const res = await api.auth.confirmTwoFactor(code.trim());
       setStatus({
         ok: true,
         enabled: true,
@@ -102,7 +103,7 @@ export function TwoFactorSection({ onSignedOutAll }: { onSignedOutAll?: () => vo
     setError(null);
     setSubmitting(true);
     try {
-      await hubApi.disableTwoFactor(currentPassword, code.trim());
+      await api.auth.disableTwoFactor(currentPassword, code.trim());
       setStatus({ ok: true, enabled: false, enabledAt: null, remainingRecoveryCodes: 0 });
       setRecoveryCodes(null);
       resetForm();
@@ -122,7 +123,7 @@ export function TwoFactorSection({ onSignedOutAll }: { onSignedOutAll?: () => vo
     setError(null);
     setSubmitting(true);
     try {
-      const res = await hubApi.regenerateRecoveryCodes(currentPassword, code.trim());
+      const res = await api.auth.regenerateRecoveryCodes(currentPassword, code.trim());
       setStatus((prev) =>
         prev ? { ...prev, remainingRecoveryCodes: res.remainingRecoveryCodes } : prev,
       );
@@ -146,7 +147,7 @@ export function TwoFactorSection({ onSignedOutAll }: { onSignedOutAll?: () => vo
   const confirmLogoutAll = async () => {
     setLogoutAllOpen(false);
     try {
-      await hubApi.logoutAll();
+      await api.auth.logoutAll();
       toast.notify({ tone: 'success', title: t('hub.settings.logoutAllDone') });
       onSignedOutAll?.();
     } catch (err) {

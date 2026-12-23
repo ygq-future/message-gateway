@@ -1,3 +1,5 @@
+import type { ProviderAccount } from '@mg/shared/contracts';
+import { api } from '../api';
 import { useDestinationColumns } from '../features/routing/destination-columns';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ChannelAliasSummary, PushProviderType } from '@mg/shared/contracts';
@@ -17,8 +19,6 @@ import {
   useToast,
 } from '@mg/ui';
 import { Plus, RefreshCw, Users } from 'lucide-react';
-import { hubApi } from '../api';
-import { gatewayApi, type ProviderAccount } from '../api/chat';
 import { ProviderAccountDrawer } from '../features/chat/ProviderAccountDrawer';
 import { BotDestinationsPanel } from '../features/destination/BotDestinationsPanel';
 import { DestinationQuickWizard } from '../features/destination/DestinationQuickWizard';
@@ -63,9 +63,9 @@ export function DestinationsPage() {
   const loadAll = useCallback(async () => {
     try {
       const [destRes, providerRes, settingsRes] = await Promise.all([
-        hubApi.listDestinations(),
-        gatewayApi.listProviders(),
-        gatewayApi.getSettings(),
+        api.chat.listDestinations(),
+        api.chat.listProviders(),
+        api.chat.getSettings(),
       ]);
       setItems(destRes.destinations ?? []);
       setError(!destRes.ok && destRes.error ? destRes.error : null);
@@ -81,9 +81,9 @@ export function DestinationsPage() {
   useEffect(() => {
     let active = true;
     void Promise.all([
-      hubApi.listDestinations(),
-      gatewayApi.listProviders(),
-      gatewayApi.getSettings(),
+      api.chat.listDestinations(),
+      api.chat.listProviders(),
+      api.chat.getSettings(),
     ])
       .then(([destRes, providerRes, settingsRes]) => {
         if (!active) return;
@@ -120,7 +120,7 @@ export function DestinationsPage() {
     onClose: () => setRenameTarget(null),
     onSubmit: async () => {
       if (!renameTarget?.id || !renameValue.trim()) return;
-      const updated = await hubApi.updateDestination(renameTarget.id, {
+      const updated = await api.chat.updateDestination(renameTarget.id, {
         displayName: renameValue.trim(),
       });
       renameForm.markSaved({ name: updated.destination.displayName });
@@ -158,12 +158,12 @@ export function DestinationsPage() {
     onSubmit: async () => {
       if (!groupName.trim() || groupMembers.length === 0) return;
       if (editingGroup?.id) {
-        await hubApi.updateDestinationGroup(editingGroup.id, {
+        await api.chat.updateDestinationGroup(editingGroup.id, {
           displayName: groupName.trim(),
           memberAliases: groupMembers,
         });
       } else {
-        await hubApi.createDestinationGroup({
+        await api.chat.createDestinationGroup({
           displayName: groupName.trim(),
           enabled: true,
           memberAliases: groupMembers,
@@ -183,7 +183,7 @@ export function DestinationsPage() {
     if (!dest.id) return;
     setTestingId(dest.id);
     try {
-      const res = await hubApi.testDestination(dest.id, {
+      const res = await api.chat.testDestination(dest.id, {
         title: 'Message Gateway Test',
         content: `Test notification for ${dest.displayName}`,
       });
@@ -220,7 +220,8 @@ export function DestinationsPage() {
     toggleInFlightRef.current.add(dest.id);
     setBusyId(dest.id);
     try {
-      const fn = dest.kind === 'group' ? hubApi.updateDestinationGroup : hubApi.updateDestination;
+      const fn =
+        dest.kind === 'group' ? api.chat.updateDestinationGroup : api.chat.updateDestination;
       await fn(dest.id, { enabled });
       await loadAll();
     } catch (err) {
@@ -235,7 +236,7 @@ export function DestinationsPage() {
     if (!deleting?.id) return;
     setDeleteBusy(true);
     try {
-      await hubApi.deleteDestination(deleting.id);
+      await api.chat.deleteDestination(deleting.id);
       setDeleting(null);
       await loadAll();
       toast.notify({ tone: 'success', title: t('hub.ai.deletedToast') });

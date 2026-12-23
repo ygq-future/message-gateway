@@ -1,3 +1,4 @@
+import { api } from '../../api';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Badge,
@@ -23,7 +24,6 @@ import {
   type SystemOneTestResult,
 } from '@mg/shared/contracts';
 import { Activity, CheckCircle2, RefreshCw, ShieldCheck, Trash2, Zap } from 'lucide-react';
-import { hubApi } from '../../api';
 import { ProxyFields } from '../../shared/ProxyFields';
 import {
   FAST_PATH_REASON_LABEL_KEYS,
@@ -611,7 +611,7 @@ export function SystemOnePanel() {
   const load = () => {
     setLoading(true);
     setLoadError(null);
-    void Promise.all([hubApi.getSystemOne(), hubApi.getSettings().catch(() => null)])
+    void Promise.all([api.systemOne.get(), api.settings.get().catch(() => null)])
       .then(([res, hubSettings]) => {
         setSettings(res.settings);
         setDraft(toSystemOneDraft(res.settings));
@@ -625,7 +625,7 @@ export function SystemOnePanel() {
 
   useEffect(() => {
     let active = true;
-    void Promise.all([hubApi.getSystemOne(), hubApi.getSettings().catch(() => null)])
+    void Promise.all([api.systemOne.get(), api.settings.get().catch(() => null)])
       .then(([res, hubSettings]) => {
         if (!active) return;
         setSettings(res.settings);
@@ -652,7 +652,7 @@ export function SystemOnePanel() {
     allowCleanSubmit: false,
     onSubmit: async () => {
       if (Object.keys(fieldErrors).length > 0) return;
-      const res = await hubApi.updateSystemOne(toSystemOnePayload(draft));
+      const res = await api.systemOne.update(toSystemOnePayload(draft));
       setSettings(res.settings);
       setDraft(toSystemOneDraft(res.settings));
       toast.notify({ tone: 'success', title: t('hub.ai.fastPath.savedToast') });
@@ -672,8 +672,8 @@ export function SystemOnePanel() {
     clearKeyInFlightRef.current = true;
     setClearingKey(true);
     setSaveError(null);
-    void hubApi
-      .updateSystemOne({ clearApiKey: true })
+    void api.systemOne
+      .update({ clearApiKey: true })
       .then((res) => {
         setSettings(res.settings);
         setDraft((prev) => ({ ...prev, apiKey: '' }));
@@ -692,8 +692,8 @@ export function SystemOnePanel() {
     if (probing) return;
     setProbing(true);
     setProbeResult(null);
-    void hubApi
-      .probeSystemOne(toSystemOneProbePayload(draft))
+    void api.systemOne
+      .probe(toSystemOneProbePayload(draft))
       .then((res) => {
         setSettings(res.settings);
         setProbeResult({
@@ -716,8 +716,8 @@ export function SystemOnePanel() {
   const handleRunTest = () => {
     if (test.busy || test.content.trim().length === 0) return;
     setTest((prev) => ({ ...prev, busy: true, error: null, result: null }));
-    void hubApi
-      .testSystemOne({
+    void api.systemOne
+      .test({
         sourceType: test.sourceType,
         title: test.title,
         content: test.content,

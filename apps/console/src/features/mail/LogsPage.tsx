@@ -1,3 +1,5 @@
+import type { MailAccount, PollLogEntry, PollLogStatus } from '@mg/shared/contracts';
+import { api, formatTimestamp } from '../../api';
 import { useEffect, useRef, useState } from 'react';
 import {
   Badge,
@@ -11,13 +13,6 @@ import {
 import { RefreshCw } from 'lucide-react';
 import { DEFAULT_PAGE_SIZE as PAGE_SIZE } from '@mg/shared/contracts';
 import { useServerEvent, useServerReconnect } from '../../api/events-context';
-import {
-  collectorApi,
-  formatTimestamp,
-  type MailAccount,
-  type PollLogEntry,
-  type PollLogStatus,
-} from '../../api/mail';
 import { localizedImapError, pollStatusTone } from '../../shared/mail-presentation';
 import { Pager } from '../../shared/Pager';
 import { normalizeListOffset } from '../../shared/presentation';
@@ -65,7 +60,7 @@ export function LogsPage({ embedded = false }: { embedded?: boolean } = {}) {
 
   useEffect(() => {
     let active = true;
-    collectorApi
+    api.mail
       .listAccounts()
       .then((response) => {
         if (!active) return;
@@ -88,7 +83,7 @@ export function LogsPage({ embedded = false }: { embedded?: boolean } = {}) {
   useEffect(() => {
     let active = true;
     let clamped = false;
-    collectorApi
+    api.mail
       .listPollLogs({
         accountId: accountFilter === ALL ? undefined : accountFilter,
         status: pollStatusFilter === ALL ? undefined : pollStatusFilter,

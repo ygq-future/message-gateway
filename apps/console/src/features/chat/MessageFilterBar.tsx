@@ -1,3 +1,10 @@
+import {
+  DELIVERY_STATUS_ORDER,
+  type ChannelAlias,
+  type DeliveryJobStatus,
+  type MessageDeliverySummary,
+} from '@mg/shared/contracts';
+import { formatDeliveryChannelOption } from '../../api';
 import { useId, useState } from 'react';
 import {
   AnimatedNotice,
@@ -10,13 +17,6 @@ import {
 } from '@mg/ui';
 import { ChevronDown, RefreshCw, Search } from 'lucide-react';
 import { AUDIT_STATUSES } from '@mg/shared/contracts';
-import {
-  DELIVERY_STATUS_ORDER,
-  formatDeliveryChannelOption,
-  type ChannelAlias,
-  type DeliveryJobStatus,
-  type MessageDeliverySummary,
-} from '../../api/chat';
 import {
   AI_STATUSES,
   ALL_FILTER,

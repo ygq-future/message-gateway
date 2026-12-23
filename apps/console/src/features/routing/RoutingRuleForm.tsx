@@ -1,3 +1,9 @@
+import type {
+  RoutingMode,
+  SourceAdapterType,
+  SourceType,
+  TextCondition,
+} from '@mg/shared/contracts';
 import { useId, useState, type RefObject, type SubmitEvent } from 'react';
 import type { ChannelAliasSummary } from '@mg/shared/contracts';
 import {
@@ -16,7 +22,6 @@ import { ChevronDown } from 'lucide-react';
 import { AiDisabledNotice } from '../ai/ai-readiness';
 import { useAiReadiness } from '../ai/ai-readiness-context';
 import { SOURCE_ADAPTER_TYPES } from '@mg/shared/contracts';
-import type { RoutingMode, SourceAdapterType, SourceType, TextCondition } from '../../api';
 import { RoutingOptions } from './RoutingOptions';
 import { NotificationModePicker } from './NotificationModePicker';
 import { RoutingAiControls } from './RoutingAiControls';

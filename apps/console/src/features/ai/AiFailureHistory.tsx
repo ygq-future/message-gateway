@@ -1,15 +1,15 @@
+import type {
+  AiFailureListItem,
+  AiFailureKind,
+  AiFailureQuery,
+  AiFailureSettingsResponse,
+  AiFailureStatus,
+} from '@mg/shared/contracts';
+import { api } from '../../api';
 import { DEFAULT_PAGE_SIZE } from '@mg/shared/contracts';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Badge, Button, ConfirmDialog, Input, Select, useI18n, useToast } from '@mg/ui';
 import { RefreshCw, Trash2 } from 'lucide-react';
-import {
-  hubApi,
-  type AiFailureItem,
-  type AiFailureKind,
-  type AiFailureQuery,
-  type AiFailureSettingsResponse,
-  type AiFailureStatus,
-} from '../../api';
 import {
   AiFailureHistoryList,
   type AiFailureDetailView,
@@ -29,7 +29,8 @@ const STATUS_VALUES: ReadonlyArray<AiFailureStatus | 'all'> = [
 
 const KIND_VALUES: ReadonlyArray<AiFailureKind | 'all'> = ['all', 'analysis', 'probe'];
 
-type PendingDelete = { kind: 'one'; item: AiFailureItem } | { kind: 'disable' } | { kind: 'clear' };
+type PendingDelete =
+  { kind: 'one'; item: AiFailureListItem } | { kind: 'disable' } | { kind: 'clear' };
 
 /**
  * Container for the retained failed-AI-exchange history: filters, detail inspection, deletion and
@@ -39,7 +40,7 @@ export function AiFailureHistoryPanel() {
   const { t } = useI18n();
   const toast = useToast();
 
-  const [items, setItems] = useState<AiFailureItem[]>([]);
+  const [items, setItems] = useState<AiFailureListItem[]>([]);
   const [total, setTotal] = useState(0);
   const [offset, setOffset] = useState(0);
   const [query, setQuery] = useState('');
@@ -69,8 +70,8 @@ export function AiFailureHistoryPanel() {
 
   useEffect(() => {
     let active = true;
-    hubApi
-      .getAiFailureSettings()
+    api.ai
+      .getFailureSettings()
       .then((response) => {
         if (active) setSettings(response);
       })
@@ -97,8 +98,8 @@ export function AiFailureHistoryPanel() {
 
   useEffect(() => {
     let active = true;
-    hubApi
-      .listAiFailures({ ...filter, limit: PAGE_SIZE, offset })
+    api.ai
+      .listFailures({ ...filter, limit: PAGE_SIZE, offset })
       .then((response) => {
         if (!active) return;
         setItems(response.items);
@@ -124,10 +125,10 @@ export function AiFailureHistoryPanel() {
   }, [requestKey, filter, offset, t]);
 
   const openDetail = useCallback(
-    async (item: AiFailureItem) => {
+    async (item: AiFailureListItem) => {
       setDetail({ id: item.id, loading: true });
       try {
-        const response = await hubApi.getAiFailure(item.id);
+        const response = await api.ai.getFailure(item.id);
         setDetail({ id: item.id, loading: false, failure: response.failure });
       } catch (err) {
         setDetail({
@@ -149,7 +150,7 @@ export function AiFailureHistoryPanel() {
       settingsInFlightRef.current = true;
       setSettingsBusy(true);
       try {
-        const response = await hubApi.updateAiFailureSettings(days);
+        const response = await api.ai.updateFailureSettings(days);
         setSettings(response);
         toast.notify({ tone: 'success', title: t('hub.ai.failures.retentionSaved') });
         setReloadToken((value) => value + 1);
@@ -179,8 +180,8 @@ export function AiFailureHistoryPanel() {
       }
       const response =
         pendingDelete.kind === 'one'
-          ? await hubApi.deleteAiFailure(pendingDelete.item.id)
-          : await hubApi.clearAiFailures();
+          ? await api.ai.deleteFailure(pendingDelete.item.id)
+          : await api.ai.clearFailures();
       setDetail(null);
       setOffset(0);
       toast.notify({

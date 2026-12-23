@@ -1,23 +1,25 @@
+import type {
+  AuditListItem,
+  OutboxEntry,
+  DeliveryJob,
+  MessageDeliveryGroup,
+  PushErrorDiagnostic,
+} from '@mg/shared/contracts';
 import {
+  normalizeHttpProxyUrl,
+  proxyModeOf as providerProxyModeOf,
+  redactProxyCredentials as redactProxyUrlCredentials,
+} from '@mg/shared/proxy';
+import {
+  api,
   buildProviderProxyPayload,
-  isValidProviderProxyUrl,
-  providerProxyModeOf,
-  redactProxyUrlCredentials,
-} from '../src/api/chat';
+  deliveryChannelNames,
+  formatDeliveryChannelOption,
+} from '../src/api';
 import { describe, expect, it } from 'bun:test';
 import { MgUiProvider } from '@mg/ui';
 import type { ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import type { AuditListItem, OutboxEntry } from '../src/api';
-import {
-  deliveryChannelNames,
-  formatDeliveryChannelOption,
-  gatewayApi,
-  type DeliveryJob,
-  type MessageDeliveryGroup,
-  type PushErrorDiagnostic,
-} from '../src/api/chat';
-import { ProvidersPanel } from '../src/features/chat/ProvidersPage';
 import { MessageHistory } from '../src/features/chat/MessageHistory';
 import { DiagnosticBanner } from '../src/features/chat/DiagnosticBanner';
 import { MessageDeliveryList, MessageResultBadge } from '../src/features/chat/MessageDeliveryList';
@@ -207,7 +209,7 @@ describe('Chat Gateway Slice 04 Web UI contracts', () => {
       );
     }) as typeof fetch;
     try {
-      const response = await gatewayApi.listMessageDeliveries({
+      const response = await api.chat.listMessageDeliveries({
         limit: 20,
         offset: 40,
         status: 'dead_letter',
@@ -483,12 +485,10 @@ describe('Chat Gateway Slice 04 Web UI contracts', () => {
     expect(enHtml).toContain('Mail failed');
   });
 
-  it('shows delivery and bot controls using shared form primitives', () => {
-    for (const page of [<ProvidersPanel key="providers" />, <MessageHistory key="deliveries" />]) {
-      const html = renderZh(page);
-      expect(html).toContain('<button');
-      expect(html).not.toMatch(/<(select|input[^>]+type="number")/i);
-    }
+  it('shows delivery controls using shared form primitives', () => {
+    const html = renderZh(<MessageHistory />);
+    expect(html).toContain('<button');
+    expect(html).not.toMatch(/<(select|input[^>]+type="number")/i);
   });
 });
 
@@ -516,9 +516,9 @@ describe('provider proxy form helpers', () => {
   });
 
   it('validates only http(s) proxy URLs and redacts credentials in hints', () => {
-    expect(isValidProviderProxyUrl('https://proxy.example:8443')).toBe(true);
-    expect(isValidProviderProxyUrl('socks5://proxy:1080')).toBe(false);
-    expect(isValidProviderProxyUrl('   ')).toBe(false);
+    expect(normalizeHttpProxyUrl('https://proxy.example:8443') !== null).toBe(true);
+    expect(normalizeHttpProxyUrl('socks5://proxy:1080') !== null).toBe(false);
+    expect(normalizeHttpProxyUrl('   ') !== null).toBe(false);
     expect(redactProxyUrlCredentials('http://user:pass@proxy:8080')).toBe('http://***@proxy:8080');
   });
 });

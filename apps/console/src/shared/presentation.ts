@@ -1,5 +1,3 @@
-import { DEFAULT_LISTEN_HOST, DEFAULT_PORTS } from '@mg/shared/defaults';
-import type { DiffSegment, TranslateFn } from '@mg/ui';
 import type {
   AiProviderStats,
   AuditDedupMailbox,
@@ -8,7 +6,9 @@ import type {
   AuditStatus,
   MessageOutcome,
   RestoredSpan,
-} from '../api';
+} from '@mg/shared/contracts';
+import { DEFAULT_LISTEN_HOST, DEFAULT_PORTS } from '@mg/shared/defaults';
+import type { DiffSegment, TranslateFn } from '@mg/ui';
 
 export function auditOutcome(item: AuditListItem): MessageOutcome {
   if (item.deliveryOutcome) return item.deliveryOutcome.outcome;

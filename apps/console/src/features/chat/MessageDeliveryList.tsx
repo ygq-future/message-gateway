@@ -1,12 +1,16 @@
+import type {
+  AiPipelineStatus,
+  AuditListItem,
+  DeliveryJob,
+  MessageDeliveryGroup,
+} from '@mg/shared/contracts';
+import {
+  formatTimestamp,
+  deliveryStatusTone,
+  formatTimestamp as formatShortTimestamp,
+} from '../../api';
 import { Badge, Button, Checkbox, EmptyState, Skeleton, useI18n, type BadgeTone } from '@mg/ui';
 import { ChevronRight, Eye, RotateCcw } from 'lucide-react';
-import { formatTimestamp, type AiPipelineStatus, type AuditListItem } from '../../api';
-import {
-  deliveryStatusTone,
-  formatShortTimestamp,
-  type DeliveryJob,
-  type MessageDeliveryGroup,
-} from '../../api/chat';
 import {
   auditDedupMailboxLabel,
   auditMessageDisplay,

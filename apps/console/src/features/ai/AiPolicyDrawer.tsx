@@ -1,3 +1,5 @@
+import type { AiPolicy } from '@mg/shared/contracts';
+import { api } from '../../api';
 import { AI_POLICY_MAX_CHARS } from '@mg/shared/contracts';
 import { useMemo, useRef, useState, type SubmitEvent } from 'react';
 import {
@@ -25,7 +27,6 @@ import {
   type AiPolicySection,
   type AiPolicyValidation,
 } from './ai-policy-model';
-import { hubApi, type AiPolicy } from '../../api';
 import { AiDisabledNotice } from './ai-readiness';
 import { useAiReadiness } from './ai-readiness-context';
 
@@ -101,7 +102,7 @@ export function AiPolicyDrawer({
         return;
       }
       setValidation(undefined);
-      const response = await hubApi.updateAiPolicy(toPolicyPayload(draft));
+      const response = await api.ai.updatePolicy(toPolicyPayload(draft));
       toast.notify({ tone: 'success', title: t('hub.ai.policy.savedToast') });
       const normalized = toPolicyDraft(response.policy);
       setDraft(normalized);

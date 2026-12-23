@@ -1,5 +1,5 @@
+import type { AiUrgency, RoutingContentPreset, RoutingMode } from '@mg/shared/contracts';
 import { FILTER_URGENCIES } from '@mg/shared/contracts';
-import type { AiUrgency, RoutingContentPreset, RoutingMode } from '../../api';
 import type { RoutingDraft } from './model';
 
 export const ORDERED_URGENCIES: readonly AiUrgency[] = ['low', 'normal', 'high', 'critical'];

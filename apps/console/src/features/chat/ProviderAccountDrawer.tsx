@@ -1,3 +1,6 @@
+import type { ProviderAccount, ProxyMode } from '@mg/shared/contracts';
+import { normalizeHttpProxyUrl, proxyModeOf as providerProxyModeOf } from '@mg/shared/proxy';
+import { api, buildProviderProxyPayload } from '../../api';
 import { ProxyFields } from '../../shared/ProxyFields';
 import { useMemo, useRef, useState, type SubmitEvent } from 'react';
 import type { PushProviderType } from '@mg/shared/contracts';
@@ -15,13 +18,6 @@ import {
   useDrawerForm,
   useI18n,
 } from '@mg/ui';
-import { hubApi } from '../../api';
-import { gatewayApi, type ProviderAccount, type ProviderProxyMode } from '../../api/chat';
-import {
-  buildProviderProxyPayload,
-  isValidProviderProxyUrl,
-  providerProxyModeOf,
-} from '../../api/chat';
 
 const PROVIDER_ACCOUNT_FORM_ID = 'provider-account-form';
 
@@ -50,7 +46,7 @@ export function ProviderAccountDrawer({
   const [formSandbox, setFormSandbox] = useState(false);
   const [formBotToken, setFormBotToken] = useState('');
   const [formApiBaseUrl, setFormApiBaseUrl] = useState('');
-  const [formProxyMode, setFormProxyMode] = useState<ProviderProxyMode>('inherit');
+  const [formProxyMode, setFormProxyMode] = useState<ProxyMode>('inherit');
   const [formProxyUrl, setFormProxyUrl] = useState('');
   const [formEnabled, setFormEnabled] = useState(true);
   const [verifying, setVerifying] = useState(false);
@@ -132,7 +128,7 @@ export function ProviderAccountDrawer({
       setFormSandbox(initial.sandbox);
       setFormBotToken(initial.botToken);
       setFormApiBaseUrl(initial.apiBaseUrl);
-      setFormProxyMode(initial.proxyMode as ProviderProxyMode);
+      setFormProxyMode(initial.proxyMode as ProxyMode);
       setFormProxyUrl(initial.proxyUrl);
       setFormEnabled(initial.enabled);
       setVerifyMessage(null);
@@ -163,7 +159,7 @@ export function ProviderAccountDrawer({
         }
         return;
       }
-      if (formProxyMode === 'custom' && !isValidProviderProxyUrl(formProxyUrl)) {
+      if (formProxyMode === 'custom' && normalizeHttpProxyUrl(formProxyUrl) === null) {
         form.setError(t('gateway.providers.proxyUrlInvalid'));
         if (!focusDrawerField(formRef.current, 'provider-account-proxy-url')) {
           focusFirstInvalid(formRef.current);
@@ -187,7 +183,7 @@ export function ProviderAccountDrawer({
       const proxy = buildProviderProxyPayload(formProxyMode, formProxyUrl);
 
       if (editingAccount) {
-        const res = await gatewayApi.updateProvider(editingAccount.id, {
+        const res = await api.chat.updateProvider(editingAccount.id, {
           name: formName.trim(),
           enabled: formEnabled,
           config,
@@ -208,7 +204,7 @@ export function ProviderAccountDrawer({
           enabled: acc.enabled,
         });
       } else {
-        await gatewayApi.createProvider({
+        await api.chat.createProvider({
           providerType: formType,
           name: formName.trim(),
           enabled: formEnabled,
@@ -233,7 +229,7 @@ export function ProviderAccountDrawer({
       focusDrawerField(formRef.current, 'provider-account-app-id');
       return;
     }
-    if (formProxyMode === 'custom' && !isValidProviderProxyUrl(formProxyUrl)) {
+    if (formProxyMode === 'custom' && normalizeHttpProxyUrl(formProxyUrl) === null) {
       setFormError(t('gateway.providers.proxyUrlInvalid'));
       focusDrawerField(formRef.current, 'provider-account-proxy-url');
       return;
@@ -257,8 +253,8 @@ export function ProviderAccountDrawer({
           : { botToken: formBotToken.trim() };
       const proxy = buildProviderProxyPayload(formProxyMode, formProxyUrl);
       const res = editingAccount
-        ? await gatewayApi.verifySavedProvider(editingAccount.id, { config, secret, ...proxy })
-        : await hubApi.verifyGatewayProvider({
+        ? await api.chat.verifySavedProvider(editingAccount.id, { config, secret, ...proxy })
+        : await api.chat.verifyProvider({
             providerType: formType,
             config,
             secret,

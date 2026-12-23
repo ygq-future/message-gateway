@@ -1,3 +1,5 @@
+import type { AiProviderAdmin } from '@mg/shared/contracts';
+import { api } from '../../api';
 import {
   AI_LIMITS,
   AI_RESPONSE_LANGUAGE_PRESETS,
@@ -28,7 +30,6 @@ import {
   type LanguageChoice,
   type ProviderDraft,
 } from './ai-provider-model';
-import { hubApi, type AiProviderAdmin } from '../../api';
 import { ProxyFields } from '../../shared/ProxyFields';
 
 const PROVIDER_FORM_ID = 'ai-provider-form';
@@ -95,8 +96,8 @@ export function AiProviderDrawer({ open, provider, onOpenChange, onSaved }: AiPr
       }
       const payload = toProviderPayload(draft);
       const saved = provider
-        ? await hubApi.updateAiProvider(provider.id, payload)
-        : await hubApi.createAiProvider({ ...payload, apiKey: draft.apiKey.trim() });
+        ? await api.ai.updateProvider(provider.id, payload)
+        : await api.ai.createProvider({ ...payload, apiKey: draft.apiKey.trim() });
       toast.notify({ tone: 'success', title: t('hub.ai.savedToast') });
       const normalized = toProviderDraft(saved.provider);
       setDraft(normalized);
@@ -110,8 +111,8 @@ export function AiProviderDrawer({ open, provider, onOpenChange, onSaved }: AiPr
   useEffect(() => {
     if (!open) return;
     let active = true;
-    hubApi
-      .getSettings()
+    api.settings
+      .get()
       .then((settings) => {
         if (active) setGlobalProxyUrl(settings.defaultProxyUrl);
       })
@@ -132,7 +133,7 @@ export function AiProviderDrawer({ open, provider, onOpenChange, onSaved }: AiPr
     setModelsError(null);
     try {
       const apiKey = draft.apiKey.trim();
-      const result = await hubApi.listAiModels({
+      const result = await api.ai.listModels({
         baseUrl: draft.baseUrl.trim(),
         ...(provider ? { providerId: provider.id } : {}),
         ...(apiKey ? { apiKey } : {}),

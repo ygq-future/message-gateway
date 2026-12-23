@@ -1,10 +1,10 @@
+import { api } from '../api';
 import { useEffect, useState } from 'react';
 import type { ProxyMode } from '@mg/shared';
 import type { BackupProxyTestResponse, ProxyStatusEntry } from '@mg/shared/contracts';
 import { redactProxyCredentials } from '@mg/shared/proxy';
 import { Badge, Button, FormField, Input, RadioGroup, useI18n } from '@mg/ui';
 import { Activity } from 'lucide-react';
-import { hubApi } from '../api';
 import { useServerEvent } from '../api/events-context';
 
 interface ProxyFieldsProps {
@@ -38,7 +38,7 @@ export function ProxyFields({
   useEffect(() => {
     if (mode !== 'inherit' || !redactedGlobalUrl) return;
     let active = true;
-    hubApi
+    api.network
       .getProxyStatus()
       .then((snap) => {
         if (!active) return;
@@ -67,7 +67,7 @@ export function ProxyFields({
     if (!trimmed) return;
     setTesting(true);
     try {
-      const result = await hubApi.testProxy(trimmed);
+      const result = await api.network.testProxy(trimmed);
       setTestResult({ testedUrl: trimmed, result });
     } catch (err) {
       setTestResult({

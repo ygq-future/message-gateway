@@ -1,3 +1,4 @@
+import type { SourceAdapterType } from '@mg/shared/contracts';
 import { useContext } from 'react';
 import { Badge, Select, sectionPath, useI18n } from '@mg/ui';
 import { Plus, Pencil } from 'lucide-react';
@@ -11,8 +12,6 @@ import {
   toggleRuleSource,
   type LinkedSourceRule,
 } from './rules';
-
-import type { SourceAdapterType } from '../../api';
 
 export interface SourceRuleLinksProps {
   sourceRef: string | null;

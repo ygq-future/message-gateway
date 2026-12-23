@@ -1,3 +1,5 @@
+import type { HubNetworkState, NetworkMode, NetworkUpdateInput } from '@mg/shared/contracts';
+import { api } from '../../api';
 import { useCallback, useEffect, useMemo, useState, type SubmitEvent } from 'react';
 import {
   Badge,
@@ -23,7 +25,6 @@ import {
   Wifi,
 } from 'lucide-react';
 import { sectionPath } from '@mg/ui';
-import { hubApi, type HubNetworkState, type NetworkMode, type NetworkUpdateInput } from '../../api';
 import { navigateAppPath } from '../../shared/navigation';
 import { copyText, hookUrlFor, setIngressBaseUrl } from '../../shared/presentation';
 import { IngressQrDialog } from './IngressQr';
@@ -82,7 +83,7 @@ export function NetworkSettings() {
         customBindHost: draft.mode === 'custom' ? draft.customBindHost.trim() : null,
         externalBaseUrl: draft.externalBaseUrl.trim() || null,
       };
-      const response = await hubApi.updateNetwork(payload);
+      const response = await api.network.update(payload);
       applyState(response.network);
       toast.notify({ tone: 'success', title: t('hub.network.saved') });
     },
@@ -97,8 +98,8 @@ export function NetworkSettings() {
 
   useEffect(() => {
     let active = true;
-    hubApi
-      .getNetwork()
+    api.network
+      .get()
       .then((response) => {
         if (active) applyState(response.network);
       })
@@ -123,7 +124,7 @@ export function NetworkSettings() {
   const refreshInterfaces = async () => {
     setError(null);
     try {
-      applyState((await hubApi.getNetwork()).network);
+      applyState((await api.network.get()).network);
       toast.notify({ tone: 'success', title: t('hub.network.refreshed') });
     } catch (err) {
       setError(

@@ -1,3 +1,8 @@
+import type {
+  AiFailureFallback,
+  RoutingContentPreset,
+  RoutingRulePushLocale,
+} from '@mg/shared/contracts';
 import { useState } from 'react';
 import {
   Badge,
@@ -12,7 +17,6 @@ import {
   type SelectOption,
 } from '@mg/ui';
 import { ChevronDown, Sparkles } from 'lucide-react';
-import type { AiFailureFallback, RoutingContentPreset, RoutingRulePushLocale } from '../../api';
 import {
   ROUTING_CONTENT_PRESETS,
   ROUTING_PRESET_HINT_KEYS,

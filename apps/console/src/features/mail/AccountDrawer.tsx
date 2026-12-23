@@ -1,3 +1,10 @@
+import type {
+  MailAccount,
+  MailMonitoringSnapshot as MailMonitoring,
+  MailProviderPreset,
+  ProbeFolder,
+} from '@mg/shared/contracts';
+import { api } from '../../api';
 import { useEffect, useMemo, useRef, useState, type ReactNode, type SubmitEvent } from 'react';
 import {
   Badge,
@@ -21,13 +28,6 @@ import {
 } from '@mg/ui';
 import { PlugZap, Trash2, X } from 'lucide-react';
 import { MAIL_ACCOUNT_LIMITS } from '@mg/shared/defaults';
-import {
-  collectorApi,
-  type MailAccount,
-  type MailMonitoring,
-  type MailProviderPreset,
-  type ProbeFolder,
-} from '../../api/mail';
 import { ProxyFields } from '../../shared/ProxyFields';
 import {
   accountToForm,
@@ -147,10 +147,10 @@ export function AccountDrawer({
       }
 
       if (editingAccount) {
-        const res = await collectorApi.updateAccount(editingAccount.id, buildUpdatePayload(form));
+        const res = await api.mail.updateAccount(editingAccount.id, buildUpdatePayload(form));
         draft.markSaved(accountToForm(res.account));
       } else {
-        await collectorApi.createAccount(buildCreatePayload(form));
+        await api.mail.createAccount(buildCreatePayload(form));
         draft.markSaved();
       }
       toast.notify({ tone: 'success', title: t('collector.accounts.form.saved') });
@@ -257,12 +257,12 @@ export function AccountDrawer({
     try {
       const response =
         editingAccount && !connectionFieldsChanged()
-          ? await collectorApi.probeAccount(editingAccount.id, {
+          ? await api.mail.probeAccount(editingAccount.id, {
               ...(normalizedPassword.length > 0 ? { password: normalizedPassword } : {}),
               proxyMode,
               proxyUrl,
             })
-          : await collectorApi.probeConnection({
+          : await api.mail.probeConnection({
               providerPreset: form.providerPreset,
               imapHost: form.imapHost.trim(),
               imapPort: Number(form.imapPort),

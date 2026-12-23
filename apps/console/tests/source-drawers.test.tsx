@@ -1,8 +1,8 @@
+import type { RoutingRule, SourceAdapter } from '@mg/shared/contracts';
 import { describe, expect, it } from 'bun:test';
 import { MgUiProvider } from '@mg/ui';
 import type { ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import type { RoutingRule, SourceAdapter } from '../src/api';
 import { SourceIdentityFields } from '../src/features/source/SourceDrawer';
 import { AdapterSection, WebhookSubtitle } from '../src/features/source/AdapterSection';
 import { WebhookSettings } from '../src/features/source/WebhookSettings';

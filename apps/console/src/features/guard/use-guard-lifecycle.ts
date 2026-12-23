@@ -1,3 +1,4 @@
+import { api } from '../../api';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { drawerDraftsEqual, useI18n, useToast } from '@mg/ui';
 import {
@@ -7,7 +8,6 @@ import {
   type GuardSettings,
   type GuardStatus,
 } from '@mg/shared/contracts';
-import { hubApi } from '../../api';
 import { useServerEvent, useServerReconnect } from '../../api/events-context';
 import {
   EMPTY_GUARD_DRAFT,
@@ -118,7 +118,7 @@ export function useGuardLifecycle(): GuardLifecycle {
 
   const loadInstallation = useCallback(async () => {
     try {
-      setInstallation(await hubApi.getGuardInstallation());
+      setInstallation(await api.guard.getInstallation());
       setInstallationError(null);
     } catch (err) {
       setInstallationError(
@@ -135,7 +135,7 @@ export function useGuardLifecycle(): GuardLifecycle {
       statusInFlight.current += 1;
       const requestId = ++statusRequestId.current;
       try {
-        const next = await hubApi.getGuard();
+        const next = await api.guard.get();
         if (requestId !== statusRequestId.current) return;
         applyStatus(next);
         if (!next.installed && next.state !== 'downloading') await loadInstallation();
@@ -156,8 +156,8 @@ export function useGuardLifecycle(): GuardLifecycle {
 
   useEffect(() => {
     let active = true;
-    hubApi
-      .getGuard()
+    api.guard
+      .get()
       .then((next) => {
         if (!active) return;
         applyStatus(next);
@@ -194,7 +194,7 @@ export function useGuardLifecycle(): GuardLifecycle {
     invalidateStatusReads();
     changeBusy('save');
     try {
-      const next = await hubApi.updateGuard(settings);
+      const next = await api.guard.update(settings);
       draftDirtyRef.current = false;
       commitStatus(next);
       setDraftError(null);
@@ -228,7 +228,7 @@ export function useGuardLifecycle(): GuardLifecycle {
     changeBusy('save');
     void (async () => {
       try {
-        const next = await hubApi.updateGuard({ ...status.settings, enabled });
+        const next = await api.guard.update({ ...status.settings, enabled });
         commitStatus(next);
       } catch (err) {
         toast.notify({
@@ -270,7 +270,7 @@ export function useGuardLifecycle(): GuardLifecycle {
     changeBusy('probe');
     void (async () => {
       try {
-        const result = await hubApi.probeGuardRemote(normalized);
+        const result = await api.guard.probeRemote(normalized);
         setProbeResult(result);
         setDraft((prev) => ({ ...prev, remoteUrl: result.url }));
         toast.notify({
@@ -324,7 +324,7 @@ export function useGuardLifecycle(): GuardLifecycle {
     changeBusy('download');
     void (async () => {
       try {
-        const next = await hubApi.downloadGuard();
+        const next = await api.guard.download();
         commitStatus(next);
         if (!next.installed && next.state !== 'downloading') void loadInstallation();
         toast.notify(
@@ -353,7 +353,7 @@ export function useGuardLifecycle(): GuardLifecycle {
     changeBusy('install');
     void (async () => {
       try {
-        const next = await hubApi.installGuard();
+        const next = await api.guard.install();
         commitStatus(next);
         if (!next.installed) void loadInstallation();
         toast.notify(
@@ -381,7 +381,7 @@ export function useGuardLifecycle(): GuardLifecycle {
     changeBusy('retry');
     void (async () => {
       try {
-        const next = await hubApi.retryGuard();
+        const next = await api.guard.retry();
         commitStatus(next);
         if (!next.installed && next.state !== 'downloading') void loadInstallation();
         toast.notify({
@@ -421,7 +421,7 @@ export function useGuardLifecycle(): GuardLifecycle {
     changeBusy('delete');
     void (async () => {
       try {
-        const next = await hubApi.deleteGuard();
+        const next = await api.guard.delete();
         commitStatus(next);
         setDeleting(false);
         if (next.error === 'delete') {

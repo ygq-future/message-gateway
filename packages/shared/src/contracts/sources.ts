@@ -1,39 +1,10 @@
-import type { MailDedupSettings } from '@mg/shared/contracts';
-import type { PlaceholderType } from '@mg/shared/contracts';
-import type { AiReadinessState } from './types-ai-routing';
+import type { PlaceholderType } from './hub-types';
+import type { MailDedupSettings } from './index';
+import type { AiReadinessState } from './ai-routing';
 
-export type SourceType = 'email' | 'sms' | 'webhook' | 'custom';
 export type SourceMode = 'pipeline' | 'reply';
 export type RedactionCategory = 'gitleaks' | 'cn_privacy' | 'custom';
 export type RuleValidator = 'none' | 'cn_id' | 'luhn';
-export interface AuthStatus {
-  ok: true;
-  authenticated: boolean;
-  needsPasswordSetup: boolean;
-  mode: 'production' | 'local';
-  mfaRequired?: boolean;
-  mfaEnabled?: boolean;
-}
-
-export interface TwoFactorStatus {
-  ok: true;
-  enabled: boolean;
-  enabledAt: string | null;
-  remainingRecoveryCodes: number;
-}
-
-export interface TwoFactorSetupResponse {
-  ok: true;
-  secret: string;
-  otpauthUri: string;
-  expiresAt: string;
-}
-
-export interface TwoFactorRecoveryResponse {
-  ok: true;
-  recoveryCodes: string[];
-  remainingRecoveryCodes: number;
-}
 
 export interface OverviewResponse {
   ok: true;
@@ -51,7 +22,6 @@ export interface OverviewResponse {
   };
   aiMasterEnabled: boolean;
   aiReadiness?: AiReadinessState;
-  /** Durable internal-mail queue depth and callbacks Mail has not confirmed yet. */
   counts: {
     sources: number;
     sourcesEnabled: number;
@@ -118,7 +88,6 @@ export type SourceAdapter =
       senderPlatformId?: string;
       occurredAt?: string | number;
     };
-export type SourceAdapterType = SourceAdapter['type'];
 
 export interface SourceReply {
   status: number;
@@ -158,6 +127,13 @@ export interface SourceInput {
   dedupWindowSeconds: number;
   dedupHeaderName?: string | null;
   reply: SourceReply;
+}
+
+export interface PausedSourceNotification {
+  sourceRef: string;
+  paused: boolean;
+  pausedAt: string | null;
+  updatedAt: string;
 }
 
 export interface RedactionRule {

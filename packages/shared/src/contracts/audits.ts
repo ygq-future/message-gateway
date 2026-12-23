@@ -1,11 +1,3 @@
-import type { CanonicalEvent, MailDedupMatch } from '@mg/shared/contracts';
-import type { AuditStatus } from '@mg/shared/contracts';
-import type {
-  FastPathLayer,
-  FastPathSummary,
-  MessageDeliveryOutcomeSummary,
-} from '@mg/shared/contracts';
-import type { PlaceholderType } from '@mg/shared/contracts';
 import type {
   AiFailureFallback,
   AiMode,
@@ -15,10 +7,21 @@ import type {
   RoutingContentPreset,
   RoutingMode,
   RoutingRuleInput,
-} from './types-ai-routing';
-import type { SourceType } from './types-sources';
+} from './ai-routing';
+import type { AuditStatus } from './hub-defaults';
+import type {
+  MessageDeliveryOutcomeSummary,
+  PlaceholderType,
+  RedactionSpanReport,
+} from './hub-types';
+import type { CanonicalEvent, MailDedupMatch, SourceType } from './index';
+import type { FastPathLayer, FastPathSummary } from './systemone';
 
-export type { AuditStatus };
+export interface AuditDedupMailbox {
+  accountId: string;
+  name: string | null;
+  address: string | null;
+}
 
 export interface AuditDedupReference {
   mailbox?: AuditDedupMailbox;
@@ -28,12 +31,6 @@ export interface AuditDedupReference {
   subject: string;
   senderName: string | null;
   senderAddress: string | null;
-}
-
-export interface AuditDedupMailbox {
-  accountId: string;
-  name: string | null;
-  address: string | null;
 }
 
 export interface AuditListItem {
@@ -78,6 +75,33 @@ export interface AuditSpanHit {
   placeholder: string;
   ruleId: string;
   ruleKey: string;
+}
+
+export interface MatchedRuleSummary {
+  id: string;
+  name: string;
+  priority: number;
+  stopOnMatch: boolean;
+  mode?: RoutingMode;
+  aiPolicy: AiPipelinePolicy;
+  aiFailureFallback: AiFailureFallback;
+  channelAlias: string;
+  channelAliases?: string[];
+  contentPreset?: RoutingContentPreset;
+}
+
+export interface AiPatch {
+  shouldNotify: boolean;
+  urgency: AiUrgency;
+  category: string;
+  /** Short structured headline; empty when the model omitted it. */
+  title: string;
+  summary: string;
+  /** Optional structured enrichment; empty arrays when absent. */
+  keyPoints: string[];
+  actions: string[];
+  reason: string;
+  tags: string[];
 }
 
 export interface AuditRecord extends AuditListItem {
@@ -135,33 +159,6 @@ export interface AuditRecord extends AuditListItem {
   };
 }
 
-export interface MatchedRuleSummary {
-  id: string;
-  name: string;
-  priority: number;
-  stopOnMatch: boolean;
-  mode?: RoutingMode;
-  aiPolicy: AiPipelinePolicy;
-  aiFailureFallback: AiFailureFallback;
-  channelAlias: string;
-  channelAliases?: string[];
-  contentPreset?: RoutingContentPreset;
-}
-
-export interface AiPatch {
-  shouldNotify: boolean;
-  urgency: AiUrgency;
-  category: string;
-  /** Short structured headline; empty when the model omitted it. */
-  title: string;
-  summary: string;
-  /** Optional structured enrichment; empty arrays when absent. */
-  keyPoints: string[];
-  actions: string[];
-  reason: string;
-  tags: string[];
-}
-
 export interface RestoredSpan {
   start: number;
   end: number;
@@ -175,15 +172,6 @@ export interface RestoreDetailedResult {
   restoredCount: number;
   corrupted: string[];
   spans: RestoredSpan[];
-}
-
-export interface RedactionSpanReport {
-  start: number;
-  end: number;
-  type: PlaceholderType;
-  placeholder: string;
-  ruleId: string;
-  ruleKey: string;
 }
 
 export interface FieldRedactionReport {

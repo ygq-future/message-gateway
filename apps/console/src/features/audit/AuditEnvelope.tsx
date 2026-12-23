@@ -1,5 +1,5 @@
+import type { AuditDedupMailbox, AuditDedupReference, MailDedupMatch } from '@mg/shared/contracts';
 import { Badge, useI18n } from '@mg/ui';
-import type { AuditDedupMailbox, AuditDedupReference, MailDedupMatch } from '../../api';
 import {
   auditDedupMailboxLabel,
   auditDedupReferenceSender,

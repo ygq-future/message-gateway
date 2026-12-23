@@ -1,3 +1,10 @@
+import type {
+  AdminSource,
+  InternalMailbox,
+  RoutingPushLocale,
+  RoutingRule,
+} from '@mg/shared/contracts';
+import { api } from '../api';
 import {
   buildRoutingPageUrl,
   groupRulesBySource,
@@ -22,13 +29,6 @@ import {
 import { type ChannelAliasSummary } from '@mg/shared/contracts';
 import { Plus, RefreshCw, Route, Sparkles } from 'lucide-react';
 import { ListPresence } from '@mg/ui';
-import {
-  hubApi,
-  type AdminSource,
-  type InternalMailbox,
-  type RoutingPushLocale,
-  type RoutingRule,
-} from '../api';
 import { AiDisabledNotice } from '../features/ai/ai-readiness';
 import { useAiReadiness } from '../features/ai/ai-readiness-context';
 import { RoutingRuleDrawer } from '../features/routing/RoutingRuleDrawer';
@@ -41,11 +41,11 @@ const PUSH_LOCALE_OPTIONS: ReadonlyArray<{ value: RoutingPushLocale; label: stri
 
 async function loadRoutingPage(refresh: boolean) {
   const [list, sync, mailboxDiscovery, sourceList, pushCopy] = await Promise.all([
-    hubApi.listRoutingRules(),
-    hubApi.listDestinations(),
-    hubApi.listMailboxes(refresh),
-    hubApi.listSources(),
-    hubApi.getRoutingPushLocale(),
+    api.routing.listRules(),
+    api.chat.listDestinations(),
+    api.routing.listMailboxes(refresh),
+    api.sources.list(),
+    api.routing.getPushLocale(),
   ]);
   return { list, sync, mailboxDiscovery, sourceList, pushCopy };
 }
@@ -177,7 +177,7 @@ export function RoutingPage() {
     ruleBusyRef.current.add(rule.id);
     setBusyId(rule.id);
     try {
-      const response = await hubApi.updateRoutingRule(rule.id, {
+      const response = await api.routing.updateRule(rule.id, {
         enabled,
         expectedVersion: rule.version,
       });
@@ -205,7 +205,7 @@ export function RoutingPage() {
     moveInFlightRef.current = true;
     setRules(next);
     try {
-      const response = await hubApi.reorderRoutingRules(next.map((rule) => rule.id));
+      const response = await api.routing.reorderRules(next.map((rule) => rule.id));
       setRules(response.rules);
     } catch (err) {
       setRules(previous);
@@ -224,7 +224,7 @@ export function RoutingPage() {
     if (!deleting) return;
     setDeleteBusy(true);
     try {
-      await hubApi.deleteRoutingRule(deleting.id);
+      await api.routing.deleteRule(deleting.id);
       setRules((prev) => prev.filter((row) => row.id !== deleting.id));
       toast.notify({ tone: 'success', title: t('hub.routing.deletedToast') });
       setDeleting(null);
@@ -238,7 +238,7 @@ export function RoutingPage() {
   const upgradeDefaults = async () => {
     setUpgrading(true);
     try {
-      const response = await hubApi.upgradeDefaultRoutingTemplates();
+      const response = await api.routing.upgradeDefaultTemplates();
       setRules(response.rules);
       setUpgradeConfirm(false);
       toast.notify({
@@ -266,7 +266,7 @@ export function RoutingPage() {
     const previous = pushLocale;
     setPushLocale(next);
     try {
-      const response = await hubApi.updateRoutingPushLocale(next);
+      const response = await api.routing.updatePushLocale(next);
       setPushLocale(response.pushLocale);
       toast.notify({ tone: 'success', title: t('hub.routing.pushLocale.saved') });
     } catch (err) {

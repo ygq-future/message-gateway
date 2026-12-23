@@ -1,8 +1,8 @@
+import type { ProviderAccount } from '@mg/shared/contracts';
 import { describe, expect, it } from 'bun:test';
 import { MgUiProvider, createTranslator } from '@mg/ui';
 import type { ChannelAliasSummary } from '@mg/shared/contracts';
 import { renderToStaticMarkup } from 'react-dom/server';
-import type { GatewayProviderAccount } from '../src/api';
 import { DestinationQuickForm } from '../src/features/destination/DestinationQuickWizard';
 import {
   deriveDestinationName,
@@ -21,20 +21,28 @@ import { RoutingTargetPicker } from '../src/features/routing/RoutingTargetPicker
 
 const t = createTranslator('zh-CN');
 
-const TELEGRAM_BOT: GatewayProviderAccount = {
+const TELEGRAM_BOT: ProviderAccount = {
   id: 'bot-tg-1',
   name: 'Ops TG Bot',
   providerType: 'telegram',
   enabled: true,
+  config: {},
+  proxyMode: 'inherit',
+  proxyUrl: null,
+  hasSecret: true,
   createdAt: '2026-12-01T00:00:00.000Z',
   updatedAt: '2026-12-01T00:00:00.000Z',
 };
 
-const QQ_BOT: GatewayProviderAccount = {
+const QQ_BOT: ProviderAccount = {
   id: 'bot-qq-1',
   name: 'Ops QQ Bot',
   providerType: 'qq_official',
   enabled: true,
+  config: { appId: 'qq-app-1' },
+  proxyMode: 'inherit',
+  proxyUrl: null,
+  hasSecret: true,
   createdAt: '2026-12-01T00:00:00.000Z',
   updatedAt: '2026-12-01T00:00:00.000Z',
 };

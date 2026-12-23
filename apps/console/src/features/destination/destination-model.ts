@@ -1,9 +1,9 @@
 import type {
   PushTargetType,
   PushProviderType,
-  GatewayProviderAccount,
+  ProviderAccount,
   BindingSessionSnapshot,
-} from '../../api';
+} from '@mg/shared/contracts';
 export type WizardPlatform = 'telegram' | 'qq_official';
 
 export interface WizardTargetDraft {
@@ -14,7 +14,7 @@ export interface WizardTargetDraft {
 }
 
 export interface WizardPlatformDefaults {
-  matching: GatewayProviderAccount[];
+  matching: ProviderAccount[];
   mode: 'reuse' | 'new';
   defaultProviderId: string;
 }
@@ -25,7 +25,7 @@ export interface WizardPlatformDefaults {
  */
 export function resolvePlatformDefaults(
   platform: PushProviderType,
-  list: GatewayProviderAccount[],
+  list: ProviderAccount[],
 ): WizardPlatformDefaults {
   const matching = list.filter((p) => p.providerType === platform && p.enabled);
   return {

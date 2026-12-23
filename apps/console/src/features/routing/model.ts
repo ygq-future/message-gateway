@@ -1,12 +1,3 @@
-import type { TranslationKey, TranslateFn } from '@mg/ui';
-import type {
-  ChannelAliasSummary,
-  ChannelTargetSummary,
-  PushProviderType,
-  PushTargetType,
-} from '@mg/shared/contracts';
-import { DEFAULT_MESSAGE_TEMPLATE, ROUTING_RULE_DEFAULTS } from '@mg/shared/contracts';
-import { knownAiCategory, type AiCategory } from '@mg/shared/contracts';
 import type {
   AiFailureFallback,
   AiPipelinePolicy,
@@ -20,7 +11,16 @@ import type {
   SourceAdapterType,
   SourceType,
   TextCondition,
-} from '../../api';
+} from '@mg/shared/contracts';
+import type { TranslationKey, TranslateFn } from '@mg/ui';
+import type {
+  ChannelAliasSummary,
+  ChannelTargetSummary,
+  PushProviderType,
+  PushTargetType,
+} from '@mg/shared/contracts';
+import { DEFAULT_MESSAGE_TEMPLATE, ROUTING_RULE_DEFAULTS } from '@mg/shared/contracts';
+import { knownAiCategory, type AiCategory } from '@mg/shared/contracts';
 
 export function suppressionLabel(reason: string | null | undefined, t: TranslateFn): string {
   if (reason === 'unrouted') return t('hub.audits.status.unrouted');

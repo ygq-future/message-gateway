@@ -1,9 +1,3 @@
-import {
-  DEFAULT_SOURCE_RATE_LIMIT,
-  SOURCE_AUTH_DEFAULTS,
-  SOURCE_DEFAULTS,
-  SOURCE_REPLY_DEFAULTS,
-} from '@mg/shared/contracts';
 import type {
   AdminSource,
   GenericMapping,
@@ -12,7 +6,13 @@ import type {
   SourceAuth,
   SourceInput,
   SourceMode,
-} from '../../api';
+} from '@mg/shared/contracts';
+import {
+  DEFAULT_SOURCE_RATE_LIMIT,
+  SOURCE_AUTH_DEFAULTS,
+  SOURCE_DEFAULTS,
+  SOURCE_REPLY_DEFAULTS,
+} from '@mg/shared/contracts';
 
 export const ANDROID_SAMPLE =
   '{\n  "from": "95588",\n  "text": "验证码 482913，请勿泄露",\n  "sentStamp": 1765000000000\n}';

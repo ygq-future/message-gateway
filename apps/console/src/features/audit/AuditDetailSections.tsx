@@ -1,3 +1,13 @@
+import type {
+  AiPatch,
+  AiPipelineStatus,
+  AuditRecord,
+  GatewayDeliveryStatusItem,
+  MessageDeliveryOutcomeSummary,
+  MessageDeliveryGroup,
+  OutboxEntry,
+} from '@mg/shared/contracts';
+import { deliveryStatusTone, formatTimestamp, isRedrivableDelivery } from '../../api';
 import type { ReactNode } from 'react';
 import {
   Badge,
@@ -10,20 +20,6 @@ import {
   type TranslationKey,
 } from '@mg/ui';
 import { RefreshCw, RotateCcw, Trash2 } from 'lucide-react';
-import type {
-  AiPatch,
-  AiPipelineStatus,
-  AuditRecord,
-  GatewayDeliveryStatusItem,
-  MessageDeliveryOutcomeSummary,
-} from '../../api';
-import {
-  deliveryStatusTone,
-  formatShortTimestamp,
-  isRedrivableDelivery,
-  type MessageDeliveryGroup,
-} from '../../api/chat';
-import { formatEpochMs, formatTimestamp, type OutboxEntry } from '../../api/mail';
 import {
   hubStatusLabel,
   hubStatusReasonText,
@@ -182,7 +178,9 @@ function MailActionsPanel({
       {mail.status === 'pending' && mail.nextAttemptAt > 0 ? (
         <p className="font-mono text-[11px] text-fg-muted tabular-nums">
           {t('collector.logs.outbox.column.nextAttempt')}:{' '}
-          {formatEpochMs(mail.nextAttemptAt, locale)}
+          {mail.nextAttemptAt == null
+            ? '—'
+            : formatTimestamp(new Date(mail.nextAttemptAt).toISOString(), locale)}
         </p>
       ) : null}
     </div>
@@ -237,7 +235,7 @@ function TargetRow({
         <span className="tabular-nums">
           {target.attemptCount}/{target.maxAttempts}
         </span>
-        {when ? <span className="tabular-nums">{formatShortTimestamp(when, locale)}</span> : null}
+        {when ? <span className="tabular-nums">{formatTimestamp(when, locale)}</span> : null}
       </div>
       {target.lastError ? (
         <p className="rounded border border-danger/30 bg-danger-soft px-2 py-1 text-[11px] wrap-break-word text-danger">
@@ -287,7 +285,9 @@ function TargetRow({
           ) : null}
           {target.nextAttemptAt ? (
             <DetailField label={t('gateway.deliveries.field.nextAttempt')}>
-              {formatEpochMs(target.nextAttemptAt, locale)}
+              {target.nextAttemptAt == null
+                ? '—'
+                : formatTimestamp(new Date(target.nextAttemptAt).toISOString(), locale)}
             </DetailField>
           ) : null}
         </dl>

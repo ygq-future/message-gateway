@@ -1,8 +1,8 @@
+import type { AdminSource, MailAccount } from '@mg/shared/contracts';
+import { api } from '../../api';
 import { useCallback } from 'react';
 import { Button, useFormSubmission, useI18n, useToast } from '@mg/ui';
 import { Copy, Power, PowerOff, QrCode, RefreshCw, RotateCcw } from 'lucide-react';
-import { hubApi, type AdminSource } from '../../api';
-import type { MailAccount } from '../../api/mail';
 import { copyText, publicHookUrl } from '../../shared/presentation';
 import type { ActionMenuItem } from './action-menu-model';
 
@@ -28,7 +28,7 @@ export function SourceActions({
   const pollAction = useFormSubmission<[MailAccount], void>({
     allowCleanSubmit: true,
     onSubmit: async (mailbox) => {
-      await hubApi.pollMailbox(mailbox.id);
+      await api.mail.pollAccount(mailbox.id);
       await onPoll();
       toast.notify({ tone: 'success', title: t('hub.sources.mailbox.pollBtn') });
     },
@@ -42,7 +42,7 @@ export function SourceActions({
     allowCleanSubmit: true,
     onSubmit: async (source, enabled) => {
       if (enabled === source.enabled) return;
-      const response = await hubApi.updateSource(source.id, { enabled });
+      const response = await api.sources.update(source.id, { enabled });
       onUpdate(response.source);
       toast.notify({ tone: 'success', title: t('hub.sources.toggleToast') });
     },

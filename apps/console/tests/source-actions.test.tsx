@@ -1,8 +1,7 @@
+import type { AdminSource, MailAccount } from '@mg/shared/contracts';
 import { describe, expect, it } from 'bun:test';
 import { MgUiProvider } from '@mg/ui';
 import { renderToStaticMarkup } from 'react-dom/server';
-import type { AdminSource } from '../src/api';
-import type { MailAccount } from '../src/api/mail';
 import { mailboxListIdentity } from '../src/features/routing/selection';
 import { SourceActions } from '../src/features/source/SourceActions';
 import { SourcesPage } from '../src/pages/SourcesPage';

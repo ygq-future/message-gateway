@@ -1,3 +1,5 @@
+import type { AuditListItem, RoutingRule, SourceType } from '@mg/shared/contracts';
+import { api, HubApiError } from '../../api';
 import { DESTINATION_DRAFT_KEY } from '../destination/DestinationQuickWizard';
 import { useEffect, useMemo, useRef, useState, type SubmitEvent } from 'react';
 import {
@@ -14,13 +16,6 @@ import {
 import { Trash2 } from 'lucide-react';
 import type { ChannelAliasSummary } from '@mg/shared/contracts';
 import { DEFAULT_PAGE_SIZE } from '@mg/shared/contracts';
-import {
-  HubApiError,
-  hubApi,
-  type AuditListItem,
-  type RoutingRule,
-  type SourceType,
-} from '../../api';
 import {
   applySourceRefToDraft,
   draftHasSourceConstraint,
@@ -169,8 +164,8 @@ export function RoutingRuleDrawer({
 
       const payload = buildRoutingPayload(draft);
       const saved = rule
-        ? await hubApi.updateRoutingRule(rule.id, payload)
-        : await hubApi.createRoutingRule(payload);
+        ? await api.routing.updateRule(rule.id, payload)
+        : await api.routing.createRule(payload);
       toast.notify({ tone: 'success', title: t('hub.routing.savedToast') });
       setVersionConflictRule(null);
       const normalized = toRoutingDraft(saved.rule);
@@ -198,8 +193,8 @@ export function RoutingRuleDrawer({
   useEffect(() => {
     if (!open) return;
     let active = true;
-    hubApi
-      .listAudits({ limit: PREVIEW_AUDIT_LIMIT })
+    api.audits
+      .list({ limit: PREVIEW_AUDIT_LIMIT })
       .then((response) => {
         if (active) setAuditsState({ key: draftKey, items: response.items, error: null });
       })
@@ -253,7 +248,7 @@ export function RoutingRuleDrawer({
         ...draft,
         name: draft.name.trim() || t('hub.routing.preview.draftName'),
       });
-      const result = await hubApi.runDryRun({
+      const result = await api.dryRun.run({
         auditId: previewAuditId,
         aiMode: previewAiMode(draft, aiReady),
         draftRule: { ...payload, id: rule?.id },

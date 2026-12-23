@@ -1,3 +1,5 @@
+import type { AdminSource, AiMode, DryRunResult, SourceAdapterType } from '@mg/shared/contracts';
+import { api } from '../api';
 import { DEFAULT_DRY_RUN_AI_MODE } from '@mg/shared/contracts';
 import { useEffect, useRef, useState } from 'react';
 import {
@@ -14,13 +16,6 @@ import {
   useI18n,
 } from '@mg/ui';
 import { FlaskConical, Play, RotateCcw, Sparkles } from 'lucide-react';
-import {
-  hubApi,
-  type AdminSource,
-  type AiMode,
-  type DryRunResult,
-  type SourceAdapterType,
-} from '../api';
 import { AiDisabledNotice } from '../features/ai/ai-readiness';
 import { useAiReadiness } from '../features/ai/ai-readiness-context';
 import { withConsoleBasePath } from '../shared/base-path';
@@ -82,8 +77,8 @@ export function DryRunPage({ seed }: DryRunPageProps) {
 
   useEffect(() => {
     let active = true;
-    hubApi
-      .listSources()
+    api.sources
+      .list()
       .then((response) => {
         if (!active) return;
         setSources(response.sources);
@@ -103,8 +98,8 @@ export function DryRunPage({ seed }: DryRunPageProps) {
   useEffect(() => {
     if (!seed) return;
     let active = true;
-    hubApi
-      .runDryRun({ sourceKey: seed.sourceKey, auditId: seed.auditId, aiMode: aiModeRef.current })
+    api.dryRun
+      .run({ sourceKey: seed.sourceKey, auditId: seed.auditId, aiMode: aiModeRef.current })
       .then((response) => {
         if (active) setResult(response);
       })
@@ -138,7 +133,7 @@ export function DryRunPage({ seed }: DryRunPageProps) {
     setResult(null);
     setError(null);
     try {
-      const response = await hubApi.runDryRun({
+      const response = await api.dryRun.run({
         sourceKey,
         ...(importedAuditId ? { auditId: importedAuditId } : { rawBody: payload }),
         aiMode: effectiveAiMode,

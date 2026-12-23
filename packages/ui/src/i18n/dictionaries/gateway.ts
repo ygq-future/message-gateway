@@ -5,14 +5,11 @@ export const gatewayDictionary = defineDictionary({
     // Overview
 
     // Provider types & cards
-    'providers.title': '推送平台与引导绑定',
     'providers.addAccount': '手动添加账号',
     'providers.editAccount': '编辑推送账号',
     'providers.deleteAccount': '删除推送账号',
     'providers.deleteAccountConfirm':
       '删除账号「{name}」将同时移除其关联的所有频道绑定，此操作不可撤销。',
-    'providers.emptyTitle': '暂无推送平台账号',
-    'providers.emptyDesc': '新增接收位置时可以直接连接机器人，也可以在这里单独添加账号。',
     'providers.type.qq_official': 'QQ 官方 Bot',
     'providers.type.telegram': 'Telegram Bot',
     'providers.field.name': '账号名称',
@@ -40,13 +37,7 @@ export const gatewayDictionary = defineDictionary({
     'providers.proxyGlobalUnhealthy': '全局代理不可用：{error}',
     'providers.field.enabled': '启用此账号',
     'providers.col.account': '账号',
-    'providers.col.type': '平台',
-    'providers.col.endpoint': '标识 / 代理',
-    'providers.col.bindings': '绑定数',
-    'providers.col.status': '状态',
-    'providers.col.actions': '操作',
     'providers.action.verify': '验证凭证',
-    'providers.action.bind': '引导绑定',
     'providers.badge.sandbox': '沙箱',
     'providers.verifySuccess': '凭证验证通过（{latencyMs}ms）',
     'providers.verifyIdentityQq': 'AppID {id} · Token 有效期 {ttl}s',
@@ -92,7 +83,6 @@ export const gatewayDictionary = defineDictionary({
     'deliveries.field.dispatchId': '派发 ID',
     'deliveries.field.eventId': '事件 ID',
     'deliveries.field.providerMsgId': '平台消息 ID',
-    'deliveries.field.attempts': '尝试次数',
     'deliveries.field.nextAttempt': '下次重试时间',
     'deliveries.field.createdAt': '创建时间',
     'deliveries.field.deliveredAt': '送达时间',
@@ -153,14 +143,11 @@ export const gatewayDictionary = defineDictionary({
     // Overview
 
     // Provider types & cards
-    'providers.title': 'Providers & Guided Binding',
     'providers.addAccount': 'Add Account',
     'providers.editAccount': 'Edit Provider Account',
     'providers.deleteAccount': 'Delete Provider Account',
     'providers.deleteAccountConfirm':
       'Deleting "{name}" will also remove all channel bindings linked to it. This cannot be undone.',
-    'providers.emptyTitle': 'No provider accounts yet',
-    'providers.emptyDesc': 'Connect a bot when adding a destination or add an account here.',
     'providers.type.qq_official': 'QQ Official Bot',
     'providers.type.telegram': 'Telegram Bot',
     'providers.field.name': 'Account Name',
@@ -188,13 +175,7 @@ export const gatewayDictionary = defineDictionary({
     'providers.proxyGlobalUnhealthy': 'Global proxy unavailable: {error}',
     'providers.field.enabled': 'Enable this account',
     'providers.col.account': 'Account',
-    'providers.col.type': 'Platform',
-    'providers.col.endpoint': 'Identifier / Proxy',
-    'providers.col.bindings': 'Bindings',
-    'providers.col.status': 'Status',
-    'providers.col.actions': 'Actions',
     'providers.action.verify': 'Verify',
-    'providers.action.bind': 'Bind Wizard',
     'providers.badge.sandbox': 'Sandbox',
     'providers.verifySuccess': 'Credentials verified ({latencyMs}ms)',
     'providers.verifyIdentityQq': 'AppID {id} · Token TTL {ttl}s',
@@ -240,7 +221,6 @@ export const gatewayDictionary = defineDictionary({
     'deliveries.field.dispatchId': 'Dispatch ID',
     'deliveries.field.eventId': 'Event ID',
     'deliveries.field.providerMsgId': 'Provider Message ID',
-    'deliveries.field.attempts': 'Attempts',
     'deliveries.field.nextAttempt': 'Next Attempt',
     'deliveries.field.createdAt': 'Created At',
     'deliveries.field.deliveredAt': 'Delivered At',

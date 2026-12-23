@@ -1,3 +1,5 @@
+import type { HubSettings, GatewaySettings } from '@mg/shared/contracts';
+import { api, formatTimestamp } from '../api';
 import { useEffect, useRef, useState, type SubmitEvent } from 'react';
 import { MIN_ADMIN_PASSWORD_LENGTH } from '@mg/shared/defaults';
 import {
@@ -23,8 +25,6 @@ import {
   useToast,
 } from '@mg/ui';
 import { Activity, FlaskConical, KeyRound, Network, Palette, ShieldCheck } from 'lucide-react';
-import { formatTimestamp, hubApi, type HubSettings } from '../api';
-import { gatewayApi, type GatewaySettings } from '../api/chat';
 import { useServerEvent } from '../api/events-context';
 import { MailDedupSettings } from '../features/source/MailDedupSettings';
 import { NetworkSettings } from '../features/network/NetworkSettings';
@@ -84,7 +84,7 @@ export function SettingsPage({
     onSubmit: async () => {
       const trimmed = proxyUrl.trim() || null;
       if (trimmed) {
-        const check = await hubApi.testProxy(trimmed);
+        const check = await api.network.testProxy(trimmed);
         setProxyProbe(check);
         if (!check.ok) {
           proxyForm.setError(t('hub.settings.proxySaveWarn', { error: check.error ?? '' }));
@@ -93,11 +93,11 @@ export function SettingsPage({
       } else {
         setProxyProbe(null);
       }
-      const response = await hubApi.updateSettings({ defaultProxyUrl: trimmed });
+      const response = await api.settings.update({ defaultProxyUrl: trimmed });
       setSettings(response);
       setProxyUrl(response.defaultProxyUrl ?? '');
       toast.notify({ tone: 'success', title: t('hub.settings.proxySaved') });
-      const snap = await hubApi.getProxyStatus().catch(() => null);
+      const snap = await api.network.getProxyStatus().catch(() => null);
       if (snap) setProxyStatus(snap);
     },
   });
@@ -117,7 +117,7 @@ export function SettingsPage({
         chatForm.setError(t('gateway.settings.thresholdError'));
         return;
       }
-      const res = await gatewayApi.updateSettings({
+      const res = await api.chat.updateSettings({
         qqDailyQuotaLimit: limit,
         qqDailyQuotaWarningThreshold: warning,
         httpTimeoutMs: timeout,
@@ -143,7 +143,7 @@ export function SettingsPage({
         passwordForm.setError(t('common.auth.passwordMismatch'));
         return;
       }
-      await hubApi.changePassword(currentPassword, newPassword);
+      await api.auth.changePassword(currentPassword, newPassword);
       setCurrentPassword('');
       setNewPassword('');
       setConfirmPassword('');
@@ -162,8 +162,8 @@ export function SettingsPage({
 
   useEffect(() => {
     let active = true;
-    hubApi
-      .getSettings()
+    api.settings
+      .get()
       .then((response) => {
         if (!active) return;
         setSettings(response);
@@ -182,7 +182,7 @@ export function SettingsPage({
       .finally(() => {
         if (active) setLoading(false);
       });
-    hubApi
+    api.network
       .getProxyStatus()
       .then((snap) => {
         if (active) setProxyStatus(snap);
@@ -190,7 +190,7 @@ export function SettingsPage({
       .catch(() => {
         // Non-fatal: status badge stays unknown until next probe.
       });
-    gatewayApi
+    api.chat
       .getSettings()
       .then((res) => {
         if (!active) return;
@@ -217,7 +217,7 @@ export function SettingsPage({
     setProxyError(null);
     setTestingProxy(true);
     try {
-      const result = await hubApi.testProxy(trimmed);
+      const result = await api.network.testProxy(trimmed);
       setProxyProbe(result);
     } catch (err) {
       setProxyProbe({
@@ -243,14 +243,14 @@ export function SettingsPage({
   };
 
   const changeRetention = async (
-    update: Pick<Parameters<typeof hubApi.updateSettings>[0], 'messageRetentionDays'>,
+    update: Pick<Parameters<typeof api.settings.update>[0], 'messageRetentionDays'>,
   ) => {
     if (!settings || retentionInFlightRef.current) return;
     if (update.messageRetentionDays === settings.messageRetentionDays) return;
     retentionInFlightRef.current = true;
     setRetentionSaving(true);
     try {
-      const response = await hubApi.updateSettings(update);
+      const response = await api.settings.update(update);
       setSettings(response);
       toast.notify({ tone: 'success', title: t('hub.settings.retentionSaved') });
     } catch (err) {

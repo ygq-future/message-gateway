@@ -1,7 +1,7 @@
+import type { DryRunResult } from '@mg/shared/contracts';
 import { useState, type ReactNode } from 'react';
 import { ChevronDown } from 'lucide-react';
 import { Badge, CodeBlock, DiffHighlight, Tabs, useI18n } from '@mg/ui';
-import type { DryRunResult } from '../api';
 import {
   aiTokenTotal,
   formatTokenCount,

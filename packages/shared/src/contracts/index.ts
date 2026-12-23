@@ -23,6 +23,13 @@ export * from './limits';
 export * from './events';
 export * from './backup';
 export * from './proxy-health';
+export * from './auth';
+export * from './sources';
+export * from './ai-routing';
+export * from './audits';
+export * from './chat';
+export * from './mail';
+export type { ProxyMode } from '../proxy';
 
 const bodyDigest = z.string().regex(/^[a-f0-9]{64}$/);
 export const mailBodyHashesSchema = z.object({

@@ -1,3 +1,5 @@
+import type { AdminSource, RoutingRule, SourceInput } from '@mg/shared/contracts';
+import { api, HubApiError } from '../../api';
 import { DESTINATION_DRAFT_KEY } from '../destination/DestinationQuickWizard';
 import { useMemo, useRef, useState, type SubmitEvent } from 'react';
 import {
@@ -16,13 +18,6 @@ import {
   useToast,
 } from '@mg/ui';
 import { CheckCircle2, Trash2 } from 'lucide-react';
-import {
-  hubApi,
-  HubApiError,
-  type AdminSource,
-  type RoutingRule,
-  type SourceInput,
-} from '../../api';
 import { copyText, publicHookUrl } from '../../shared/presentation';
 import { IngressQrDialog } from '../network/IngressQr';
 import { SourceRuleLinks } from './SourceRuleLinks';
@@ -269,21 +264,21 @@ export function SourceDrawer({
       if (currentSource) {
         const payload = buildSourcePayload({ ...draft, key: currentSource.key }, replyBody);
         const { key: _key, ...patchBody } = payload;
-        const updated = await hubApi.updateSource(currentSource.id, patchBody);
+        const updated = await api.sources.update(currentSource.id, patchBody);
         currentSource = updated.source;
       } else {
         if (draft.authType !== 'none' && !secret) {
-          secret = (await hubApi.generateSecret()).secret;
+          secret = (await api.sources.generateSecret()).secret;
         }
         const payload: SourceInput = buildSourcePayload({ ...draft, key, secret }, replyBody);
         let createdKey = key;
         try {
-          currentSource = (await hubApi.createSource(payload)).source;
+          currentSource = (await api.sources.create(payload)).source;
         } catch (err) {
           if (keyTouched || !(err instanceof HubApiError) || err.status !== 409) throw err;
           existingKeysRef.current.add(key);
           createdKey = generateSourceKey(draft.name, existingKeysRef.current);
-          currentSource = (await hubApi.createSource({ ...payload, key: createdKey })).source;
+          currentSource = (await api.sources.create({ ...payload, key: createdKey })).source;
         }
         if (createdKey !== draft.key) setDraft((prev) => ({ ...prev, key: createdKey }));
       }

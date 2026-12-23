@@ -1,6 +1,7 @@
+import type { HubNetworkState, NetworkMode } from '@mg/shared/contracts';
+import { api } from '../../api';
 import { useEffect } from 'react';
 import { LOOPBACK_BIND_HOST } from '@mg/shared/contracts';
-import { hubApi, type HubNetworkState, type NetworkMode } from '../../api';
 import { fallbackIngressBaseUrl, setIngressBaseUrl } from '../../shared/presentation';
 
 export interface NetworkDraft {
@@ -102,8 +103,8 @@ export function previewIngressBaseUrl(state: HubNetworkState, draft: NetworkDraf
 /** Preloads the advertised ingress URL for source pages that render hook links. */
 export function useIngressBaseUrl(): void {
   useEffect(() => {
-    void hubApi
-      .getNetwork()
+    void api.network
+      .get()
       .then((response) => setIngressBaseUrl(response.network.publicBaseUrl))
       .catch(() => {
         // URL fallback keeps copy/QR usable when the network endpoint is temporarily unavailable.

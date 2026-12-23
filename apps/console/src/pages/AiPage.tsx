@@ -1,3 +1,10 @@
+import type {
+  AiPolicy,
+  AiProviderAdmin,
+  AiProviderTestResult,
+  AiReadinessState,
+} from '@mg/shared/contracts';
+import { api, formatTimestamp } from '../api';
 import { useEffect, useRef, useState } from 'react';
 import {
   DrawerPresence,
@@ -16,14 +23,6 @@ import {
 } from '@mg/ui';
 import { PROXY_UNAVAILABLE_CODE } from '@mg/shared/contracts';
 import { Bot, FlaskConical, Pencil, Plus, RefreshCw, Settings2, Trash2 } from 'lucide-react';
-import {
-  formatTimestamp,
-  hubApi,
-  type AiPolicy,
-  type AiProviderAdmin,
-  type AiProviderTestResult,
-  type AiReadinessState,
-} from '../api';
 import { useAiReadiness } from '../features/ai/ai-readiness-context';
 import { providerStatsView } from '../shared/presentation';
 import { AiProviderDrawer } from '../features/ai/AiProviderDrawer';
@@ -93,7 +92,7 @@ export function AiPage() {
   const loadProviders = () => {
     setLoading(true);
     setError(null);
-    void Promise.all([hubApi.listAiProviders(), hubApi.getAiSettings(), hubApi.getAiPolicy()])
+    void Promise.all([api.ai.listProviders(), api.ai.getSettings(), api.ai.getPolicy()])
       .then(([list, settings, policyResponse]) => {
         setProviders(list.providers);
         setMasterEnabled(settings.enabled);
@@ -112,7 +111,7 @@ export function AiPage() {
 
   useEffect(() => {
     let active = true;
-    Promise.all([hubApi.listAiProviders(), hubApi.getAiSettings(), hubApi.getAiPolicy()])
+    Promise.all([api.ai.listProviders(), api.ai.getSettings(), api.ai.getPolicy()])
       .then(([list, settings, policyResponse]) => {
         if (!active) return;
         setProviders(list.providers);
@@ -145,7 +144,7 @@ export function AiPage() {
     masterInFlightRef.current = true;
     setSwitching(true);
     try {
-      const response = await hubApi.updateAiSettings(enabled);
+      const response = await api.ai.updateSettings(enabled);
       setMasterEnabled(response.enabled);
       await refreshReadiness();
       toast.notify({ tone: 'success', title: t('hub.ai.masterUpdated') });
@@ -162,7 +161,7 @@ export function AiPage() {
     providerBusyRef.current.add(provider.id);
     setBusyId(provider.id);
     try {
-      const response = await hubApi.updateAiProvider(provider.id, { enabled });
+      const response = await api.ai.updateProvider(provider.id, { enabled });
       setProviders((prev) => prev.map((row) => (row.id === provider.id ? response.provider : row)));
       await refreshReadiness();
       toast.notify({ tone: 'success', title: t('hub.ai.savedToast') });
@@ -177,7 +176,7 @@ export function AiPage() {
   const testProvider = async (provider: AiProviderAdmin) => {
     setTestingId(provider.id);
     try {
-      const result = await hubApi.testAiProvider(provider.id);
+      const result = await api.ai.testProvider(provider.id);
       if (result.provider) {
         const updated = result.provider;
         setProviders((prev) => prev.map((row) => (row.id === provider.id ? updated : row)));
@@ -206,7 +205,7 @@ export function AiPage() {
   const testAll = async () => {
     setTestingAll(true);
     try {
-      const response = await hubApi.testAllAiProviders();
+      const response = await api.ai.testAllProviders();
       setProviders(response.providers);
       await refreshReadiness();
       toast.notify({
@@ -224,7 +223,7 @@ export function AiPage() {
     if (!deleting) return;
     setDeleteBusy(true);
     try {
-      await hubApi.deleteAiProvider(deleting.id);
+      await api.ai.deleteProvider(deleting.id);
       setProviders((prev) => prev.filter((row) => row.id !== deleting.id));
       await refreshReadiness();
       toast.notify({ tone: 'success', title: t('hub.ai.deletedToast') });

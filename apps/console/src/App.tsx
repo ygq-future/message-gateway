@@ -1,3 +1,5 @@
+import type { AuthStatus } from '@mg/shared/contracts';
+import { api, setUnauthorizedListener } from './api';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { APP_VERSION } from '@mg/shared/version';
 import {
@@ -13,7 +15,6 @@ import {
   type NavItem,
 } from '@mg/ui';
 import { Bot, FileSearch, GitBranch, MapPin, Settings, Webhook } from 'lucide-react';
-import { hubApi, setUnauthorizedListener, type AuthStatus } from './api';
 import { ServerEventsProvider } from './api/events';
 import { AiReadinessProvider } from './features/ai/ai-readiness';
 import { AiPage } from './pages/AiPage';
@@ -156,7 +157,7 @@ function HubConsole() {
     setAuthError(null);
     setAuthSubmitting(true);
     try {
-      await hubApi.setupPassword(password);
+      await api.auth.setupPassword(password);
       setAuthStatus({
         ok: true,
         authenticated: true,
@@ -177,7 +178,7 @@ function HubConsole() {
     setAuthError(null);
     setAuthSubmitting(true);
     try {
-      const res = await hubApi.login(password);
+      const res = await api.auth.login(password);
       if (res.mfaRequired) {
         setAuthStatus((prev) => ({
           ok: true,
@@ -209,7 +210,7 @@ function HubConsole() {
     setAuthError(null);
     setAuthSubmitting(true);
     try {
-      await hubApi.verifyMfa(code);
+      await api.auth.verifyMfa(code);
       setAuthStatus({
         ok: true,
         authenticated: true,
@@ -227,7 +228,7 @@ function HubConsole() {
   };
 
   const handleCancelMfa = () => {
-    void hubApi.logout().finally(() => {
+    void api.auth.logout().finally(() => {
       setAuthError(null);
       setAuthStatus((prev) =>
         prev ? { ...prev, authenticated: false, mfaRequired: false } : prev,
@@ -236,7 +237,7 @@ function HubConsole() {
   };
 
   const handleLogout = useCallback(() => {
-    void hubApi.logout().finally(() => {
+    void api.auth.logout().finally(() => {
       clearDrawerDrafts();
       setAuthError(null);
       setAuthStatus((prev) =>
@@ -252,7 +253,7 @@ function HubConsole() {
   }, []);
 
   if (!authStatus) {
-    return <SessionLoader load={hubApi.getAuthStatus} onLoaded={setAuthStatus} />;
+    return <SessionLoader load={api.auth.getStatus} onLoaded={setAuthStatus} />;
   }
 
   if (authStatus?.needsPasswordSetup) {

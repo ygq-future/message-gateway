@@ -1,3 +1,10 @@
+import type {
+  OutboxEntry,
+  ChannelAlias,
+  MessageDeliveryGroup,
+  MessageDeliveryListResponse,
+} from '@mg/shared/contracts';
+import { api, deliveryChannelNames, isRedrivableDelivery } from '../../api';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AnimatedNotice,
@@ -11,20 +18,10 @@ import {
 } from '@mg/ui';
 import { PlayCircle, RotateCcw, Trash2 } from 'lucide-react';
 import { DEFAULT_PAGE_SIZE as PAGE_SIZE } from '@mg/shared/contracts';
-import type { OutboxEntry } from '../../api';
 import { useServerEvent, useServerReconnect } from '../../api/events-context';
-import { collectorApi } from '../../api/mail';
 import { Pager } from '../../shared/Pager';
 import { normalizeListOffset } from '../../shared/presentation';
 import { AuditDetailDrawer } from '../audit/AuditDetailDrawer';
-import {
-  deliveryChannelNames,
-  gatewayApi,
-  isRedrivableDelivery,
-  type ChannelAlias,
-  type MessageDeliveryGroup,
-  type MessageDeliveryListResponse,
-} from '../../api/chat';
 import {
   ALL_FILTER,
   DEFAULT_FILTERS,
@@ -105,7 +102,7 @@ export function MessageHistory({ onImportAudit }: MessageHistoryProps) {
 
   useEffect(() => {
     let active = true;
-    gatewayApi
+    api.chat
       .listChannels()
       .then((res) => {
         if (active) setChannels(res.channels);
@@ -125,7 +122,7 @@ export function MessageHistory({ onImportAudit }: MessageHistoryProps) {
     lastLiveRefreshToken.current = liveRefreshToken;
     const from =
       filters.timeRange === 'all' ? undefined : Date.now() - TIME_RANGE_MS[filters.timeRange];
-    gatewayApi
+    api.chat
       .listMessageDeliveries({
         limit: PAGE_SIZE,
         offset,
@@ -208,7 +205,7 @@ export function MessageHistory({ onImportAudit }: MessageHistoryProps) {
     setBusyGroupKey(group.key);
     try {
       if (failedJobs.length > 0) {
-        const res = await gatewayApi.redriveDeliveriesBatch({
+        const res = await api.chat.redriveDeliveriesBatch({
           ids: failedJobs.map((job) => job.id),
         });
         toast.notify({
@@ -216,7 +213,7 @@ export function MessageHistory({ onImportAudit }: MessageHistoryProps) {
           title: t('gateway.deliveries.redrivenToast', { count: res.redrivenCount }),
         });
       } else if (group.mail) {
-        await collectorApi.retryOutboxEntry(group.mail.id);
+        await api.mail.retryOutboxEntry(group.mail.id);
         toast.notify({
           tone: 'success',
           title: t('collector.logs.outbox.retried', { count: 1 }),
@@ -236,7 +233,7 @@ export function MessageHistory({ onImportAudit }: MessageHistoryProps) {
   const handleRedriveTarget = async (id: string) => {
     setBusyTargetId(id);
     try {
-      await gatewayApi.redriveDelivery(id);
+      await api.chat.redriveDelivery(id);
       toast.notify({ tone: 'success', title: t('gateway.deliveries.redriveSingleToast') });
       refreshDeliveries();
     } catch (err) {
@@ -250,7 +247,7 @@ export function MessageHistory({ onImportAudit }: MessageHistoryProps) {
     if (selectedTargetIds.size === 0) return;
     setBatchRedriving(true);
     try {
-      const res = await gatewayApi.redriveDeliveriesBatch({
+      const res = await api.chat.redriveDeliveriesBatch({
         ids: Array.from(selectedTargetIds),
       });
       toast.notify({
@@ -293,7 +290,7 @@ export function MessageHistory({ onImportAudit }: MessageHistoryProps) {
     }
     setBatchMailRetrying(true);
     try {
-      const result = await collectorApi.retryOutbox({ ids: retryableMailIds });
+      const result = await api.mail.retryOutbox({ ids: retryableMailIds });
       toast.notify({
         tone: 'success',
         title: t('collector.logs.outbox.retried', { count: result.retriedCount }),
@@ -311,7 +308,7 @@ export function MessageHistory({ onImportAudit }: MessageHistoryProps) {
     if (!purgeMailIds) return;
     setPurgingMail(true);
     try {
-      const result = await collectorApi.purgeOutbox({ ids: purgeMailIds });
+      const result = await api.mail.purgeOutbox({ ids: purgeMailIds });
       toast.notify({
         tone: 'success',
         title: t('collector.logs.outbox.purged', { count: result.purgedCount }),
