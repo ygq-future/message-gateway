@@ -8,6 +8,7 @@ export interface GuardLoadOptions {
   dataDir?: string;
   fetchImpl?: GuardFetch;
   wasmDir?: string;
+  numThreads?: number;
 }
 
 export interface GuardInferenceModule {

@@ -59,9 +59,15 @@ export function importInference(): Promise<GuardInferenceModule> {
         const buffers = Object.values(files)
           .map((file: Uint8Array) => file.buffer)
           .filter((buffer): buffer is ArrayBuffer => buffer instanceof ArrayBuffer);
-        await worker.run({ operation: 'load', files, ...(wasmDir ? { wasmDir } : {}) }, [
-          ...new Set(buffers),
-        ]);
+        await worker.run(
+          {
+            operation: 'load',
+            files,
+            ...(wasmDir ? { wasmDir } : {}),
+            ...(options?.numThreads !== undefined ? { numThreads: options.numThreads } : {}),
+          },
+          [...new Set(buffers)],
+        );
       } catch (error) {
         await worker.close();
         throw error;

@@ -29,6 +29,10 @@ export const REDACTION_LIMITS = {
   guardWindowTokens: 512,
   guardWindowOverlapTokens: 128,
   guardTestMaxChars: 2_000,
+  guardWasmThreadsMin: 1,
+  guardWasmThreadsMax: 16,
+  guardWasmThreadsDefaultCap: 4,
+  metadataPackMaxChars: 1_000,
   urlCompactMinQueryChars: 48,
   urlCompactMinPathSegmentChars: 48,
   urlCompactMaxReadableSlugChars: 120,
@@ -96,5 +100,26 @@ export function resolveImapMaxMessageBytes(env: Record<string, string | undefine
     INGRESS_LIMITS.imapMaxMessageBytesDefault,
     INGRESS_LIMITS.imapMaxMessageBytesMin,
     INGRESS_LIMITS.imapMaxMessageBytesMax,
+  );
+}
+
+/**
+ * Resolves the ONNX Runtime WASM thread budget from `MG_GUARD_WASM_THREADS`, defaulting to
+ * half the host's logical cores capped at 4 (leaving headroom for HTTP/IMAP/SQLite).
+ */
+export function resolveGuardWasmThreads(
+  env: Record<string, string | undefined>,
+  cpuCount: number,
+): number {
+  const safeCpus = Number.isFinite(cpuCount) && cpuCount > 0 ? Math.floor(cpuCount) : 1;
+  const fallback = Math.min(
+    REDACTION_LIMITS.guardWasmThreadsDefaultCap,
+    Math.max(REDACTION_LIMITS.guardWasmThreadsMin, Math.floor(safeCpus / 2)),
+  );
+  return parseBoundedByteEnv(
+    env['MG_GUARD_WASM_THREADS'],
+    fallback,
+    REDACTION_LIMITS.guardWasmThreadsMin,
+    REDACTION_LIMITS.guardWasmThreadsMax,
   );
 }

@@ -10,6 +10,7 @@ import {
   parseBoundedByteEnv,
   RAW_PAYLOAD_BODY_CAP_BYTES,
   REDACTION_LIMITS,
+  resolveGuardWasmThreads,
   resolveImapMaxMessageBytes,
   resolveWebhookMaxBodyBytes,
 } from './index';
@@ -56,5 +57,24 @@ describe('centralized pipeline limits and env resolvers', () => {
     expect(resolveImapMaxMessageBytes({ MG_IMAP_MAX_MESSAGE_BYTES: '999999999999' })).toBe(
       INGRESS_LIMITS.imapMaxMessageBytesMax,
     );
+  });
+
+  it('resolves MG_GUARD_WASM_THREADS from host CPU count and clamps explicit overrides', () => {
+    expect(resolveGuardWasmThreads({}, 1)).toBe(1);
+    expect(resolveGuardWasmThreads({}, 2)).toBe(1);
+    expect(resolveGuardWasmThreads({}, 4)).toBe(2);
+    expect(resolveGuardWasmThreads({}, 8)).toBe(4);
+    expect(resolveGuardWasmThreads({}, 32)).toBe(REDACTION_LIMITS.guardWasmThreadsDefaultCap);
+    expect(resolveGuardWasmThreads({}, 0)).toBe(1);
+
+    expect(resolveGuardWasmThreads({ MG_GUARD_WASM_THREADS: '1' }, 16)).toBe(1);
+    expect(resolveGuardWasmThreads({ MG_GUARD_WASM_THREADS: '8' }, 16)).toBe(8);
+    expect(resolveGuardWasmThreads({ MG_GUARD_WASM_THREADS: '0' }, 16)).toBe(
+      REDACTION_LIMITS.guardWasmThreadsMin,
+    );
+    expect(resolveGuardWasmThreads({ MG_GUARD_WASM_THREADS: '64' }, 16)).toBe(
+      REDACTION_LIMITS.guardWasmThreadsMax,
+    );
+    expect(resolveGuardWasmThreads({ MG_GUARD_WASM_THREADS: 'fast' }, 8)).toBe(4);
   });
 });

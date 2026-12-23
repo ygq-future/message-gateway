@@ -110,7 +110,7 @@ describe('guarded redaction detector', () => {
     expect(detector.detect('张伟 住在北京市朝阳区建国路88号')).toHaveLength(0);
   });
 
-  it('never loads the model for empty fields', () => {
+  it('never loads the model for empty or whitespace-only fields', () => {
     let guardReads = 0;
     const detector = new GuardedRedactionDetector({
       regex: new RegexDetector([rule({})]),
@@ -120,9 +120,31 @@ describe('guarded redaction detector', () => {
       },
     });
 
-    const spans = detector.detect('');
+    expect(detector.detect('')).toEqual([]);
+    expect(detector.detect('   \n\t  ')).toEqual([]);
+    expect(guardReads).toBe(0);
+  });
 
-    expect(spans).toEqual([]);
+  it('skips the model synchronously when regex spans already cover all non-whitespace text', () => {
+    let guardReads = 0;
+    const detector = new GuardedRedactionDetector({
+      regex: new RegexDetector([rule({})]),
+      guard: () => {
+        guardReads += 1;
+        return new NameGuardDetector();
+      },
+    });
+
+    const single = detector.detect('13800138000');
+    expect(Array.isArray(single)).toBe(true);
+    expect((single as DetectedSpan[]).map((entry) => entry.value)).toEqual(['13800138000']);
+
+    const packed = detector.detect('  13800138000\n\n13900139000  ');
+    expect(Array.isArray(packed)).toBe(true);
+    expect((packed as DetectedSpan[]).map((entry) => entry.value)).toEqual([
+      '13800138000',
+      '13900139000',
+    ]);
     expect(guardReads).toBe(0);
   });
 });

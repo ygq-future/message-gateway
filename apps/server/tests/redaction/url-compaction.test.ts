@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'bun:test';
 import { canonicalEventSchema, type CanonicalEvent } from '@mg/shared';
-import { AI_INPUT_WINDOW } from '@mg/shared/contracts';
+import { AI_INPUT_WINDOW, REDACTION_LIMITS } from '@mg/shared/contracts';
 import { runAiPipeline } from '../../src/ai/pipeline';
 import { AI_REDACTION_WINDOW } from '../../src/ai/triage';
 import type { FetchLike } from '../../src/ai/types';
 import { buildAiSafeEvent } from '../../src/redaction/ai-safe-event';
+import { GuardedRedactionDetector } from '../../src/redaction/guarded-detector';
 import { PlaceholderVault } from '../../src/redaction/placeholder-vault';
 import { RegexDetector } from '../../src/redaction/regex-detector';
 import { listEnabledRedactionRules } from '../../src/redaction/rules';
@@ -321,6 +322,202 @@ describe('pre-redaction URL compaction', () => {
 
       expect(result.status).toBe('ok');
       expect(result.patch?.summary).toBe(`Verify here: ${confirmUrl}`);
+    } finally {
+      runtime.close();
+    }
+  });
+
+  it('packs short metadata fields into one call, runs concurrently with content, and preserves per-field offsets', async () => {
+    const event = canonicalEventSchema.parse({
+      schemaVersion: 1,
+      eventId: 'evt-pack-1',
+      idempotencyKey: 'idem-pack-1',
+      sourceType: 'email',
+      sourceKey: 'inbox',
+      occurredAt: '2026-12-23T08:00:00.000Z',
+      receivedAt: '2026-12-23T08:00:01.000Z',
+      sender: {
+        name: '张伟',
+        address: 'zhangwei@example.com',
+        platformId: '13800138000',
+      },
+      title: '给李明的账单',
+      content: '正文里的联系人是王芳',
+      tags: ['email'],
+      metadata: {},
+    });
+
+    const inputs: string[] = [];
+    let inFlight = 0;
+    let maxInFlight = 0;
+    const gate = Promise.withResolvers<void>();
+
+    const detector: RedactionDetector = {
+      id: 'concurrent-spy',
+      async detect(text: string): Promise<DetectedSpan[]> {
+        inputs.push(text);
+        inFlight += 1;
+        maxInFlight = Math.max(maxInFlight, inFlight);
+        if (inFlight >= 2) gate.resolve();
+        await gate.promise;
+        inFlight -= 1;
+
+        const spans: DetectedSpan[] = [];
+        for (const [needle, type] of [
+          ['张伟', 'NAME'],
+          ['zhangwei@example.com', 'EMAIL'],
+          ['13800138000', 'PHONE'],
+          ['李明', 'NAME'],
+          ['王芳', 'NAME'],
+        ] as const) {
+          const idx = text.indexOf(needle);
+          if (idx === -1) continue;
+          spans.push({
+            start: idx,
+            end: idx + needle.length,
+            type,
+            value: needle,
+            ruleId: `spy-${type}`,
+            ruleKey: `spy:${type}`,
+            sortOrder: 0,
+          });
+        }
+        return spans;
+      },
+    };
+
+    const vault = new PlaceholderVault();
+    try {
+      const built = await buildAiSafeEvent(event, detector, vault);
+      // 4 metadata fields packed into 1 call + 1 content call = 2 concurrent calls total.
+      expect(inputs).toHaveLength(2);
+      expect(maxInFlight).toBe(2);
+
+      // Reports keep strict deterministic field order and per-field local offsets.
+      expect(built.reports.map((report) => report.field)).toEqual([
+        'sender.name',
+        'sender.address',
+        'sender.platformId',
+        'title',
+        'content',
+      ]);
+      expect(built.reports[0]?.spans[0]).toMatchObject({ start: 0, end: 2, type: 'NAME' });
+      expect(built.reports[1]?.spans[0]).toMatchObject({ start: 0, end: 20, type: 'EMAIL' });
+      expect(built.reports[2]?.spans[0]).toMatchObject({ start: 0, end: 11, type: 'PHONE' });
+      expect(built.reports[3]?.spans[0]).toMatchObject({ start: 1, end: 3, type: 'NAME' });
+      expect(built.reports[4]?.spans[0]).toMatchObject({ start: 8, end: 10, type: 'NAME' });
+
+      expect(vault.restore(built.aiSafeEvent.sender.name ?? '').text).toBe('张伟');
+      expect(vault.restore(built.aiSafeEvent.sender.address ?? '').text).toBe(
+        'zhangwei@example.com',
+      );
+      expect(vault.restore(built.aiSafeEvent.sender.platformId ?? '').text).toBe('13800138000');
+      expect(vault.restore(built.aiSafeEvent.title).text).toBe('给李明的账单');
+      expect(vault.restore(built.aiSafeEvent.content).text).toBe('正文里的联系人是王芳');
+    } finally {
+      vault.destroy();
+    }
+  });
+
+  it('clips spans crossing packed metadata boundaries and skips Guard when packed metadata is regex-covered', async () => {
+    const runtime = createTestRuntime({ now: () => NOW_MS });
+    try {
+      const regex = new RegexDetector(listEnabledRedactionRules(runtime.db));
+      let guardCalls = 0;
+      const guarded = new GuardedRedactionDetector({
+        regex,
+        guard: () => ({
+          id: 'astrlink-guard',
+          detect() {
+            guardCalls += 1;
+            return Promise.resolve([]);
+          },
+        }),
+      });
+
+      const regexOnlyMetaEvent = canonicalEventSchema.parse({
+        schemaVersion: 1,
+        eventId: 'evt-pack-skip',
+        idempotencyKey: 'idem-pack-skip',
+        sourceType: 'sms',
+        sourceKey: 'android-sms',
+        occurredAt: '2026-12-23T08:00:00.000Z',
+        receivedAt: '2026-12-23T08:00:01.000Z',
+        sender: {
+          address: 'alert@example.com',
+          platformId: '13800138000',
+        },
+        title: '',
+        content: '普通提醒消息',
+        tags: ['sms'],
+        metadata: {},
+      });
+
+      const vault = new PlaceholderVault();
+      try {
+        await buildAiSafeEvent(regexOnlyMetaEvent, guarded, vault);
+        // Packed metadata (`alert@example.com\n\n13800138000`) is 100% covered by regex, so Guard runs only on content.
+        expect(guardCalls).toBe(1);
+      } finally {
+        vault.destroy();
+      }
+
+      // A detector span crossing the `\n\n` separator between packed fields is safely clipped per field.
+      const boundaryVault = new PlaceholderVault();
+      try {
+        const built = await buildAiSafeEvent(
+          makeEvent('body', 'Title'),
+          {
+            id: 'cross-boundary',
+            detect(text: string): DetectedSpan[] {
+              if (!text.includes('\n\n')) return [];
+              return [
+                {
+                  start: 0,
+                  end: text.length,
+                  type: 'CUSTOM',
+                  value: text,
+                  ruleId: 'cross',
+                  ruleKey: 'cross',
+                  sortOrder: 0,
+                },
+              ];
+            },
+          },
+          boundaryVault,
+        );
+        expect(boundaryVault.restore(built.aiSafeEvent.sender.name ?? '').text).toBe('Example');
+        expect(boundaryVault.restore(built.aiSafeEvent.sender.address ?? '').text).toBe(
+          'no-reply@example.com',
+        );
+        expect(boundaryVault.restore(built.aiSafeEvent.title).text).toBe('Title');
+      } finally {
+        boundaryVault.destroy();
+      }
+
+      // Overflowing metadata field (> metadataPackMaxChars) runs independently without truncation.
+      const hugeTitle = `${'T'.repeat(REDACTION_LIMITS.metadataPackMaxChars + 50)} 13900139000`;
+      const overflowEvent = makeEvent('body', hugeTitle);
+      const seenOverflowInputs: string[] = [];
+      const overflowVault = new PlaceholderVault();
+      try {
+        const built = await buildAiSafeEvent(
+          overflowEvent,
+          {
+            id: 'overflow-spy',
+            detect(text: string): DetectedSpan[] {
+              seenOverflowInputs.push(text);
+              return regex.detect(text);
+            },
+          },
+          overflowVault,
+        );
+        expect(seenOverflowInputs.some((entry) => entry === hugeTitle)).toBe(true);
+        expect(built.aiSafeEvent.title).toContain('{{PHONE_');
+        expect(overflowVault.restore(built.aiSafeEvent.title).text).toBe(hugeTitle);
+      } finally {
+        overflowVault.destroy();
+      }
     } finally {
       runtime.close();
     }

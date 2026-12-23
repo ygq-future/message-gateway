@@ -7,8 +7,9 @@
  * the build embedded (`--asset`) and points `env.wasm.wasmPaths` at them.
  */
 
-import { REDACTION_LIMITS } from '@mg/shared/contracts';
+import { REDACTION_LIMITS, resolveGuardWasmThreads } from '@mg/shared/contracts';
 import { serveTasks } from '@mg/shared/task-worker';
+import { availableParallelism } from 'node:os';
 import { join } from 'node:path';
 import * as ort from 'onnxruntime-web';
 import type * as Ort from 'onnxruntime-web';
@@ -63,14 +64,16 @@ function configureWasmDir(ortInstance: OrtNamespace, explicitWasmDir?: string): 
   };
 }
 
-async function getOrt(wasmDir?: string): Promise<OrtNamespace> {
+async function getOrt(wasmDir?: string, numThreads?: number): Promise<OrtNamespace> {
+  const threads = numThreads ?? resolveGuardWasmThreads(process.env, availableParallelism());
   if (ortEnvironment !== undefined) {
     const resolved = await ortEnvironment;
+    resolved.env.wasm.numThreads = threads;
     configureWasmDir(resolved, wasmDir);
     return resolved;
   }
   const pending = Promise.resolve().then(() => {
-    ort.env.wasm.numThreads = 1;
+    ort.env.wasm.numThreads = threads;
     ort.env.wasm.proxy = false;
     configureWasmDir(ort, wasmDir);
     return ort;
@@ -235,7 +238,7 @@ class GuardModelImpl implements GuardModel {
  */
 export async function loadModel(
   files: GuardModelBuffers,
-  options?: Pick<GuardLoadOptions, 'wasmDir'>,
+  options?: Pick<GuardLoadOptions, 'wasmDir' | 'numThreads'>,
 ): Promise<GuardModel> {
   if (files.tokenizer.length === 0) throw new Error('AstrLink Guard tokenizer buffer is empty');
   if (files.model.length === 0) throw new Error('AstrLink Guard model buffer is empty');
@@ -248,29 +251,44 @@ export async function loadModel(
     throw new Error('Failed to parse AstrLink Guard tokenizer', { cause: error });
   }
 
-  const ort = await getOrt(options?.wasmDir);
-  let session: Ort.InferenceSession;
-  try {
-    session = await ort.InferenceSession.create(files.model, {
+  const ort = await getOrt(options?.wasmDir, options?.numThreads);
+  const createSession = (): Promise<Ort.InferenceSession> =>
+    ort.InferenceSession.create(files.model, {
       executionProviders: ['wasm'],
       graphOptimizationLevel: 'all',
       externalData: [{ path: 'model_int8.onnx_data', data: files.data }],
     });
+  let session: Ort.InferenceSession;
+  try {
+    session = await createSession();
   } catch (error) {
-    throw new Error('Failed to create AstrLink Guard ONNX session', { cause: error });
+    if ((ort.env.wasm.numThreads ?? 1) > 1) {
+      // Restricted runtimes may block WASM pthread workers; fall back to single-threaded WASM.
+      ort.env.wasm.numThreads = 1;
+      try {
+        session = await createSession();
+      } catch (fallbackError) {
+        throw new Error('Failed to create AstrLink Guard ONNX session', { cause: fallbackError });
+      }
+    } else {
+      throw new Error('Failed to create AstrLink Guard ONNX session', { cause: error });
+    }
   }
   return new GuardModelImpl(session, tokenizer, ort);
 }
 
 export type GuardTask =
-  | { operation: 'load'; files: GuardModelBuffers; wasmDir?: string }
+  | { operation: 'load'; files: GuardModelBuffers; wasmDir?: string; numThreads?: number }
   | { operation: 'detect'; text: string; threshold: number }
   | { operation: 'release' };
 
 let model: GuardModel | undefined;
 serveTasks<GuardTask, GuardDetectedSpan[]>(async (task) => {
   if (task.operation === 'load') {
-    model = await loadModel(task.files, task.wasmDir ? { wasmDir: task.wasmDir } : undefined);
+    model = await loadModel(task.files, {
+      ...(task.wasmDir ? { wasmDir: task.wasmDir } : {}),
+      ...(task.numThreads !== undefined ? { numThreads: task.numThreads } : {}),
+    });
     return [];
   }
   if (!model) throw new Error('Guard model is unavailable');
