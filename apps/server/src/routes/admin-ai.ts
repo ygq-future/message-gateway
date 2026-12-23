@@ -21,7 +21,7 @@ import {
   setAiFailureRetentionDays,
 } from '../audit/ai-failures';
 import { probeAiModels, probeAiProvider } from '../ai/probe';
-import { formatZodIssues, preserveRedactedProxyUrl, readJsonBody } from '@mg/shared';
+import { parseJsonBody, parseQuery, preserveRedactedProxyUrl } from '@mg/shared';
 import { proxyModeSchema, proxyUrlFieldSchema, resolveCreateProxy } from '@mg/shared/proxy';
 import { createAiProviderFetch } from '../outbound-proxy';
 import { checkEffectiveProxy, PROXY_UNAVAILABLE_MESSAGE } from '../proxy-monitor';
@@ -95,17 +95,8 @@ export function registerAdminAiRoutes(app: Hono, runtime: WebhookHubRuntime): vo
   });
 
   app.put('/api/ai/settings', async (c) => {
-    const rawBody = await readJsonBody(c);
-    if (rawBody === undefined) {
-      return c.json({ ok: false, error: 'Invalid JSON request body' }, 400);
-    }
-    const parsed = masterSwitchSchema.safeParse(rawBody);
-    if (!parsed.success) {
-      return c.json(
-        { ok: false, error: 'Invalid AI settings payload', issues: formatZodIssues(parsed.error) },
-        400,
-      );
-    }
+    const parsed = await parseJsonBody(c, masterSwitchSchema, 'Invalid AI settings payload');
+    if (!parsed.ok) return parsed.response;
     if (parsed.data.enabled) {
       const readiness = getAiReadiness(runtime.db);
       if (!readiness.canEnableMaster) {
@@ -131,17 +122,8 @@ export function registerAdminAiRoutes(app: Hono, runtime: WebhookHubRuntime): vo
   });
 
   app.put('/api/ai/policy', async (c) => {
-    const rawBody = await readJsonBody(c);
-    if (rawBody === undefined) {
-      return c.json({ ok: false, error: 'Invalid JSON request body' }, 400);
-    }
-    const parsed = updateAiPolicySchema.safeParse(rawBody);
-    if (!parsed.success) {
-      return c.json(
-        { ok: false, error: 'Invalid AI policy payload', issues: formatZodIssues(parsed.error) },
-        400,
-      );
-    }
+    const parsed = await parseJsonBody(c, updateAiPolicySchema, 'Invalid AI policy payload');
+    if (!parsed.ok) return parsed.response;
     const readiness = getAiReadiness(runtime.db);
     if (!readiness.ready) {
       return c.json(
@@ -168,21 +150,8 @@ export function registerAdminAiRoutes(app: Hono, runtime: WebhookHubRuntime): vo
   });
 
   app.post('/api/ai/models', async (c) => {
-    const rawBody = await readJsonBody(c);
-    if (rawBody === undefined) {
-      return c.json({ ok: false, error: 'Invalid JSON request body' }, 400);
-    }
-    const parsed = modelListSchema.safeParse(rawBody);
-    if (!parsed.success) {
-      return c.json(
-        {
-          ok: false,
-          error: 'Invalid model list payload',
-          issues: formatZodIssues(parsed.error),
-        },
-        400,
-      );
-    }
+    const parsed = await parseJsonBody(c, modelListSchema, 'Invalid model list payload');
+    if (!parsed.ok) return parsed.response;
 
     let baseUrl = parsed.data.baseUrl;
     let apiKey = parsed.data.apiKey;
@@ -244,17 +213,8 @@ export function registerAdminAiRoutes(app: Hono, runtime: WebhookHubRuntime): vo
   });
 
   app.post('/api/ai/providers', async (c) => {
-    const rawBody = await readJsonBody(c);
-    if (rawBody === undefined) {
-      return c.json({ ok: false, error: 'Invalid JSON request body' }, 400);
-    }
-    const parsed = createAiProviderSchema.safeParse(rawBody);
-    if (!parsed.success) {
-      return c.json(
-        { ok: false, error: 'Invalid AI provider payload', issues: formatZodIssues(parsed.error) },
-        400,
-      );
-    }
+    const parsed = await parseJsonBody(c, createAiProviderSchema, 'Invalid AI provider payload');
+    if (!parsed.ok) return parsed.response;
     if (runtime.proxyMonitor && parsed.data.proxyMode === 'custom' && parsed.data.proxyUrl) {
       const check = await runtime.proxyMonitor.checkUrl(parsed.data.proxyUrl, {
         immediateFailure: true,
@@ -294,17 +254,8 @@ export function registerAdminAiRoutes(app: Hono, runtime: WebhookHubRuntime): vo
       return c.json({ ok: false, error: 'AI provider not found' }, 404);
     }
 
-    const rawBody = await readJsonBody(c);
-    if (rawBody === undefined) {
-      return c.json({ ok: false, error: 'Invalid JSON request body' }, 400);
-    }
-    const parsed = updateAiProviderSchema.safeParse(rawBody);
-    if (!parsed.success) {
-      return c.json(
-        { ok: false, error: 'Invalid AI provider payload', issues: formatZodIssues(parsed.error) },
-        400,
-      );
-    }
+    const parsed = await parseJsonBody(c, updateAiProviderSchema, 'Invalid AI provider payload');
+    if (!parsed.ok) return parsed.response;
 
     const existingProvider = loadAiProviderConfig(runtime.db, id, runtime.secrets.encryptKey);
     const touchesProxy = parsed.data.proxyMode !== undefined || parsed.data.proxyUrl !== undefined;
@@ -469,22 +420,10 @@ export function registerAdminAiRoutes(app: Hono, runtime: WebhookHubRuntime): vo
   });
 
   app.post('/api/ai/providers/test-all', async (c) => {
-    let rawBody: unknown = {};
-    const rawText = await c.req.text();
-    if (rawText.trim().length > 0) {
-      try {
-        rawBody = JSON.parse(rawText);
-      } catch {
-        return c.json({ ok: false, error: 'Invalid JSON request body' }, 400);
-      }
-    }
-    const parsed = batchTestSchema.safeParse(rawBody);
-    if (!parsed.success) {
-      return c.json(
-        { ok: false, error: 'Invalid batch test payload', issues: formatZodIssues(parsed.error) },
-        400,
-      );
-    }
+    const parsed = await parseJsonBody(c, batchTestSchema, 'Invalid batch test payload', {
+      allowEmpty: true,
+    });
+    if (!parsed.ok) return parsed.response;
     const allProviders = listAiProviders(runtime.db, runtime.secrets.encryptKey);
     const targetIds = parsed.data.providerIds
       ? allProviders
@@ -585,21 +524,12 @@ export function registerAdminAiRoutes(app: Hono, runtime: WebhookHubRuntime): vo
   });
 
   app.put('/api/ai/failures/settings', async (c) => {
-    const rawBody = await readJsonBody(c);
-    if (rawBody === undefined) {
-      return c.json({ ok: false, error: 'Invalid JSON request body' }, 400);
-    }
-    const parsed = failureRetentionSchema.safeParse(rawBody);
-    if (!parsed.success) {
-      return c.json(
-        {
-          ok: false,
-          error: 'Invalid AI failure history payload',
-          issues: formatZodIssues(parsed.error),
-        },
-        400,
-      );
-    }
+    const parsed = await parseJsonBody(
+      c,
+      failureRetentionSchema,
+      'Invalid AI failure history payload',
+    );
+    if (!parsed.ok) return parsed.response;
     try {
       const retentionDays = setAiFailureRetentionDays(
         runtime.db,
@@ -613,17 +543,8 @@ export function registerAdminAiRoutes(app: Hono, runtime: WebhookHubRuntime): vo
   });
 
   app.get('/api/ai/failures', (c) => {
-    const parsed = failureQuerySchema.safeParse(c.req.query());
-    if (!parsed.success) {
-      return c.json(
-        {
-          ok: false,
-          error: 'Invalid AI failure history query',
-          issues: formatZodIssues(parsed.error),
-        },
-        400,
-      );
-    }
+    const parsed = parseQuery(c, failureQuerySchema, 'Invalid AI failure history query');
+    if (!parsed.ok) return parsed.response;
     const { limit, offset, ...filter } = parsed.data;
     const { items, total } = listAiFailures(runtime.db, { ...filter, limit, offset });
     return c.json({ ok: true, items, total, limit, offset });

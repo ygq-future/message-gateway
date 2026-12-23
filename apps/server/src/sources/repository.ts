@@ -27,7 +27,7 @@ export class SourceConflictError extends Error {
   }
 }
 
-function sourceSecretAad(id: string): string {
+export function sourceSecretAad(id: string): string {
   return `webhook-hub:source:${id}`;
 }
 

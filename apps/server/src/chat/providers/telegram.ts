@@ -1,6 +1,5 @@
 import telegramifyMarkdown from 'telegramify-markdown';
 import { z } from 'zod';
-import { readResponseTextWithLimit } from '@mg/shared';
 import { PROVIDER_DEFAULTS } from '../defaults';
 import {
   applyVerificationCodeFormat,
@@ -10,10 +9,13 @@ import {
 import {
   PushDeliveryError,
   buildFetchInit,
+  composeProviderMessage,
   countTrailingBackslashes,
   flattenMarkdownLinks,
+  formatProviderApiCode,
   httpUrlSchema,
-  isAbortOrTimeoutError,
+  readProviderJson,
+  toProviderNetworkError,
   type FetchLike,
   type ProviderCredentialVerifyInput,
   type ProviderCredentialVerifyResult,
@@ -147,18 +149,6 @@ export function splitTelegramMessage(
   return chunks.length > 0 ? chunks : [''];
 }
 
-function composeTelegramMarkdown(title: string | undefined, content: string): string {
-  const trimmedTitle = title?.trim();
-  if (!trimmedTitle) return content;
-  return `### ${trimmedTitle}\n\n${content}`;
-}
-
-function composeTelegramPlainText(title: string | undefined, content: string): string {
-  const trimmedTitle = title?.trim();
-  if (!trimmedTitle) return content;
-  return `${trimmedTitle}\n${content}`;
-}
-
 interface MarkdownChunkPair {
   markdownV2: string;
   plainFallback: string;
@@ -277,20 +267,14 @@ export class TelegramPushProvider implements PushProvider {
         ),
       );
     } catch (err) {
-      const safeMessage = redactTelegramSecrets(err instanceof Error ? err.message : String(err));
-      throw new PushDeliveryError(
-        isAbortOrTimeoutError(err)
-          ? 'Telegram Bot getMe request timed out'
-          : `Telegram Bot getMe network error: ${safeMessage}`,
-        {
-          code: isAbortOrTimeoutError(err) ? 'TELEGRAM_SEND_TIMEOUT' : 'TELEGRAM_NETWORK_ERROR',
-          retryable: true,
-          cause: err,
-        },
+      throw toProviderNetworkError(
+        'Telegram Bot getMe',
+        err,
+        { timeout: 'TELEGRAM_SEND_TIMEOUT', network: 'TELEGRAM_NETWORK_ERROR' },
+        redactTelegramSecrets,
       );
     }
 
-    const rawText = await readResponseTextWithLimit(response);
     interface TelegramGetMeResponse {
       ok?: unknown;
       result?: {
@@ -301,14 +285,9 @@ export class TelegramPushProvider implements PushProvider {
       error_code?: unknown;
       description?: unknown;
     }
-    let body: TelegramGetMeResponse | null = null;
-    if (rawText.trim().length > 0) {
-      try {
-        body = JSON.parse(rawText) as TelegramGetMeResponse;
-      } catch {
-        body = null;
-      }
-    }
+    const parsed = await readProviderJson<TelegramGetMeResponse>(response);
+    const body = parsed.ok ? parsed.data : null;
+    const rawText = parsed.text;
 
     if (!response.ok || body?.ok !== true || !body.result) {
       const errorCode =
@@ -322,10 +301,7 @@ export class TelegramPushProvider implements PushProvider {
             ? redactTelegramSecrets(rawText.trim().slice(0, PROVIDER_DEFAULTS.errorMessageMaxChars))
             : `Telegram API returned HTTP ${response.status}`;
       throw new PushDeliveryError(description, {
-        code:
-          errorCode !== undefined
-            ? `TELEGRAM_API_${errorCode}`
-            : `TELEGRAM_HTTP_${response.status}`,
+        code: formatProviderApiCode('TELEGRAM', response.status, errorCode),
         retryable: isRetryableTelegramError(response.status, errorCode),
         httpStatus: response.status,
         providerCode: errorCode,
@@ -396,28 +372,17 @@ export class TelegramPushProvider implements PushProvider {
         ),
       );
     } catch (err) {
-      const safeMessage = redactTelegramSecrets(err instanceof Error ? err.message : String(err));
-      throw new PushDeliveryError(
-        isAbortOrTimeoutError(err)
-          ? 'Telegram Bot sendMessage request timed out'
-          : `Telegram Bot sendMessage network error: ${safeMessage}`,
-        {
-          code: isAbortOrTimeoutError(err) ? 'TELEGRAM_SEND_TIMEOUT' : 'TELEGRAM_NETWORK_ERROR',
-          retryable: true,
-          cause: err,
-        },
+      throw toProviderNetworkError(
+        'Telegram Bot sendMessage',
+        err,
+        { timeout: 'TELEGRAM_SEND_TIMEOUT', network: 'TELEGRAM_NETWORK_ERROR' },
+        redactTelegramSecrets,
       );
     }
 
-    const rawText = await readResponseTextWithLimit(response);
-    let body: TelegramApiResponse | null = null;
-    if (rawText.trim().length > 0) {
-      try {
-        body = JSON.parse(rawText) as TelegramApiResponse;
-      } catch {
-        body = null;
-      }
-    }
+    const parsed = await readProviderJson<TelegramApiResponse>(response);
+    const body = parsed.ok ? parsed.data : null;
+    const rawText = parsed.text;
 
     if (response.ok && body?.ok === true) {
       const rawId = body.result?.message_id;
@@ -469,10 +434,7 @@ export class TelegramPushProvider implements PushProvider {
       const res = await this.postSendMessage(config, secret, targetId, proxyUrl, signal, chunk);
       if (!res.ok) {
         throw new PushDeliveryError(res.description, {
-          code:
-            res.errorCode !== undefined
-              ? `TELEGRAM_API_${res.errorCode}`
-              : `TELEGRAM_HTTP_${res.status}`,
+          code: formatProviderApiCode('TELEGRAM', res.status, res.errorCode),
           retryable: isRetryableTelegramError(res.status, res.errorCode),
           httpStatus: res.status,
           providerCode: res.errorCode,
@@ -505,7 +467,7 @@ export class TelegramPushProvider implements PushProvider {
       'text',
       this.formatter,
     );
-    const plainText = composeTelegramPlainText(input.message.title, formattedPlainContent);
+    const plainText = composeProviderMessage(input.message.title, formattedPlainContent, 'text');
     const messageIds: string[] = [];
     let usedFallbackFormat = false;
     let totalSentChunks = 0;
@@ -533,10 +495,15 @@ export class TelegramPushProvider implements PushProvider {
       'markdown',
       this.formatter,
     );
-    const rawMarkdown = composeTelegramMarkdown(input.message.title, formattedMarkdownContent);
-    const markdownPlainFallback = composeTelegramPlainText(
+    const rawMarkdown = composeProviderMessage(
+      input.message.title,
+      formattedMarkdownContent,
+      'markdown',
+    );
+    const markdownPlainFallback = composeProviderMessage(
       input.message.title,
       flattenMarkdownLinks(formattedPlainContent),
+      'text',
     );
     let pairs: MarkdownChunkPair[];
     try {
@@ -589,10 +556,7 @@ export class TelegramPushProvider implements PushProvider {
       }
 
       throw new PushDeliveryError(res.description, {
-        code:
-          res.errorCode !== undefined
-            ? `TELEGRAM_API_${res.errorCode}`
-            : `TELEGRAM_HTTP_${res.status}`,
+        code: formatProviderApiCode('TELEGRAM', res.status, res.errorCode),
         retryable: isRetryableTelegramError(res.status, res.errorCode),
         httpStatus: res.status,
         providerCode: res.errorCode,

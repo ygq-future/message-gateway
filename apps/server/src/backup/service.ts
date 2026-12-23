@@ -72,6 +72,115 @@ const networkSettingsSchema = z.object({
   externalBaseUrl: z.string().nullable(),
 });
 
+interface BackupTableSpec {
+  readonly table: string;
+  readonly jsonKey: string;
+  readonly normalizeProxy?: boolean;
+}
+
+interface BackupSettingsSpec {
+  readonly table: string;
+  readonly jsonKey: string;
+  readonly keys: readonly string[];
+}
+
+interface BackupSectionSpec {
+  /** Listed in safe deletion order for `replace` mode (dependents before parents). */
+  readonly tables?: readonly BackupTableSpec[];
+  readonly settings?: readonly BackupSettingsSpec[];
+  readonly proxyTouchedAlways?: boolean;
+  readonly redactionTouched?: boolean;
+}
+
+const BACKUP_SECTION_SPECS: Readonly<Record<BackupSectionId, BackupSectionSpec>> = {
+  sources: {
+    tables: [
+      { table: 'source_notification_states', jsonKey: 'sourceNotificationStates' },
+      { table: 'sources', jsonKey: 'sources' },
+    ],
+  },
+  mail_accounts: {
+    tables: [{ table: 'mail_accounts', jsonKey: 'mailAccounts', normalizeProxy: true }],
+    proxyTouchedAlways: true,
+  },
+  chat_channels: {
+    tables: [
+      { table: 'channel_bindings', jsonKey: 'channelBindings' },
+      { table: 'channel_aliases', jsonKey: 'channelAliases' },
+      { table: 'provider_accounts', jsonKey: 'providerAccounts', normalizeProxy: true },
+    ],
+  },
+  routing_rules: {
+    tables: [{ table: 'routing_rules', jsonKey: 'routingRules' }],
+    settings: [
+      {
+        table: WEBHOOK_HUB_SYSTEM_SETTINGS_TABLE,
+        jsonKey: 'hubSettings',
+        keys: ROUTING_SETTING_KEYS,
+      },
+    ],
+  },
+  redaction_rules: {
+    tables: [{ table: 'redaction_rules', jsonKey: 'redactionRules' }],
+    redactionTouched: true,
+  },
+  ai_config: {
+    tables: [{ table: 'ai_providers', jsonKey: 'aiProviders', normalizeProxy: true }],
+    settings: [
+      {
+        table: WEBHOOK_HUB_SYSTEM_SETTINGS_TABLE,
+        jsonKey: 'hubSettings',
+        keys: AI_SETTING_KEYS,
+      },
+    ],
+  },
+  system_settings: {
+    settings: [
+      {
+        table: WEBHOOK_HUB_SYSTEM_SETTINGS_TABLE,
+        jsonKey: 'hubSettings',
+        keys: HUB_SYSTEM_SETTING_KEYS,
+      },
+      {
+        table: CHAT_GATEWAY_SYSTEM_SETTINGS_TABLE,
+        jsonKey: 'chatSettings',
+        keys: CHAT_SYSTEM_SETTING_KEYS,
+      },
+    ],
+  },
+  network_ingress: {
+    settings: [
+      {
+        table: WEBHOOK_HUB_SYSTEM_SETTINGS_TABLE,
+        jsonKey: 'settings',
+        keys: [INGRESS_NETWORK_SETTING_KEY],
+      },
+    ],
+  },
+  admin_2fa: {
+    settings: [
+      {
+        table: WEBHOOK_HUB_SYSTEM_SETTINGS_TABLE,
+        jsonKey: 'hubSettings',
+        keys: [AUTH_MFA_SETTING_KEY],
+      },
+    ],
+  },
+  history_messages: {
+    tables: [
+      { table: 'event_audits', jsonKey: 'eventAudits' },
+      { table: 'delivery_jobs', jsonKey: 'deliveryJobs' },
+      { table: 'push_outbox', jsonKey: 'pushOutbox' },
+      { table: 'poll_logs', jsonKey: 'pollLogs' },
+      { table: 'mailbox_cursors', jsonKey: 'mailboxCursors' },
+      { table: 'quota_counters', jsonKey: 'quotaCounters' },
+    ],
+  },
+  ai_failures: {
+    tables: [{ table: 'ai_failures', jsonKey: 'aiFailures' }],
+  },
+};
+
 const IMPORT_APPLY_ORDER: readonly BackupSectionId[] = [
   'sources',
   'mail_accounts',
@@ -129,19 +238,21 @@ function countObjectItems(data: unknown): number {
   return total;
 }
 
+function findHubSettingEntry(sectionData: unknown, key: string): { value?: unknown } | undefined {
+  if (!sectionData || typeof sectionData !== 'object') return undefined;
+  const hubSettings = (sectionData as Record<string, unknown>).hubSettings;
+  if (!Array.isArray(hubSettings)) return undefined;
+  return hubSettings.find(
+    (item) =>
+      typeof item === 'object' && item !== null && (item as Record<string, unknown>).key === key,
+  ) as { value?: unknown } | undefined;
+}
+
 function detectGuardWarning(
   runtime: WebhookHubRuntime,
   sectionData: unknown,
 ): BackupSectionWarning | undefined {
-  if (!sectionData || typeof sectionData !== 'object') return undefined;
-  const hubSettings = (sectionData as Record<string, unknown>).hubSettings;
-  if (!Array.isArray(hubSettings)) return undefined;
-  const guardEntry = hubSettings.find(
-    (entry) =>
-      typeof entry === 'object' &&
-      entry !== null &&
-      (entry as Record<string, unknown>).key === GUARD_SETTINGS_SETTING_KEY,
-  ) as { value?: unknown } | undefined;
+  const guardEntry = findHubSettingEntry(sectionData, GUARD_SETTINGS_SETTING_KEY);
   if (!guardEntry) return undefined;
   const parsed = guardSettingsSchema.safeParse(guardEntry.value);
   if (!parsed.success) return undefined;
@@ -154,16 +265,7 @@ function detectGuardWarning(
 function readBackupGlobalProxyRaw(
   sections: Partial<Record<BackupSectionId, unknown>>,
 ): string | null {
-  const sys = sections.system_settings;
-  if (!sys || typeof sys !== 'object') return null;
-  const hubSettings = (sys as Record<string, unknown>).hubSettings;
-  if (!Array.isArray(hubSettings)) return null;
-  const entry = hubSettings.find(
-    (item) =>
-      typeof item === 'object' &&
-      item !== null &&
-      (item as Record<string, unknown>).key === GLOBAL_PROXY_SETTING_KEY,
-  ) as { value?: unknown } | undefined;
+  const entry = findHubSettingEntry(sections.system_settings, GLOBAL_PROXY_SETTING_KEY);
   if (!entry || typeof entry.value !== 'string') return null;
   const trimmed = entry.value.trim();
   return trimmed.length > 0 ? trimmed : null;
@@ -173,29 +275,16 @@ function countCustomProxyRows(sectionData: unknown, field: string): number {
   if (!sectionData || typeof sectionData !== 'object') return 0;
   const rows = (sectionData as Record<string, unknown>)[field];
   if (!Array.isArray(rows)) return 0;
-  let count = 0;
-  for (const row of rows) {
-    if (
+  return rows.filter(
+    (row) =>
       typeof row === 'object' &&
       row !== null &&
-      (row as Record<string, unknown>).proxy_mode === 'custom'
-    ) {
-      count += 1;
-    }
-  }
-  return count;
+      (row as Record<string, unknown>).proxy_mode === 'custom',
+  ).length;
 }
 
 function hasSystemOneCustomProxy(sectionData: unknown): boolean {
-  if (!sectionData || typeof sectionData !== 'object') return false;
-  const hubSettings = (sectionData as Record<string, unknown>).hubSettings;
-  if (!Array.isArray(hubSettings)) return false;
-  const entry = hubSettings.find(
-    (item) =>
-      typeof item === 'object' &&
-      item !== null &&
-      (item as Record<string, unknown>).key === SYSTEM_ONE_SETTING_KEY,
-  ) as { value?: unknown } | undefined;
+  const entry = findHubSettingEntry(sectionData, SYSTEM_ONE_SETTING_KEY);
   if (!entry || typeof entry.value !== 'object' || entry.value === null) return false;
   return (entry.value as Record<string, unknown>).proxyMode === 'custom';
 }
@@ -230,42 +319,20 @@ function normalizeTableCustomProxies(rows: Array<Record<string, unknown>>): {
 
 export function getBackupSummary(runtime: WebhookHubRuntime): BackupSummaryResponse {
   const client = runtime.db.client;
-  const counts: Record<BackupSectionId, number> = {
-    sources:
-      countTableRows(client, 'sources') + countTableRows(client, 'source_notification_states'),
-    mail_accounts: countTableRows(client, 'mail_accounts'),
-    chat_channels:
-      countTableRows(client, 'provider_accounts') +
-      countTableRows(client, 'channel_aliases') +
-      countTableRows(client, 'channel_bindings'),
-    routing_rules:
-      countTableRows(client, 'routing_rules') +
-      countSettingKeys(client, WEBHOOK_HUB_SYSTEM_SETTINGS_TABLE, ROUTING_SETTING_KEYS),
-    redaction_rules: countTableRows(client, 'redaction_rules'),
-    ai_config:
-      countTableRows(client, 'ai_providers') +
-      countSettingKeys(client, WEBHOOK_HUB_SYSTEM_SETTINGS_TABLE, AI_SETTING_KEYS),
-    system_settings:
-      countSettingKeys(client, WEBHOOK_HUB_SYSTEM_SETTINGS_TABLE, HUB_SYSTEM_SETTING_KEYS) +
-      countSettingKeys(client, CHAT_GATEWAY_SYSTEM_SETTINGS_TABLE, CHAT_SYSTEM_SETTING_KEYS),
-    network_ingress: countSettingKeys(client, WEBHOOK_HUB_SYSTEM_SETTINGS_TABLE, [
-      INGRESS_NETWORK_SETTING_KEY,
-    ]),
-    admin_2fa: countSettingKeys(client, WEBHOOK_HUB_SYSTEM_SETTINGS_TABLE, [AUTH_MFA_SETTING_KEY]),
-    history_messages:
-      countTableRows(client, 'event_audits') +
-      countTableRows(client, 'delivery_jobs') +
-      countTableRows(client, 'push_outbox') +
-      countTableRows(client, 'poll_logs') +
-      countTableRows(client, 'mailbox_cursors') +
-      countTableRows(client, 'quota_counters'),
-    ai_failures: countTableRows(client, 'ai_failures'),
-  };
-
   return {
     ok: true,
     appVersion: APP_VERSION,
-    sections: BACKUP_SECTIONS.map((meta) => ({ ...meta, count: counts[meta.id] })),
+    sections: BACKUP_SECTIONS.map((meta) => {
+      const spec = BACKUP_SECTION_SPECS[meta.id];
+      let count = 0;
+      for (const tableSpec of spec.tables ?? []) {
+        count += countTableRows(client, tableSpec.table);
+      }
+      for (const settingSpec of spec.settings ?? []) {
+        count += countSettingKeys(client, settingSpec.table, settingSpec.keys);
+      }
+      return { ...meta, count };
+    }),
   };
 }
 
@@ -275,99 +342,33 @@ export async function exportBackup(
 ): Promise<EncryptedBackupEnvelope> {
   const client = runtime.db.client;
   const encryptKey = runtime.secrets.encryptKey;
-  const selected = new Set(options.sections);
   const sections: Partial<Record<BackupSectionId, unknown>> = {};
 
-  if (selected.has('sources')) {
-    sections.sources = {
-      sources: exportTableRows(client, 'sources', encryptKey),
-      sourceNotificationStates: exportTableRows(client, 'source_notification_states', encryptKey),
-    };
-  }
-  if (selected.has('mail_accounts')) {
-    sections.mail_accounts = { mailAccounts: exportTableRows(client, 'mail_accounts', encryptKey) };
-  }
-  if (selected.has('chat_channels')) {
-    sections.chat_channels = {
-      providerAccounts: exportTableRows(client, 'provider_accounts', encryptKey),
-      channelAliases: exportTableRows(client, 'channel_aliases', encryptKey),
-      channelBindings: exportTableRows(client, 'channel_bindings', encryptKey),
-    };
-  }
-  if (selected.has('routing_rules')) {
-    sections.routing_rules = {
-      routingRules: exportTableRows(client, 'routing_rules', encryptKey),
-      hubSettings: readSettingRows(
+  for (const id of options.sections) {
+    const spec = BACKUP_SECTION_SPECS[id];
+    if (id === 'network_ingress') {
+      const rows = readSettingRows(
         client,
         WEBHOOK_HUB_SYSTEM_SETTINGS_TABLE,
-        ROUTING_SETTING_KEYS,
+        [INGRESS_NETWORK_SETTING_KEY],
         encryptKey,
-      ),
-    };
-  }
-  if (selected.has('redaction_rules')) {
-    sections.redaction_rules = {
-      redactionRules: exportTableRows(client, 'redaction_rules', encryptKey),
-    };
-  }
-  if (selected.has('ai_config')) {
-    sections.ai_config = {
-      aiProviders: exportTableRows(client, 'ai_providers', encryptKey),
-      hubSettings: readSettingRows(
+      );
+      sections.network_ingress = { settings: rows[0]?.value ?? runtime.network.settings() };
+      continue;
+    }
+    const payload: Record<string, unknown> = {};
+    for (const tableSpec of spec.tables ?? []) {
+      payload[tableSpec.jsonKey] = exportTableRows(client, tableSpec.table, encryptKey);
+    }
+    for (const settingSpec of spec.settings ?? []) {
+      payload[settingSpec.jsonKey] = readSettingRows(
         client,
-        WEBHOOK_HUB_SYSTEM_SETTINGS_TABLE,
-        AI_SETTING_KEYS,
+        settingSpec.table,
+        settingSpec.keys,
         encryptKey,
-      ),
-    };
-  }
-  if (selected.has('system_settings')) {
-    sections.system_settings = {
-      hubSettings: readSettingRows(
-        client,
-        WEBHOOK_HUB_SYSTEM_SETTINGS_TABLE,
-        HUB_SYSTEM_SETTING_KEYS,
-        encryptKey,
-      ),
-      chatSettings: readSettingRows(
-        client,
-        CHAT_GATEWAY_SYSTEM_SETTINGS_TABLE,
-        CHAT_SYSTEM_SETTING_KEYS,
-        encryptKey,
-      ),
-    };
-  }
-  if (selected.has('network_ingress')) {
-    const rows = readSettingRows(
-      client,
-      WEBHOOK_HUB_SYSTEM_SETTINGS_TABLE,
-      [INGRESS_NETWORK_SETTING_KEY],
-      encryptKey,
-    );
-    sections.network_ingress = { settings: rows[0]?.value ?? runtime.network.settings() };
-  }
-  if (selected.has('admin_2fa')) {
-    sections.admin_2fa = {
-      hubSettings: readSettingRows(
-        client,
-        WEBHOOK_HUB_SYSTEM_SETTINGS_TABLE,
-        [AUTH_MFA_SETTING_KEY],
-        encryptKey,
-      ),
-    };
-  }
-  if (selected.has('history_messages')) {
-    sections.history_messages = {
-      eventAudits: exportTableRows(client, 'event_audits', encryptKey),
-      deliveryJobs: exportTableRows(client, 'delivery_jobs', encryptKey),
-      pushOutbox: exportTableRows(client, 'push_outbox', encryptKey),
-      pollLogs: exportTableRows(client, 'poll_logs', encryptKey),
-      mailboxCursors: exportTableRows(client, 'mailbox_cursors', encryptKey),
-      quotaCounters: exportTableRows(client, 'quota_counters', encryptKey),
-    };
-  }
-  if (selected.has('ai_failures')) {
-    sections.ai_failures = { aiFailures: exportTableRows(client, 'ai_failures', encryptKey) };
+      );
+    }
+    sections[id] = payload;
   }
 
   return sealBackupEnvelope(
@@ -491,116 +492,106 @@ export async function importBackup(
   let networkTouched = false;
   let normalizedCustomProxyCount = 0;
 
-  const replaceTables = (tables: readonly string[]) => {
-    if (options.mode !== 'replace') return;
-    for (const table of tables) {
-      client.query(`DELETE FROM "${table}"`).run();
-    }
-  };
-
   const applySection = (id: BackupSectionId): void => {
     const data = sections[id];
     if (data === undefined || typeof data !== 'object' || data === null) return;
     const record = data as Record<string, unknown>;
 
-    switch (id) {
-      case 'sources': {
-        replaceTables(['source_notification_states', 'sources']);
-        const n1 = insertTableRows(
-          client,
-          'sources',
-          parseTableArray(record.sources, 'sources'),
-          encryptKey,
-        );
-        const n2 = insertTableRows(
-          client,
-          'source_notification_states',
-          parseTableArray(record.sourceNotificationStates, 'sourceNotificationStates'),
-          encryptKey,
-        );
-        outcomes.push({ id, status: 'imported', importedCount: n1 + n2 });
+    if (id === 'network_ingress') {
+      const parsed = networkSettingsSchema.safeParse(record.settings);
+      if (!parsed.success) {
+        outcomes.push({
+          id,
+          status: 'skipped',
+          importedCount: 0,
+          skipReason: 'interface_missing',
+          skipDetail: 'invalid_network_settings',
+        });
         return;
       }
-      case 'mail_accounts': {
-        replaceTables(['mail_accounts']);
-        const parsedRows = parseTableArray(record.mailAccounts, 'mailAccounts');
-        const normalized = normalizeCustomToGlobal
-          ? normalizeTableCustomProxies(parsedRows)
-          : { rows: parsedRows, normalizedCount: 0 };
-        normalizedCustomProxyCount += normalized.normalizedCount;
-        const count = insertTableRows(client, 'mail_accounts', normalized.rows, encryptKey);
-        proxyTouched = true;
-        outcomes.push({ id, status: 'imported', importedCount: count });
+      const check = checkNetworkCompatibility(parsed.data, interfaces);
+      if (!check.compatible) {
+        outcomes.push({
+          id,
+          status: 'skipped',
+          importedCount: 0,
+          skipReason: check.skipReason,
+          skipDetail: check.skipDetail,
+        });
         return;
       }
-      case 'chat_channels': {
-        replaceTables(['channel_bindings', 'channel_aliases', 'provider_accounts']);
-        const parsedAccounts = parseTableArray(record.providerAccounts, 'providerAccounts');
-        const normalized = normalizeCustomToGlobal
-          ? normalizeTableCustomProxies(parsedAccounts)
-          : { rows: parsedAccounts, normalizedCount: 0 };
+      writeSettingRow(
+        client,
+        WEBHOOK_HUB_SYSTEM_SETTINGS_TABLE,
+        { key: INGRESS_NETWORK_SETTING_KEY, value: parsed.data, updatedAt: nowIso },
+        encryptKey,
+        nowIso,
+      );
+      networkTouched = true;
+      outcomes.push({ id, status: 'imported', importedCount: 1 });
+      return;
+    }
+
+    const spec = BACKUP_SECTION_SPECS[id];
+    const tableSpecs = spec.tables ?? [];
+    const settingSpecs = spec.settings ?? [];
+
+    if (options.mode === 'replace') {
+      for (const tableSpec of tableSpecs) {
+        client.query(`DELETE FROM "${tableSpec.table}"`).run();
+      }
+      for (const settingSpec of settingSpecs) {
+        deleteSettingKeys(client, settingSpec.table, settingSpec.keys);
+      }
+    }
+
+    let importedCount = 0;
+    // Insert parents before dependents (reverse of the safe delete order).
+    for (let i = tableSpecs.length - 1; i >= 0; i -= 1) {
+      const tableSpec = tableSpecs[i];
+      if (!tableSpec) continue;
+      const parsedRows = parseTableArray(record[tableSpec.jsonKey], tableSpec.jsonKey);
+      let rows = parsedRows;
+      if (tableSpec.normalizeProxy && normalizeCustomToGlobal) {
+        const normalized = normalizeTableCustomProxies(parsedRows);
+        rows = normalized.rows;
         normalizedCustomProxyCount += normalized.normalizedCount;
-        const n1 = insertTableRows(client, 'provider_accounts', normalized.rows, encryptKey);
-        const n2 = insertTableRows(
-          client,
-          'channel_aliases',
-          parseTableArray(record.channelAliases, 'channelAliases'),
-          encryptKey,
-        );
-        const n3 = insertTableRows(
-          client,
-          'channel_bindings',
-          parseTableArray(record.channelBindings, 'channelBindings'),
-          encryptKey,
-        );
         if (normalized.normalizedCount > 0) proxyTouched = true;
-        outcomes.push({ id, status: 'imported', importedCount: n1 + n2 + n3 });
-        return;
       }
-      case 'routing_rules': {
-        replaceTables(['routing_rules']);
-        if (options.mode === 'replace') {
-          deleteSettingKeys(client, WEBHOOK_HUB_SYSTEM_SETTINGS_TABLE, ROUTING_SETTING_KEYS);
-        }
-        const n1 = insertTableRows(
-          client,
-          'routing_rules',
-          parseTableArray(record.routingRules, 'routingRules'),
-          encryptKey,
-        );
-        const settingsRows = parseSettingArray(record.hubSettings, 'routing_rules.hubSettings');
-        for (const row of settingsRows) {
-          writeSettingRow(client, WEBHOOK_HUB_SYSTEM_SETTINGS_TABLE, row, encryptKey, nowIso);
-        }
-        outcomes.push({ id, status: 'imported', importedCount: n1 + settingsRows.length });
-        return;
-      }
-      case 'redaction_rules': {
-        replaceTables(['redaction_rules']);
-        const count = insertTableRows(
-          client,
-          'redaction_rules',
-          parseTableArray(record.redactionRules, 'redactionRules'),
-          encryptKey,
-        );
-        redactionTouched = true;
-        outcomes.push({ id, status: 'imported', importedCount: count });
-        return;
-      }
-      case 'ai_config': {
-        replaceTables(['ai_providers']);
-        if (options.mode === 'replace') {
-          deleteSettingKeys(client, WEBHOOK_HUB_SYSTEM_SETTINGS_TABLE, AI_SETTING_KEYS);
-        }
-        const parsedProviders = parseTableArray(record.aiProviders, 'aiProviders');
-        const normalized = normalizeCustomToGlobal
-          ? normalizeTableCustomProxies(parsedProviders)
-          : { rows: parsedProviders, normalizedCount: 0 };
-        normalizedCustomProxyCount += normalized.normalizedCount;
-        const n1 = insertTableRows(client, 'ai_providers', normalized.rows, encryptKey);
-        const settingsRows = parseSettingArray(record.hubSettings, 'ai_config.hubSettings');
-        for (const row of settingsRows) {
+      importedCount += insertTableRows(client, tableSpec.table, rows, encryptKey);
+    }
+
+    let warning: BackupSectionWarning | undefined;
+    for (const settingSpec of settingSpecs) {
+      const rows = parseSettingArray(record[settingSpec.jsonKey], `${id}.${settingSpec.jsonKey}`);
+      for (const row of rows) {
+        if (settingSpec.table === WEBHOOK_HUB_SYSTEM_SETTINGS_TABLE) {
+          if (id === 'system_settings' && row.key === GLOBAL_PROXY_SETTING_KEY) {
+            proxyTouched = true;
+            if (overrideGlobalProxy !== undefined) continue;
+          }
+          if (id === 'system_settings' && row.key === GUARD_SETTINGS_SETTING_KEY) {
+            guardTouched = true;
+            const parsed = guardSettingsSchema.safeParse(row.value);
+            if (
+              parsed.success &&
+              parsed.data.enabled &&
+              !parsed.data.remoteUrl &&
+              !runtime.guard.status().installed
+            ) {
+              warning = 'guard_model_missing';
+              writeSettingRow(
+                client,
+                settingSpec.table,
+                { ...row, value: { ...parsed.data, enabled: false } },
+                encryptKey,
+                nowIso,
+              );
+              continue;
+            }
+          }
           if (
+            id === 'ai_config' &&
             normalizeCustomToGlobal &&
             row.key === SYSTEM_ONE_SETTING_KEY &&
             typeof row.value === 'object' &&
@@ -611,7 +602,7 @@ export async function importBackup(
             proxyTouched = true;
             writeSettingRow(
               client,
-              WEBHOOK_HUB_SYSTEM_SETTINGS_TABLE,
+              settingSpec.table,
               {
                 ...row,
                 value: {
@@ -625,164 +616,21 @@ export async function importBackup(
             );
             continue;
           }
-          writeSettingRow(client, WEBHOOK_HUB_SYSTEM_SETTINGS_TABLE, row, encryptKey, nowIso);
         }
-        if (normalized.normalizedCount > 0) proxyTouched = true;
-        outcomes.push({ id, status: 'imported', importedCount: n1 + settingsRows.length });
-        return;
+        writeSettingRow(client, settingSpec.table, row, encryptKey, nowIso);
       }
-      case 'system_settings': {
-        if (options.mode === 'replace') {
-          deleteSettingKeys(client, WEBHOOK_HUB_SYSTEM_SETTINGS_TABLE, HUB_SYSTEM_SETTING_KEYS);
-          deleteSettingKeys(client, CHAT_GATEWAY_SYSTEM_SETTINGS_TABLE, CHAT_SYSTEM_SETTING_KEYS);
-        }
-        const hubRows = parseSettingArray(record.hubSettings, 'system_settings.hubSettings');
-        const chatRows = parseSettingArray(record.chatSettings, 'system_settings.chatSettings');
-        let warning: BackupSectionWarning | undefined;
-        for (const row of hubRows) {
-          if (row.key === GLOBAL_PROXY_SETTING_KEY) {
-            proxyTouched = true;
-            if (overrideGlobalProxy !== undefined) continue;
-          }
-          if (row.key === GUARD_SETTINGS_SETTING_KEY) {
-            guardTouched = true;
-            const parsed = guardSettingsSchema.safeParse(row.value);
-            if (
-              parsed.success &&
-              parsed.data.enabled &&
-              !parsed.data.remoteUrl &&
-              !runtime.guard.status().installed
-            ) {
-              warning = 'guard_model_missing';
-              writeSettingRow(
-                client,
-                WEBHOOK_HUB_SYSTEM_SETTINGS_TABLE,
-                { ...row, value: { ...parsed.data, enabled: false } },
-                encryptKey,
-                nowIso,
-              );
-              continue;
-            }
-          }
-          writeSettingRow(client, WEBHOOK_HUB_SYSTEM_SETTINGS_TABLE, row, encryptKey, nowIso);
-        }
-        for (const row of chatRows) {
-          writeSettingRow(client, CHAT_GATEWAY_SYSTEM_SETTINGS_TABLE, row, encryptKey, nowIso);
-        }
-        outcomes.push({
-          id,
-          status: warning ? 'warning' : 'imported',
-          importedCount: hubRows.length + chatRows.length,
-          ...(warning ? { warning } : {}),
-        });
-        return;
-      }
-      case 'network_ingress': {
-        const parsed = networkSettingsSchema.safeParse(record.settings);
-        if (!parsed.success) {
-          outcomes.push({
-            id,
-            status: 'skipped',
-            importedCount: 0,
-            skipReason: 'interface_missing',
-            skipDetail: 'invalid_network_settings',
-          });
-          return;
-        }
-        const check = checkNetworkCompatibility(parsed.data, interfaces);
-        if (!check.compatible) {
-          outcomes.push({
-            id,
-            status: 'skipped',
-            importedCount: 0,
-            skipReason: check.skipReason,
-            skipDetail: check.skipDetail,
-          });
-          return;
-        }
-        writeSettingRow(
-          client,
-          WEBHOOK_HUB_SYSTEM_SETTINGS_TABLE,
-          { key: INGRESS_NETWORK_SETTING_KEY, value: parsed.data, updatedAt: nowIso },
-          encryptKey,
-          nowIso,
-        );
-        networkTouched = true;
-        outcomes.push({ id, status: 'imported', importedCount: 1 });
-        return;
-      }
-      case 'admin_2fa': {
-        if (options.mode === 'replace') {
-          deleteSettingKeys(client, WEBHOOK_HUB_SYSTEM_SETTINGS_TABLE, [AUTH_MFA_SETTING_KEY]);
-        }
-        const hubRows = parseSettingArray(record.hubSettings, 'admin_2fa.hubSettings');
-        for (const row of hubRows) {
-          writeSettingRow(client, WEBHOOK_HUB_SYSTEM_SETTINGS_TABLE, row, encryptKey, nowIso);
-        }
-        outcomes.push({ id, status: 'imported', importedCount: hubRows.length });
-        return;
-      }
-      case 'history_messages': {
-        replaceTables([
-          'event_audits',
-          'delivery_jobs',
-          'push_outbox',
-          'poll_logs',
-          'mailbox_cursors',
-          'quota_counters',
-        ]);
-        const total =
-          insertTableRows(
-            client,
-            'event_audits',
-            parseTableArray(record.eventAudits, 'eventAudits'),
-            encryptKey,
-          ) +
-          insertTableRows(
-            client,
-            'delivery_jobs',
-            parseTableArray(record.deliveryJobs, 'deliveryJobs'),
-            encryptKey,
-          ) +
-          insertTableRows(
-            client,
-            'push_outbox',
-            parseTableArray(record.pushOutbox, 'pushOutbox'),
-            encryptKey,
-          ) +
-          insertTableRows(
-            client,
-            'poll_logs',
-            parseTableArray(record.pollLogs, 'pollLogs'),
-            encryptKey,
-          ) +
-          insertTableRows(
-            client,
-            'mailbox_cursors',
-            parseTableArray(record.mailboxCursors, 'mailboxCursors'),
-            encryptKey,
-          ) +
-          insertTableRows(
-            client,
-            'quota_counters',
-            parseTableArray(record.quotaCounters, 'quotaCounters'),
-            encryptKey,
-          );
-        outcomes.push({ id, status: 'imported', importedCount: total });
-        return;
-      }
-      case 'ai_failures': {
-        replaceTables(['ai_failures']);
-        const count = insertTableRows(
-          client,
-          'ai_failures',
-          parseTableArray(record.aiFailures, 'aiFailures'),
-          encryptKey,
-        );
-        outcomes.push({ id, status: 'imported', importedCount: count });
-        return;
-      }
+      importedCount += rows.length;
     }
+
+    if (spec.proxyTouchedAlways) proxyTouched = true;
+    if (spec.redactionTouched) redactionTouched = true;
+
+    outcomes.push({
+      id,
+      status: warning ? 'warning' : 'imported',
+      importedCount,
+      ...(warning ? { warning } : {}),
+    });
   };
 
   // Apply parent sections before dependents with FK checks suspended during replace sweeps.

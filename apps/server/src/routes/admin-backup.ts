@@ -1,4 +1,4 @@
-import { formatZodIssues, readJsonBody } from '@mg/shared';
+import { parseJsonBody } from '@mg/shared';
 import {
   backupExportRequestSchema,
   backupImportRequestSchema,
@@ -32,25 +32,13 @@ export function registerAdminBackupRoutes(
   app.get('/api/backup/summary', (c) => c.json(getBackupSummary(runtime)));
 
   app.post('/api/backup/proxy/test', async (c) => {
-    const rawBody = await readJsonBody(c);
-    if (rawBody === undefined) {
-      return c.json(
-        { ok: false, code: 'invalid_request', error: 'Invalid JSON request body' },
-        400,
-      );
-    }
-    const parsed = backupProxyTestRequestSchema.safeParse(rawBody);
-    if (!parsed.success) {
-      return c.json(
-        {
-          ok: false,
-          code: 'invalid_request',
-          error: 'Invalid proxy test request',
-          issues: formatZodIssues(parsed.error),
-        },
-        400,
-      );
-    }
+    const parsed = await parseJsonBody(
+      c,
+      backupProxyTestRequestSchema,
+      'Invalid proxy test request',
+      { code: 'invalid_request' },
+    );
+    if (!parsed.ok) return parsed.response;
     if ('useBackupGlobal' in parsed.data) {
       try {
         const backupProxyUrl = await getBackupGlobalProxyUrl(
@@ -79,25 +67,13 @@ export function registerAdminBackupRoutes(
   });
 
   app.post('/api/backup/export', async (c) => {
-    const rawBody = await readJsonBody(c);
-    if (rawBody === undefined) {
-      return c.json(
-        { ok: false, code: 'invalid_request', error: 'Invalid JSON request body' },
-        400,
-      );
-    }
-    const parsed = backupExportRequestSchema.safeParse(rawBody);
-    if (!parsed.success) {
-      return c.json(
-        {
-          ok: false,
-          code: 'invalid_request',
-          error: 'Invalid backup export request',
-          issues: formatZodIssues(parsed.error),
-        },
-        400,
-      );
-    }
+    const parsed = await parseJsonBody(
+      c,
+      backupExportRequestSchema,
+      'Invalid backup export request',
+      { code: 'invalid_request' },
+    );
+    if (!parsed.ok) return parsed.response;
     try {
       const envelope = await exportBackup(runtime, parsed.data);
       const filename = backupFilename(runtime.now());
@@ -118,25 +94,13 @@ export function registerAdminBackupRoutes(
   });
 
   app.post('/api/backup/preview', async (c) => {
-    const rawBody = await readJsonBody(c);
-    if (rawBody === undefined) {
-      return c.json(
-        { ok: false, code: 'invalid_request', error: 'Invalid JSON request body' },
-        400,
-      );
-    }
-    const parsed = backupPreviewRequestSchema.safeParse(rawBody);
-    if (!parsed.success) {
-      return c.json(
-        {
-          ok: false,
-          code: 'invalid_request',
-          error: 'Invalid backup preview request',
-          issues: formatZodIssues(parsed.error),
-        },
-        400,
-      );
-    }
+    const parsed = await parseJsonBody(
+      c,
+      backupPreviewRequestSchema,
+      'Invalid backup preview request',
+      { code: 'invalid_request' },
+    );
+    if (!parsed.ok) return parsed.response;
     try {
       const preview = await previewBackup(runtime, parsed.data.payload, parsed.data.passphrase);
       return c.json(preview);
@@ -149,25 +113,13 @@ export function registerAdminBackupRoutes(
   });
 
   app.post('/api/backup/import', async (c) => {
-    const rawBody = await readJsonBody(c);
-    if (rawBody === undefined) {
-      return c.json(
-        { ok: false, code: 'invalid_request', error: 'Invalid JSON request body' },
-        400,
-      );
-    }
-    const parsed = backupImportRequestSchema.safeParse(rawBody);
-    if (!parsed.success) {
-      return c.json(
-        {
-          ok: false,
-          code: 'invalid_request',
-          error: 'Invalid backup import request',
-          issues: formatZodIssues(parsed.error),
-        },
-        400,
-      );
-    }
+    const parsed = await parseJsonBody(
+      c,
+      backupImportRequestSchema,
+      'Invalid backup import request',
+      { code: 'invalid_request' },
+    );
+    if (!parsed.ok) return parsed.response;
     try {
       const result = await importBackup(runtime, parsed.data.payload, {
         sections: parsed.data.sections,

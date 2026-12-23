@@ -1,15 +1,17 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
-import { readResponseTextWithLimit } from '@mg/shared';
 import { PROVIDER_DEFAULTS, QUOTA_DEFAULTS } from '../defaults';
 import { quotaDailyLimitSchema, type QuotaRecordInput, type QuotaRecordResult } from '../db';
 import { applyVerificationCodeFormat, type PushContentFormatter } from './formatting';
 import {
   PushDeliveryError,
   buildFetchInit,
+  composeProviderMessage,
   flattenMarkdownLinks,
+  formatProviderApiCode,
   httpUrlSchema,
-  isAbortOrTimeoutError,
+  readProviderJson,
+  toProviderNetworkError,
   type FetchLike,
   type ProviderCredentialVerifyInput,
   type ProviderCredentialVerifyResult,
@@ -101,32 +103,6 @@ function computeCredentialFingerprint(
   return createHash('sha256')
     .update(`${config.appId}\0${secret.appSecret}\0${tokenUrl}`)
     .digest('hex');
-}
-
-function composeQqMarkdown(title: string | undefined, content: string): string {
-  const trimmedTitle = title?.trim();
-  if (!trimmedTitle) return content;
-  return `### ${trimmedTitle}\n\n${content}`;
-}
-
-function composeQqPlainText(title: string | undefined, content: string): string {
-  const trimmedTitle = title?.trim();
-  if (!trimmedTitle) return content;
-  return `${trimmedTitle}\n${content}`;
-}
-
-async function readJsonSafe<T>(
-  res: Response,
-): Promise<{ ok: true; data: T } | { ok: false; text: string }> {
-  const text = await readResponseTextWithLimit(res);
-  if (text.trim().length === 0) {
-    return { ok: true, data: {} as T };
-  }
-  try {
-    return { ok: true, data: JSON.parse(text) as T };
-  } catch {
-    return { ok: false, text };
-  }
 }
 
 function extractNumericCode(body: QqMessageResponseBody | null): number | undefined {
@@ -350,19 +326,13 @@ export class QqOfficialPushProvider implements PushProvider {
         ),
       );
     } catch (err) {
-      throw new PushDeliveryError(
-        isAbortOrTimeoutError(err)
-          ? 'QQ Bot getAppAccessToken request timed out'
-          : `QQ Bot getAppAccessToken network error: ${err instanceof Error ? err.message : String(err)}`,
-        {
-          code: isAbortOrTimeoutError(err) ? 'QQ_TOKEN_TIMEOUT' : 'QQ_TOKEN_NETWORK_ERROR',
-          retryable: true,
-          cause: err,
-        },
-      );
+      throw toProviderNetworkError('QQ Bot getAppAccessToken', err, {
+        timeout: 'QQ_TOKEN_TIMEOUT',
+        network: 'QQ_TOKEN_NETWORK_ERROR',
+      });
     }
 
-    const parsed = await readJsonSafe<QqTokenResponseBody>(response);
+    const parsed = await readProviderJson<QqTokenResponseBody>(response);
     const body = parsed.ok ? parsed.data : null;
 
     if (!response.ok) {
@@ -476,19 +446,13 @@ export class QqOfficialPushProvider implements PushProvider {
           ),
         );
       } catch (err) {
-        throw new PushDeliveryError(
-          isAbortOrTimeoutError(err)
-            ? 'QQ Bot send message request timed out'
-            : `QQ Bot send message network error: ${err instanceof Error ? err.message : String(err)}`,
-          {
-            code: isAbortOrTimeoutError(err) ? 'QQ_SEND_TIMEOUT' : 'QQ_SEND_NETWORK_ERROR',
-            retryable: true,
-            cause: err,
-          },
-        );
+        throw toProviderNetworkError('QQ Bot send message', err, {
+          timeout: 'QQ_SEND_TIMEOUT',
+          network: 'QQ_SEND_NETWORK_ERROR',
+        });
       }
 
-      const parsed = await readJsonSafe<QqMessageResponseBody>(response);
+      const parsed = await readProviderJson<QqMessageResponseBody>(response);
       const body = parsed.ok ? parsed.data : null;
       const providerCode = extractNumericCode(body);
 
@@ -548,7 +512,7 @@ export class QqOfficialPushProvider implements PushProvider {
       'text',
       this.formatter,
     );
-    const plainText = composeQqPlainText(message.title, formattedPlainContent);
+    const plainText = composeProviderMessage(message.title, formattedPlainContent, 'text');
     let usedFallbackFormat = false;
     let providerMessageId: string | undefined;
 
@@ -559,7 +523,11 @@ export class QqOfficialPushProvider implements PushProvider {
         'markdown',
         this.formatter,
       );
-      const markdownBody = composeQqMarkdown(message.title, formattedMarkdownContent);
+      const markdownBody = composeProviderMessage(
+        message.title,
+        formattedMarkdownContent,
+        'markdown',
+      );
       const primary = await this.postMessageWithAuthRetry(
         account.id,
         config,
@@ -578,9 +546,10 @@ export class QqOfficialPushProvider implements PushProvider {
       if (primary.ok) {
         providerMessageId = primary.messageId;
       } else if (shouldFallbackToPlainText(primary.status, primary.providerCode, primary.message)) {
-        const fallbackText = composeQqPlainText(
+        const fallbackText = composeProviderMessage(
           message.title,
           flattenMarkdownLinks(formattedPlainContent),
+          'text',
         );
         const fallback = await this.postMessageWithAuthRetry(
           account.id,
@@ -596,10 +565,7 @@ export class QqOfficialPushProvider implements PushProvider {
         );
         if (!fallback.ok) {
           throw new PushDeliveryError(fallback.message, {
-            code:
-              fallback.providerCode !== undefined
-                ? `QQ_API_${fallback.providerCode}`
-                : `QQ_HTTP_${fallback.status}`,
+            code: formatProviderApiCode('QQ', fallback.status, fallback.providerCode),
             retryable: isRetryableHttpStatus(fallback.status),
             httpStatus: fallback.status,
             providerCode: fallback.providerCode,
@@ -609,10 +575,7 @@ export class QqOfficialPushProvider implements PushProvider {
         providerMessageId = fallback.messageId;
       } else {
         throw new PushDeliveryError(primary.message, {
-          code:
-            primary.providerCode !== undefined
-              ? `QQ_API_${primary.providerCode}`
-              : `QQ_HTTP_${primary.status}`,
+          code: formatProviderApiCode('QQ', primary.status, primary.providerCode),
           retryable: isRetryableHttpStatus(primary.status),
           httpStatus: primary.status,
           providerCode: primary.providerCode,
@@ -633,10 +596,7 @@ export class QqOfficialPushProvider implements PushProvider {
       );
       if (!plainResult.ok) {
         throw new PushDeliveryError(plainResult.message, {
-          code:
-            plainResult.providerCode !== undefined
-              ? `QQ_API_${plainResult.providerCode}`
-              : `QQ_HTTP_${plainResult.status}`,
+          code: formatProviderApiCode('QQ', plainResult.status, plainResult.providerCode),
           retryable: isRetryableHttpStatus(plainResult.status),
           httpStatus: plainResult.status,
           providerCode: plainResult.providerCode,

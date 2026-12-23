@@ -1,6 +1,7 @@
 import { createSilentLogger, type DeliveryJobStatus, type ServiceLogger } from '@mg/shared';
 import { DEFAULT_PUSH } from '@mg/shared/defaults';
 import { and, asc, eq, inArray, lte } from 'drizzle-orm';
+import { PollingBatchWorker } from '../../polling-batch-worker';
 import { DELIVERY_DEFAULTS, PAGINATION_DEFAULTS } from '../defaults';
 import {
   deliveryJobs,
@@ -90,11 +91,8 @@ export class DeliveryWorker {
   private readonly logger: ServiceLogger;
   private readonly onDeliveryChange: ((ids: string[]) => void) | undefined;
   private readonly onDeadLetter: DeliveryWorkerOptions['onDeadLetter'];
-  private timer: ReturnType<typeof setInterval> | null = null;
-  private drainPromise: Promise<number> | null = null;
-  private pendingKick = false;
-  private stopped = false;
   private readonly activeControllers = new Set<AbortController>();
+  private readonly loop: PollingBatchWorker<DeliveryJobRow>;
 
   constructor(options: DeliveryWorkerOptions) {
     this.db = options.db;
@@ -115,6 +113,19 @@ export class DeliveryWorker {
           error: err instanceof Error ? err.message : String(err),
         });
       });
+    this.loop = new PollingBatchWorker({
+      pollIntervalMs: this.pollIntervalMs,
+      recoverStale: () => this.recoverStaleProcessingJobs(),
+      claimDueBatch: () => this.claimDueBatch(),
+      executeJob: (job) => this.executeJob(job),
+      requeueInterruptedJob: (jobId) => this.requeueInterruptedJob(jobId),
+      onBeforeStop: () => {
+        for (const controller of this.activeControllers) {
+          controller.abort();
+        }
+      },
+      onDrainError: (err) => this.onWorkerError(err),
+    });
   }
 
   /**
@@ -146,54 +157,22 @@ export class DeliveryWorker {
   }
 
   start(): void {
-    if (this.timer) return;
-    this.stopped = false;
-    this.recoverStaleProcessingJobs();
-    this.timer = setInterval(() => {
-      this.kick();
-    }, this.pollIntervalMs);
-    this.kick();
+    this.loop.start();
   }
 
   kick(): void {
-    if (this.stopped) return;
-    if (this.drainPromise) {
-      this.pendingKick = true;
-      return;
-    }
-    this.drainPromise = this.drainDueJobsLoop().finally(() => {
-      this.drainPromise = null;
-      if (this.pendingKick && !this.stopped) {
-        this.pendingKick = false;
-        this.kick();
-      }
-    });
+    this.loop.kick();
   }
 
   async stop(): Promise<void> {
-    this.stopped = true;
-    this.pendingKick = false;
-    if (this.timer) {
-      clearInterval(this.timer);
-      this.timer = null;
-    }
-    for (const controller of this.activeControllers) {
-      controller.abort();
-    }
-    if (this.drainPromise) {
-      await this.drainPromise;
-    }
+    await this.loop.stop();
   }
+
   /**
    * Waits for any in-flight background drain to settle and processes remaining due jobs.
    */
   async flush(): Promise<void> {
-    while (this.drainPromise) {
-      await this.drainPromise;
-    }
-    if (!this.stopped) {
-      await this.processOnce();
-    }
+    await this.loop.flush();
   }
 
   /**
@@ -201,20 +180,7 @@ export class DeliveryWorker {
    * Returns the total number of job attempts executed during this pass.
    */
   async processOnce(): Promise<number> {
-    let totalProcessed = 0;
-    while (!this.stopped) {
-      const claimed = this.claimDueBatch();
-      if (claimed.length === 0) break;
-      for (const job of claimed) {
-        if (this.stopped) {
-          this.requeueInterruptedJob(job.id);
-          continue;
-        }
-        await this.executeJob(job);
-        totalProcessed += 1;
-      }
-    }
-    return totalProcessed;
+    return this.loop.processOnce();
   }
 
   redriveJob(jobId: string): SingleRedriveOutcome {
@@ -341,15 +307,6 @@ export class DeliveryWorker {
       this.kick();
     }
     return result;
-  }
-
-  private async drainDueJobsLoop(): Promise<number> {
-    try {
-      return await this.processOnce();
-    } catch (err) {
-      this.onWorkerError(err);
-      return 0;
-    }
   }
 
   private claimDueBatch(): DeliveryJobRow[] {
@@ -480,7 +437,7 @@ export class DeliveryWorker {
 
       this.markDelivered(job, result);
     } catch (err) {
-      if (this.stopped && isAbortOrTimeoutError(err)) {
+      if (this.loop.isStopped && isAbortOrTimeoutError(err)) {
         this.requeueInterruptedJob(job.id);
         return;
       }

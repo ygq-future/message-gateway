@@ -3,9 +3,8 @@ import {
   INTERNAL_MAIL_SOURCE_KEY,
   decryptStoredProxyUrl,
   encryptStoredProxyUrl,
-  formatZodIssues,
   preserveRedactedProxyUrl,
-  readJsonBody,
+  parseJsonBody,
 } from '@mg/shared';
 import { and, eq } from 'drizzle-orm';
 import type { Context } from 'hono';
@@ -111,15 +110,8 @@ function resolveProxyPatch(
 }
 
 export async function handleCreateAccount(c: Context, runtime: MailCollectorRuntime) {
-  const raw = await readJsonBody(c);
-  if (raw === undefined) return c.json({ ok: false, error: 'Invalid JSON request body' }, 400);
-  const parsed = createMailAccountSchema.safeParse(raw);
-  if (!parsed.success) {
-    return c.json(
-      { ok: false, error: 'Invalid mail account payload', issues: formatZodIssues(parsed.error) },
-      400,
-    );
-  }
+  const parsed = await parseJsonBody(c, createMailAccountSchema, 'Invalid mail account payload');
+  if (!parsed.ok) return parsed.response;
   const input = parsed.data;
   if (input.authType !== 'password') {
     return c.json(
@@ -190,19 +182,12 @@ export async function handleUpdateAccount(c: Context, runtime: MailCollectorRunt
   const existing = runtime.db.db.select().from(mailAccounts).where(eq(mailAccounts.id, id)).get();
   if (!existing) return c.json({ ok: false, error: 'Mail account not found' }, 404);
 
-  const raw = await readJsonBody(c);
-  if (raw === undefined) return c.json({ ok: false, error: 'Invalid JSON request body' }, 400);
-  const parsed = updateMailAccountSchema.safeParse(raw);
-  if (!parsed.success) {
-    return c.json(
-      {
-        ok: false,
-        error: 'Invalid mail account update payload',
-        issues: formatZodIssues(parsed.error),
-      },
-      400,
-    );
-  }
+  const parsed = await parseJsonBody(
+    c,
+    updateMailAccountSchema,
+    'Invalid mail account update payload',
+  );
+  if (!parsed.ok) return parsed.response;
   const patch = parsed.data;
   if (patch.authType !== undefined && patch.authType !== 'password') {
     return c.json(
@@ -384,15 +369,8 @@ export function handleDeleteAccount(c: Context, runtime: MailCollectorRuntime, i
 }
 
 export async function handleDraftProbe(c: Context, runtime: MailCollectorRuntime) {
-  const raw = await readJsonBody(c);
-  if (raw === undefined) return c.json({ ok: false, error: 'Invalid JSON request body' }, 400);
-  const parsed = probeSchema.safeParse(raw);
-  if (!parsed.success) {
-    return c.json(
-      { ok: false, error: 'Invalid probe payload', issues: formatZodIssues(parsed.error) },
-      400,
-    );
-  }
+  const parsed = await parseJsonBody(c, probeSchema, 'Invalid probe payload');
+  if (!parsed.ok) return parsed.response;
   try {
     const result = await probeMailbox(
       runtime.imapFactory,
@@ -426,14 +404,10 @@ export async function handleStoredProbe(c: Context, runtime: MailCollectorRuntim
   const account = runtime.db.db.select().from(mailAccounts).where(eq(mailAccounts.id, id)).get();
   if (!account) return c.json({ ok: false, error: 'Mail account not found' }, 404);
 
-  const raw = await readJsonBody(c);
-  const parsed = storedProbeSchema.safeParse(raw ?? {});
-  if (!parsed.success) {
-    return c.json(
-      { ok: false, error: 'Invalid probe payload', issues: formatZodIssues(parsed.error) },
-      400,
-    );
-  }
+  const parsed = await parseJsonBody(c, storedProbeSchema, 'Invalid probe payload', {
+    allowEmpty: true,
+  });
+  if (!parsed.ok) return parsed.response;
   const incoming = parsed.data.password;
   const normalizedIncoming =
     incoming === undefined ? null : normalizeMailSecret(account.providerPreset, incoming);
@@ -502,14 +476,10 @@ export async function handleStoredProbe(c: Context, runtime: MailCollectorRuntim
 }
 
 export async function handlePollAccount(c: Context, runtime: MailCollectorRuntime, id: string) {
-  const raw = await readJsonBody(c);
-  const parsed = pollSchema.safeParse(raw ?? {});
-  if (!parsed.success) {
-    return c.json(
-      { ok: false, error: 'Invalid poll payload', issues: formatZodIssues(parsed.error) },
-      400,
-    );
-  }
+  const parsed = await parseJsonBody(c, pollSchema, 'Invalid poll payload', {
+    allowEmpty: true,
+  });
+  if (!parsed.ok) return parsed.response;
   try {
     const result = await runtime.scheduler.syncNow(id, parsed.data.folder);
     return c.json({ ok: true, result });
@@ -531,14 +501,10 @@ export async function handleResetCursors(c: Context, runtime: MailCollectorRunti
     .get();
   if (!account) return c.json({ ok: false, error: 'Mail account not found' }, 404);
 
-  const raw = await readJsonBody(c);
-  const parsed = cursorResetSchema.safeParse(raw ?? {});
-  if (!parsed.success) {
-    return c.json(
-      { ok: false, error: 'Invalid cursor reset payload', issues: formatZodIssues(parsed.error) },
-      400,
-    );
-  }
+  const parsed = await parseJsonBody(c, cursorResetSchema, 'Invalid cursor reset payload', {
+    allowEmpty: true,
+  });
+  if (!parsed.ok) return parsed.response;
   const folder = parsed.data.folder;
   const condition = folder
     ? and(eq(mailboxCursors.accountId, id), eq(mailboxCursors.folder, folder))

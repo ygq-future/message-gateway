@@ -105,7 +105,7 @@ export function setAiFailureRetentionDays(
   return days;
 }
 
-function failureAad(id: string): string {
+export function failureAad(id: string): string {
   return `webhook-hub:ai-failure:${id}`;
 }
 

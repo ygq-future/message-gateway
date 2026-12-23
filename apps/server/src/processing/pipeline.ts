@@ -29,11 +29,10 @@ import type { WebhookHubDbHandle } from '../db';
 import type { ChatGatewayPort } from '../runtime';
 import {
   describeMatchedRule,
-  deterministicDispatchId,
   matchesStaticConditions,
+  planRuleDispatches,
   renderRulePush,
   resolveRoutingAiPolicy,
-  resolveRuleDeliveryAction,
   selectRoutes,
 } from '../routing/engine';
 import { getPushLocale } from '../routing/locale';
@@ -361,39 +360,29 @@ export async function processEvent(
   );
 
   const outcomes: AuditRouteOutcome[] = [];
-  const dispatchedRuleKeys = new Set<string>();
   let aiFallbackTriggered = false;
-  for (const rule of matchedRules) {
-    const action = fastPathMatched ? 'dispatch' : resolveRuleDeliveryAction(rule, aiSucceeded);
-    if (action === 'drop' || action === 'pause') {
+  for (const plan of planRuleDispatches(matchedRules, event, { aiSucceeded, fastPathMatched })) {
+    const { rule, dispatchId } = plan;
+    if (plan.kind === 'skip') {
       outcomes.push({
         ruleId: rule.id,
         ruleName: rule.name,
         channelAlias: rule.targetChannelAlias,
         channelAliases: rule.targetChannelAliases,
         status: 'dropped',
-        reason: action === 'drop' ? 'ai_failure_fallback_drop' : 'ai_unavailable_paused',
+        reason: plan.reason,
       });
       continue;
     }
 
-    const aliasKey = [...rule.targetChannelAliases].sort().join(',');
-    if (dispatchedRuleKeys.has(aliasKey)) continue;
-    dispatchedRuleKeys.add(aliasKey);
+    if (plan.action === 'fallback_original') aiFallbackTriggered = true;
 
-    if (action === 'fallback_original') aiFallbackTriggered = true;
-
-    const forceOriginal = action === 'fallback_original' || fastPathMatched;
     // Forward the original event (never the placeholder-redacted AI-safe copy) on fallback or fast-path.
     const rendered = renderRulePush(rule, event, patch, {
       ...renderContext,
-      ...(forceOriginal ? { forceOriginal: true } : {}),
+      ...(plan.forceOriginal ? { forceOriginal: true } : {}),
     });
     const urgency = fastPathMatched ? 'high' : rendered.urgency;
-    const dispatchId =
-      rule.targetChannelAliases.length <= 1
-        ? deterministicDispatchId(event.idempotencyKey, rule.targetChannelAlias)
-        : deterministicDispatchId(event.idempotencyKey, `${rule.id}:${aliasKey}`);
     const request = pushDispatchRequestSchema.parse({
       dispatchId,
       eventId: event.eventId,
@@ -411,7 +400,7 @@ export async function processEvent(
         aiStatus: aiResult.status,
         ...(rendered.otpCode ? { verificationCode: rendered.otpCode } : {}),
         ...(patch ? { aiCategory: patch.category, aiUrgency: patch.urgency } : {}),
-        ...(action === 'fallback_original' ? { aiFallback: rule.aiFailureFallback } : {}),
+        ...(plan.action === 'fallback_original' ? { aiFallback: rule.aiFailureFallback } : {}),
         ...(fastPathMatched && fastPath
           ? {
               fastPathLayer: fastPath.layer,

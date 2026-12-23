@@ -8,9 +8,10 @@ import {
   encryptStoredProxyUrl,
 } from '@mg/shared';
 import { z } from 'zod';
-import { AI_FAILURE_RETENTION_SETTING_KEY } from '../audit/ai-failures';
+import { AI_FAILURE_RETENTION_SETTING_KEY, failureAad } from '../audit/ai-failures';
 import { auditRawPayloadAad } from '../audit/store';
-import { AUTH_MFA_SETTING_KEY } from '../auth-security';
+import { providerAad, providerProxyAad } from '../ai/providers';
+import { AUTH_MFA_SETTING_KEY, MFA_SECRET_AAD } from '../auth-security';
 import { SETTING_KEYS as CHAT_SETTING_KEYS } from '../chat/db';
 import { providerAccountProxyAad, providerAccountSecretAad } from '../chat/providers/types';
 import { WEBHOOK_HUB_SYSTEM_SETTINGS_TABLE } from '../db/schema';
@@ -20,15 +21,14 @@ import { PUSH_LOCALE_SETTING_KEY } from '../routing/locale';
 import {
   GUARD_SETTINGS_SETTING_KEY,
   MESSAGE_RETENTION_SETTING_KEY,
+  SYSTEM_ONE_API_KEY_AAD,
+  SYSTEM_ONE_PROXY_AAD,
   SYSTEM_ONE_SETTING_KEY,
 } from '../settings';
+import { sourceSecretAad } from '../sources/repository';
 import { BackupError } from './envelope';
 
 type SqlRow = Record<string, SQLQueryBindings>;
-
-const SYSTEM_ONE_API_KEY_AAD = 'mg:systemone:api-key:v1';
-const SYSTEM_ONE_PROXY_AAD = 'mg:systemone:proxy:v1';
-const MFA_SECRET_AAD = 'webhook-hub:admin-mfa:secret:v1';
 
 export const ROUTING_SETTING_KEYS = [PUSH_LOCALE_SETTING_KEY] as const;
 export const AI_SETTING_KEYS = [
@@ -68,9 +68,7 @@ const TABLE_SPECS: Record<string, TableColumnSpec> = {
   sources: {
     table: 'sources',
     orderBy: 'key ASC',
-    encryptedFields: [
-      { column: 'secret_enc', aad: (id) => `webhook-hub:source:${id}`, kind: 'secret' },
-    ],
+    encryptedFields: [{ column: 'secret_enc', aad: sourceSecretAad, kind: 'secret' }],
     uniqueKeys: [['key']],
   },
   source_notification_states: {
@@ -116,8 +114,8 @@ const TABLE_SPECS: Record<string, TableColumnSpec> = {
     table: 'ai_providers',
     orderBy: 'priority ASC, id ASC',
     encryptedFields: [
-      { column: 'api_key_enc', aad: (id) => `webhook-hub:ai-provider:${id}`, kind: 'secret' },
-      { column: 'proxy_url', aad: (id) => `webhook-hub:ai-provider-proxy:${id}`, kind: 'proxy' },
+      { column: 'api_key_enc', aad: providerAad, kind: 'secret' },
+      { column: 'proxy_url', aad: providerProxyAad, kind: 'proxy' },
     ],
   },
   event_audits: {
@@ -153,8 +151,8 @@ const TABLE_SPECS: Record<string, TableColumnSpec> = {
     table: 'ai_failures',
     orderBy: 'created_at ASC, id ASC',
     encryptedFields: [
-      { column: 'prompt_enc', aad: (id) => `webhook-hub:ai-failure:${id}`, kind: 'secret' },
-      { column: 'response_enc', aad: (id) => `webhook-hub:ai-failure:${id}`, kind: 'secret' },
+      { column: 'prompt_enc', aad: failureAad, kind: 'secret' },
+      { column: 'response_enc', aad: failureAad, kind: 'secret' },
     ],
   },
 };

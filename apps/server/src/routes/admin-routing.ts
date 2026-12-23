@@ -1,4 +1,4 @@
-import { readJsonBody, formatZodIssues } from '@mg/shared';
+import { parseJsonBody, readJsonBody } from '@mg/shared';
 import type { Hono } from 'hono';
 import type { WebhookHubRuntime } from '../runtime';
 import { getAiReadiness, validateRuleAiChange } from '../ai/readiness';
@@ -65,17 +65,8 @@ export function registerAdminRoutingRoutes(app: Hono, runtime: WebhookHubRuntime
   });
 
   app.post('/api/routing/rules', async (c) => {
-    const rawBody = await readJsonBody(c);
-    if (rawBody === undefined) {
-      return c.json({ ok: false, error: 'Invalid JSON request body' }, 400);
-    }
-    const parsed = routingRuleInputSchema.safeParse(rawBody);
-    if (!parsed.success) {
-      return c.json(
-        { ok: false, error: 'Invalid routing rule payload', issues: formatZodIssues(parsed.error) },
-        400,
-      );
-    }
+    const parsed = await parseJsonBody(c, routingRuleInputSchema, 'Invalid routing rule payload');
+    if (!parsed.ok) return parsed.response;
     const aiCheck = validateRuleAiChange(null, parsed.data, null, getAiReadiness(runtime.db));
     if (!aiCheck.ok) {
       return c.json(
@@ -101,21 +92,12 @@ export function registerAdminRoutingRoutes(app: Hono, runtime: WebhookHubRuntime
   });
 
   app.put('/api/routing/rules/order', async (c) => {
-    const rawBody = await readJsonBody(c);
-    if (rawBody === undefined) {
-      return c.json({ ok: false, error: 'Invalid JSON request body' }, 400);
-    }
-    const parsed = routingRuleOrderSchema.safeParse(rawBody);
-    if (!parsed.success) {
-      return c.json(
-        {
-          ok: false,
-          error: 'Invalid routing rule order payload',
-          issues: formatZodIssues(parsed.error),
-        },
-        400,
-      );
-    }
+    const parsed = await parseJsonBody(
+      c,
+      routingRuleOrderSchema,
+      'Invalid routing rule order payload',
+    );
+    if (!parsed.ok) return parsed.response;
     try {
       const rules = reorderRoutingRules(runtime.db, parsed.data.ids, runtime.now());
       return c.json({ ok: true, rules });
@@ -133,17 +115,8 @@ export function registerAdminRoutingRoutes(app: Hono, runtime: WebhookHubRuntime
     if (!existing) {
       return c.json({ ok: false, error: 'Routing rule not found' }, 404);
     }
-    const rawBody = await readJsonBody(c);
-    if (rawBody === undefined) {
-      return c.json({ ok: false, error: 'Invalid JSON request body' }, 400);
-    }
-    const parsed = routingRulePatchSchema.safeParse(rawBody);
-    if (!parsed.success) {
-      return c.json(
-        { ok: false, error: 'Invalid routing rule payload', issues: formatZodIssues(parsed.error) },
-        400,
-      );
-    }
+    const parsed = await parseJsonBody(c, routingRulePatchSchema, 'Invalid routing rule payload');
+    if (!parsed.ok) return parsed.response;
     const nextMode =
       parsed.data.mode ??
       (parsed.data.aiPolicy

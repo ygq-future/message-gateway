@@ -1,4 +1,4 @@
-import { readJsonBody, formatZodIssues, generateRandomHex } from '@mg/shared';
+import { formatZodIssues, generateRandomHex, parseJsonBody } from '@mg/shared';
 import type { Hono } from 'hono';
 import { z } from 'zod';
 import type { WebhookHubRuntime } from '../runtime';
@@ -38,18 +38,8 @@ export function registerAdminSourceRoutes(app: Hono, runtime: WebhookHubRuntime)
   });
 
   app.post('/api/sources', async (c) => {
-    const rawBody = await readJsonBody(c);
-    if (rawBody === undefined) {
-      return c.json({ ok: false, error: 'Invalid JSON request body' }, 400);
-    }
-
-    const parsed = createSourceSchema.safeParse(rawBody);
-    if (!parsed.success) {
-      return c.json(
-        { ok: false, error: 'Invalid source payload', issues: formatZodIssues(parsed.error) },
-        400,
-      );
-    }
+    const parsed = await parseJsonBody(c, createSourceSchema, 'Invalid source payload');
+    if (!parsed.ok) return parsed.response;
 
     try {
       const source = createSource(
@@ -75,18 +65,8 @@ export function registerAdminSourceRoutes(app: Hono, runtime: WebhookHubRuntime)
     const existing = findSourceById(runtime.db, id);
     if (!existing) return c.json({ ok: false, error: 'Source not found' }, 404);
 
-    const rawBody = await readJsonBody(c);
-    if (rawBody === undefined) {
-      return c.json({ ok: false, error: 'Invalid JSON request body' }, 400);
-    }
-
-    const parsed = updateSourceSchema.safeParse(rawBody);
-    if (!parsed.success) {
-      return c.json(
-        { ok: false, error: 'Invalid source payload', issues: formatZodIssues(parsed.error) },
-        400,
-      );
-    }
+    const parsed = await parseJsonBody(c, updateSourceSchema, 'Invalid source payload');
+    if (!parsed.ok) return parsed.response;
 
     try {
       const source = updateSource(

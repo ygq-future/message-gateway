@@ -31,10 +31,9 @@ import type { RedactionDetector } from '../redaction/types';
 import { listEnabledRedactionRules } from '../redaction/rules';
 import {
   describeMatchedRule,
-  deterministicDispatchId,
   matchesStaticConditions,
+  planRuleDispatches,
   renderRulePush,
-  resolveRuleDeliveryAction,
   selectRoutes,
   type MatchedRuleSummary,
 } from '../routing/engine';
@@ -293,37 +292,28 @@ export async function runDryRun(deps: DryRunDeps, input: DryRunRequest) {
   // output either: the operator sees the same fallback body production would send.
   const renderPatch = draftRule && !ruleUsesAi(draftRule) ? undefined : ai.output;
   const previews: PushPreview[] = [];
-  const dispatchedAliasKeys = new Set<string>();
-  for (const rule of matchedRules) {
-    const base = describeMatchedRule(rule);
-    const aliasKey = [...rule.targetChannelAliases].sort().join(',');
-    const dispatchId =
-      rule.targetChannelAliases.length <= 1
-        ? deterministicDispatchId(event.idempotencyKey, rule.targetChannelAlias)
-        : deterministicDispatchId(event.idempotencyKey, `${rule.id}:${aliasKey}`);
-    const action = resolveRuleDeliveryAction(rule, aiSucceeded);
-    if (action === 'drop' || action === 'pause') {
+  for (const plan of planRuleDispatches(matchedRules, event, { aiSucceeded })) {
+    const base = describeMatchedRule(plan.rule);
+    if (plan.kind === 'skip') {
       previews.push({
         ...base,
         wouldDispatch: false,
-        dispatchId,
-        reason: action === 'drop' ? 'ai_failure_fallback_drop' : 'ai_unavailable_paused',
+        dispatchId: plan.dispatchId,
+        reason: plan.reason,
       });
       continue;
     }
-    if (dispatchedAliasKeys.has(aliasKey)) continue;
-    dispatchedAliasKeys.add(aliasKey);
-    const rendered = renderRulePush(rule, event, renderPatch, {
+    const rendered = renderRulePush(plan.rule, event, renderPatch, {
       ...renderContext,
-      ...(action === 'fallback_original' ? { forceOriginal: true } : {}),
+      ...(plan.forceOriginal ? { forceOriginal: true } : {}),
     });
     previews.push({
       ...base,
       wouldDispatch: true,
-      dispatchId,
+      dispatchId: plan.dispatchId,
       content: rendered.content,
       urgency: rendered.urgency,
-      fallbackApplied: rendered.fallbackApplied || action === 'fallback_original',
+      fallbackApplied: rendered.fallbackApplied || plan.action === 'fallback_original',
     });
   }
 

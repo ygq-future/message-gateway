@@ -1,4 +1,4 @@
-import { canonicalEventSchema, formatZodIssues, readJsonBody } from '@mg/shared';
+import { canonicalEventSchema, parseJsonBody, parseQuery } from '@mg/shared';
 import { and, desc, eq, inArray, sql } from 'drizzle-orm';
 import type { Context, Hono } from 'hono';
 import { z } from 'zod';
@@ -120,13 +120,8 @@ export function registerAdminOperationRoutes(app: Hono, runtime: MailCollectorRu
   });
 
   app.get('/poll-logs', (c) => {
-    const parsed = listQuerySchema.safeParse(c.req.query());
-    if (!parsed.success) {
-      return c.json(
-        { ok: false, error: 'Invalid poll log query', issues: formatZodIssues(parsed.error) },
-        400,
-      );
-    }
+    const parsed = parseQuery(c, listQuerySchema, 'Invalid poll log query');
+    if (!parsed.ok) return parsed.response;
     const conditions = [];
     if (parsed.data.accountId) conditions.push(eq(pollLogs.accountId, parsed.data.accountId));
     if (parsed.data.status) conditions.push(eq(pollLogs.status, parsed.data.status));
@@ -154,14 +149,8 @@ export function registerAdminOperationRoutes(app: Hono, runtime: MailCollectorRu
   });
 
   app.post('/outbox/retry', async (c) => {
-    const raw = await readJsonBody(c);
-    const parsed = batchFilterSchema.safeParse(raw);
-    if (!parsed.success) {
-      return c.json(
-        { ok: false, error: 'Invalid retry payload', issues: formatZodIssues(parsed.error) },
-        400,
-      );
-    }
+    const parsed = await parseJsonBody(c, batchFilterSchema, 'Invalid retry payload');
+    if (!parsed.ok) return parsed.response;
     const result = runtime.outbox.retryBatch({
       ...(parsed.data.ids ? { ids: parsed.data.ids } : {}),
       ...(parsed.data.status ? { status: parsed.data.status } : {}),
@@ -189,14 +178,8 @@ export function registerAdminOperationRoutes(app: Hono, runtime: MailCollectorRu
   });
 
   app.post('/outbox/purge', async (c) => {
-    const raw = await readJsonBody(c);
-    const parsed = batchFilterSchema.safeParse(raw);
-    if (!parsed.success) {
-      return c.json(
-        { ok: false, error: 'Invalid purge payload', issues: formatZodIssues(parsed.error) },
-        400,
-      );
-    }
+    const parsed = await parseJsonBody(c, batchFilterSchema, 'Invalid purge payload');
+    if (!parsed.ok) return parsed.response;
     const result = runtime.outbox.purge({
       ...(parsed.data.ids ? { ids: parsed.data.ids } : {}),
       ...(parsed.data.status ? { status: parsed.data.status } : {}),

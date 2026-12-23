@@ -1,11 +1,11 @@
-import { randomUUID } from 'node:crypto';
 import { formatZodIssues, pushFormatSchema, pushProviderTypeSchema } from '@mg/shared';
 import { DEFAULT_PUSH } from '@mg/shared/defaults';
 import { eq } from 'drizzle-orm';
 import type { Context, Hono } from 'hono';
 import { z } from 'zod';
-import { BINDING_DEFAULTS, PAYLOAD_LIMITS, TEST_PUSH_DEFAULTS } from '../defaults';
+import { BINDING_DEFAULTS, PAYLOAD_LIMITS } from '../defaults';
 import { providerAccounts, readGatewaySettings } from '../db';
+import { executeProviderTestPush } from '../providers/test-push';
 import { translateProviderError } from '../diagnostics';
 import {
   providerProxyModeSchema,
@@ -318,97 +318,59 @@ export function registerAdminBindingRoutes(app: Hono, runtime: ChatGatewayRuntim
       );
     }
 
-    const decoded = runtime.providers.decodeAccountRow(existing, runtime.secrets.encryptKey);
-    if (!runtime.providers.isTargetTypeSupported(decoded.providerType, parsed.data.targetType)) {
-      return c.json(
-        {
-          ok: false,
-          error: `Provider type "${decoded.providerType}" does not support targetType "${parsed.data.targetType}"`,
-        },
-        400,
-      );
-    }
+    const outcome = await executeProviderTestPush(runtime, existing, {
+      targetType: parsed.data.targetType,
+      targetId: parsed.data.targetId,
+      format: parsed.data.format,
+      title: parsed.data.title,
+      content: parsed.data.content,
+      idPrefix: 'test-push',
+      metadata: { source: 'chat-gateway-test-push' },
+      defaultContent: (accountName, timestamp) =>
+        `通道连通性验证成功。\n- 账号：${accountName}\n- 时间：${timestamp}`,
+    });
 
-    const settings = readGatewaySettings(runtime.db, runtime.secrets.encryptKey);
-    let effectiveProxy: string | null;
-    try {
-      effectiveProxy = resolveProviderProxyUrl(
-        decoded.proxyMode,
-        decoded.proxyUrl,
-        settings.defaultProxyUrl,
-      );
-    } catch (err) {
-      const diagnostic = translateProviderError(decoded.providerType, err);
-      return c.json(
-        {
-          ok: false,
-          delivered: false,
-          latencyMs: 0,
-          error: diagnostic.rawMessage,
-          diagnostic,
-        },
-        400,
-      );
-    }
-    const timestamp = new Date(runtime.now()).toISOString();
-    const title = parsed.data.title ?? TEST_PUSH_DEFAULTS.title;
-    const content =
-      parsed.data.content ?? `通道连通性验证成功。\n- 账号：${decoded.name}\n- 时间：${timestamp}`;
-
-    const startedAt = runtime.now();
-    try {
-      const result = await runtime.providers.send({
-        account: decoded,
-        targetType: parsed.data.targetType,
-        targetId: parsed.data.targetId,
-        message: {
-          dispatchId: `test-push-${randomUUID()}`,
-          deliveryJobId: `test-job-${randomUUID()}`,
-          title,
-          content,
-          format: parsed.data.format,
-          urgency: DEFAULT_PUSH.urgency,
-          metadata: { source: 'chat-gateway-test-push' },
-        },
-        proxyUrl: effectiveProxy,
-        settings,
-        signal: AbortSignal.timeout(settings.httpTimeoutMs),
-      });
-
-      const latencyMs = Math.max(0, runtime.now() - startedAt);
+    if (outcome.ok) {
       runtime.logger.info('test-push', 'Test push delivered', {
-        account: decoded.name,
-        provider: decoded.providerType,
+        account: existing.name,
+        provider: existing.providerType,
         targetType: parsed.data.targetType,
-        latencyMs,
-        chunks: result.chunkCount,
-        fallback: result.usedFallbackFormat || undefined,
+        latencyMs: outcome.latencyMs,
+        chunks: outcome.result?.chunkCount,
+        fallback: outcome.result?.usedFallbackFormat || undefined,
       });
       return c.json({
         ok: true,
         delivered: true,
-        latencyMs,
-        result,
-      });
-    } catch (err) {
-      const diagnostic = translateProviderError(decoded.providerType, err);
-      const latencyMs = Math.max(0, runtime.now() - startedAt);
-      runtime.logger.warn('test-push', 'Test push failed', {
-        account: decoded.name,
-        provider: decoded.providerType,
-        targetType: parsed.data.targetType,
-        latencyMs,
-        code: diagnostic.code,
-        error: diagnostic.rawMessage,
-      });
-      return c.json({
-        ok: false,
-        delivered: false,
-        latencyMs,
-        error: diagnostic.rawMessage,
-        diagnostic,
+        latencyMs: outcome.latencyMs,
+        result: outcome.result,
       });
     }
+
+    if (outcome.unsupportedTarget) {
+      return c.json({ ok: false, error: outcome.error }, 400);
+    }
+
+    if (outcome.diagnostic) {
+      runtime.logger.warn('test-push', 'Test push failed', {
+        account: existing.name,
+        provider: existing.providerType,
+        targetType: parsed.data.targetType,
+        latencyMs: outcome.latencyMs,
+        code: outcome.diagnostic.code,
+        error: outcome.diagnostic.rawMessage,
+      });
+    }
+    return c.json(
+      {
+        ok: false,
+        delivered: false,
+        latencyMs: outcome.latencyMs,
+        error: outcome.error,
+        ...(outcome.diagnostic ? { diagnostic: outcome.diagnostic } : {}),
+      },
+      outcome.statusCode === 400 ? 400 : 200,
+    );
   });
 
   // ---------------------------------------------------------------------------

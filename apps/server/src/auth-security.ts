@@ -21,7 +21,7 @@ export const AUTH_SESSION_EPOCH_SETTING_KEY = 'auth.sessionEpoch';
 export const AUTH_ATTEMPTS_SETTING_KEY = 'auth.attempts';
 export const AUTH_MFA_SETTING_KEY = 'auth.mfa';
 
-const MFA_SECRET_AAD = 'webhook-hub:admin-mfa:secret:v1';
+export const MFA_SECRET_AAD = 'webhook-hub:admin-mfa:secret:v1';
 const MFA_PENDING_AAD = 'webhook-hub:admin-mfa:pending:v1';
 const MAX_PERSISTED_ATTEMPT_BUCKETS = 1000;
 const ATTEMPT_RETENTION_MS = 60 * 60 * 1000;

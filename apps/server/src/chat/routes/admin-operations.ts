@@ -1,4 +1,4 @@
-import { readJsonBody } from '@mg/shared';
+import { parseJsonBody } from '@mg/shared';
 import { PAGINATION_DEFAULTS } from '../defaults';
 import { desc, inArray, sql } from 'drizzle-orm';
 import type { Hono } from 'hono';
@@ -37,32 +37,11 @@ export function registerAdminOperationRoutes(app: Hono, runtime: ChatGatewayRunt
   // Delivery Manual Redrive (used by unified message history)
   // ---------------------------------------------------------------------------
   app.post('/deliveries/redrive', async (c) => {
-    const rawText = await c.req.text();
-    let parsedInput: z.infer<typeof batchRedriveSchema> = {};
-
-    if (rawText.trim().length > 0) {
-      let parsedJson: unknown;
-      try {
-        parsedJson = JSON.parse(rawText);
-      } catch {
-        return c.json({ ok: false, error: 'Invalid JSON request body' }, 400);
-      }
-      const parsed = batchRedriveSchema.safeParse(parsedJson);
-      if (!parsed.success) {
-        return c.json(
-          {
-            ok: false,
-            error: 'Invalid batch redrive payload',
-            issues: parsed.error.issues.map((issue) => ({
-              path: issue.path.join('.'),
-              message: issue.message,
-            })),
-          },
-          400,
-        );
-      }
-      parsedInput = parsed.data;
-    }
+    const parsed = await parseJsonBody(c, batchRedriveSchema, 'Invalid batch redrive payload', {
+      allowEmpty: true,
+    });
+    if (!parsed.ok) return parsed.response;
+    const parsedInput = parsed.data;
 
     const result = runtime.worker.redriveBatch(parsedInput);
     return c.json({
@@ -106,25 +85,8 @@ export function registerAdminOperationRoutes(app: Hono, runtime: ChatGatewayRunt
   });
 
   app.patch('/settings', async (c) => {
-    const rawBody = await readJsonBody(c);
-    if (rawBody === undefined) {
-      return c.json({ ok: false, error: 'Invalid JSON request body' }, 400);
-    }
-
-    const parsed = gatewaySettingsPatchSchema.safeParse(rawBody);
-    if (!parsed.success) {
-      return c.json(
-        {
-          ok: false,
-          error: 'Invalid settings payload',
-          issues: parsed.error.issues.map((issue) => ({
-            path: issue.path.join('.'),
-            message: issue.message,
-          })),
-        },
-        400,
-      );
-    }
+    const parsed = await parseJsonBody(c, gatewaySettingsPatchSchema, 'Invalid settings payload');
+    if (!parsed.ok) return parsed.response;
 
     try {
       const updated = updateGatewaySettings(runtime.db, parsed.data, runtime.now());

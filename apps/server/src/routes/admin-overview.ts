@@ -1,4 +1,4 @@
-import { formatZodIssues } from '@mg/shared';
+import { parseQuery } from '@mg/shared';
 import { count, eq, gte } from 'drizzle-orm';
 import type { Hono } from 'hono';
 import { z } from 'zod';
@@ -20,13 +20,8 @@ const overviewQuerySchema = z.object({
  */
 export function registerAdminOverviewRoutes(app: Hono, runtime: WebhookHubRuntime): void {
   app.get('/api/overview', (c) => {
-    const parsed = overviewQuerySchema.safeParse(c.req.query());
-    if (!parsed.success) {
-      return c.json(
-        { ok: false, error: 'Invalid overview query', issues: formatZodIssues(parsed.error) },
-        400,
-      );
-    }
+    const parsed = parseQuery(c, overviewQuerySchema, 'Invalid overview query');
+    if (!parsed.ok) return parsed.response;
 
     const since = runtime.now() - parsed.data.hours * 60 * 60 * 1000;
     const statusRows = runtime.db.db

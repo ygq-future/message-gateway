@@ -341,3 +341,63 @@ export function describeMatchedRule(rule: RoutingRule): MatchedRuleSummary {
     contentPreset: rule.contentPreset,
   };
 }
+
+export type PlannedRuleDispatch =
+  | {
+      kind: 'skip';
+      rule: RoutingRule;
+      action: 'drop' | 'pause';
+      dispatchId: string;
+      reason: 'ai_failure_fallback_drop' | 'ai_unavailable_paused';
+    }
+  | {
+      kind: 'dispatch';
+      rule: RoutingRule;
+      action: 'dispatch' | 'fallback_original';
+      dispatchId: string;
+      forceOriginal: boolean;
+    };
+
+/**
+ * Shared dispatch planner for both the production pipeline and Dry-Run simulator: computes
+ * deterministic dispatch IDs, resolves AI failure fallback actions, and deduplicates overlapping
+ * target alias sets in priority order.
+ */
+export function planRuleDispatches(
+  matchedRules: readonly RoutingRule[],
+  event: CanonicalEvent,
+  options: { aiSucceeded: boolean; fastPathMatched?: boolean },
+): PlannedRuleDispatch[] {
+  const dispatchedAliasKeys = new Set<string>();
+  const plans: PlannedRuleDispatch[] = [];
+  for (const rule of matchedRules) {
+    const aliasKey = [...rule.targetChannelAliases].sort().join(',');
+    const dispatchId =
+      rule.targetChannelAliases.length <= 1
+        ? deterministicDispatchId(event.idempotencyKey, rule.targetChannelAlias)
+        : deterministicDispatchId(event.idempotencyKey, `${rule.id}:${aliasKey}`);
+    const action = options.fastPathMatched
+      ? 'dispatch'
+      : resolveRuleDeliveryAction(rule, options.aiSucceeded);
+    if (action === 'drop' || action === 'pause') {
+      plans.push({
+        kind: 'skip',
+        rule,
+        action,
+        dispatchId,
+        reason: action === 'drop' ? 'ai_failure_fallback_drop' : 'ai_unavailable_paused',
+      });
+      continue;
+    }
+    if (dispatchedAliasKeys.has(aliasKey)) continue;
+    dispatchedAliasKeys.add(aliasKey);
+    plans.push({
+      kind: 'dispatch',
+      rule,
+      action,
+      dispatchId,
+      forceOriginal: action === 'fallback_original' || options.fastPathMatched === true,
+    });
+  }
+  return plans;
+}

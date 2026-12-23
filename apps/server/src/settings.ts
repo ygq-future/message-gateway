@@ -36,8 +36,8 @@ export const OUTBOUND_PROXY_SETTING_KEY = GLOBAL_PROXY_SETTING_KEY;
 export const MESSAGE_RETENTION_SETTING_KEY = 'message.retentionDays';
 export const GUARD_SETTINGS_SETTING_KEY = 'guard.settings';
 export const SYSTEM_ONE_SETTING_KEY = 'ai.systemOne';
-const SYSTEM_ONE_API_KEY_AAD = 'mg:systemone:api-key:v1';
-const SYSTEM_ONE_PROXY_AAD = 'mg:systemone:proxy:v1';
+export const SYSTEM_ONE_API_KEY_AAD = 'mg:systemone:api-key:v1';
+export const SYSTEM_ONE_PROXY_AAD = 'mg:systemone:proxy:v1';
 
 export class SettingValidationError extends Error {
   constructor(message: string, options?: ErrorOptions) {

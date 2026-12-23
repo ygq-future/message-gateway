@@ -3,6 +3,7 @@ import {
   decryptStoredProxyUrl,
   proxyModeOf,
   pushProviderTypeSchema,
+  readResponseTextWithLimit,
   redactProxyCredentials,
   pushTargetTypeSchema,
   type PushFormat,
@@ -416,4 +417,61 @@ export function isAbortOrTimeoutError(err: unknown): boolean {
     current = current.cause;
   }
   return false;
+}
+
+/** Joins an optional notification title with its body in Markdown or plain text format. */
+export function composeProviderMessage(
+  title: string | undefined,
+  content: string,
+  format: 'markdown' | 'text',
+): string {
+  const trimmedTitle = title?.trim();
+  if (!trimmedTitle) return content;
+  return format === 'markdown'
+    ? `### ${trimmedTitle}\n\n${content}`
+    : `${trimmedTitle}\n${content}`;
+}
+
+/** Safely reads and parses a bounded JSON HTTP response body. */
+export async function readProviderJson<T>(
+  res: Response,
+): Promise<{ ok: true; data: T; text: string } | { ok: false; text: string }> {
+  const text = await readResponseTextWithLimit(res);
+  if (text.trim().length === 0) {
+    return { ok: true, data: {} as T, text };
+  }
+  try {
+    return { ok: true, data: JSON.parse(text) as T, text };
+  } catch {
+    return { ok: false, text };
+  }
+}
+
+/** Formats a transport/abort error into a retryable `PushDeliveryError`. */
+export function toProviderNetworkError(
+  label: string,
+  err: unknown,
+  codes: { timeout: string; network: string },
+  sanitizeMessage?: (message: string) => string,
+): PushDeliveryError {
+  const timedOut = isAbortOrTimeoutError(err);
+  const rawMessage = err instanceof Error ? err.message : String(err);
+  const safeMessage = sanitizeMessage ? sanitizeMessage(rawMessage) : rawMessage;
+  return new PushDeliveryError(
+    timedOut ? `${label} request timed out` : `${label} network error: ${safeMessage}`,
+    {
+      code: timedOut ? codes.timeout : codes.network,
+      retryable: true,
+      cause: err,
+    },
+  );
+}
+
+/** Formats a provider API error code preferring numeric provider codes over HTTP statuses. */
+export function formatProviderApiCode(
+  prefix: string,
+  status: number,
+  providerCode?: number,
+): string {
+  return providerCode !== undefined ? `${prefix}_API_${providerCode}` : `${prefix}_HTTP_${status}`;
 }

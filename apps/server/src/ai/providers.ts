@@ -96,7 +96,7 @@ export type UpdateAiProviderInput = z.infer<typeof updateAiProviderSchema>;
 
 export type { AiProviderAdminView, AiProviderStats, AiProviderTestState };
 
-function providerAad(id: string): string {
+export function providerAad(id: string): string {
   return `webhook-hub:ai-provider:${id}`;
 }
 

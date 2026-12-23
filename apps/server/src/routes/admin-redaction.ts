@@ -1,4 +1,4 @@
-import { readJsonBody, formatZodIssues } from '@mg/shared';
+import { parseJsonBody } from '@mg/shared';
 import type { Hono } from 'hono';
 import { z } from 'zod';
 import { PlaceholderVault } from '../redaction/placeholder-vault';
@@ -26,22 +26,12 @@ export function registerAdminRedactionRoutes(app: Hono, runtime: WebhookHubRunti
   });
 
   app.post('/api/redaction/rules', async (c) => {
-    const rawBody = await readJsonBody(c);
-    if (rawBody === undefined) {
-      return c.json({ ok: false, error: 'Invalid JSON request body' }, 400);
-    }
-
-    const parsed = customRedactionRuleSchema.safeParse(rawBody);
-    if (!parsed.success) {
-      return c.json(
-        {
-          ok: false,
-          error: 'Invalid redaction rule payload',
-          issues: formatZodIssues(parsed.error),
-        },
-        400,
-      );
-    }
+    const parsed = await parseJsonBody(
+      c,
+      customRedactionRuleSchema,
+      'Invalid redaction rule payload',
+    );
+    if (!parsed.ok) return parsed.response;
 
     try {
       const created = createCustomRedactionRule(runtime.db, parsed.data, runtime.now());
@@ -59,22 +49,12 @@ export function registerAdminRedactionRoutes(app: Hono, runtime: WebhookHubRunti
     const existing = findRedactionRuleById(runtime.db, id);
     if (!existing) return c.json({ ok: false, error: 'Redaction rule not found' }, 404);
 
-    const rawBody = await readJsonBody(c);
-    if (rawBody === undefined) {
-      return c.json({ ok: false, error: 'Invalid JSON request body' }, 400);
-    }
-
-    const parsed = updateRedactionRuleSchema.safeParse(rawBody);
-    if (!parsed.success) {
-      return c.json(
-        {
-          ok: false,
-          error: 'Invalid redaction rule payload',
-          issues: formatZodIssues(parsed.error),
-        },
-        400,
-      );
-    }
+    const parsed = await parseJsonBody(
+      c,
+      updateRedactionRuleSchema,
+      'Invalid redaction rule payload',
+    );
+    if (!parsed.ok) return parsed.response;
 
     try {
       const updated = updateRedactionRule(runtime.db, id, parsed.data, runtime.now());
@@ -102,22 +82,8 @@ export function registerAdminRedactionRoutes(app: Hono, runtime: WebhookHubRunti
   });
 
   app.post('/api/redaction/test', async (c) => {
-    const rawBody = await readJsonBody(c);
-    if (rawBody === undefined) {
-      return c.json({ ok: false, error: 'Invalid JSON request body' }, 400);
-    }
-
-    const parsed = liveTestSchema.safeParse(rawBody);
-    if (!parsed.success) {
-      return c.json(
-        {
-          ok: false,
-          error: 'Invalid redaction test payload',
-          issues: formatZodIssues(parsed.error),
-        },
-        400,
-      );
-    }
+    const parsed = await parseJsonBody(c, liveTestSchema, 'Invalid redaction test payload');
+    if (!parsed.ok) return parsed.response;
 
     const allRules = listRedactionRules(runtime.db);
     let rules = allRules.filter((rule) => rule.enabled);

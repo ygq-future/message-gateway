@@ -15,16 +15,11 @@ import {
 import { DEFAULT_PUSH } from '@mg/shared/defaults';
 import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm';
 import { z } from 'zod';
-import { PAYLOAD_LIMITS, RECORD_DEFAULTS, TEST_PUSH_DEFAULTS } from './defaults';
-import {
-  channelAliases,
-  channelBindings,
-  deliveryJobs,
-  providerAccounts,
-  readGatewaySettings,
-} from './db';
-import { translateProviderError, type PushErrorDiagnostic } from './diagnostics';
-import { providerTargetTypeSchema, resolveProviderProxyUrl } from './providers';
+import { PAYLOAD_LIMITS, RECORD_DEFAULTS } from './defaults';
+import { channelAliases, channelBindings, deliveryJobs, providerAccounts } from './db';
+import type { PushErrorDiagnostic } from './diagnostics';
+import { providerTargetTypeSchema } from './providers';
+import { executeProviderTestPush } from './providers/test-push';
 import type { ChatGatewayRuntime } from './runtime';
 
 const ALIAS_SLUG_RE = new RegExp(
@@ -127,20 +122,25 @@ function defaultDisplayName(
 
 export function listChannelSummaries(
   runtime: ChatGatewayRuntime,
-  options?: { includeDisabled?: boolean; detailed?: boolean },
+  options?: { includeDisabled?: boolean; detailed?: boolean; aliasId?: string },
 ): ChannelAliasSummary[] {
   const includeDisabled = options?.includeDisabled ?? false;
   const detailed = options?.detailed ?? includeDisabled;
-  const aliasRows = includeDisabled
-    ? runtime.db.db.select().from(channelAliases).orderBy(asc(channelAliases.alias)).all()
-    : runtime.db.db
-        .select()
-        .from(channelAliases)
-        .where(eq(channelAliases.enabled, true))
-        .orderBy(asc(channelAliases.alias))
-        .all();
+  const aliasId = options?.aliasId;
+  const aliasRows = aliasId
+    ? runtime.db.db.select().from(channelAliases).where(eq(channelAliases.id, aliasId)).all()
+    : includeDisabled
+      ? runtime.db.db.select().from(channelAliases).orderBy(asc(channelAliases.alias)).all()
+      : runtime.db.db
+          .select()
+          .from(channelAliases)
+          .where(eq(channelAliases.enabled, true))
+          .orderBy(asc(channelAliases.alias))
+          .all();
 
-  const bindingRows = runtime.db.db
+  if (aliasRows.length === 0) return [];
+
+  const bindingQuery = runtime.db.db
     .select({
       bindingId: channelBindings.id,
       channelAliasId: channelBindings.channelAliasId,
@@ -155,7 +155,10 @@ export function listChannelSummaries(
       providerEnabled: providerAccounts.enabled,
     })
     .from(channelBindings)
-    .innerJoin(providerAccounts, eq(channelBindings.providerAccountId, providerAccounts.id))
+    .innerJoin(providerAccounts, eq(channelBindings.providerAccountId, providerAccounts.id));
+  const bindingRows = (
+    aliasId ? bindingQuery.where(eq(channelBindings.channelAliasId, aliasId)) : bindingQuery
+  )
     .orderBy(asc(channelBindings.createdAt), asc(channelBindings.id))
     .all();
 
@@ -253,6 +256,13 @@ export function listChannelSummaries(
   });
 }
 
+export function getChannelSummary(
+  runtime: ChatGatewayRuntime,
+  channelId: string,
+): ChannelAliasSummary | undefined {
+  return listChannelSummaries(runtime, { includeDisabled: true, aliasId: channelId })[0];
+}
+
 export type DestinationMutationResult =
   | { ok: true; destination: ChannelAliasSummary; reused?: boolean }
   | {
@@ -321,9 +331,7 @@ export function createDestination(
     });
 
   if (existingDest) {
-    const summary = listChannelSummaries(runtime, { includeDisabled: true }).find(
-      (item) => item.id === existingDest.channelId,
-    );
+    const summary = getChannelSummary(runtime, existingDest.channelId);
     if (input.reuseExisting && summary) {
       return { ok: true, destination: summary, reused: true };
     }
@@ -397,9 +405,7 @@ export function createDestination(
     throw err;
   }
 
-  const created = listChannelSummaries(runtime, { includeDisabled: true }).find(
-    (item) => item.id === channelId,
-  );
+  const created = getChannelSummary(runtime, channelId);
   if (!created) throw new Error('Created destination could not be reloaded');
   return { ok: true, destination: created };
 }
@@ -464,9 +470,7 @@ export function updateDestination(
     })();
   }
 
-  const updated = listChannelSummaries(runtime, { includeDisabled: true }).find(
-    (item) => item.id === channelId,
-  );
+  const updated = getChannelSummary(runtime, channelId);
   if (!updated) throw new Error('Updated destination could not be reloaded');
   return { ok: true, destination: updated };
 }
@@ -599,9 +603,7 @@ export function createDestinationGroup(
     throw err;
   }
 
-  const created = listChannelSummaries(runtime, { includeDisabled: true }).find(
-    (item) => item.id === channelId,
-  );
+  const created = getChannelSummary(runtime, channelId);
   if (!created) throw new Error('Created destination group could not be reloaded');
   return { ok: true, destination: created };
 }
@@ -745,9 +747,7 @@ export function updateDestinationGroup(
     })();
   }
 
-  const updated = listChannelSummaries(runtime, { includeDisabled: true }).find(
-    (item) => item.id === channelId,
-  );
+  const updated = getChannelSummary(runtime, channelId);
   if (!updated) throw new Error('Updated destination group could not be reloaded');
   return { ok: true, destination: updated };
 }
@@ -821,73 +821,27 @@ export async function sendDestinationTestPush(
     };
   }
 
-  const decoded = runtime.providers.decodeAccountRow(accountRow, runtime.secrets.encryptKey);
-  const targetType = providerTargetTypeSchema.parse(selected.targetType);
-  const settings = readGatewaySettings(runtime.db, runtime.secrets.encryptKey);
-  let effectiveProxy: string | null;
-  try {
-    effectiveProxy = resolveProviderProxyUrl(
-      decoded.proxyMode,
-      decoded.proxyUrl,
-      settings.defaultProxyUrl,
-    );
-  } catch (err) {
-    const diagnostic = translateProviderError(decoded.providerType, err);
-    return {
-      ok: false,
-      statusCode: 400,
-      delivered: false,
-      latencyMs: 0,
-      bindingId: selected.id,
-      error: diagnostic.rawMessage,
-      diagnostic,
-    };
-  }
+  const outcome = await executeProviderTestPush(runtime, accountRow, {
+    targetType: providerTargetTypeSchema.parse(selected.targetType),
+    targetId: selected.targetId,
+    format: input.format,
+    title: input.title,
+    content: input.content,
+    idPrefix: 'dest-test',
+    metadata: { source: 'destination-test-push', channelAlias: aliasRow.alias },
+    defaultContent: (accountName, timestamp) =>
+      `通知接收位置测试成功。\n- 接收位置：${aliasRow.displayName}\n- 机器人：${accountName}\n- 时间：${timestamp}`,
+  });
 
-  const timestamp = new Date(runtime.now()).toISOString();
-  const title = input.title ?? TEST_PUSH_DEFAULTS.title;
-  const content =
-    input.content ??
-    `通知接收位置测试成功。\n- 接收位置：${aliasRow.displayName}\n- 机器人：${decoded.name}\n- 时间：${timestamp}`;
-
-  const startedAt = runtime.now();
-  try {
-    await runtime.providers.send({
-      account: decoded,
-      targetType,
-      targetId: selected.targetId,
-      message: {
-        dispatchId: `dest-test-${randomUUID()}`,
-        deliveryJobId: `dest-test-job-${randomUUID()}`,
-        title,
-        content,
-        format: input.format,
-        urgency: DEFAULT_PUSH.urgency,
-        metadata: { source: 'destination-test-push', channelAlias: aliasRow.alias },
-      },
-      proxyUrl: effectiveProxy,
-      settings,
-      signal: AbortSignal.timeout(settings.httpTimeoutMs),
-    });
-    return {
-      ok: true,
-      statusCode: 200,
-      delivered: true,
-      latencyMs: Math.max(0, runtime.now() - startedAt),
-      bindingId: selected.id,
-    };
-  } catch (err) {
-    const diagnostic = translateProviderError(decoded.providerType, err);
-    return {
-      ok: false,
-      statusCode: 502,
-      delivered: false,
-      latencyMs: Math.max(0, runtime.now() - startedAt),
-      bindingId: selected.id,
-      error: diagnostic.rawMessage,
-      diagnostic,
-    };
-  }
+  return {
+    ok: outcome.ok,
+    statusCode: outcome.statusCode,
+    delivered: outcome.delivered,
+    latencyMs: outcome.latencyMs,
+    bindingId: selected.id,
+    ...(outcome.error !== undefined ? { error: outcome.error } : {}),
+    ...(outcome.diagnostic !== undefined ? { diagnostic: outcome.diagnostic } : {}),
+  };
 }
 
 export function lookupGatewayDeliveries(

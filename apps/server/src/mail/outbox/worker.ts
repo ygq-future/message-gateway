@@ -6,6 +6,7 @@ import {
   type ServiceLogger,
 } from '@mg/shared';
 import { and, asc, eq, inArray, lte } from 'drizzle-orm';
+import { PollingBatchWorker } from '../../polling-batch-worker';
 import { MAIL_DIAGNOSTICS_LIMITS, MAIL_OUTBOX_DEFAULTS, MAIL_OUTBOX_LIMITS } from '../defaults';
 import { pushOutbox, type MailCollectorDbHandle, type PushOutboxRow } from '../db';
 import { isPurgeable, isRetryable, retryModeFor, type OutboxRetryMode } from './status';
@@ -89,10 +90,7 @@ export class PushOutboxWorker {
   readonly maxAttemptCount: number;
   private readonly logger: ServiceLogger;
   private readonly onOutboxChange: ((ids: string[]) => void) | undefined;
-  private timer: ReturnType<typeof setInterval> | null = null;
-  private drainPromise: Promise<number> | null = null;
-  private pendingKick = false;
-  private stopped = false;
+  private readonly loop: PollingBatchWorker<PushOutboxRow>;
 
   constructor(options: PushOutboxWorkerOptions) {
     this.db = options.db;
@@ -104,6 +102,13 @@ export class PushOutboxWorker {
     this.maxAttemptCount = options.maxAttemptCount ?? MAIL_OUTBOX_DEFAULTS.maxAttemptCount;
     this.logger = options.logger ?? createSilentLogger('mail-collector');
     this.onOutboxChange = options.onOutboxChange;
+    this.loop = new PollingBatchWorker({
+      pollIntervalMs: this.pollIntervalMs,
+      recoverStale: () => this.recoverStaleProcessingJobs(),
+      claimDueBatch: () => this.claimDueBatch(),
+      executeJob: (job) => this.executeJob(job),
+      requeueInterruptedJob: (jobId) => this.requeueInterruptedJob(jobId),
+    });
   }
 
   recoverStaleProcessingJobs(): number {
@@ -129,69 +134,26 @@ export class PushOutboxWorker {
   }
 
   start(): void {
-    if (this.timer) return;
-    this.stopped = false;
-    this.recoverStaleProcessingJobs();
-    this.timer = setInterval(() => {
-      this.kick();
-    }, this.pollIntervalMs);
-    this.kick();
+    this.loop.start();
   }
 
   kick(): void {
-    if (this.stopped) return;
-    if (this.drainPromise) {
-      this.pendingKick = true;
-      return;
-    }
-    this.drainPromise = this.processOnce().finally(() => {
-      this.drainPromise = null;
-      if (this.pendingKick && !this.stopped) {
-        this.pendingKick = false;
-        this.kick();
-      }
-    });
+    this.loop.kick();
   }
 
   async stop(): Promise<void> {
-    this.stopped = true;
-    this.pendingKick = false;
-    if (this.timer) {
-      clearInterval(this.timer);
-      this.timer = null;
-    }
-    if (this.drainPromise) {
-      await this.drainPromise;
-    }
+    await this.loop.stop();
   }
 
   async flush(): Promise<void> {
-    while (this.drainPromise) {
-      await this.drainPromise;
-    }
-    if (!this.stopped) {
-      await this.processOnce();
-    }
+    await this.loop.flush();
   }
 
   /**
    * Claims and delivers all due outbox rows. Returns the number of delivery attempts executed.
    */
   async processOnce(): Promise<number> {
-    let attempts = 0;
-    while (!this.stopped) {
-      const claimed = this.claimDueBatch();
-      if (claimed.length === 0) break;
-      for (const job of claimed) {
-        if (this.stopped) {
-          this.requeueInterruptedJob(job.id);
-          continue;
-        }
-        await this.executeJob(job);
-        attempts += 1;
-      }
-    }
-    return attempts;
+    return this.loop.processOnce();
   }
 
   /**
@@ -417,7 +379,7 @@ export class PushOutboxWorker {
       }
       this.markFailed(job, detail);
     } catch (err) {
-      if (this.stopped) {
+      if (this.loop.isStopped) {
         this.requeueInterruptedJob(job.id);
         return;
       }

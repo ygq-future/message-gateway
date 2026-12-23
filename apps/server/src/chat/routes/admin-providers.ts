@@ -8,7 +8,7 @@ import {
   formatZodIssues,
   preserveRedactedProxyUrl,
   pushProviderTypeSchema,
-  readJsonBody,
+  parseJsonBody,
   resolveUpdatedSecret,
 } from '@mg/shared';
 import { and, asc, eq, sql } from 'drizzle-orm';
@@ -151,22 +151,12 @@ export function registerAdminProviderRoutes(app: Hono, runtime: ChatGatewayRunti
   });
 
   app.post('/providers', async (c) => {
-    const rawBody = await readJsonBody(c);
-    if (rawBody === undefined) {
-      return c.json({ ok: false, error: 'Invalid JSON request body' }, 400);
-    }
-
-    const parsed = createProviderAccountSchema.safeParse(rawBody);
-    if (!parsed.success) {
-      return c.json(
-        {
-          ok: false,
-          error: 'Invalid provider account payload',
-          issues: formatZodIssues(parsed.error),
-        },
-        400,
-      );
-    }
+    const parsed = await parseJsonBody(
+      c,
+      createProviderAccountSchema,
+      'Invalid provider account payload',
+    );
+    if (!parsed.ok) return parsed.response;
 
     const input = parsed.data;
     if (!runtime.providers.has(input.providerType)) {
@@ -266,22 +256,12 @@ export function registerAdminProviderRoutes(app: Hono, runtime: ChatGatewayRunti
       return c.json({ ok: false, error: 'Provider account not found' }, 404);
     }
 
-    const rawBody = await readJsonBody(c);
-    if (rawBody === undefined) {
-      return c.json({ ok: false, error: 'Invalid JSON request body' }, 400);
-    }
-
-    const parsed = updateProviderAccountSchema.safeParse(rawBody);
-    if (!parsed.success) {
-      return c.json(
-        {
-          ok: false,
-          error: 'Invalid provider account update payload',
-          issues: formatZodIssues(parsed.error),
-        },
-        400,
-      );
-    }
+    const parsed = await parseJsonBody(
+      c,
+      updateProviderAccountSchema,
+      'Invalid provider account update payload',
+    );
+    if (!parsed.ok) return parsed.response;
 
     const patch = parsed.data;
     const existingType = pushProviderTypeSchema.parse(existing.providerType);

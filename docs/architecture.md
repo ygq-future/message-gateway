@@ -32,6 +32,7 @@ Message Gateway 在一个 Bun 进程内完成邮件采集、Webhook 接入、隐
 | Static Hosting         | `apps/server/src/static.ts`                           | 兼容磁盘 `out/dist/console/` 与单文件内嵌资源的 Hono 静态托管                                            |
 | Realtime SSE           | `apps/server/src/events.ts`                           | 进程内事件总线与 `/api/events` SSE 推送（心跳保活与断连清理）                                            |
 | Auth Security Store    | `apps/server/src/auth-security.ts`                    | 管理员会话 epoch 吊销、按 IP 退避锁与加密 TOTP/恢复码持久化                                              |
+| Polling Batch Worker   | `apps/server/src/polling-batch-worker.ts`             | 共享单飞轮询批处理调度器（`start`/`kick`/`stop`/`flush` 与中断重入），供 Outbox 与投递队列共用           |
 | Backup & Restore       | `apps/server/src/backup/{envelope,tables,service}.ts` | 强制口令加密备份信封、跨 `ENCRYPT_KEY` 重加密与宿主机网卡兼容性跳过导入                                  |
 | Processing Pipeline    | `apps/server/src/processing/pipeline.ts`              | 全链路编排：入站 → 静态匹配 → 按需 AI 分析 → 规则筛选 → 派发 → 审计                                      |
 | Ingress & Mail Dedup   | `apps/server/src/ingress/internal-mail.ts`            | 内部邮件直通入口、跨账号正文去重（`mail-dedup.ts`）与 `push_outbox` 结果回写                             |

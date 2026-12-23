@@ -1,4 +1,4 @@
-import { readJsonBody, formatZodIssues } from '@mg/shared';
+import { parseJsonBody } from '@mg/shared';
 import type { Hono } from 'hono';
 import { z } from 'zod';
 import { GUARD_TEST_LIMIT } from '@mg/shared/contracts';
@@ -70,22 +70,8 @@ export function registerAdminGuardRoutes(app: Hono, runtime: WebhookHubRuntime):
   });
 
   app.put('/api/guard', async (c) => {
-    const rawBody = await readJsonBody(c);
-    if (rawBody === undefined) {
-      return c.json({ ok: false, error: 'Invalid JSON request body' }, 400);
-    }
-
-    const parsed = guardSettingsSchema.safeParse(rawBody);
-    if (!parsed.success) {
-      return c.json(
-        {
-          ok: false,
-          error: 'Invalid AstrLink Guard settings',
-          issues: formatZodIssues(parsed.error),
-        },
-        400,
-      );
-    }
+    const parsed = await parseJsonBody(c, guardSettingsSchema, 'Invalid AstrLink Guard settings');
+    if (!parsed.ok) return parsed.response;
 
     // Enabling requires either verified local weights or a custom external Guard URL.
     if (parsed.data.enabled && !runtime.guard.status().installed && !parsed.data.remoteUrl) {
@@ -134,22 +120,12 @@ export function registerAdminGuardRoutes(app: Hono, runtime: WebhookHubRuntime):
   });
 
   app.post('/api/guard/probe', async (c) => {
-    const rawBody = await readJsonBody(c);
-    if (rawBody === undefined) {
-      return c.json({ ok: false, error: 'Invalid JSON request body' }, 400);
-    }
-
-    const parsed = guardProbeRequestSchema.safeParse(rawBody);
-    if (!parsed.success) {
-      return c.json(
-        {
-          ok: false,
-          error: 'Invalid external AstrLink Guard URL',
-          issues: formatZodIssues(parsed.error),
-        },
-        400,
-      );
-    }
+    const parsed = await parseJsonBody(
+      c,
+      guardProbeRequestSchema,
+      'Invalid external AstrLink Guard URL',
+    );
+    if (!parsed.ok) return parsed.response;
 
     const result = await runtime.guard.probeRemote(parsed.data.remoteUrl);
     return c.json({ ok: true, ...result });
@@ -168,22 +144,8 @@ export function registerAdminGuardRoutes(app: Hono, runtime: WebhookHubRuntime):
   });
 
   app.post('/api/guard/test', async (c) => {
-    const rawBody = await readJsonBody(c);
-    if (rawBody === undefined) {
-      return c.json({ ok: false, error: 'Invalid JSON request body' }, 400);
-    }
-
-    const parsed = guardTestBodySchema.safeParse(rawBody);
-    if (!parsed.success) {
-      return c.json(
-        {
-          ok: false,
-          error: TEST_INVALID_ERROR,
-          issues: formatZodIssues(parsed.error),
-        },
-        400,
-      );
-    }
+    const parsed = await parseJsonBody(c, guardTestBodySchema, TEST_INVALID_ERROR);
+    if (!parsed.ok) return parsed.response;
 
     const status = runtime.guard.status();
     if (!status.installed && !status.settings.remoteUrl) {

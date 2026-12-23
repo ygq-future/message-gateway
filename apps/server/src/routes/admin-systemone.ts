@@ -1,4 +1,4 @@
-import { formatZodIssues, preserveRedactedProxyUrl, readJsonBody } from '@mg/shared';
+import { parseJsonBody, preserveRedactedProxyUrl } from '@mg/shared';
 import {
   isLocalSystemOneUrl,
   PROXY_UNAVAILABLE_CODE,
@@ -36,21 +36,12 @@ export function registerAdminSystemOneRoutes(app: Hono, runtime: WebhookHubRunti
   });
 
   app.put('/api/systemone', async (c) => {
-    const rawBody = await readJsonBody(c);
-    if (rawBody === undefined) {
-      return c.json({ ok: false, error: 'Invalid JSON request body' }, 400);
-    }
-    const parsed = systemOneSettingsInputSchema.safeParse(rawBody);
-    if (!parsed.success) {
-      return c.json(
-        {
-          ok: false,
-          error: 'Invalid System One settings payload',
-          issues: formatZodIssues(parsed.error),
-        },
-        400,
-      );
-    }
+    const parsed = await parseJsonBody(
+      c,
+      systemOneSettingsInputSchema,
+      'Invalid System One settings payload',
+    );
+    if (!parsed.ok) return parsed.response;
     if (runtime.proxyMonitor && parsed.data.proxyMode === 'custom' && parsed.data.proxyUrl) {
       const stored = getSystemOneConfig(runtime.db, runtime.secrets.encryptKey);
       const nextUrl =
@@ -94,21 +85,12 @@ export function registerAdminSystemOneRoutes(app: Hono, runtime: WebhookHubRunti
   });
 
   app.post('/api/systemone/probe', async (c) => {
-    const rawBody = await readJsonBody(c);
-    if (rawBody === undefined) {
-      return c.json({ ok: false, error: 'Invalid JSON request body' }, 400);
-    }
-    const parsed = systemOneProbeRequestSchema.safeParse(rawBody);
-    if (!parsed.success) {
-      return c.json(
-        {
-          ok: false,
-          error: 'Invalid System One probe payload',
-          issues: formatZodIssues(parsed.error),
-        },
-        400,
-      );
-    }
+    const parsed = await parseJsonBody(
+      c,
+      systemOneProbeRequestSchema,
+      'Invalid System One probe payload',
+    );
+    if (!parsed.ok) return parsed.response;
     const stored = getSystemOneConfig(runtime.db, runtime.secrets.encryptKey);
     const targetBaseUrl = parsed.data.baseUrl ?? stored.baseUrl;
     const targetModel = parsed.data.model ?? stored.model;
@@ -223,21 +205,12 @@ export function registerAdminSystemOneRoutes(app: Hono, runtime: WebhookHubRunti
   });
 
   app.post('/api/systemone/test', async (c) => {
-    const rawBody = await readJsonBody(c);
-    if (rawBody === undefined) {
-      return c.json({ ok: false, error: 'Invalid JSON request body' }, 400);
-    }
-    const parsed = systemOneTestRequestSchema.safeParse(rawBody);
-    if (!parsed.success) {
-      return c.json(
-        {
-          ok: false,
-          error: 'Invalid System One test payload',
-          issues: formatZodIssues(parsed.error),
-        },
-        400,
-      );
-    }
+    const parsed = await parseJsonBody(
+      c,
+      systemOneTestRequestSchema,
+      'Invalid System One test payload',
+    );
+    if (!parsed.ok) return parsed.response;
     const config = getSystemOneConfig(runtime.db, runtime.secrets.encryptKey);
     const eventBase = {
       title: parsed.data.title,

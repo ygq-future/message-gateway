@@ -1,10 +1,9 @@
 import type { Hono } from 'hono';
 import {
   PROXY_URL_MAX_LENGTH,
-  formatZodIssues,
+  parseJsonBody,
   mailDedupSettingsSchema,
   preserveRedactedProxyUrl,
-  readJsonBody,
   redactProxyCredentials,
 } from '@mg/shared';
 import { PROXY_UNAVAILABLE_CODE } from '@mg/shared/contracts';
@@ -47,20 +46,12 @@ export function registerAdminSettingsRoutes(
   const summary = () => mailDedupSummary(runtime.db, runtime.now());
   app.get('/api/settings/mail-dedup', (c) => c.json(summary()));
   app.put('/api/settings/mail-dedup', async (c) => {
-    const raw = await readJsonBody(c);
-    if (raw === undefined) {
-      return c.json({ ok: false, error: 'Invalid JSON request body' }, 400);
-    }
-    const result = mailDedupSettingsSchema.safeParse(raw);
-    if (!result.success)
-      return c.json(
-        {
-          ok: false,
-          error: 'Invalid mail deduplication settings',
-          issues: formatZodIssues(result.error),
-        },
-        400,
-      );
+    const result = await parseJsonBody(
+      c,
+      mailDedupSettingsSchema,
+      'Invalid mail deduplication settings',
+    );
+    if (!result.ok) return result.response;
     saveMailDedup(runtime.db, result.data, runtime.now());
     return c.json(summary());
   });
@@ -74,17 +65,8 @@ export function registerAdminSettingsRoutes(
   });
 
   app.put('/api/settings', async (c) => {
-    const rawBody = await readJsonBody(c);
-    if (rawBody === undefined) {
-      return c.json({ ok: false, error: 'Invalid JSON request body' }, 400);
-    }
-    const parsed = updateSettingsSchema.safeParse(rawBody);
-    if (!parsed.success) {
-      return c.json(
-        { ok: false, error: 'Invalid settings payload', issues: formatZodIssues(parsed.error) },
-        400,
-      );
-    }
+    const parsed = await parseJsonBody(c, updateSettingsSchema, 'Invalid settings payload');
+    if (!parsed.ok) return parsed.response;
     try {
       if (parsed.data.defaultProxyUrl !== undefined) {
         const previous = getDefaultProxyUrl(runtime.db, runtime.secrets.encryptKey);

@@ -1,4 +1,4 @@
-import { readJsonBody, formatZodIssues } from '@mg/shared';
+import { parseJsonBody } from '@mg/shared';
 import type { Hono } from 'hono';
 import { aiNotReadyErrorMessage, getAiReadiness } from '../ai/readiness';
 import { DryRunError, dryRunRequestSchema, runDryRun } from '../dry-run/simulator';
@@ -7,17 +7,8 @@ import { getDefaultProxyUrl } from '../settings';
 
 export function registerAdminDryRunRoutes(app: Hono, runtime: WebhookHubRuntime): void {
   app.post('/api/dry-run', async (c) => {
-    const rawBody = await readJsonBody(c);
-    if (rawBody === undefined) {
-      return c.json({ ok: false, error: 'Invalid JSON request body' }, 400);
-    }
-    const parsed = dryRunRequestSchema.safeParse(rawBody);
-    if (!parsed.success) {
-      return c.json(
-        { ok: false, error: 'Invalid Dry-Run payload', issues: formatZodIssues(parsed.error) },
-        400,
-      );
-    }
+    const parsed = await parseJsonBody(c, dryRunRequestSchema, 'Invalid Dry-Run payload');
+    if (!parsed.ok) return parsed.response;
     if (parsed.data.aiMode === 'live') {
       const readiness = getAiReadiness(runtime.db);
       if (!readiness.ready) {

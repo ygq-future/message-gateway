@@ -24,23 +24,20 @@ export class BodyTooLargeError extends Error {
   }
 }
 
-/**
- * Reads a request body up to `maxBytes` without buffering arbitrarily large payloads into memory.
- * Rejects oversized `Content-Length` upfront and aborts streaming reads as soon as the limit trips.
- */
-export async function readBodyWithLimit(request: Request, maxBytes: number): Promise<Buffer> {
-  const contentLengthHeader = request.headers.get('content-length');
+async function readStreamWithLimit(
+  headers: Headers,
+  stream: ReadableStream<Uint8Array> | null,
+  maxBytes: number,
+): Promise<Buffer> {
+  const contentLengthHeader = headers.get('content-length');
   if (contentLengthHeader !== null) {
     const declared = Number(contentLengthHeader);
     if (Number.isFinite(declared) && declared > maxBytes) {
+      await stream?.cancel().catch(() => undefined);
       throw new BodyTooLargeError(maxBytes);
     }
   }
-
-  const stream = request.body;
-  if (!stream) {
-    return Buffer.alloc(0);
-  }
+  if (!stream) return Buffer.alloc(0);
 
   const reader = stream.getReader();
   const chunks: Uint8Array[] = [];
@@ -63,41 +60,20 @@ export async function readBodyWithLimit(request: Request, maxBytes: number): Pro
   return Buffer.concat(chunks, total);
 }
 
+/**
+ * Reads a request body up to `maxBytes` without buffering arbitrarily large payloads into memory.
+ * Rejects oversized `Content-Length` upfront and aborts streaming reads as soon as the limit trips.
+ */
+export async function readBodyWithLimit(request: Request, maxBytes: number): Promise<Buffer> {
+  return readStreamWithLimit(request.headers, request.body, maxBytes);
+}
+
 /** Reads an HTTP response body up to `maxBytes`, aborting streaming reads if exceeded. */
 export async function readResponseBodyWithLimit(
   response: Response,
   maxBytes = DEFAULT_OUTBOUND_MAX_RESPONSE_BYTES,
 ): Promise<Buffer> {
-  const contentLengthHeader = response.headers.get('content-length');
-  if (contentLengthHeader !== null) {
-    const declared = Number(contentLengthHeader);
-    if (Number.isFinite(declared) && declared > maxBytes) {
-      await response.body?.cancel().catch(() => undefined);
-      throw new BodyTooLargeError(maxBytes);
-    }
-  }
-  const stream = response.body;
-  if (!stream) return Buffer.alloc(0);
-
-  const reader = stream.getReader();
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      if (!value || value.byteLength === 0) continue;
-      total += value.byteLength;
-      if (total > maxBytes) {
-        await reader.cancel().catch(() => undefined);
-        throw new BodyTooLargeError(maxBytes);
-      }
-      chunks.push(value);
-    }
-  } finally {
-    reader.releaseLock();
-  }
-  return Buffer.concat(chunks, total);
+  return readStreamWithLimit(response.headers, response.body, maxBytes);
 }
 
 /** Reads an HTTP response body as UTF-8 text within `maxBytes`. */
@@ -187,4 +163,74 @@ export async function readJsonBody(c: Context): Promise<unknown> {
   } catch {
     return undefined;
   }
+}
+
+export type ParseResult<T> = { ok: true; data: T } | { ok: false; response: Response };
+
+/**
+ * Reads and Zod-validates a JSON request body, returning a standard 400 JSON error response on
+ * failure. With `allowEmpty: true`, an empty/whitespace body validates as `{}` while malformed
+ * non-empty JSON returns `'Invalid JSON request body'`.
+ */
+export async function parseJsonBody<TSchema extends z.ZodType>(
+  c: Context,
+  schema: TSchema,
+  errorMessage: string,
+  options?: { allowEmpty?: boolean; code?: string },
+): Promise<ParseResult<z.infer<TSchema>>> {
+  const codeField = options?.code ? { code: options.code } : {};
+  let raw: unknown;
+  if (options?.allowEmpty) {
+    const text = await c.req.text();
+    if (text.trim().length === 0) {
+      raw = {};
+    } else {
+      try {
+        raw = JSON.parse(text);
+      } catch {
+        return {
+          ok: false,
+          response: c.json({ ok: false, ...codeField, error: 'Invalid JSON request body' }, 400),
+        };
+      }
+    }
+  } else {
+    raw = await readJsonBody(c);
+    if (raw === undefined) {
+      return {
+        ok: false,
+        response: c.json({ ok: false, ...codeField, error: 'Invalid JSON request body' }, 400),
+      };
+    }
+  }
+  const parsed = schema.safeParse(raw);
+  if (!parsed.success) {
+    return {
+      ok: false,
+      response: c.json(
+        { ok: false, ...codeField, error: errorMessage, issues: formatZodIssues(parsed.error) },
+        400,
+      ),
+    };
+  }
+  return { ok: true, data: parsed.data };
+}
+
+/** Zod-validates query string parameters, returning a standard 400 JSON error response on failure. */
+export function parseQuery<TSchema extends z.ZodType>(
+  c: Context,
+  schema: TSchema,
+  errorMessage: string,
+): ParseResult<z.infer<TSchema>> {
+  const parsed = schema.safeParse(c.req.query());
+  if (!parsed.success) {
+    return {
+      ok: false,
+      response: c.json(
+        { ok: false, error: errorMessage, issues: formatZodIssues(parsed.error) },
+        400,
+      ),
+    };
+  }
+  return { ok: true, data: parsed.data };
 }

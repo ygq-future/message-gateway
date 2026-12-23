@@ -1,4 +1,4 @@
-import { readJsonBody, formatZodIssues } from '@mg/shared';
+import { parseJsonBody } from '@mg/shared';
 import type { Hono } from 'hono';
 import { z } from 'zod';
 import {
@@ -19,17 +19,8 @@ export function registerAdminSourceNotificationRoutes(app: Hono, runtime: Webhoo
   });
 
   app.put('/api/sources/notifications/resume', async (c) => {
-    const rawBody = await readJsonBody(c);
-    if (rawBody === undefined) {
-      return c.json({ ok: false, error: 'Invalid JSON request body' }, 400);
-    }
-    const parsed = resumeSchema.safeParse(rawBody);
-    if (!parsed.success) {
-      return c.json(
-        { ok: false, error: 'Invalid resume payload', issues: formatZodIssues(parsed.error) },
-        400,
-      );
-    }
+    const parsed = await parseJsonBody(c, resumeSchema, 'Invalid resume payload');
+    if (!parsed.ok) return parsed.response;
     if (!parseSourceRef(parsed.data.sourceRef)) {
       return c.json({ ok: false, error: 'Invalid sourceRef' }, 400);
     }

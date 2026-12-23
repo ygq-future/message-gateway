@@ -1,8 +1,4 @@
-import {
-  formatZodIssues,
-  messageDeliveryQuerySchema,
-  type GatewayDeliveryStatusItem,
-} from '@mg/shared';
+import { parseQuery, messageDeliveryQuerySchema, type GatewayDeliveryStatusItem } from '@mg/shared';
 import type { Hono } from 'hono';
 import { z } from 'zod';
 import { DEFAULT_PAGE_SIZE, MAX_PAGE_OFFSET, MAX_PAGE_SIZE } from '@mg/shared/contracts';
@@ -153,13 +149,8 @@ function batchLookupDeliveries(
 
 export function registerAdminAuditRoutes(app: Hono, runtime: WebhookHubRuntime): void {
   app.get('/api/audits', (c) => {
-    const parsed = auditQuerySchema.safeParse(c.req.query());
-    if (!parsed.success) {
-      return c.json(
-        { ok: false, error: 'Invalid audit query', issues: formatZodIssues(parsed.error) },
-        400,
-      );
-    }
+    const parsed = parseQuery(c, auditQuerySchema, 'Invalid audit query');
+    if (!parsed.ok) return parsed.response;
     const { limit, offset, outcome, ...filter } = parsed.data;
     const queryWindow = outcome
       ? { ...filter, limit: OUTCOME_SCAN_CAP, offset: 0 }

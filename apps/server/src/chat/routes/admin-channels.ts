@@ -1,4 +1,4 @@
-import { formatZodIssues, readJsonBody } from '@mg/shared';
+import { parseJsonBody } from '@mg/shared';
 import { asc, eq } from 'drizzle-orm';
 import type { Hono } from 'hono';
 import { channelAliases, channelBindings, providerAccounts } from '../db';
@@ -95,17 +95,8 @@ export function registerAdminChannelRoutes(app: Hono, runtime: ChatGatewayRuntim
   });
 
   app.post('/destinations', async (c) => {
-    const rawBody = await readJsonBody(c);
-    if (rawBody === undefined) {
-      return c.json({ ok: false, error: 'Invalid JSON request body' }, 400);
-    }
-    const parsed = createDestinationSchema.safeParse(rawBody);
-    if (!parsed.success) {
-      return c.json(
-        { ok: false, error: 'Invalid destination payload', issues: formatZodIssues(parsed.error) },
-        400,
-      );
-    }
+    const parsed = await parseJsonBody(c, createDestinationSchema, 'Invalid destination payload');
+    if (!parsed.ok) return parsed.response;
     const result = createDestination(runtime, parsed.data);
     if (!result.ok) {
       return c.json(
@@ -127,17 +118,8 @@ export function registerAdminChannelRoutes(app: Hono, runtime: ChatGatewayRuntim
   });
 
   app.patch('/destinations/:id', async (c) => {
-    const rawBody = await readJsonBody(c);
-    if (rawBody === undefined) {
-      return c.json({ ok: false, error: 'Invalid JSON request body' }, 400);
-    }
-    const parsed = updateDestinationSchema.safeParse(rawBody);
-    if (!parsed.success) {
-      return c.json(
-        { ok: false, error: 'Invalid destination payload', issues: formatZodIssues(parsed.error) },
-        400,
-      );
-    }
+    const parsed = await parseJsonBody(c, updateDestinationSchema, 'Invalid destination payload');
+    if (!parsed.ok) return parsed.response;
     const result = updateDestination(runtime, c.req.param('id'), parsed.data);
     if (!result.ok)
       return c.json({ ok: false, code: result.code, error: result.error }, result.status);
@@ -145,22 +127,10 @@ export function registerAdminChannelRoutes(app: Hono, runtime: ChatGatewayRuntim
   });
 
   app.post('/destinations/:id/test', async (c) => {
-    let rawBody: unknown = {};
-    const text = await c.req.text();
-    if (text.trim().length > 0) {
-      try {
-        rawBody = JSON.parse(text);
-      } catch {
-        return c.json({ ok: false, error: 'Invalid JSON request body' }, 400);
-      }
-    }
-    const parsed = destinationTestPushSchema.safeParse(rawBody);
-    if (!parsed.success) {
-      return c.json(
-        { ok: false, error: 'Invalid test push payload', issues: formatZodIssues(parsed.error) },
-        400,
-      );
-    }
+    const parsed = await parseJsonBody(c, destinationTestPushSchema, 'Invalid test push payload', {
+      allowEmpty: true,
+    });
+    if (!parsed.ok) return parsed.response;
     const outcome = await sendDestinationTestPush(runtime, c.req.param('id'), parsed.data);
     return c.json(
       {
@@ -176,21 +146,12 @@ export function registerAdminChannelRoutes(app: Hono, runtime: ChatGatewayRuntim
   });
 
   app.post('/destination-groups', async (c) => {
-    const rawBody = await readJsonBody(c);
-    if (rawBody === undefined) {
-      return c.json({ ok: false, error: 'Invalid JSON request body' }, 400);
-    }
-    const parsed = createDestinationGroupSchema.safeParse(rawBody);
-    if (!parsed.success) {
-      return c.json(
-        {
-          ok: false,
-          error: 'Invalid destination group payload',
-          issues: formatZodIssues(parsed.error),
-        },
-        400,
-      );
-    }
+    const parsed = await parseJsonBody(
+      c,
+      createDestinationGroupSchema,
+      'Invalid destination group payload',
+    );
+    if (!parsed.ok) return parsed.response;
     const result = createDestinationGroup(runtime, parsed.data);
     if (!result.ok)
       return c.json({ ok: false, code: result.code, error: result.error }, result.status);
@@ -198,21 +159,12 @@ export function registerAdminChannelRoutes(app: Hono, runtime: ChatGatewayRuntim
   });
 
   app.patch('/destination-groups/:id', async (c) => {
-    const rawBody = await readJsonBody(c);
-    if (rawBody === undefined) {
-      return c.json({ ok: false, error: 'Invalid JSON request body' }, 400);
-    }
-    const parsed = updateDestinationGroupSchema.safeParse(rawBody);
-    if (!parsed.success) {
-      return c.json(
-        {
-          ok: false,
-          error: 'Invalid destination group payload',
-          issues: formatZodIssues(parsed.error),
-        },
-        400,
-      );
-    }
+    const parsed = await parseJsonBody(
+      c,
+      updateDestinationGroupSchema,
+      'Invalid destination group payload',
+    );
+    if (!parsed.ok) return parsed.response;
     const result = updateDestinationGroup(runtime, c.req.param('id'), parsed.data);
     if (!result.ok)
       return c.json({ ok: false, code: result.code, error: result.error }, result.status);
