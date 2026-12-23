@@ -119,7 +119,9 @@ describe('embedded RedactionPage and merged BotDestinationsPanel', () => {
       </MgUiProvider>,
     );
     expect(configSecret).toContain('type="text"');
-    expect(configSecret).toContain('mg-secret-mask');
+    expect(configSecret).toMatch(/<input[^>]*class="[^"]*\bmg-secret-mask\b[^"]*"/);
+    expect(configSecret).not.toContain('[&amp;_input]:mg-secret-mask');
+    expect(configSecret).not.toContain('[&_input]:mg-secret-mask');
     expect(configSecret).toContain('data-bwignore="true"');
     expect(configSecret).toContain('data-1p-ignore="true"');
     expect(configSecret).toContain('data-lpignore="true"');

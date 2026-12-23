@@ -407,6 +407,8 @@ export function SettingsPage({
                       {({ id }) => (
                         <SecretInput
                           id={id}
+                          allowPasswordManager
+                          autoComplete="current-password"
                           value={currentPassword}
                           onChange={(event) => setCurrentPassword(event.target.value)}
                         />
@@ -417,6 +419,8 @@ export function SettingsPage({
                         {({ id }) => (
                           <SecretInput
                             id={id}
+                            allowPasswordManager
+                            autoComplete="new-password"
                             value={newPassword}
                             minLength={MIN_ADMIN_PASSWORD_LENGTH}
                             onChange={(event) => setNewPassword(event.target.value)}
@@ -427,6 +431,8 @@ export function SettingsPage({
                         {({ id }) => (
                           <SecretInput
                             id={id}
+                            allowPasswordManager
+                            autoComplete="new-password"
                             value={confirmPassword}
                             onChange={(event) => setConfirmPassword(event.target.value)}
                           />

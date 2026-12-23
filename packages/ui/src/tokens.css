@@ -398,7 +398,7 @@
 }
 
 /* Masks non-login secret fields via text-security so password managers skip them. */
-.mg-secret-mask {
+@utility mg-secret-mask {
   -webkit-text-security: disc;
   text-security: disc;
 }

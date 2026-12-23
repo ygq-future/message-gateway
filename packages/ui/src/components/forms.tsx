@@ -94,6 +94,7 @@ export interface InputProps extends Omit<InputHTMLAttributes<HTMLInputElement>, 
   invalid?: boolean;
   leadingIcon?: ReactNode;
   trailing?: ReactNode;
+  inputClassName?: string;
 }
 
 function numericText(value: string, decimal: boolean, signed: boolean) {
@@ -136,6 +137,7 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(function Input(
     trailing,
     inputMode,
     className,
+    inputClassName,
     ...rest
   },
   ref,
@@ -166,6 +168,7 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(function Input(
         className={cn(
           'w-full min-w-0 bg-transparent py-1.5 text-inherit outline-none placeholder:text-fg-subtle disabled:cursor-not-allowed',
           mono && 'font-mono tabular-nums',
+          inputClassName,
         )}
         {...rest}
         onChange={
@@ -226,7 +229,8 @@ export const SecretInput = forwardRef<HTMLInputElement, SecretInputProps>(functi
       autoCorrect="off"
       autoCapitalize="none"
       spellCheck={false}
-      className={cn(!allowPasswordManager && !visible && '[&_input]:mg-secret-mask', className)}
+      className={className}
+      inputClassName={!allowPasswordManager && !visible ? 'mg-secret-mask' : undefined}
       trailing={
         <button
           type="button"
