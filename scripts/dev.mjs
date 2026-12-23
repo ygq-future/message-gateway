@@ -1,4 +1,5 @@
 #!/usr/bin/env bun
+import { normalizeBasePath } from '../packages/shared/src/base-path.ts';
 import { DEFAULT_LISTEN_HOST, DEFAULT_PORTS } from '../packages/shared/src/defaults.ts';
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
@@ -12,7 +13,9 @@ import { createServer } from 'vite';
  */
 const ROOT_DIR = path.resolve(import.meta.dirname, '..');
 const WORKER_URL = new URL('./dev-worker.mjs', import.meta.url);
-const BACKEND_PATH = /^\/api(?:\/|$)/;
+const adminBasePath = normalizeBasePath(process.env.WEBHOOK_HUB_ADMIN_BASE_PATH);
+const escapedBasePath = adminBasePath.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const BACKEND_PATH = new RegExp(`^${escapedBasePath}/api(?:/|$)`);
 const RESTART_EXTENSION = /\.(?:ts|tsx|js|mjs|json|sql)$/;
 const TEST_FILE = /\.test\.(?:ts|tsx|js|mjs)$/;
 const HOP_BY_HOP_HEADERS = new Set([
@@ -405,6 +408,7 @@ try {
   await backend.readyPromise;
   vite = await createServer({
     configFile: path.join(ROOT_DIR, service.viteConfig),
+    base: adminBasePath ? `${adminBasePath}/` : '/',
     cacheDir,
     server: { host, port, strictPort: true },
     plugins: [
@@ -433,7 +437,9 @@ try {
     ],
   });
   await vite.listen();
-  log(`http://${urlHost}:${port}/  (HMR on the console port; API handled in-process)`);
+  log(
+    `http://${urlHost}:${port}${adminBasePath || '/'}  (HMR on the console port; API handled in-process)`,
+  );
 } catch (error) {
   console.error(`[dev] ${serviceName} failed to start: ${errorMessage(error)}`);
   await backend.stop();

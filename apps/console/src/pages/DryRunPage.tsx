@@ -23,6 +23,7 @@ import {
 } from '../api';
 import { AiDisabledNotice } from '../features/ai/ai-readiness';
 import { useAiReadiness } from '../features/ai/ai-readiness-context';
+import { withConsoleBasePath } from '../shared/base-path';
 import { StageTimeline } from './DryRunTimeline';
 
 const SAMPLES: Partial<Record<SourceAdapterType, string>> = {
@@ -229,7 +230,7 @@ export function DryRunPage({ seed }: DryRunPageProps) {
                     emptyText={t('hub.sources.emptyTitle')}
                     emptyAction={{
                       label: t('hub.sources.title'),
-                      onClick: () => window.location.assign('/sources'),
+                      onClick: () => window.location.assign(withConsoleBasePath('/sources')),
                     }}
                     placeholder={t('hub.dryRun.sourcePlaceholder')}
                     onValueChange={(value) => {

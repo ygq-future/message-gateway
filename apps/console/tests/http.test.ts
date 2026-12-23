@@ -2,9 +2,11 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { HubApiError, requestJson, setUnauthorizedListener } from '../src/api/http';
 
 const originalFetch = globalThis.fetch;
+const originalDocument = globalThis.document;
 
 afterEach(() => {
   globalThis.fetch = originalFetch;
+  globalThis.document = originalDocument;
   setUnauthorizedListener(null);
 });
 
@@ -76,5 +78,35 @@ describe('requestJson unauthorized handling', () => {
     expect(unauthorizedCalls).toBe(1);
     expect(caught).toBeInstanceOf(HubApiError);
     expect((caught as HubApiError).status).toBe(401);
+  });
+
+  test('prefixes API requests with the runtime mg-base-path meta value', async () => {
+    const requestedUrls: string[] = [];
+    Object.defineProperty(globalThis, 'document', {
+      configurable: true,
+      value: {
+        querySelector: (selector: string) =>
+          selector === 'meta[name="mg-base-path"]'
+            ? { getAttribute: (attr: string) => (attr === 'content' ? '/console' : null) }
+            : null,
+      },
+    });
+    globalThis.fetch = Object.assign(
+      (input: string | URL | Request) => {
+        requestedUrls.push(
+          typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url,
+        );
+        return Promise.resolve(
+          new Response(JSON.stringify({ ok: true }), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          }),
+        );
+      },
+      { preconnect: () => {} },
+    );
+
+    await requestJson('/api/health');
+    expect(requestedUrls).toEqual(['/console/api/health']);
   });
 });

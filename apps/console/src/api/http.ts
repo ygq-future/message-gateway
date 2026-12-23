@@ -1,3 +1,5 @@
+import { withConsoleBasePath } from '../shared/base-path';
+
 export type OutboxStatus = 'pending' | 'processing' | 'delivered' | 'failed';
 export type OutboxHubStatus =
   | 'processing'
@@ -79,7 +81,7 @@ export async function requestJson<T>(
     headers.set('Content-Type', 'application/json');
   }
 
-  const response = await fetch(path, {
+  const response = await fetch(withConsoleBasePath(path), {
     credentials: 'same-origin',
     ...fetchInit,
     headers,

@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 import { sectionPath } from '@mg/ui';
 import { hubApi, type HubNetworkState, type NetworkMode, type NetworkUpdateInput } from '../../api';
+import { withConsoleBasePath } from '../../shared/base-path';
 import { copyText, hookUrlFor, setIngressBaseUrl } from '../../shared/presentation';
 import { IngressQrDialog } from './IngressQr';
 import {
@@ -364,7 +365,7 @@ export function NetworkSettings() {
             variant="ghost"
             trailingIcon={<ArrowUpRight className="size-3.5" />}
             onClick={() => {
-              window.history.pushState(null, '', sectionPath('sources'));
+              window.history.pushState(null, '', withConsoleBasePath(sectionPath('sources')));
               window.dispatchEvent(new PopStateEvent('popstate'));
             }}
           >

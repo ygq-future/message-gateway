@@ -6,6 +6,7 @@ import type {
   BackupSectionId,
   BackupSummaryResponse,
 } from '@mg/shared/contracts';
+import { withConsoleBasePath } from '../shared/base-path';
 import { HubApiError, requestJson } from './http';
 
 function parseFilename(disposition: string | null): string {
@@ -17,7 +18,7 @@ export const backupApi = {
   getSummary: () => requestJson<BackupSummaryResponse>('/api/backup/summary'),
 
   exportBackup: async (request: BackupExportRequest): Promise<{ blob: Blob; filename: string }> => {
-    const response = await fetch('/api/backup/export', {
+    const response = await fetch(withConsoleBasePath('/api/backup/export'), {
       method: 'POST',
       credentials: 'same-origin',
       headers: { 'content-type': 'application/json' },

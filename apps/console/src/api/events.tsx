@@ -1,5 +1,6 @@
 import { SERVER_EVENTS_PATH, type ServerEvent, type ServerEventType } from '@mg/shared/contracts';
 import { useEffect, useMemo, useRef, type ReactNode } from 'react';
+import { withConsoleBasePath } from '../shared/base-path';
 import {
   ServerEventsContext,
   type AnyServerEventHandler,
@@ -59,7 +60,9 @@ export function ServerEventsProvider({
   useEffect(() => {
     if (!authenticated || typeof EventSource === 'undefined') return;
 
-    const source = new EventSource(SERVER_EVENTS_PATH, { withCredentials: true });
+    const source = new EventSource(withConsoleBasePath(SERVER_EVENTS_PATH), {
+      withCredentials: true,
+    });
     let openedOnce = false;
 
     const handleOpen = () => {

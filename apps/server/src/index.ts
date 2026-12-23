@@ -7,6 +7,7 @@ import {
   attachRequestRemoteIp,
   createServiceLogger,
   loadRuntimeSecrets,
+  normalizeBasePath,
   pushDispatchResponseSchema,
   type RuntimeSecrets,
   type RuntimePathOptions,
@@ -64,6 +65,7 @@ export interface StartApplicationOptions extends RuntimePathOptions {
   publicPort?: number;
   adminHost?: string;
   adminPort?: number;
+  adminBasePath?: string;
   distRoot?: string;
   cookieSecure?: boolean;
   /** Disables background workers (tests may drive them manually). */
@@ -162,6 +164,7 @@ function composeRuntimes(options: {
   dbPath: string;
   adminHost: string;
   adminPort: number;
+  adminBasePath: string;
   publicHost: string;
   publicPort: number;
   distRoot?: string;
@@ -236,6 +239,7 @@ function composeRuntimes(options: {
       Response.json(await listMessageDeliveries(runtime, mailRuntime, chatRuntime, query)),
     onProxyChanged: () => mailRuntime.scheduler.refresh(),
     ...(options.distRoot ? { distRoot: options.distRoot } : {}),
+    ...(options.adminBasePath ? { basePath: options.adminBasePath } : {}),
     cookieSecure,
     moduleApps: [
       { prefix: '/api/mail', app: mailApp },
@@ -257,6 +261,7 @@ function resolveEndpoints(options: StartApplicationOptions): {
   publicPort: number;
   adminHost: string;
   adminPort: number;
+  adminBasePath: string;
 } {
   const env = options.env ?? process.env;
   return {
@@ -266,6 +271,7 @@ function resolveEndpoints(options: StartApplicationOptions): {
     adminHost: options.adminHost ?? env.WEBHOOK_HUB_ADMIN_HOST ?? DEFAULT_LISTEN_HOST,
     adminPort:
       options.adminPort ?? Number(env.WEBHOOK_HUB_ADMIN_PORT ?? DEFAULT_PORTS.webhookHubAdmin),
+    adminBasePath: normalizeBasePath(options.adminBasePath ?? env.WEBHOOK_HUB_ADMIN_BASE_PATH),
   };
 }
 
@@ -290,7 +296,13 @@ async function startComposed(
   stop: () => Promise<void>;
   publicServer: Bun.Server<undefined>;
   adminServer?: Bun.Server<undefined>;
-  endpoints: { publicHost: string; publicPort: number; adminHost: string; adminPort: number };
+  endpoints: {
+    publicHost: string;
+    publicPort: number;
+    adminHost: string;
+    adminPort: number;
+    adminBasePath: string;
+  };
 }> {
   const endpoints = resolveEndpoints(options);
   const secrets = resolveSecrets(options);
@@ -340,6 +352,7 @@ async function startComposed(
     dbPath,
     adminHost: endpoints.adminHost,
     adminPort: endpoints.adminPort,
+    adminBasePath: endpoints.adminBasePath,
     publicHost: endpoints.publicHost,
     publicPort: endpoints.publicPort,
     ...(options.distRoot !== undefined ? { distRoot: options.distRoot } : {}),
@@ -431,7 +444,7 @@ export async function startApplication(
   const { composed, adminServer, endpoints } = servers;
   if (!adminServer) throw new Error('Admin listener unavailable');
 
-  const adminUrl = `http://${adminServer.hostname ?? endpoints.adminHost}:${adminServer.port ?? endpoints.adminPort}`;
+  const adminUrl = `http://${adminServer.hostname ?? endpoints.adminHost}:${adminServer.port ?? endpoints.adminPort}${endpoints.adminBasePath}`;
 
   return {
     get publicServer() {
@@ -495,7 +508,8 @@ function openExternalTarget(target: string): void {
 function resolveConfiguredAdminUrl(env: NodeJS.ProcessEnv): string {
   const host = env.WEBHOOK_HUB_ADMIN_HOST?.trim() || '127.0.0.1';
   const port = env.WEBHOOK_HUB_ADMIN_PORT?.trim() || '3001';
-  return toBrowserUrl(`http://${host}:${port}`);
+  const basePath = normalizeBasePath(env.WEBHOOK_HUB_ADMIN_BASE_PATH);
+  return toBrowserUrl(`http://${host}:${port}${basePath}`);
 }
 
 export async function runLauncher(

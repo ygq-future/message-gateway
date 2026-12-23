@@ -293,6 +293,8 @@ export interface AdminAuthRoutesOptions {
   ttlSeconds?: number;
   /** Sets the `Secure` cookie attribute when served over HTTPS. Defaults to `false` for local LAN admin ports. */
   cookieSecure?: boolean;
+  /** Cookie `Path` attribute scoping admin cookies to the console sub-path. Defaults to `'/'`. */
+  cookiePath?: string;
   /** Optional clock provider for deterministic tests. */
   now?: () => number;
   /** Persistent session-epoch and per-IP brute-force protection store. */
@@ -342,6 +344,7 @@ export function registerAdminAuthRoutes(app: Hono, options: AdminAuthRoutesOptio
   const deviceCookieName = `${cookieName}_device`;
   const ttlSeconds = options.ttlSeconds ?? DEFAULT_SESSION_TTL_SECONDS;
   const cookieSecure = options.cookieSecure ?? false;
+  const cookiePath = options.cookiePath || '/';
   const secret = options.sessionSecret ?? (() => options.provider.sessionSecret);
   const now = options.now ?? (() => Date.now());
   const authStore = options.authStore ?? createInMemoryAuthStore();
@@ -356,7 +359,7 @@ export function registerAdminAuthRoutes(app: Hono, options: AdminAuthRoutesOptio
     deleteCookie(c, name, {
       httpOnly: true,
       sameSite: 'Lax',
-      path: '/',
+      path: cookiePath,
       secure: cookieSecure,
     });
   };
@@ -368,7 +371,7 @@ export function registerAdminAuthRoutes(app: Hono, options: AdminAuthRoutesOptio
     setCookie(c, cookieName, token, {
       httpOnly: true,
       sameSite: 'Lax',
-      path: '/',
+      path: cookiePath,
       maxAge: ttlSeconds,
       secure: cookieSecure,
     });
@@ -382,7 +385,7 @@ export function registerAdminAuthRoutes(app: Hono, options: AdminAuthRoutesOptio
     setCookie(c, deviceCookieName, deviceToken, {
       httpOnly: true,
       sameSite: 'Lax',
-      path: '/',
+      path: cookiePath,
       maxAge: DEFAULT_TRUSTED_DEVICE_TTL_SECONDS,
       secure: cookieSecure,
     });
@@ -401,7 +404,7 @@ export function registerAdminAuthRoutes(app: Hono, options: AdminAuthRoutesOptio
     setCookie(c, mfaCookieName, token, {
       httpOnly: true,
       sameSite: 'Lax',
-      path: '/',
+      path: cookiePath,
       maxAge: DEFAULT_MFA_PENDING_TTL_SECONDS,
       secure: cookieSecure,
     });

@@ -6,8 +6,11 @@ import {
   createRequestLoggerMiddleware,
   createSecurityHeadersMiddleware,
   createSessionAuthMiddleware,
+  matchesBasePath,
   type MessageDeliveryQuery,
+  normalizeBasePath,
   registerAdminAuthRoutes,
+  stripBasePath,
 } from '@mg/shared';
 import { Hono } from 'hono';
 import { resolveDistRoot, serveSpaAsset } from './static';
@@ -64,6 +67,8 @@ export interface CreateWebhookHubAdminAppOptions {
   onProxyChanged?: () => void;
   distRoot?: string;
   cookieSecure?: boolean;
+  /** Optional URL sub-path prefix under which the console and its APIs are mounted (e.g. `'/console'`). */
+  basePath?: string;
   /** Module admin apps mounted in-process under their own prefixes behind the single hub login. */
   moduleApps?: readonly MountedModuleApp[];
 }
@@ -78,16 +83,19 @@ export function createWebhookHubAdminApp(
   options?: CreateWebhookHubAdminAppOptions,
 ): Hono {
   const distRoot = options?.distRoot ?? resolveDistRoot('console');
+  const basePath = normalizeBasePath(options?.basePath);
   const app = new Hono();
 
-  app.use(
-    '*',
-    createSecurityHeadersMiddleware({
-      hsts: options?.cookieSecure,
-      csp: ADMIN_CONSOLE_CSP,
-    }),
-  );
-  app.use('*', createRequestLoggerMiddleware({ logger: runtime.logger, now: runtime.now }));
+  if (!basePath) {
+    app.use(
+      '*',
+      createSecurityHeadersMiddleware({
+        hsts: options?.cookieSecure,
+        csp: ADMIN_CONSOLE_CSP,
+      }),
+    );
+    app.use('*', createRequestLoggerMiddleware({ logger: runtime.logger, now: runtime.now }));
+  }
   app.get('/api/health', (c) => c.json(createHealthPayload('webhook-hub')));
   app.use('/api/*', createCsrfOriginMiddleware());
 
@@ -104,6 +112,7 @@ export function createWebhookHubAdminApp(
     sessionSecret: secret,
     cookieName,
     cookieSecure: options?.cookieSecure,
+    cookiePath: basePath || '/',
     now: runtime.now,
     authStore: runtime.authSecurity.authStore,
     twoFactorStore: runtime.authSecurity.twoFactorStore,
@@ -156,9 +165,30 @@ export function createWebhookHubAdminApp(
 
   app.all('/api/*', (c) => c.json({ ok: false, error: 'Not Found' }, 404));
   app.all('/internal/*', (c) => c.json({ ok: false, error: 'Not Found' }, 404));
-  app.get('*', (c) => serveSpaAsset(c, distRoot));
+  app.get('*', (c) => serveSpaAsset(c, distRoot, { basePath }));
 
-  return app;
+  if (!basePath) return app;
+
+  const rootApp = new Hono();
+  rootApp.use(
+    '*',
+    createSecurityHeadersMiddleware({
+      hsts: options?.cookieSecure,
+      csp: ADMIN_CONSOLE_CSP,
+    }),
+  );
+  rootApp.use('*', createRequestLoggerMiddleware({ logger: runtime.logger, now: runtime.now }));
+  rootApp.get('/', (c) => c.redirect(`${basePath}/`, 302));
+  rootApp.all('*', (c) => {
+    const url = new URL(c.req.url);
+    if (!matchesBasePath(url.pathname, basePath)) {
+      return c.json({ ok: false, error: 'Not Found' }, 404);
+    }
+    url.pathname = stripBasePath(url.pathname, basePath);
+    return app.fetch(new Request(url, c.req.raw));
+  });
+
+  return rootApp;
 }
 
 export type { InternalMailIngestInput, InternalMailIngestResult } from './ingress/internal-mail';

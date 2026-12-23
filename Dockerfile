@@ -49,7 +49,7 @@ VOLUME ["/app/data"]
 
 ENTRYPOINT ["/usr/local/bin/bun"]
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-  CMD ["/usr/local/bin/bun", "-e", "fetch('http://127.0.0.1:' + (process.env.WEBHOOK_HUB_ADMIN_PORT || '3001') + '/api/health').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+  CMD ["/usr/local/bin/bun", "-e", "const bp = (process.env.WEBHOOK_HUB_ADMIN_BASE_PATH || '').trim().replace(/^\\/+|\\/+$/g, ''); const p = bp ? '/' + bp : ''; fetch('http://127.0.0.1:' + (process.env.WEBHOOK_HUB_ADMIN_PORT || '3001') + p + '/api/health').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
 
 CMD ["run", "/app/bundle/index.js"]
 
@@ -76,6 +76,6 @@ EXPOSE 3000 3001
 VOLUME ["/app/data"]
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-  CMD ["bun", "-e", "fetch('http://127.0.0.1:' + (process.env.WEBHOOK_HUB_ADMIN_PORT || '3001') + '/api/health').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+  CMD ["bun", "-e", "const bp = (process.env.WEBHOOK_HUB_ADMIN_BASE_PATH || '').trim().replace(/^\\/+|\\/+$/g, ''); const p = bp ? '/' + bp : ''; fetch('http://127.0.0.1:' + (process.env.WEBHOOK_HUB_ADMIN_PORT || '3001') + p + '/api/health').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
 
 CMD ["bun", "run", "/app/bundle/index.js"]

@@ -3,6 +3,7 @@
  */
 
 import { dlopen, FFIType, ptr } from 'bun:ffi';
+import { normalizeBasePath, withBasePath } from '@mg/shared';
 import type { TrayWorkerInitMessage, TrayWorkerOutgoingMessage } from './tray-windows-worker';
 
 const WM_CLOSE = 0x0010;
@@ -140,7 +141,9 @@ export function startWindowsTray(options: StartWindowsTrayOptions): WindowsTrayH
  */
 export async function isExistingInstanceRunning(adminUrl: string): Promise<boolean> {
   try {
-    const healthUrl = new URL('/api/health', adminUrl).toString();
+    const parsed = new URL(adminUrl);
+    const basePath = normalizeBasePath(parsed.pathname);
+    const healthUrl = `${parsed.origin}${withBasePath('/api/health', basePath)}`;
     const res = await fetch(healthUrl, { signal: AbortSignal.timeout(1000) });
     if (!res.ok) return false;
     const payload = (await res.json()) as { ok?: unknown; service?: unknown };

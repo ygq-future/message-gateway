@@ -1,4 +1,5 @@
 #!/usr/bin/env bun
+import { normalizeBasePath, withBasePath } from '../packages/shared/src/base-path.ts';
 import { DEFAULT_LISTEN_HOST, DEFAULT_PORTS } from '../packages/shared/src/defaults.ts';
 import {
   resolveLogRotationFromEnv,
@@ -32,10 +33,11 @@ const FORBIDDEN_OUT_DIRS = ['dist', 'build', 'target', 'bin', 'coverage'];
 const CONVENTIONAL_RE =
   /^(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(\([a-z0-9._/-]+\))?!?: .{1,120}$/;
 
+const adminBasePath = normalizeBasePath(process.env.WEBHOOK_HUB_ADMIN_BASE_PATH);
 const svc = {
   name: 'message-gateway',
   entry: 'apps/server/src/index.ts',
-  healthPath: '/api/health',
+  healthPath: withBasePath('/api/health', adminBasePath),
   port: Number(process.env.WEBHOOK_HUB_ADMIN_PORT ?? DEFAULT_PORTS.webhookHubAdmin),
   host: process.env.WEBHOOK_HUB_ADMIN_HOST ?? DEFAULT_LISTEN_HOST,
   publicPort: Number(process.env.WEBHOOK_HUB_PUBLIC_PORT ?? DEFAULT_PORTS.webhookHubPublic),

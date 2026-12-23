@@ -30,6 +30,7 @@ import {
   type SettingsTab,
 } from './pages/settings-tabs';
 import { SourcesPage } from './pages/SourcesPage';
+import { getConsoleBasePath, stripConsoleBasePath, withConsoleBasePath } from './shared/base-path';
 
 const HUB_SECTIONS = [
   'sources',
@@ -55,9 +56,10 @@ function resolveHubSection(pathname: string): HubSection {
 
 function HubConsole() {
   const { t } = useI18n();
+  const basePath = getConsoleBasePath();
   const [settingsTab, setSettingsTab] = useState<SettingsTab>(() => {
     if (typeof window === 'undefined') return 'privacy';
-    const fromPath = resolveSettingsTabFromPath(window.location.pathname);
+    const fromPath = resolveSettingsTabFromPath(stripConsoleBasePath(window.location.pathname));
     if (fromPath) {
       writeCachedSettingsTab(fromPath);
       return fromPath;
@@ -68,6 +70,7 @@ function HubConsole() {
     HUB_SECTIONS,
     'sources',
     {
+      basePath,
       resolvePath: resolveHubSection,
       formatPath: (target) =>
         target === 'settings' ? settingsTabPath(settingsTab) : sectionPath(target),
@@ -101,37 +104,37 @@ function HubConsole() {
       id: 'sources',
       label: t('hub.nav.sources'),
       icon: <Webhook className="size-4" />,
-      href: sectionPath('sources'),
+      href: withConsoleBasePath(sectionPath('sources')),
     },
     {
       id: 'destinations',
       label: t('hub.nav.destinations'),
       icon: <MapPin className="size-4" />,
-      href: sectionPath('destinations'),
+      href: withConsoleBasePath(sectionPath('destinations')),
     },
     {
       id: 'routing',
       label: t('hub.nav.routing'),
       icon: <GitBranch className="size-4" />,
-      href: sectionPath('routing'),
+      href: withConsoleBasePath(sectionPath('routing')),
     },
     {
       id: 'audits',
       label: t('hub.nav.audits'),
       icon: <FileSearch className="size-4" />,
-      href: sectionPath('audits'),
+      href: withConsoleBasePath(sectionPath('audits')),
     },
     {
       id: 'ai',
       label: t('hub.nav.ai'),
       icon: <Bot className="size-4" />,
-      href: sectionPath('ai'),
+      href: withConsoleBasePath(sectionPath('ai')),
     },
     {
       id: 'settings',
       label: t('hub.nav.settings'),
       icon: <Settings className="size-4" />,
-      href: settingsTabPath(settingsTab),
+      href: withConsoleBasePath(settingsTabPath(settingsTab)),
     },
   ];
 

@@ -6,10 +6,14 @@ import react from '@vitejs/plugin-react';
 import { defineConfig, type Plugin } from 'vite';
 
 function injectThemeAntiFoucScript(): Plugin {
+  let resolvedBase = '/';
   return {
     name: 'mg-inject-theme-anti-fouc',
+    configResolved(config) {
+      resolvedBase = config.base.endsWith('/') ? config.base : `${config.base}/`;
+    },
     configureServer(server) {
-      server.middlewares.use('/theme-init.js', (_req, res) => {
+      server.middlewares.use(`${resolvedBase}theme-init.js`, (_req, res) => {
         res.setHeader('Content-Type', 'text/javascript; charset=utf-8');
         res.end(THEME_ANTI_FOUC_SCRIPT);
       });
@@ -22,7 +26,10 @@ function injectThemeAntiFoucScript(): Plugin {
       });
     },
     transformIndexHtml(html) {
-      return html.replace('<!--MG_THEME_ANTI_FOUC-->', '<script src="/theme-init.js"></script>');
+      return html.replace(
+        '<!--MG_THEME_ANTI_FOUC-->',
+        `<script src="${resolvedBase}theme-init.js"></script>`,
+      );
     },
   };
 }

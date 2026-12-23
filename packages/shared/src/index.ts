@@ -6,6 +6,7 @@ export {
   type ServiceName,
 } from './version';
 export * from './defaults';
+export * from './base-path';
 export * from './contracts';
 export * from './security';
 export * from './runtime';
