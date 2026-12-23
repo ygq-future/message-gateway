@@ -146,29 +146,42 @@ export function LoginView({
   const [localError, setLocalError] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const mfaInputRef = useRef<HTMLInputElement | null>(null);
+  const inFlightRef = useRef(false);
 
   const displayError = localError ?? externalError ?? undefined;
 
   async function handleSubmit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (loading || inFlightRef.current) return;
     if (!password.trim()) {
       setLocalError(t('common.auth.passwordRequired'));
       inputRef.current?.focus();
       return;
     }
     setLocalError(null);
-    await onSubmit(password);
+    inFlightRef.current = true;
+    try {
+      await onSubmit(password);
+    } finally {
+      inFlightRef.current = false;
+    }
   }
 
   async function handleMfaSubmit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (loading || inFlightRef.current) return;
     if (!mfaCode.trim()) {
       setLocalError(t('common.auth.mfaCodeRequired'));
       mfaInputRef.current?.focus();
       return;
     }
     setLocalError(null);
-    await onVerifyMfa?.(mfaCode.trim());
+    inFlightRef.current = true;
+    try {
+      await onVerifyMfa?.(mfaCode.trim());
+    } finally {
+      inFlightRef.current = false;
+    }
   }
 
   if (mfaRequired && onVerifyMfa) {
@@ -326,9 +339,11 @@ export function FirstRunSetupView({
   const [fieldErrors, setFieldErrors] = useState<{ password?: string; confirm?: string }>({});
   const passwordRef = useRef<HTMLInputElement | null>(null);
   const confirmRef = useRef<HTMLInputElement | null>(null);
+  const inFlightRef = useRef(false);
 
   async function handleSubmit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (loading || inFlightRef.current) return;
     if (password.length < minLength) {
       setFieldErrors({ password: t('common.auth.passwordTooShort', { minLength }) });
       passwordRef.current?.focus();
@@ -340,7 +355,12 @@ export function FirstRunSetupView({
       return;
     }
     setFieldErrors({});
-    await onSubmit(password);
+    inFlightRef.current = true;
+    try {
+      await onSubmit(password);
+    } finally {
+      inFlightRef.current = false;
+    }
   }
 
   return (

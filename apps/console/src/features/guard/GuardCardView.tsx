@@ -38,6 +38,7 @@ export interface GuardCardHandlers {
 export interface GuardCardViewProps {
   status: GuardStatus;
   draft: GuardDraft;
+  dirty?: boolean;
   installation: GuardInstallation | null;
   installationError: string | null;
   probeResult?: GuardRemoteProbeResult | null;
@@ -58,6 +59,7 @@ export interface GuardCardViewProps {
 export function GuardCardView({
   status,
   draft,
+  dirty = true,
   installation,
   installationError,
   probeResult = null,
@@ -357,6 +359,7 @@ export function GuardCardView({
 
         <GuardAdvancedSettings
           draft={draft}
+          dirty={dirty}
           busy={busy}
           error={draftError}
           remoteMode={hasRemote}

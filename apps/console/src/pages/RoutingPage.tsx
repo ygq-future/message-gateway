@@ -5,7 +5,7 @@ import {
   type RoutingDeepLink,
 } from '../features/routing/selection';
 import { RuleCard } from '../features/routing/RuleCard';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   DrawerPresence,
   AutoHeight,
@@ -168,7 +168,13 @@ export function RoutingPage() {
     }
   };
 
+  const ruleBusyRef = useRef(new Set<string>());
+  const moveInFlightRef = useRef(false);
+  const localeInFlightRef = useRef(false);
+
   const toggleRule = async (rule: RoutingRule, enabled: boolean) => {
+    if (ruleBusyRef.current.has(rule.id) || enabled === rule.enabled) return;
+    ruleBusyRef.current.add(rule.id);
     setBusyId(rule.id);
     try {
       const response = await hubApi.updateRoutingRule(rule.id, {
@@ -180,11 +186,13 @@ export function RoutingPage() {
     } catch (err) {
       toast.notify({ tone: 'error', title: err instanceof Error ? err.message : String(err) });
     } finally {
+      ruleBusyRef.current.delete(rule.id);
       setBusyId(null);
     }
   };
 
   const moveRule = async (index: number, direction: -1 | 1) => {
+    if (moveInFlightRef.current) return;
     const target = index + direction;
     if (target < 0 || target >= rules.length) return;
     const next = [...rules];
@@ -194,6 +202,7 @@ export function RoutingPage() {
     next[index] = swapped;
     next[target] = current;
     const previous = rules;
+    moveInFlightRef.current = true;
     setRules(next);
     try {
       const response = await hubApi.reorderRoutingRules(next.map((rule) => rule.id));
@@ -206,6 +215,8 @@ export function RoutingPage() {
           message: err instanceof Error ? err.message : String(err),
         }),
       });
+    } finally {
+      moveInFlightRef.current = false;
     }
   };
 
@@ -250,6 +261,8 @@ export function RoutingPage() {
   };
 
   const changePushLocale = async (next: RoutingPushLocale) => {
+    if (localeInFlightRef.current || next === pushLocale) return;
+    localeInFlightRef.current = true;
     const previous = pushLocale;
     setPushLocale(next);
     try {
@@ -264,6 +277,8 @@ export function RoutingPage() {
           message: err instanceof Error ? err.message : String(err),
         }),
       });
+    } finally {
+      localeInFlightRef.current = false;
     }
   };
 

@@ -1,17 +1,14 @@
-import { useEffect, useMemo, useRef, useState, type SubmitEvent } from 'react';
+import { useMemo, useRef, useState, type SubmitEvent } from 'react';
 import {
-  Button,
-  Drawer,
+  FormDrawer,
   FormField,
   Input,
   Select,
-  StickyFormActions,
   Switch,
   Textarea,
   focusDrawerField,
   focusFirstInvalid,
-  useDrawerCloseGuard,
-  useDrawerDraft,
+  useDrawerForm,
   useI18n,
   useToast,
 } from '@mg/ui';
@@ -23,6 +20,8 @@ import {
   type RedactionRuleInput,
   type RuleValidator,
 } from '../../api';
+
+const REDACTION_FORM_ID = 'redaction-rule-form';
 
 const PLACEHOLDER_VALUES: ReadonlyArray<PlaceholderType> = [
   'SECRET',
@@ -72,32 +71,46 @@ export function RedactionRuleDrawer({
   const { t } = useI18n();
   const toast = useToast();
   const [draft, setDraft] = useState<RedactionRuleInput>(() => toDraft(rule));
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   const formRef = useRef<HTMLFormElement>(null);
-  const initializedKeyRef = useRef<string | null>(null);
 
   const draftKey = rule ? `hub:redaction:${rule.id}` : 'hub:redaction:new';
   const baseline = useMemo(() => toDraft(rule), [rule]);
-  const formDraft = useDrawerDraft({ key: draftKey, baseline, value: draft, enabled: open });
-  const close = useDrawerCloseGuard({
-    isDirty: formDraft.isDirty,
-    saving,
+  const form = useDrawerForm<RedactionRuleInput>({
+    draftKey,
+    open,
+    isNew: rule === null,
+    baseline,
+    value: draft,
+    onInitialize: (initial) => {
+      setDraft(initial);
+    },
     onClose: () => onOpenChange(false),
-    onDiscard: formDraft.discard,
-    onRetain: formDraft.retain,
+    onSubmit: async () => {
+      if (!draft.name.trim()) {
+        form.setError(t('hub.redaction.error.required'));
+        if (!focusDrawerField(formRef.current, 'redaction-name')) {
+          focusFirstInvalid(formRef.current);
+        }
+        return;
+      }
+      if (!draft.pattern.trim()) {
+        form.setError(t('hub.redaction.error.required'));
+        if (!focusDrawerField(formRef.current, 'redaction-pattern')) {
+          focusFirstInvalid(formRef.current);
+        }
+        return;
+      }
+      const saved = rule
+        ? await hubApi.updateRedactionRule(rule.id, draft)
+        : await hubApi.createRedactionRule(draft);
+      toast.notify({ tone: 'success', title: t('hub.redaction.savedToast') });
+      const normalized = toDraft(saved.rule);
+      setDraft(normalized);
+      form.markSaved(normalized);
+      onSaved(saved.rule);
+    },
   });
-
-  useEffect(() => {
-    if (!open) {
-      initializedKeyRef.current = null;
-      return;
-    }
-    if (initializedKeyRef.current === draftKey) return;
-    initializedKeyRef.current = draftKey;
-    setDraft(formDraft.restoredValue ?? formDraft.baselineValue);
-    setError(null);
-  }, [open, draftKey, formDraft.baselineValue, formDraft.restoredValue]);
+  const saving = form.submitting;
 
   const patch = (next: Partial<RedactionRuleInput>) => setDraft((prev) => ({ ...prev, ...next }));
   const placeholderOptions = PLACEHOLDER_VALUES.map((value) => ({
@@ -109,53 +122,27 @@ export function RedactionRuleDrawer({
     label: t(`hub.redaction.validator.${value}`),
   }));
 
-  const handleSave = async (event: SubmitEvent<HTMLFormElement>) => {
+  const handleSave = (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (saving) return;
-    setError(null);
-    if (!draft.name.trim()) {
-      setError(t('hub.redaction.error.required'));
-      if (!focusDrawerField(formRef.current, 'redaction-name')) focusFirstInvalid(formRef.current);
-      return;
-    }
-    if (!draft.pattern.trim()) {
-      setError(t('hub.redaction.error.required'));
-      if (!focusDrawerField(formRef.current, 'redaction-pattern')) {
-        focusFirstInvalid(formRef.current);
-      }
-      return;
-    }
-    setSaving(true);
-    try {
-      const saved = rule
-        ? await hubApi.updateRedactionRule(rule.id, draft)
-        : await hubApi.createRedactionRule(draft);
-      toast.notify({ tone: 'success', title: t('hub.redaction.savedToast') });
-      formDraft.markSaved();
-      onSaved(saved.rule);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setSaving(false);
-    }
+    void form.submit();
   };
 
   return (
-    <Drawer
+    <FormDrawer
       open={open}
-      onOpenChange={(next) => {
-        if (next) onOpenChange(true);
-        else close();
-      }}
+      onOpenChange={onOpenChange}
+      onClose={form.close}
+      formId={REDACTION_FORM_ID}
       saving={saving}
+      submitDisabled={!form.canSubmit}
+      error={form.error}
       title={rule ? t('hub.redaction.editCustom') : t('hub.redaction.addCustom')}
     >
       <form
+        id={REDACTION_FORM_ID}
         ref={formRef}
         className="flex flex-col gap-3.5"
-        onSubmit={(event) => {
-          void handleSave(event);
-        }}
+        onSubmit={handleSave}
       >
         <FormField label={t('hub.redaction.field.name')} htmlFor="redaction-name" required>
           {({ id }) => (
@@ -247,20 +234,7 @@ export function RedactionRuleDrawer({
           onCheckedChange={(checked) => patch({ enabled: checked })}
           label={t('hub.redaction.field.enabled')}
         />
-        {error ? (
-          <p role="alert" className="text-xs text-danger">
-            {error}
-          </p>
-        ) : null}
-        <StickyFormActions>
-          <Button type="button" variant="outline" onClick={close} disabled={saving}>
-            {t('common.action.cancel')}
-          </Button>
-          <Button type="submit" loading={saving}>
-            {t('common.action.save')}
-          </Button>
-        </StickyFormActions>
       </form>
-    </Drawer>
+    </FormDrawer>
   );
 }

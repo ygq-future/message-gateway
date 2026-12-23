@@ -61,14 +61,21 @@ export function writeSetting(
   key: string,
   value: unknown,
   nowMs: number,
-): void {
-  const updatedAt = new Date(nowMs).toISOString();
+): boolean {
   const valueJson = JSON.stringify(value);
+  const existing = handle.db
+    .select({ valueJson: systemSettings.valueJson })
+    .from(systemSettings)
+    .where(eq(systemSettings.key, key))
+    .get();
+  if (existing && existing.valueJson === valueJson) return false;
+  const updatedAt = new Date(nowMs).toISOString();
   handle.db
     .insert(systemSettings)
     .values({ key, valueJson, updatedAt })
     .onConflictDoUpdate({ target: systemSettings.key, set: { valueJson, updatedAt } })
     .run();
+  return true;
 }
 
 /** Accepts only absolute http(s) proxy URLs; empty means "no proxy". */
@@ -101,6 +108,8 @@ export function setDefaultProxyUrl(
   encryptKey?: string,
 ): string | null {
   const normalized = raw === null || raw.trim().length === 0 ? null : normalizeProxyUrl(raw);
+  const previous = getDefaultProxyUrl(handle, encryptKey);
+  if (previous === normalized) return normalized;
   const stored =
     normalized && encryptKey
       ? encryptStoredProxyUrl(normalized, encryptKey, GLOBAL_PROXY_AAD)
@@ -388,18 +397,21 @@ export function setSystemOneConfig(
     nextApiKey = null;
   } else if (parsed.apiKey !== undefined && parsed.apiKey.length > 0) {
     apiKeyChanged = parsed.apiKey !== existing.apiKey;
-    apiKeyEnc = encryptSecret(parsed.apiKey, encryptKey, SYSTEM_ONE_API_KEY_AAD);
+    if (apiKeyChanged) {
+      apiKeyEnc = encryptSecret(parsed.apiKey, encryptKey, SYSTEM_ONE_API_KEY_AAD);
+    }
     nextApiKey = parsed.apiKey;
   }
 
   const nextBaseUrl = parsed.baseUrl ?? existing.baseUrl;
   const nextModel = parsed.model ?? existing.model;
+  const proxyChanged =
+    resolvedProxy.proxyMode !== existing.proxyMode || resolvedProxy.proxyUrl !== existing.proxyUrl;
   const connectionChanged =
     nextBaseUrl !== existing.baseUrl ||
     nextModel !== existing.model ||
     apiKeyChanged ||
-    resolvedProxy.proxyMode !== existing.proxyMode ||
-    resolvedProxy.proxyUrl !== existing.proxyUrl;
+    proxyChanged;
 
   const nextConfigVersion = connectionChanged ? existing.configVersion + 1 : existing.configVersion;
   const nextTestState = computeSystemOneTestState(
@@ -428,19 +440,46 @@ export function setSystemOneConfig(
     nextEnabled = false;
   }
 
+  const nextTimeoutMs = parsed.timeoutMs ?? existing.timeoutMs;
+  const nextInstantVerifyThreshold =
+    parsed.instantVerifyThreshold ?? existing.instantVerifyThreshold;
+  const nextSecurityAlertThreshold =
+    parsed.securityAlertThreshold ?? existing.securityAlertThreshold;
+  const nextRouteSecurityAlerts = parsed.routeSecurityAlerts ?? existing.routeSecurityAlerts;
+
+  const changed =
+    connectionChanged ||
+    nextEnabled !== existing.enabled ||
+    nextTimeoutMs !== existing.timeoutMs ||
+    nextInstantVerifyThreshold !== existing.instantVerifyThreshold ||
+    nextSecurityAlertThreshold !== existing.securityAlertThreshold ||
+    nextRouteSecurityAlerts !== existing.routeSecurityAlerts;
+  if (!changed) return existing;
+
+  const existingProxyRaw =
+    typeof existingRaw.proxyUrl === 'string' && existingRaw.proxyUrl.length > 0
+      ? existingRaw.proxyUrl
+      : null;
+  const nextProxyStored = proxyChanged
+    ? resolvedProxy.proxyUrl
+      ? encryptStoredProxyUrl(resolvedProxy.proxyUrl, encryptKey, SYSTEM_ONE_PROXY_AAD)
+      : null
+    : resolvedProxy.proxyUrl
+      ? (existingProxyRaw ??
+        encryptStoredProxyUrl(resolvedProxy.proxyUrl, encryptKey, SYSTEM_ONE_PROXY_AAD))
+      : null;
+
   const stored = {
     enabled: nextEnabled,
     baseUrl: nextBaseUrl,
     model: nextModel,
     apiKeyEnc,
-    timeoutMs: parsed.timeoutMs ?? existing.timeoutMs,
-    instantVerifyThreshold: parsed.instantVerifyThreshold ?? existing.instantVerifyThreshold,
-    securityAlertThreshold: parsed.securityAlertThreshold ?? existing.securityAlertThreshold,
-    routeSecurityAlerts: parsed.routeSecurityAlerts ?? existing.routeSecurityAlerts,
+    timeoutMs: nextTimeoutMs,
+    instantVerifyThreshold: nextInstantVerifyThreshold,
+    securityAlertThreshold: nextSecurityAlertThreshold,
+    routeSecurityAlerts: nextRouteSecurityAlerts,
     proxyMode: resolvedProxy.proxyMode,
-    proxyUrl: resolvedProxy.proxyUrl
-      ? encryptStoredProxyUrl(resolvedProxy.proxyUrl, encryptKey, SYSTEM_ONE_PROXY_AAD)
-      : null,
+    proxyUrl: nextProxyStored,
     configVersion: nextConfigVersion,
     probeSeq: existing.probeSeq,
     lastTestStatus: existing.lastTestStatus,

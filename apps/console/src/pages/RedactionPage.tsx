@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   DrawerPresence,
   AutoHeight,
@@ -104,7 +104,11 @@ export function RedactionPage({ embedded = false }: { embedded?: boolean } = {})
     };
   }, [sample, t]);
 
+  const ruleBusyRef = useRef(new Set<string>());
+
   const toggleRule = async (rule: RedactionRule, enabled: boolean) => {
+    if (ruleBusyRef.current.has(rule.id) || enabled === rule.enabled) return;
+    ruleBusyRef.current.add(rule.id);
     setBusyId(rule.id);
     try {
       const response = await hubApi.updateRedactionRule(rule.id, { enabled });
@@ -113,11 +117,14 @@ export function RedactionPage({ embedded = false }: { embedded?: boolean } = {})
     } catch (err) {
       toast.notify({ tone: 'error', title: err instanceof Error ? err.message : String(err) });
     } finally {
+      ruleBusyRef.current.delete(rule.id);
       setBusyId(null);
     }
   };
 
   const deleteRule = async (rule: RedactionRule) => {
+    if (ruleBusyRef.current.has(rule.id)) return;
+    ruleBusyRef.current.add(rule.id);
     setBusyId(rule.id);
     try {
       await hubApi.deleteRedactionRule(rule.id);
@@ -126,6 +133,7 @@ export function RedactionPage({ embedded = false }: { embedded?: boolean } = {})
     } catch (err) {
       toast.notify({ tone: 'error', title: err instanceof Error ? err.message : String(err) });
     } finally {
+      ruleBusyRef.current.delete(rule.id);
       setBusyId(null);
     }
   };

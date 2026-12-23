@@ -232,60 +232,77 @@ describe('ProxyHealthMonitor', () => {
       const createAiBody = (await createAiRes.json()) as { ok: boolean; code?: string };
       expect(createAiBody.code).toBe(PROXY_UNAVAILABLE_CODE);
 
-      // Saving an existing mail account whose unchanged custom proxy is dead is also blocked (400).
+      // Saving an unchanged custom proxy skips live probing; enabling or changing to a dead proxy is blocked (400).
+      let mailProxyChecks = 0;
       const mailRuntime = createMailCollectorRuntime({
         secrets,
         dbPath: path.join(dir, 'mail.db'),
         checkCustomProxy: async (url) => {
+          mailProxyChecks += 1;
           const r = await monitor.checkUrl(url, { immediateFailure: true, suppressAlerts: true });
           return r.ok ? { ok: true } : { ok: false, error: r.error ?? 'down' };
         },
       });
-      const nowIso = new Date().toISOString();
-      mailRuntime.db.db
-        .insert(mailAccounts)
-        .values({
-          id: 'mb-dead-proxy',
-          name: 'Dead Mail',
-          providerPreset: 'gmail',
-          emailAddress: 'dead@gmail.com',
-          imapHost: 'imap.gmail.com',
-          imapPort: 993,
-          imapSecure: true,
-          username: 'dead@gmail.com',
-          secretEnc: encryptSecret(
-            'pw',
-            secrets.encryptKey,
-            'mail-collector:account:mb-dead-proxy',
-          ),
-          authType: 'password',
-          hubSourceKey: 'mail-collector',
-          foldersJson: '["INBOX"]',
-          pollIntervalSeconds: 300,
-          firstSyncPolicy: 'future_only',
-          latestN: 10,
-          bodyMaxChars: 8000,
-          enabled: false,
-          proxyMode: 'custom',
-          proxyUrl: encryptStoredProxyUrl(
-            deadProxy,
-            secrets.encryptKey,
-            mailAccountProxyAad('mb-dead-proxy'),
-          ),
-          createdAt: nowIso,
-          updatedAt: nowIso,
-        })
-        .run();
-      const mailApp = createMailCollectorApp(mailRuntime);
-      const patchUnchangedRes = await mailApp.request('/api/accounts/mb-dead-proxy', {
-        method: 'PATCH',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ proxyMode: 'custom', proxyUrl: deadProxy }),
-      });
-      expect(patchUnchangedRes.status).toBe(400);
-      const patchUnchangedBody = (await patchUnchangedRes.json()) as { code?: string };
-      expect(patchUnchangedBody.code).toBe(PROXY_UNAVAILABLE_CODE);
-      await mailRuntime.close();
+      try {
+        const nowIso = new Date().toISOString();
+        mailRuntime.db.db
+          .insert(mailAccounts)
+          .values({
+            id: 'mb-dead-proxy',
+            name: 'Dead Mail',
+            providerPreset: 'gmail',
+            emailAddress: 'dead@gmail.com',
+            imapHost: 'imap.gmail.com',
+            imapPort: 993,
+            imapSecure: true,
+            username: 'dead@gmail.com',
+            secretEnc: encryptSecret(
+              'pw',
+              secrets.encryptKey,
+              'mail-collector:account:mb-dead-proxy',
+            ),
+            authType: 'password',
+            hubSourceKey: 'mail-collector',
+            foldersJson: '["INBOX"]',
+            pollIntervalSeconds: 300,
+            firstSyncPolicy: 'future_only',
+            latestN: 10,
+            bodyMaxChars: 8000,
+            enabled: false,
+            proxyMode: 'custom',
+            proxyUrl: encryptStoredProxyUrl(
+              deadProxy,
+              secrets.encryptKey,
+              mailAccountProxyAad('mb-dead-proxy'),
+            ),
+            createdAt: nowIso,
+            updatedAt: nowIso,
+          })
+          .run();
+        const mailApp = createMailCollectorApp(mailRuntime);
+        const patchUnchangedRes = await mailApp.request('/api/accounts/mb-dead-proxy', {
+          method: 'PATCH',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ proxyMode: 'custom', proxyUrl: deadProxy }),
+        });
+        expect(patchUnchangedRes.status).toBe(200);
+        expect(mailProxyChecks).toBe(0);
+
+        const patchChangedRes = await mailApp.request('/api/accounts/mb-dead-proxy', {
+          method: 'PATCH',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            proxyMode: 'custom',
+            proxyUrl: `http://127.0.0.1:${await startUnreachablePort()}`,
+          }),
+        });
+        expect(patchChangedRes.status).toBe(400);
+        const patchChangedBody = (await patchChangedRes.json()) as { code?: string };
+        expect(patchChangedBody.code).toBe(PROXY_UNAVAILABLE_CODE);
+        expect(mailProxyChecks).toBe(1);
+      } finally {
+        await mailRuntime.close();
+      }
 
       runtime.close();
     } finally {

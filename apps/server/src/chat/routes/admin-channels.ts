@@ -229,13 +229,27 @@ export function registerAdminChannelRoutes(app: Hono, runtime: ChatGatewayRuntim
       );
     }
 
+    const nextAlias = parsed.data.alias ?? existing.alias;
+    const nextDisplayName = parsed.data.displayName ?? existing.displayName;
+    const nextDescription =
+      parsed.data.description === undefined ? existing.description : parsed.data.description;
+    const nextEnabled = parsed.data.enabled ?? existing.enabled;
+
+    if (
+      nextAlias === existing.alias &&
+      nextDisplayName === existing.displayName &&
+      nextDescription === existing.description &&
+      nextEnabled === existing.enabled
+    ) {
+      return c.json({ ok: true, channel: existing });
+    }
+
     const updated = {
       ...existing,
-      alias: parsed.data.alias ?? existing.alias,
-      displayName: parsed.data.displayName ?? existing.displayName,
-      description:
-        parsed.data.description === undefined ? existing.description : parsed.data.description,
-      enabled: parsed.data.enabled ?? existing.enabled,
+      alias: nextAlias,
+      displayName: nextDisplayName,
+      description: nextDescription,
+      enabled: nextEnabled,
       updatedAt: new Date(runtime.now()).toISOString(),
     };
 
@@ -492,14 +506,28 @@ export function registerAdminChannelRoutes(app: Hono, runtime: ChatGatewayRuntim
       );
     }
 
+    const nextTargetId = parsed.data.targetId ?? existing.targetId;
+    const nextTargetLabel =
+      parsed.data.targetLabel === undefined ? existing.targetLabel : parsed.data.targetLabel;
+    const nextEnabled = parsed.data.enabled ?? existing.enabled;
+
+    if (
+      nextAccountId === existing.providerAccountId &&
+      nextTargetType === existing.targetType &&
+      nextTargetId === existing.targetId &&
+      nextTargetLabel === existing.targetLabel &&
+      nextEnabled === existing.enabled
+    ) {
+      return c.json({ ok: true, binding: existing });
+    }
+
     const updated = {
       ...existing,
       providerAccountId: nextAccountId,
       targetType: nextTargetType,
-      targetId: parsed.data.targetId ?? existing.targetId,
-      targetLabel:
-        parsed.data.targetLabel === undefined ? existing.targetLabel : parsed.data.targetLabel,
-      enabled: parsed.data.enabled ?? existing.enabled,
+      targetId: nextTargetId,
+      targetLabel: nextTargetLabel,
+      enabled: nextEnabled,
       updatedAt: new Date(runtime.now()).toISOString(),
     };
 

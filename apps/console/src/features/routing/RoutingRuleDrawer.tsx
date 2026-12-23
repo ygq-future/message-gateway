@@ -1,16 +1,17 @@
 import { DESTINATION_DRAFT_KEY } from '../destination/DestinationQuickWizard';
 import { useEffect, useMemo, useRef, useState, type SubmitEvent } from 'react';
 import {
-  Drawer,
+  Button,
+  FormDrawer,
   focusDrawerField,
   focusFirstInvalid,
-  useDrawerCloseGuard,
-  useDrawerDraft,
+  useDrawerForm,
   useI18n,
   useToast,
   type SelectOption,
   type TranslateFn,
 } from '@mg/ui';
+import { Trash2 } from 'lucide-react';
 import type { ChannelAliasSummary } from '@mg/shared/contracts';
 import { DEFAULT_PAGE_SIZE } from '@mg/shared/contracts';
 import {
@@ -42,6 +43,7 @@ import {
 } from './model';
 
 const PREVIEW_AUDIT_LIMIT = DEFAULT_PAGE_SIZE;
+const ROUTING_FORM_ID = 'routing-rule-form';
 
 /** Audit rows store the source type as text; unknown values fall back to the custom label. */
 function sourceTypeLabel(value: string | null, t: TranslateFn): string {
@@ -99,8 +101,6 @@ export function RoutingRuleDrawer({
     return rule ? base : applySourceRefToDraft(base, prefillSourceRef);
   }, [rule, initialAiReady, prefillSourceRef]);
   const [draft, setDraft] = useState<RoutingDraft>(() => baseline);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   const [versionConflictRule, setVersionConflictRule] = useState<RoutingRule | null>(null);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [allSourcesExplicit, setAllSourcesExplicit] = useState(false);
@@ -116,41 +116,84 @@ export function RoutingRuleDrawer({
   const [previewing, setPreviewing] = useState(false);
   const [preview, setPreview] = useState<RoutingPreviewState | null>(null);
   const formRef = useRef<HTMLFormElement>(null);
-  const initializedKeyRef = useRef<string | null>(null);
 
   const draftKey = rule
     ? `hub:routing:${rule.id}`
     : prefillSourceRef
       ? `hub:routing:new:source:${prefillSourceRef}`
       : 'hub:routing:new';
-  const formDraft = useDrawerDraft({ key: draftKey, baseline, value: draft, enabled: open });
-  const close = useDrawerCloseGuard({
-    isDirty: formDraft.isDirty,
-    saving,
+
+  const form = useDrawerForm<RoutingDraft>({
+    draftKey,
+    open,
+    isNew: rule === null,
+    baseline,
+    value: draft,
     nestedDraftKey: DESTINATION_DRAFT_KEY,
+    onInitialize: (initial) => {
+      setDraft(initial);
+      setVersionConflictRule(null);
+      setPreview(null);
+      setPreviewing(false);
+      setPreviewAuditId('');
+      setFiltersOpen(hasExtraConditions(initial));
+      setAllSourcesExplicit(rule !== null && !draftHasSourceConstraint(initial));
+    },
     onClose: () => onOpenChange(false),
-    onDiscard: formDraft.discard,
-    onRetain: formDraft.retain,
+    onSubmit: async () => {
+      if (!hasExplicitSourceChoice(draft, allSourcesExplicit)) {
+        form.setError(t('hub.routing.error.sourceRequired'));
+        if (!focusDrawerField(formRef.current, 'routing-source-all')) {
+          focusFirstInvalid(formRef.current);
+        }
+        return;
+      }
+      const invalid = validateRoutingDraft(draft);
+      if (invalid) {
+        form.setError(
+          t(
+            invalid === 'name'
+              ? 'hub.routing.error.nameRequired'
+              : invalid === 'channel'
+                ? 'hub.routing.error.channelRequired'
+                : invalid === 'template'
+                  ? 'hub.routing.error.templateRequired'
+                  : 'hub.routing.error.priority',
+          ),
+        );
+        if (!focusDrawerField(formRef.current, `routing-${invalid}`)) {
+          focusFirstInvalid(formRef.current);
+        }
+        return;
+      }
+
+      const payload = buildRoutingPayload(draft);
+      const saved = rule
+        ? await hubApi.updateRoutingRule(rule.id, payload)
+        : await hubApi.createRoutingRule(payload);
+      toast.notify({ tone: 'success', title: t('hub.routing.savedToast') });
+      setVersionConflictRule(null);
+      const normalized = toRoutingDraft(saved.rule);
+      setDraft(normalized);
+      form.markSaved(normalized);
+      onSaved(saved.rule);
+    },
+    onError: (err) => {
+      if (err instanceof HubApiError && err.code === 'version_conflict') {
+        const latest = (err.data?.currentRule as RoutingRule | undefined) ?? null;
+        setVersionConflictRule(latest);
+        return null;
+      }
+      return err instanceof Error ? err.message : String(err);
+    },
   });
+  const saving = form.submitting;
 
   useEffect(() => {
     if (!open) {
-      initializedKeyRef.current = null;
       previewRevision.current++;
-      return;
     }
-    if (initializedKeyRef.current === draftKey) return;
-    initializedKeyRef.current = draftKey;
-    const restored = formDraft.restoredValue ?? formDraft.baselineValue;
-    setDraft(restored);
-    setError(null);
-    setVersionConflictRule(null);
-    setPreview(null);
-    setPreviewing(false);
-    setPreviewAuditId('');
-    setFiltersOpen(hasExtraConditions(restored));
-    setAllSourcesExplicit(rule !== null && !draftHasSourceConstraint(restored));
-  }, [open, draftKey, rule, formDraft.baselineValue, formDraft.restoredValue]);
+  }, [open]);
 
   useEffect(() => {
     if (!open) return;
@@ -244,69 +287,40 @@ export function RoutingRuleDrawer({
     }
   };
 
-  const handleSave = async (event: SubmitEvent<HTMLFormElement>) => {
+  const handleSave = (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (saving) return;
-    setError(null);
-    if (!hasExplicitSourceChoice(draft, allSourcesExplicit)) {
-      setError(t('hub.routing.error.sourceRequired'));
-      if (!focusDrawerField(formRef.current, 'routing-source-all')) {
-        focusFirstInvalid(formRef.current);
-      }
-      return;
-    }
-    const invalid = validateRoutingDraft(draft);
-    if (invalid) {
-      setError(
-        t(
-          invalid === 'name'
-            ? 'hub.routing.error.nameRequired'
-            : invalid === 'channel'
-              ? 'hub.routing.error.channelRequired'
-              : invalid === 'template'
-                ? 'hub.routing.error.templateRequired'
-                : 'hub.routing.error.priority',
-        ),
-      );
-      if (!focusDrawerField(formRef.current, `routing-${invalid}`)) {
-        focusFirstInvalid(formRef.current);
-      }
-      return;
-    }
-
-    setSaving(true);
-    try {
-      const payload = buildRoutingPayload(draft);
-      const saved = rule
-        ? await hubApi.updateRoutingRule(rule.id, payload)
-        : await hubApi.createRoutingRule(payload);
-      toast.notify({ tone: 'success', title: t('hub.routing.savedToast') });
-      setVersionConflictRule(null);
-      formDraft.markSaved(toRoutingDraft(saved.rule));
-      onSaved(saved.rule);
-    } catch (err) {
-      if (err instanceof HubApiError && err.code === 'version_conflict') {
-        const latest = (err.data?.currentRule as RoutingRule | undefined) ?? null;
-        setVersionConflictRule(latest);
-      } else {
-        setError(err instanceof Error ? err.message : String(err));
-      }
-    } finally {
-      setSaving(false);
-    }
+    void form.submit();
   };
 
+  const selectedChannels =
+    draft.channels.length > 0 ? draft.channels : draft.channel ? [draft.channel] : [];
+
   return (
-    <Drawer
+    <FormDrawer
       open={open}
-      onOpenChange={(next) => {
-        if (next) onOpenChange(true);
-        else close();
-      }}
+      onOpenChange={onOpenChange}
+      onClose={form.close}
+      formId={ROUTING_FORM_ID}
       saving={saving}
+      submitDisabled={!form.canSubmit || selectedChannels.length === 0}
+      error={form.error}
       title={rule ? t('hub.routing.editRule') : t('hub.routing.add')}
+      footerLeading={
+        rule && onDelete ? (
+          <Button
+            type="button"
+            variant="danger"
+            leadingIcon={<Trash2 className="size-3.5" />}
+            disabled={saving}
+            onClick={onDelete}
+          >
+            {t('common.action.delete')}
+          </Button>
+        ) : undefined
+      }
     >
       <RoutingRuleForm
+        formId={ROUTING_FORM_ID}
         draft={draft}
         patch={patch}
         channels={channels}
@@ -333,24 +347,18 @@ export function RoutingRuleDrawer({
         onRefreshConflict={() => {
           if (versionConflictRule) {
             const next = toRoutingDraft(versionConflictRule);
-            formDraft.markSaved(next);
+            form.markSaved(next);
             setDraft(next);
             setAllSourcesExplicit(!draftHasSourceConstraint(next));
             setVersionConflictRule(null);
-            setError(null);
+            form.setError(null);
           }
         }}
         previewing={previewing}
         preview={preview}
-        saving={saving}
-        error={error}
         formRef={formRef}
-        onSubmit={(event) => {
-          void handleSave(event);
-        }}
-        onClose={close}
-        onDelete={rule ? onDelete : undefined}
+        onSubmit={handleSave}
       />
-    </Drawer>
+    </FormDrawer>
   );
 }

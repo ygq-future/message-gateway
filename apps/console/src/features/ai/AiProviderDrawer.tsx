@@ -6,18 +6,16 @@ import {
 import { useEffect, useMemo, useRef, useState, type SubmitEvent } from 'react';
 import {
   Button,
-  Drawer,
+  FormDrawer,
   FormField,
   Input,
   SecretInput,
   Select,
-  StickyFormActions,
   Switch,
   Textarea,
   focusDrawerField,
   focusFirstInvalid,
-  useDrawerCloseGuard,
-  useDrawerDraft,
+  useDrawerForm,
   useI18n,
   useToast,
 } from '@mg/ui';
@@ -32,6 +30,8 @@ import {
 } from './ai-provider-model';
 import { hubApi, type AiProviderAdmin } from '../../api';
 import { ProxyFields } from '../../shared/ProxyFields';
+
+const PROVIDER_FORM_ID = 'ai-provider-form';
 
 /** Field ids the drawer focuses when validation fails. */
 const FIELD_IDS = {
@@ -56,36 +56,56 @@ export function AiProviderDrawer({ open, provider, onOpenChange, onSaved }: AiPr
   const { t } = useI18n();
   const toast = useToast();
   const [draft, setDraft] = useState<ProviderDraft>(() => toProviderDraft(provider));
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   const [models, setModels] = useState<string[]>([]);
   const [modelsLoading, setModelsLoading] = useState(false);
   const [modelsError, setModelsError] = useState<string | null>(null);
   const [globalProxyUrl, setGlobalProxyUrl] = useState<string | null>(null);
   const formRef = useRef<HTMLFormElement>(null);
-  const initializedKeyRef = useRef<string | null>(null);
 
   const draftKey = provider ? `hub:ai-provider:${provider.id}` : 'hub:ai-provider:new';
   const baseline = useMemo(() => toProviderDraft(provider), [provider]);
-  const formDraft = useDrawerDraft({ key: draftKey, baseline, value: draft, enabled: open });
-  const close = useDrawerCloseGuard({
-    isDirty: formDraft.isDirty,
-    saving,
-    onClose: () => onOpenChange(false),
-    onDiscard: formDraft.discard,
-    onRetain: formDraft.retain,
-  });
 
-  useEffect(() => {
-    if (!open) {
-      initializedKeyRef.current = null;
-      return;
-    }
-    if (initializedKeyRef.current === draftKey) return;
-    initializedKeyRef.current = draftKey;
-    setDraft(formDraft.restoredValue ?? formDraft.baselineValue);
-    setError(null);
-  }, [open, draftKey, formDraft.baselineValue, formDraft.restoredValue]);
+  const fail = (message: string, fieldId: string) => {
+    form.setError(message);
+    if (!focusDrawerField(formRef.current, fieldId)) focusFirstInvalid(formRef.current);
+  };
+
+  const form = useDrawerForm<ProviderDraft>({
+    draftKey,
+    open,
+    isNew: provider === null,
+    baseline,
+    value: draft,
+    onInitialize: (initial) => {
+      setDraft(initial);
+    },
+    onClose: () => onOpenChange(false),
+    onSubmit: async () => {
+      const invalid = validateProviderDraft(draft, { isNew: provider === null });
+      if (invalid) {
+        const message =
+          invalid.errorKey === 'hub.ai.error.timeoutRange'
+            ? t(invalid.errorKey, {
+                min: AI_LIMITS.minTimeoutMs / 1000,
+                max: AI_LIMITS.maxTimeoutMs / 1000,
+              })
+            : t(invalid.errorKey);
+        fail(message, FIELD_IDS[invalid.field]);
+        return;
+      }
+      const payload = toProviderPayload(draft);
+      const saved = provider
+        ? await hubApi.updateAiProvider(provider.id, payload)
+        : await hubApi.createAiProvider({ ...payload, apiKey: draft.apiKey.trim() });
+      toast.notify({ tone: 'success', title: t('hub.ai.savedToast') });
+      const normalized = toProviderDraft(saved.provider);
+      setDraft(normalized);
+      form.markSaved(normalized);
+      onSaved(saved.provider);
+    },
+  });
+  const saving = form.submitting;
+  const setError = form.setError;
 
   useEffect(() => {
     if (!open) return;
@@ -101,7 +121,7 @@ export function AiProviderDrawer({ open, provider, onOpenChange, onSaved }: AiPr
     return () => {
       active = false;
     };
-  }, [open]);
+  }, [open, setError]);
 
   const patch = (next: Partial<ProviderDraft>) => setDraft((prev) => ({ ...prev, ...next }));
   const canFetchModels = canFetchProviderModels(draft, provider);
@@ -144,42 +164,9 @@ export function AiProviderDrawer({ open, provider, onOpenChange, onSaved }: AiPr
     }
   };
 
-  const fail = (message: string, fieldId: string) => {
-    setError(message);
-    if (!focusDrawerField(formRef.current, fieldId)) focusFirstInvalid(formRef.current);
-  };
-
-  const handleSave = async (event: SubmitEvent<HTMLFormElement>) => {
+  const handleSave = (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (saving) return;
-    setError(null);
-    const invalid = validateProviderDraft(draft, { isNew: provider === null });
-    if (invalid) {
-      const message =
-        invalid.errorKey === 'hub.ai.error.timeoutRange'
-          ? t(invalid.errorKey, {
-              min: AI_LIMITS.minTimeoutMs / 1000,
-              max: AI_LIMITS.maxTimeoutMs / 1000,
-            })
-          : t(invalid.errorKey);
-      fail(message, FIELD_IDS[invalid.field]);
-      return;
-    }
-
-    setSaving(true);
-    try {
-      const payload = toProviderPayload(draft);
-      const saved = provider
-        ? await hubApi.updateAiProvider(provider.id, payload)
-        : await hubApi.createAiProvider({ ...payload, apiKey: draft.apiKey.trim() });
-      toast.notify({ tone: 'success', title: t('hub.ai.savedToast') });
-      formDraft.markSaved();
-      onSaved(saved.provider);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setSaving(false);
-    }
+    void form.submit();
   };
 
   const modelValues =
@@ -194,21 +181,21 @@ export function AiProviderDrawer({ open, provider, onOpenChange, onSaved }: AiPr
   ];
 
   return (
-    <Drawer
+    <FormDrawer
       open={open}
-      onOpenChange={(next) => {
-        if (next) onOpenChange(true);
-        else close();
-      }}
+      onOpenChange={onOpenChange}
+      onClose={form.close}
+      formId={PROVIDER_FORM_ID}
       saving={saving}
+      submitDisabled={!form.canSubmit}
+      error={form.error}
       title={provider ? t('hub.ai.editProvider') : t('hub.ai.add')}
     >
       <form
+        id={PROVIDER_FORM_ID}
         ref={formRef}
         className="flex flex-col gap-3.5"
-        onSubmit={(event) => {
-          void handleSave(event);
-        }}
+        onSubmit={handleSave}
       >
         <FormField label={t('hub.ai.field.name')} htmlFor="ai-provider-name" required>
           {({ id }) => (
@@ -351,20 +338,7 @@ export function AiProviderDrawer({ open, provider, onOpenChange, onSaved }: AiPr
           onCheckedChange={(checked) => patch({ enabled: checked })}
           label={t('hub.ai.field.enabled')}
         />
-        {error ? (
-          <p role="alert" className="text-xs text-danger">
-            {error}
-          </p>
-        ) : null}
-        <StickyFormActions>
-          <Button type="button" variant="outline" onClick={close} disabled={saving}>
-            {t('common.action.cancel')}
-          </Button>
-          <Button type="submit" loading={saving}>
-            {t('common.action.save')}
-          </Button>
-        </StickyFormActions>
       </form>
-    </Drawer>
+    </FormDrawer>
   );
 }

@@ -1,21 +1,18 @@
 import { useDestinationColumns } from '../features/routing/destination-columns';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ChannelAliasSummary, PushProviderType } from '@mg/shared/contracts';
 import {
   Badge,
   Button,
   Select,
   ConfirmDialog,
-  Drawer,
+  FormDrawer,
   FormField,
   Input,
   PageHeader,
   ResponsiveTable,
-  StickyFormActions,
   Tabs,
-  useDrawerCloseGuard,
-  useDrawerDraft,
-  readDrawerDraft,
+  useDrawerForm,
   useI18n,
   useToast,
 } from '@mg/ui';
@@ -26,6 +23,9 @@ import { ProviderAccountDrawer } from '../features/chat/ProviderAccountDrawer';
 import { BotDestinationsPanel } from '../features/destination/BotDestinationsPanel';
 import { DestinationQuickWizard } from '../features/destination/DestinationQuickWizard';
 import { buildDestinationOptions } from '../features/routing/selection';
+
+const RENAME_FORM_ID = 'destination-rename-form';
+const GROUP_FORM_ID = 'destination-group-form';
 
 export function DestinationsPage() {
   const { t } = useI18n();
@@ -50,7 +50,6 @@ export function DestinationsPage() {
 
   const [renameTarget, setRenameTarget] = useState<ChannelAliasSummary | null>(null);
   const [renameValue, setRenameValue] = useState('');
-  const [renameSaving, setRenameSaving] = useState(false);
 
   const [groupDrawerOpen, setGroupDrawerOpen] = useState(false);
   const [editingGroup, setEditingGroup] = useState<ChannelAliasSummary | null>(null);
@@ -60,7 +59,6 @@ export function DestinationsPage() {
     name: '',
     members: [],
   });
-  const [groupSaving, setGroupSaving] = useState(false);
 
   const loadAll = useCallback(async () => {
     try {
@@ -112,12 +110,29 @@ export function DestinationsPage() {
     ? `hub:dest-rename:${renameTarget.id ?? renameTarget.alias}`
     : 'hub:dest-rename:closed';
   const renameBaseline = useMemo(() => ({ name: renameTarget?.displayName ?? '' }), [renameTarget]);
-  const renameDraft = useDrawerDraft({
-    key: renameKey,
+  const renameForm = useDrawerForm({
+    draftKey: renameKey,
+    open: renameTarget !== null,
+    isNew: false,
     baseline: renameBaseline,
     value: { name: renameValue },
-    enabled: renameTarget !== null,
+    onInitialize: (initial) => setRenameValue(initial.name),
+    onClose: () => setRenameTarget(null),
+    onSubmit: async () => {
+      if (!renameTarget?.id || !renameValue.trim()) return;
+      const updated = await hubApi.updateDestination(renameTarget.id, {
+        displayName: renameValue.trim(),
+      });
+      renameForm.markSaved({ name: updated.destination.displayName });
+      setRenameTarget(null);
+      await loadAll();
+    },
+    onError: (err) => {
+      toast.notify({ tone: 'error', title: err instanceof Error ? err.message : String(err) });
+      return null;
+    },
   });
+
   const groupKey = editingGroup
     ? `hub:dest-group:${editingGroup.id ?? editingGroup.alias}`
     : 'hub:dest-group:new';
@@ -129,30 +144,39 @@ export function DestinationsPage() {
     () => ({ name: groupName, members: [...groupMembers].sort() }),
     [groupName, groupMembers],
   );
-  const groupDraft = useDrawerDraft({
-    key: groupKey,
+  const groupForm = useDrawerForm({
+    draftKey: groupKey,
+    open: groupDrawerOpen,
+    isNew: editingGroup === null,
     baseline: groupBaselineValue,
     value: groupValue,
-    enabled: groupDrawerOpen,
-  });
-  const [openedRenameKey, setOpenedRenameKey] = useState(renameKey);
-  if (openedRenameKey !== renameKey) {
-    setOpenedRenameKey(renameKey);
-    if (renameDraft.restoredValue) setRenameValue(renameDraft.restoredValue.name);
-  }
-  const closeRename = useDrawerCloseGuard({
-    isDirty: renameDraft.isDirty,
-    saving: renameSaving,
-    onClose: () => setRenameTarget(null),
-    onDiscard: renameDraft.discard,
-    onRetain: renameDraft.retain,
-  });
-  const closeGroup = useDrawerCloseGuard({
-    isDirty: groupDraft.isDirty,
-    saving: groupSaving,
+    onInitialize: (initial) => {
+      setGroupName(initial.name);
+      setGroupMembers(initial.members);
+    },
     onClose: () => setGroupDrawerOpen(false),
-    onDiscard: groupDraft.discard,
-    onRetain: groupDraft.retain,
+    onSubmit: async () => {
+      if (!groupName.trim() || groupMembers.length === 0) return;
+      if (editingGroup?.id) {
+        await hubApi.updateDestinationGroup(editingGroup.id, {
+          displayName: groupName.trim(),
+          memberAliases: groupMembers,
+        });
+      } else {
+        await hubApi.createDestinationGroup({
+          displayName: groupName.trim(),
+          enabled: true,
+          memberAliases: groupMembers,
+        });
+      }
+      groupForm.markSaved({ name: groupName.trim(), members: [...groupMembers].sort() });
+      setGroupDrawerOpen(false);
+      await loadAll();
+    },
+    onError: (err) => {
+      toast.notify({ tone: 'error', title: err instanceof Error ? err.message : String(err) });
+      return null;
+    },
   });
 
   const testPush = async (dest: ChannelAliasSummary) => {
@@ -189,8 +213,11 @@ export function DestinationsPage() {
     }
   };
 
+  const toggleInFlightRef = useRef(new Set<string>());
+
   const toggleEnabled = async (dest: ChannelAliasSummary, enabled: boolean) => {
-    if (!dest.id) return;
+    if (!dest.id || toggleInFlightRef.current.has(dest.id) || enabled === dest.enabled) return;
+    toggleInFlightRef.current.add(dest.id);
     setBusyId(dest.id);
     try {
       const fn = dest.kind === 'group' ? hubApi.updateDestinationGroup : hubApi.updateDestination;
@@ -199,6 +226,7 @@ export function DestinationsPage() {
     } catch (err) {
       toast.notify({ tone: 'error', title: err instanceof Error ? err.message : String(err) });
     } finally {
+      toggleInFlightRef.current.delete(dest.id);
       setBusyId(null);
     }
   };
@@ -215,21 +243,6 @@ export function DestinationsPage() {
       toast.notify({ tone: 'error', title: err instanceof Error ? err.message : String(err) });
     } finally {
       setDeleteBusy(false);
-    }
-  };
-
-  const submitRename = async () => {
-    if (!renameTarget?.id || !renameValue.trim()) return;
-    setRenameSaving(true);
-    try {
-      await hubApi.updateDestination(renameTarget.id, { displayName: renameValue.trim() });
-      renameDraft.markSaved();
-      setRenameTarget(null);
-      await loadAll();
-    } catch (err) {
-      toast.notify({ tone: 'error', title: err instanceof Error ? err.message : String(err) });
-    } finally {
-      setRenameSaving(false);
     }
   };
 
@@ -254,39 +267,10 @@ export function DestinationsPage() {
         .map((dest) => dest.alias);
     }
     setEditingGroup(group);
-    const restored = readDrawerDraft<typeof groupBaseline>(
-      group ? `hub:dest-group:${group.id ?? group.alias}` : 'hub:dest-group:new',
-    );
-    setGroupName(restored?.name ?? baselineName);
-    setGroupMembers(restored?.members ?? baselineMembers);
     setGroupBaseline({ name: baselineName, members: baselineMembers });
+    setGroupName(baselineName);
+    setGroupMembers(baselineMembers);
     setGroupDrawerOpen(true);
-  };
-
-  const saveGroup = async () => {
-    if (!groupName.trim() || groupMembers.length === 0) return;
-    setGroupSaving(true);
-    try {
-      if (editingGroup?.id) {
-        await hubApi.updateDestinationGroup(editingGroup.id, {
-          displayName: groupName.trim(),
-          memberAliases: groupMembers,
-        });
-      } else {
-        await hubApi.createDestinationGroup({
-          displayName: groupName.trim(),
-          enabled: true,
-          memberAliases: groupMembers,
-        });
-      }
-      groupDraft.markSaved();
-      setGroupDrawerOpen(false);
-      await loadAll();
-    } catch (err) {
-      toast.notify({ tone: 'error', title: err instanceof Error ? err.message : String(err) });
-    } finally {
-      setGroupSaving(false);
-    }
   };
 
   const { groupColumns } = useDestinationColumns({
@@ -463,16 +447,23 @@ export function DestinationsPage() {
         }}
       />
 
-      <Drawer
+      <FormDrawer
         open={groupDrawerOpen}
-        onOpenChange={(next) => {
-          if (next) setGroupDrawerOpen(true);
-          else closeGroup();
-        }}
-        saving={groupSaving}
+        onOpenChange={setGroupDrawerOpen}
+        onClose={groupForm.close}
+        formId={GROUP_FORM_ID}
+        saving={groupForm.submitting}
+        submitDisabled={!groupForm.canSubmit || !groupName.trim() || groupMembers.length === 0}
         title={editingGroup ? t('hub.dest.editGroup') : t('hub.dest.createGroup')}
       >
-        <div className="flex flex-col gap-3">
+        <form
+          id={GROUP_FORM_ID}
+          className="flex flex-col gap-3"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void groupForm.submit();
+          }}
+        >
           <FormField label={t('hub.dest.group.name')} required>
             {({ id }) => (
               <Input id={id} value={groupName} onChange={(e) => setGroupName(e.target.value)} />
@@ -487,61 +478,40 @@ export function DestinationsPage() {
                 options={buildDestinationOptions(destinations, t)}
                 value={groupMembers}
                 onValueChange={setGroupMembers}
-                disabled={groupSaving}
+                disabled={groupForm.submitting}
                 aria-label={t('hub.dest.group.members')}
               />
             )}
           </FormField>
-          <StickyFormActions>
-            <Button type="button" variant="outline" onClick={closeGroup}>
-              {t('common.action.cancel')}
-            </Button>
-            <Button
-              type="button"
-              variant="primary"
-              loading={groupSaving}
-              disabled={!groupName.trim() || groupMembers.length === 0}
-              onClick={() => {
-                void saveGroup();
-              }}
-            >
-              {t('common.action.save')}
-            </Button>
-          </StickyFormActions>
-        </div>
-      </Drawer>
+        </form>
+      </FormDrawer>
 
-      <Drawer
+      <FormDrawer
         open={renameTarget !== null}
         onOpenChange={(open) => {
-          if (!open) closeRename();
+          if (!open) renameForm.close();
         }}
-        saving={renameSaving}
+        onClose={renameForm.close}
+        formId={RENAME_FORM_ID}
+        saving={renameForm.submitting}
+        submitDisabled={!renameForm.canSubmit || !renameValue.trim()}
         title={t('hub.dest.action.rename')}
       >
-        <div className="flex flex-col gap-3">
+        <form
+          id={RENAME_FORM_ID}
+          className="flex flex-col gap-3"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void renameForm.submit();
+          }}
+        >
           <FormField label={t('hub.dest.col.name')} required>
             {({ id }) => (
               <Input id={id} value={renameValue} onChange={(e) => setRenameValue(e.target.value)} />
             )}
           </FormField>
-          <StickyFormActions>
-            <Button type="button" variant="outline" onClick={closeRename}>
-              {t('common.action.cancel')}
-            </Button>
-            <Button
-              type="button"
-              variant="primary"
-              loading={renameSaving}
-              onClick={() => {
-                void submitRename();
-              }}
-            >
-              {t('common.action.save')}
-            </Button>
-          </StickyFormActions>
-        </div>
-      </Drawer>
+        </form>
+      </FormDrawer>
 
       <ConfirmDialog
         open={deleting !== null}

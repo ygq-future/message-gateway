@@ -146,17 +146,24 @@ export function updateGatewaySettings(
 
   const tx = handle.client.transaction(() => {
     for (const [key, value] of entries) {
+      const valueJson = JSON.stringify(value);
+      const existing = handle.db
+        .select({ valueJson: systemSettings.valueJson })
+        .from(systemSettings)
+        .where(eq(systemSettings.key, key))
+        .get();
+      if (existing && existing.valueJson === valueJson) continue;
       handle.db
         .insert(systemSettings)
         .values({
           key,
-          valueJson: JSON.stringify(value),
+          valueJson,
           updatedAt: nowIso,
         })
         .onConflictDoUpdate({
           target: systemSettings.key,
           set: {
-            valueJson: JSON.stringify(value),
+            valueJson,
             updatedAt: nowIso,
           },
         })

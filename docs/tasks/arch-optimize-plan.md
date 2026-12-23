@@ -24,14 +24,12 @@
 
 ---
 
-## 2. 待确认决策项（执行前确认）
+## 2. 已确认决策项
 
-1. **未修改表单点击保存的交互策略**：
-   - **选项 A（推荐）**：编辑态无修改时**禁用保存按钮** + 提交函数内部双保险短路不发请求；新建态允许提交。
-   - **选项 B**：保存按钮保持可点，无修改点击时直接静默收起抽屉（或提示“无变更”）且不发请求。
-2. **前端零调用的旧 Chat 底层 CRUD 接口处置**（`apps/server/src/chat/routes/admin-channels.ts` 中的 `GET/POST/PATCH /api/channels`、`GET/POST/PATCH/DELETE /api/bindings*`、`POST /api/bindings/:id/switch-provider` 及 `apps/server/src/chat/destinations.ts:806-1009` 的 `switchBindingProvider`，合计约 **520 行**）：
-   - **移除**（与旧仪表盘路由一同清理，仅保留前端实际使用的 `/api/chat/destinations*`、`/api/chat/destination-groups*`、`GET /api/chat/channels`、`DELETE /api/chat/channels/:id`）；或
-   - **保留**（为未来外部 API 或高级能力预留）。
+1. **未修改表单点击保存的交互策略 → 选定方案 A**：
+   - 编辑态无修改时**禁用保存按钮** + 提交函数内部双保险短路（`!dirty` 直接返回，不发起接口请求、不触发写库）；新建态允许正常提交。
+2. **前端零调用的旧 Chat 底层 CRUD 接口处置 → 选定移除**：
+   - 一并移除 `apps/server/src/chat/routes/admin-channels.ts` 中零调用的 `GET/POST/PATCH /api/channels`、`GET/POST/PATCH/DELETE /api/bindings*`、`POST /api/bindings/:id/switch-provider` 及 `apps/server/src/chat/destinations.ts:806-1009` 的 `switchBindingProvider`（约 **520 行**），仅保留前端实际使用的 `/api/chat/destinations*`、`/api/chat/destination-groups*`、`GET /api/chat/channels`、`DELETE /api/chat/channels/:id`。
 
 ---
 
@@ -129,7 +127,7 @@ flowchart LR
 
 ### Phase 2：彻底清除「历史 4 服务拆分」残留的后端进程内边界（`Strong`）
 
-> 预计净减代码量：**~950–1,100 行**（若一并移除 0 调用的底层 `/channels` & `/bindings` CRUD 则达 **~1,500 行**）；同时启动减少 3 次迁移执行、运行期减少 2 条 SQLite 连接、每封邮件减少 2 次写事务。
+> 预计净减代码量：**~1,450–1,600 行**（含已确认移除的 0 调用旧仪表盘路由与底层 `/channels` & `/bindings` CRUD）；同时启动减少 3 次迁移执行、运行期减少 2 条 SQLite 连接、每封邮件减少 2 次写事务。
 
 ```mermaid
 flowchart LR
@@ -154,12 +152,12 @@ flowchart LR
   - `apps/server/src/{index,database,hub-app,runtime}.ts`
   - `apps/server/src/{db,mail/db,chat/db}/index.ts`、`apps/server/src/mail/db/schema.ts`、`apps/server/src/{mail,chat}/index.ts`
   - `apps/server/src/mail/outbox/{worker,status}.ts`、`apps/server/src/ingress/internal-mail.ts`
-  - `apps/server/src/chat/routes/admin-operations.ts`、`apps/server/src/mail/routes/admin-operations.ts`、（可选）`apps/server/src/chat/routes/admin-channels.ts` & `apps/server/src/chat/destinations.ts`
+  - `apps/server/src/chat/routes/admin-operations.ts`、`apps/server/src/mail/routes/admin-operations.ts`、`apps/server/src/chat/routes/admin-channels.ts`、`apps/server/src/chat/destinations.ts`
 - **关键改动**：
   1. **单一 SQLite 连接**：`openAppDatabase(dbPath)` 启动时只开一次库、跑一次迁移、共享单一连接句柄给 Hub/Mail/Chat（保持单元测试传入 `:memory:` 独立初始化的能力）；清理零调用的 `mail_collector_system_settings` 代码引用（保留历史表兼容）。
   2. **收敛进程内假异步 Port**：移除 `ChatGatewayPort`/`MailSourcePort` 的 `Promise.resolve` 包装、重复 `pushDispatchResponseSchema.parse` 及不可能发生的 `gatewayState.online = false` 死分支（测试保留最小注入点）。
   3. **简化 Mail→Hub 出队协议**：**保留 `push_outbox` 表与 `PushOutboxWorker` 异步解耦及 `generation > 0` 手动重放语义**；删除假 HTTP headers、HTTP 状态码映射、`reserveDispatchAttempt` 预占与 `markHubLegacyAccepted` 写入（读取旧库记录时仍兼容识别 `'legacy'`），将每封邮件的 3 次写事务 + 回查 `findEventAudit` 收敛为 1 次原子完成更新。
-  4. **原生 Hono 路由挂载 + 清理零调用旧仪表盘路由**：用 `app.route('/api/mail', ...)` / `app.route('/api/chat', ...)` 替代 `new Request(url, c.req.raw)` 克隆转发；删除前端与脚本 0 调用的旧独立服务路由（`GET /api/chat/{overview,deliveries,deliveries/:id,quotas}`、`GET /api/mail/{overview,outbox}`，约 415 行）；按决策 #2 处置底层 `/channels` & `/bindings` CRUD 与 `switchBindingProvider`（约 520 行）。
+  4. **原生 Hono 路由挂载 + 清理零调用旧路由**：用 `app.route('/api/mail', ...)` / `app.route('/api/chat', ...)` 替代 `new Request(url, c.req.raw)` 克隆转发；删除前端与脚本 0 调用的旧独立服务路由（`GET /api/chat/{overview,deliveries,deliveries/:id,quotas}`、`GET /api/mail/{overview,outbox}`，约 415 行），并移除已确认淘汰的底层 `/channels`（`GET/:id`, `POST`, `PATCH`）、`/bindings*` CRUD 及 `switchBindingProvider`（约 520 行）。
 
 ---
 
@@ -215,7 +213,7 @@ flowchart LR
 
 ### 进度清单
 
-- [ ] **Phase 1**：统一前后端表单脏检、无变更不落库、防重提交与写操作幂等（含 3 处顺带 Bug 修复及行为测试）
+- [x] **Phase 1**：统一前后端表单脏检、无变更不落库、防重提交与写操作幂等（含 3 处顺带 Bug 修复及行为测试）
 - [ ] **Phase 2**：单 SQLite 连接、去进程内假异步 Port、简化 Mail→Hub 出队协议、Hono 原生路由挂载与旧路由清理
 - [ ] **Phase 3**：契约上提 `@mg/shared/contracts`、合并前端三套旧 API 客户端、删除 `ProvidersPage.tsx` 及孤立 i18n key
 - [ ] **Phase 4**：共享路由校验 Helper、声明式备份分段表 + AAD SSOT、共享 Worker/Provider 底座

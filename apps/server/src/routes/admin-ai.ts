@@ -310,12 +310,15 @@ export function registerAdminAiRoutes(app: Hono, runtime: WebhookHubRuntime): vo
     const touchesProxy = parsed.data.proxyMode !== undefined || parsed.data.proxyUrl !== undefined;
     const enabling = parsed.data.enabled === true;
     if (runtime.proxyMonitor && existingProvider && (touchesProxy || enabling)) {
-      const targetMode = parsed.data.proxyMode ?? existingProvider.proxyMode ?? 'inherit';
+      const existingMode = existingProvider.proxyMode ?? 'inherit';
+      const targetMode = parsed.data.proxyMode ?? existingMode;
       const targetUrl =
         parsed.data.proxyUrl !== undefined
           ? preserveRedactedProxyUrl(parsed.data.proxyUrl, existingProvider.proxyUrl)
           : existingProvider.proxyUrl;
-      if (targetMode === 'custom' && targetUrl) {
+      const proxyChanged = targetMode !== existingMode || targetUrl !== existingProvider.proxyUrl;
+      const newlyEnabling = enabling && !existingProvider.enabled;
+      if (targetMode === 'custom' && targetUrl && (proxyChanged || newlyEnabling)) {
         const proxyCheck = await checkEffectiveProxy({
           proxyMode: 'custom',
           customProxyUrl: targetUrl,

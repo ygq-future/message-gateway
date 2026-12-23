@@ -1,20 +1,18 @@
 import { ProxyFields } from '../../shared/ProxyFields';
-import { useEffect, useMemo, useRef, useState, type SubmitEvent } from 'react';
+import { useMemo, useRef, useState, type SubmitEvent } from 'react';
 import type { PushProviderType } from '@mg/shared/contracts';
 import {
   Button,
-  Drawer,
+  FormDrawer,
   FormField,
   Input,
   PASSWORD_MANAGER_IGNORE,
   SecretInput,
   Select,
-  StickyFormActions,
   Switch,
   focusDrawerField,
   focusFirstInvalid,
-  useDrawerCloseGuard,
-  useDrawerDraft,
+  useDrawerForm,
   useI18n,
 } from '@mg/ui';
 import { hubApi } from '../../api';
@@ -24,6 +22,8 @@ import {
   isValidProviderProxyUrl,
   providerProxyModeOf,
 } from '../../api/chat';
+
+const PROVIDER_ACCOUNT_FORM_ID = 'provider-account-form';
 
 export interface ProviderAccountDrawerProps {
   open: boolean;
@@ -53,12 +53,10 @@ export function ProviderAccountDrawer({
   const [formProxyMode, setFormProxyMode] = useState<ProviderProxyMode>('inherit');
   const [formProxyUrl, setFormProxyUrl] = useState('');
   const [formEnabled, setFormEnabled] = useState(true);
-  const [saving, setSaving] = useState(false);
   const [verifying, setVerifying] = useState(false);
+  const verifyInFlightRef = useRef(false);
   const [verifyMessage, setVerifyMessage] = useState<{ ok: boolean; text: string } | null>(null);
-  const [formError, setFormError] = useState<string | null>(null);
   const formRef = useRef<HTMLFormElement>(null);
-  const initializedKeyRef = useRef<string | null>(null);
 
   const draftKey = editingAccount
     ? `gateway:provider-account:${editingAccount.id}`
@@ -120,41 +118,115 @@ export function ProviderAccountDrawer({
       formEnabled,
     ],
   );
-  const formDraft = useDrawerDraft({ key: draftKey, baseline, value, enabled: open });
-  const close = useDrawerCloseGuard({
-    isDirty: formDraft.isDirty,
-    saving,
+  const form = useDrawerForm({
+    draftKey,
+    open,
+    isNew: editingAccount === null,
+    baseline,
+    value,
+    onInitialize: (initial) => {
+      setFormType(initial.type);
+      setFormName(initial.name);
+      setFormAppId(initial.appId);
+      setFormAppSecret(initial.appSecret);
+      setFormSandbox(initial.sandbox);
+      setFormBotToken(initial.botToken);
+      setFormApiBaseUrl(initial.apiBaseUrl);
+      setFormProxyMode(initial.proxyMode as ProviderProxyMode);
+      setFormProxyUrl(initial.proxyUrl);
+      setFormEnabled(initial.enabled);
+      setVerifyMessage(null);
+    },
     onClose: () => onOpenChange(false),
-    onDiscard: formDraft.discard,
-    onRetain: formDraft.retain,
-  });
+    onSubmit: async () => {
+      if (!formName.trim()) {
+        if (!focusDrawerField(formRef.current, 'provider-account-name')) {
+          focusFirstInvalid(formRef.current);
+        }
+        return;
+      }
+      if (formType === 'qq_official' && !formAppId.trim()) {
+        if (!focusDrawerField(formRef.current, 'provider-account-app-id')) {
+          focusFirstInvalid(formRef.current);
+        }
+        return;
+      }
+      if (!editingAccount && formType === 'qq_official' && !formAppSecret.trim()) {
+        if (!focusDrawerField(formRef.current, 'provider-account-app-secret')) {
+          focusFirstInvalid(formRef.current);
+        }
+        return;
+      }
+      if (!editingAccount && formType === 'telegram' && !formBotToken.trim()) {
+        if (!focusDrawerField(formRef.current, 'provider-account-bot-token')) {
+          focusFirstInvalid(formRef.current);
+        }
+        return;
+      }
+      if (formProxyMode === 'custom' && !isValidProviderProxyUrl(formProxyUrl)) {
+        form.setError(t('gateway.providers.proxyUrlInvalid'));
+        if (!focusDrawerField(formRef.current, 'provider-account-proxy-url')) {
+          focusFirstInvalid(formRef.current);
+        }
+        return;
+      }
+      const config: Record<string, unknown> =
+        formType === 'qq_official'
+          ? {
+              appId: formAppId.trim(),
+              sandbox: formSandbox,
+              ...(formApiBaseUrl.trim() ? { apiBaseUrl: formApiBaseUrl.trim() } : {}),
+            }
+          : {
+              ...(formApiBaseUrl.trim() ? { apiBaseUrl: formApiBaseUrl.trim() } : {}),
+            };
+      const secret: Record<string, unknown> =
+        formType === 'qq_official'
+          ? { appSecret: formAppSecret.trim() }
+          : { botToken: formBotToken.trim() };
+      const proxy = buildProviderProxyPayload(formProxyMode, formProxyUrl);
 
-  useEffect(() => {
-    if (!open) {
-      initializedKeyRef.current = null;
-      return;
-    }
-    if (initializedKeyRef.current === draftKey) return;
-    initializedKeyRef.current = draftKey;
-    const restored = formDraft.restoredValue;
-    setFormType(restored?.type ?? formDraft.baselineValue.type);
-    setFormName(restored?.name ?? formDraft.baselineValue.name);
-    setFormAppId(restored?.appId ?? formDraft.baselineValue.appId);
-    setFormAppSecret(restored?.appSecret ?? formDraft.baselineValue.appSecret);
-    setFormSandbox(restored?.sandbox ?? formDraft.baselineValue.sandbox);
-    setFormBotToken(restored?.botToken ?? formDraft.baselineValue.botToken);
-    setFormApiBaseUrl(restored?.apiBaseUrl ?? formDraft.baselineValue.apiBaseUrl);
-    setFormProxyMode(
-      (restored?.proxyMode ?? formDraft.baselineValue.proxyMode) as ProviderProxyMode,
-    );
-    setFormProxyUrl(restored?.proxyUrl ?? formDraft.baselineValue.proxyUrl);
-    setFormEnabled(restored?.enabled ?? formDraft.baselineValue.enabled);
-    setFormError(null);
-    setVerifyMessage(null);
-  }, [open, draftKey, formDraft.baselineValue, formDraft.restoredValue]);
+      if (editingAccount) {
+        const res = await gatewayApi.updateProvider(editingAccount.id, {
+          name: formName.trim(),
+          enabled: formEnabled,
+          config,
+          secret,
+          ...proxy,
+        });
+        const acc = res.account;
+        form.markSaved({
+          type: acc.providerType,
+          name: acc.name,
+          appId: typeof acc.config.appId === 'string' ? acc.config.appId : '',
+          appSecret: '',
+          sandbox: Boolean(acc.config.sandbox),
+          botToken: '',
+          apiBaseUrl: typeof acc.config.apiBaseUrl === 'string' ? acc.config.apiBaseUrl : '',
+          proxyMode: providerProxyModeOf(acc),
+          proxyUrl: acc.proxyUrl ?? '',
+          enabled: acc.enabled,
+        });
+      } else {
+        await gatewayApi.createProvider({
+          providerType: formType,
+          name: formName.trim(),
+          enabled: formEnabled,
+          config,
+          secret,
+          ...proxy,
+        });
+        form.markSaved();
+      }
+      await onSaved();
+      onOpenChange(false);
+    },
+  });
+  const saving = form.submitting;
+  const setFormError = form.setError;
 
   const handleVerifyBeforeSave = async () => {
-    if (verifying || saving) return;
+    if (verifyInFlightRef.current || form.isInFlight()) return;
     setFormError(null);
     setVerifyMessage(null);
     if (formType === 'qq_official' && !formAppId.trim()) {
@@ -166,6 +238,7 @@ export function ProviderAccountDrawer({
       focusDrawerField(formRef.current, 'provider-account-proxy-url');
       return;
     }
+    verifyInFlightRef.current = true;
     setVerifying(true);
     try {
       const config: Record<string, unknown> =
@@ -233,110 +306,47 @@ export function ProviderAccountDrawer({
     } catch (err) {
       setVerifyMessage({ ok: false, text: err instanceof Error ? err.message : String(err) });
     } finally {
+      verifyInFlightRef.current = false;
       setVerifying(false);
     }
   };
 
-  const handleSubmit = async (e: SubmitEvent<HTMLFormElement>) => {
+  const handleSubmit = (e: SubmitEvent<HTMLFormElement>) => {
     e.preventDefault();
-    if (saving) return;
-    setFormError(null);
-    if (!formName.trim()) {
-      if (!focusDrawerField(formRef.current, 'provider-account-name')) {
-        focusFirstInvalid(formRef.current);
-      }
-      return;
-    }
-    if (formType === 'qq_official' && !formAppId.trim()) {
-      if (!focusDrawerField(formRef.current, 'provider-account-app-id')) {
-        focusFirstInvalid(formRef.current);
-      }
-      return;
-    }
-    if (!editingAccount && formType === 'qq_official' && !formAppSecret.trim()) {
-      if (!focusDrawerField(formRef.current, 'provider-account-app-secret')) {
-        focusFirstInvalid(formRef.current);
-      }
-      return;
-    }
-    if (!editingAccount && formType === 'telegram' && !formBotToken.trim()) {
-      if (!focusDrawerField(formRef.current, 'provider-account-bot-token')) {
-        focusFirstInvalid(formRef.current);
-      }
-      return;
-    }
-    if (formProxyMode === 'custom' && !isValidProviderProxyUrl(formProxyUrl)) {
-      setFormError(t('gateway.providers.proxyUrlInvalid'));
-      if (!focusDrawerField(formRef.current, 'provider-account-proxy-url')) {
-        focusFirstInvalid(formRef.current);
-      }
-      return;
-    }
-    setSaving(true);
-    try {
-      const config: Record<string, unknown> =
-        formType === 'qq_official'
-          ? {
-              appId: formAppId.trim(),
-              sandbox: formSandbox,
-              ...(formApiBaseUrl.trim() ? { apiBaseUrl: formApiBaseUrl.trim() } : {}),
-            }
-          : {
-              ...(formApiBaseUrl.trim() ? { apiBaseUrl: formApiBaseUrl.trim() } : {}),
-            };
-      const secret: Record<string, unknown> =
-        formType === 'qq_official'
-          ? { appSecret: formAppSecret.trim() }
-          : { botToken: formBotToken.trim() };
-      const proxy = buildProviderProxyPayload(formProxyMode, formProxyUrl);
-
-      if (editingAccount) {
-        await gatewayApi.updateProvider(editingAccount.id, {
-          name: formName.trim(),
-          enabled: formEnabled,
-          config,
-          secret,
-          ...proxy,
-        });
-      } else {
-        await gatewayApi.createProvider({
-          providerType: formType,
-          name: formName.trim(),
-          enabled: formEnabled,
-          config,
-          secret,
-          ...proxy,
-        });
-      }
-
-      await onSaved();
-      formDraft.markSaved();
-      onOpenChange(false);
-    } catch (err) {
-      setFormError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setSaving(false);
-    }
+    void form.submit();
   };
 
   return (
-    <Drawer
+    <FormDrawer
       open={open}
-      onOpenChange={(next) => {
-        if (next) onOpenChange(true);
-        else close();
-      }}
+      onOpenChange={onOpenChange}
+      onClose={form.close}
+      formId={PROVIDER_ACCOUNT_FORM_ID}
       saving={saving}
+      submitDisabled={!form.canSubmit}
+      error={form.error}
       title={
         editingAccount ? t('gateway.providers.editAccount') : t('gateway.providers.addAccount')
       }
+      footerExtra={
+        <Button
+          type="button"
+          variant="outline"
+          loading={verifying}
+          disabled={saving}
+          onClick={() => {
+            void handleVerifyBeforeSave();
+          }}
+        >
+          {t('gateway.providers.action.verify')}
+        </Button>
+      }
     >
       <form
+        id={PROVIDER_ACCOUNT_FORM_ID}
         ref={formRef}
         {...PASSWORD_MANAGER_IGNORE}
-        onSubmit={(e) => {
-          void handleSubmit(e);
-        }}
+        onSubmit={handleSubmit}
         className="flex flex-col gap-3.5"
       >
         {!editingAccount ? (
@@ -482,33 +492,7 @@ export function ProviderAccountDrawer({
             {verifyMessage.text}
           </p>
         ) : null}
-
-        {formError ? (
-          <p role="alert" className="text-xs text-danger">
-            {formError}
-          </p>
-        ) : null}
-
-        <StickyFormActions>
-          <Button
-            type="button"
-            variant="outline"
-            loading={verifying}
-            disabled={saving}
-            onClick={() => {
-              void handleVerifyBeforeSave();
-            }}
-          >
-            {t('gateway.providers.action.verify')}
-          </Button>
-          <Button variant="outline" onClick={close} disabled={saving}>
-            {t('common.action.cancel')}
-          </Button>
-          <Button type="submit" variant="primary" loading={saving}>
-            {t('common.action.save')}
-          </Button>
-        </StickyFormActions>
       </form>
-    </Drawer>
+    </FormDrawer>
   );
 }

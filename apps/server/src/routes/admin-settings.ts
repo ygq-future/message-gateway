@@ -90,30 +90,32 @@ export function registerAdminSettingsRoutes(
         const previous = getDefaultProxyUrl(runtime.db, runtime.secrets.encryptKey);
         const nextCandidate =
           preserveRedactedProxyUrl(parsed.data.defaultProxyUrl, previous) ?? null;
-        if (nextCandidate && runtime.proxyMonitor) {
-          const check = await runtime.proxyMonitor.checkUrl(nextCandidate, {
-            immediateFailure: true,
-            suppressAlerts: true,
-          });
-          if (!check.ok) {
-            return c.json(
-              {
-                ok: false,
-                code: PROXY_UNAVAILABLE_CODE,
-                error: `代理不可用，无法保存：${check.error ?? '连接失败'}`,
-                proxyError: check.error,
-              },
-              400,
-            );
+        if (nextCandidate !== previous) {
+          if (nextCandidate && runtime.proxyMonitor) {
+            const check = await runtime.proxyMonitor.checkUrl(nextCandidate, {
+              immediateFailure: true,
+              suppressAlerts: true,
+            });
+            if (!check.ok) {
+              return c.json(
+                {
+                  ok: false,
+                  code: PROXY_UNAVAILABLE_CODE,
+                  error: `代理不可用，无法保存：${check.error ?? '连接失败'}`,
+                  proxyError: check.error,
+                },
+                400,
+              );
+            }
           }
+          const saved = setDefaultProxyUrl(
+            runtime.db,
+            nextCandidate,
+            runtime.now(),
+            runtime.secrets.encryptKey,
+          );
+          if (previous !== saved) onProxyChanged?.();
         }
-        const saved = setDefaultProxyUrl(
-          runtime.db,
-          nextCandidate,
-          runtime.now(),
-          runtime.secrets.encryptKey,
-        );
-        if (previous !== saved) onProxyChanged?.();
       }
       if (parsed.data.messageRetentionDays !== undefined) {
         setMessageRetentionDays(runtime.db, parsed.data.messageRetentionDays, runtime.now());

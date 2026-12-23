@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   Badge,
   Button,
@@ -9,6 +9,8 @@ import {
   RadioGroup,
   Skeleton,
   Switch,
+  drawerDraftsEqual,
+  useFormSubmission,
   useI18n,
   useToast,
 } from '@mg/ui';
@@ -94,11 +96,34 @@ export function MailDedupSettings() {
   const [mailboxes, setMailboxes] = useState<InternalMailbox[]>([]);
   const [mailboxDiscoveryFailed, setMailboxDiscoveryFailed] = useState(false);
   const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
   const [clearing, setClearing] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   const [confirmClearOpen, setConfirmClearOpen] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
+  const clearInFlightRef = useRef(false);
+
+  const dirty =
+    draft !== null && data !== null && !drawerDraftsEqual(settingsFromDraft(draft), data.settings);
+
+  const saveForm = useFormSubmission<[], void>({
+    isDirty: dirty,
+    allowCleanSubmit: false,
+    onSubmit: async () => {
+      if (!draft) return;
+      const parsed = mailDedupSettingsSchema.safeParse(settingsFromDraft(draft));
+      if (!parsed.success) {
+        saveForm.setError(issueText(parsed.error.issues[0] ?? { path: [], message: '' }));
+        return;
+      }
+      const response = await hubApi.updateMailDedupSettings(parsed.data);
+      setData(response);
+      setDraft(draftFromSettings(response.settings));
+      toast.notify({ tone: 'success', title: t('hub.settings.dedup.saved') });
+    },
+    onError: errorMessage,
+  });
+  const saving = saveForm.submitting;
+  const error = saveForm.error;
+  const setError = saveForm.setError;
 
   useEffect(() => {
     let active = true;
@@ -127,12 +152,7 @@ export function MailDedupSettings() {
     return () => {
       active = false;
     };
-  }, [t, reloadKey]);
-
-  const dirty =
-    draft !== null &&
-    data !== null &&
-    JSON.stringify(settingsFromDraft(draft)) !== JSON.stringify(data.settings);
+  }, [t, reloadKey, setError]);
 
   const mailboxIds = useMemo(() => new Set(mailboxes.map((mailbox) => mailbox.id)), [mailboxes]);
 
@@ -213,28 +233,12 @@ export function MailDedupSettings() {
   };
 
   const save = async () => {
-    if (!draft || saving) return;
-    setError(null);
-    const parsed = mailDedupSettingsSchema.safeParse(settingsFromDraft(draft));
-    if (!parsed.success) {
-      setError(issueText(parsed.error.issues[0] ?? { path: [], message: '' }));
-      return;
-    }
-    setSaving(true);
-    try {
-      const response = await hubApi.updateMailDedupSettings(parsed.data);
-      setData(response);
-      setDraft(draftFromSettings(response.settings));
-      toast.notify({ tone: 'success', title: t('hub.settings.dedup.saved') });
-    } catch (err) {
-      setError(errorMessage(err));
-    } finally {
-      setSaving(false);
-    }
+    await saveForm.submit();
   };
 
   const clearRecords = async () => {
-    if (clearing) return;
+    if (clearInFlightRef.current || saveForm.isInFlight()) return;
+    clearInFlightRef.current = true;
     setError(null);
     setClearing(true);
     try {
@@ -247,6 +251,7 @@ export function MailDedupSettings() {
       setConfirmClearOpen(false);
       setError(errorMessage(err));
     } finally {
+      clearInFlightRef.current = false;
       setClearing(false);
     }
   };

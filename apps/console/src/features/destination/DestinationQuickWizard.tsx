@@ -191,6 +191,7 @@ export function DestinationQuickForm({
   const [manualLabel, setManualLabel] = useState('');
 
   const [busy, setBusy] = useState<'verify' | 'bind' | 'save' | null>(null);
+  const busyRef = useRef<'verify' | 'bind' | 'save' | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [clockMs, setClockMs] = useState(() => Date.now());
 
@@ -477,6 +478,7 @@ export function DestinationQuickForm({
   };
 
   const ensureProvider = async (): Promise<string | null> => {
+    if (busyRef.current !== null) return null;
     if (mode === 'reuse') {
       if (!selectedProviderId) {
         setError(t('hub.dest.wizard.providerRequired'));
@@ -498,6 +500,7 @@ export function DestinationQuickForm({
       return null;
     }
     setBusy('verify');
+    busyRef.current = 'verify';
     try {
       const config =
         platform === 'qq_official' ? { appId: qqAppId.trim(), sandbox: qqSandbox } : {};
@@ -543,6 +546,7 @@ export function DestinationQuickForm({
       setError(err instanceof Error ? err.message : String(err));
       return null;
     } finally {
+      busyRef.current = null;
       setBusy(null);
     }
   };
@@ -582,6 +586,7 @@ export function DestinationQuickForm({
   };
 
   const handleSave = async () => {
+    if (busyRef.current !== null) return;
     const issue = validateDestinationDraft({
       providerAccountId: selectedProviderId,
       target,
@@ -606,6 +611,7 @@ export function DestinationQuickForm({
         chatKind: target.chatKind,
       });
     setBusy('save');
+    busyRef.current = 'save';
     setError(null);
     try {
       const res = await hubApi.createDestination({
@@ -624,6 +630,7 @@ export function DestinationQuickForm({
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
+      busyRef.current = null;
       setBusy(null);
     }
   };

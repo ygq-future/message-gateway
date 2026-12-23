@@ -35,6 +35,22 @@ function guardUnavailableMessage(error: unknown): string | null {
   return null;
 }
 
+function guardSettingsEqual(
+  left: ReturnType<typeof getGuardSettings>,
+  right: ReturnType<typeof getGuardSettings>,
+): boolean {
+  const leftSkip = left.skipLabels ?? [];
+  const rightSkip = right.skipLabels ?? [];
+  return (
+    left.enabled === right.enabled &&
+    left.threshold === right.threshold &&
+    left.idleMs === right.idleMs &&
+    (left.remoteUrl ?? undefined) === (right.remoteUrl ?? undefined) &&
+    leftSkip.length === rightSkip.length &&
+    leftSkip.every((label, index) => label === rightSkip[index])
+  );
+}
+
 function statusPayload(status: GuardStatus): GuardStatus & { ok: true } {
   return { ok: true, ...status };
 }
@@ -77,6 +93,11 @@ export function registerAdminGuardRoutes(app: Hono, runtime: WebhookHubRuntime):
         { ...statusPayload(runtime.guard.status()), ok: false, error: INSTALL_REQUIRED_ERROR },
         409,
       );
+    }
+
+    const currentSettings = getGuardSettings(runtime.db);
+    if (guardSettingsEqual(currentSettings, parsed.data)) {
+      return c.json(statusPayload(runtime.guard.status()));
     }
 
     setGuardSettings(runtime.db, parsed.data, runtime.now());

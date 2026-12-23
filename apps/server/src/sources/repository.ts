@@ -145,15 +145,46 @@ export function updateSource(
   if (merged.auth.type === 'none') {
     secretEnc = null;
   } else if (patch.authSecret !== undefined) {
-    secretEnc = encryptSecret(patch.authSecret, encryptKey, sourceSecretAad(id));
+    let secretChanged = true;
+    if (existing.secretEnc) {
+      try {
+        secretChanged =
+          decryptSecret(existing.secretEnc, encryptKey, sourceSecretAad(id)) !== patch.authSecret;
+      } catch {
+        secretChanged = true;
+      }
+    }
+    if (secretChanged) {
+      secretEnc = encryptSecret(patch.authSecret, encryptKey, sourceSecretAad(id));
+    }
   } else if (!secretEnc) {
     throw new SourceValidationError('authSecret is required for authenticated sources');
+  }
+
+  const prevSerialized = serializeSourceValues(existing);
+  const nextSerialized = serializeSourceValues({ ...merged, secretEnc });
+  if (
+    prevSerialized.name === nextSerialized.name &&
+    prevSerialized.enabled === nextSerialized.enabled &&
+    prevSerialized.mode === nextSerialized.mode &&
+    prevSerialized.authType === nextSerialized.authType &&
+    prevSerialized.authConfigJson === nextSerialized.authConfigJson &&
+    prevSerialized.secretEnc === nextSerialized.secretEnc &&
+    prevSerialized.trustedInternal === nextSerialized.trustedInternal &&
+    prevSerialized.adapterType === nextSerialized.adapterType &&
+    prevSerialized.adapterConfigJson === nextSerialized.adapterConfigJson &&
+    prevSerialized.rateLimitJson === nextSerialized.rateLimitJson &&
+    prevSerialized.dedupWindowSeconds === nextSerialized.dedupWindowSeconds &&
+    prevSerialized.dedupHeaderName === nextSerialized.dedupHeaderName &&
+    prevSerialized.replyConfigJson === nextSerialized.replyConfigJson
+  ) {
+    return existing;
   }
 
   handle.db
     .update(sources)
     .set({
-      ...serializeSourceValues({ ...merged, secretEnc }),
+      ...nextSerialized,
       updatedAt: new Date(nowMs).toISOString(),
     })
     .where(eq(sources.id, id))

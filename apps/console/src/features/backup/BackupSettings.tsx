@@ -113,6 +113,7 @@ export function BackupSettings() {
   );
   const [exportPassphrase, setExportPassphrase] = useState('');
   const [exporting, setExporting] = useState(false);
+  const exportInFlightRef = useRef(false);
   const [exportError, setExportError] = useState<string | null>(null);
 
   const [fileName, setFileName] = useState<string | null>(null);
@@ -122,10 +123,12 @@ export function BackupSettings() {
   const [passphraseDialogError, setPassphraseDialogError] = useState<string | null>(null);
   const [preview, setPreview] = useState<BackupPreviewResponse | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
+  const previewInFlightRef = useRef(false);
   const [previewError, setPreviewError] = useState<string | null>(null);
   const [importSelected, setImportSelected] = useState<Set<BackupSectionId>>(() => new Set());
   const [importMode, setImportMode] = useState<BackupImportMode>('merge');
   const [importing, setImporting] = useState(false);
+  const importInFlightRef = useRef(false);
   const [confirmReplaceOpen, setConfirmReplaceOpen] = useState(false);
   const [confirmProxyFailOpen, setConfirmProxyFailOpen] = useState(false);
   const previewSeqRef = useRef(0);
@@ -216,6 +219,7 @@ export function BackupSettings() {
   };
 
   const handleExport = async () => {
+    if (exportInFlightRef.current) return;
     if (exportSelected.size === 0) {
       setExportError(t('hub.backup.emptySelection'));
       return;
@@ -224,6 +228,7 @@ export function BackupSettings() {
       setExportError(t('hub.backup.passphrase.weak'));
       return;
     }
+    exportInFlightRef.current = true;
     setExportError(null);
     setExporting(true);
     try {
@@ -246,6 +251,7 @@ export function BackupSettings() {
     } catch (err) {
       setExportError(err instanceof Error ? err.message : String(err));
     } finally {
+      exportInFlightRef.current = false;
       setExporting(false);
     }
   };
@@ -273,6 +279,8 @@ export function BackupSettings() {
 
   const runPreview = useCallback(
     async (payload: string, passphrase?: string, fromDialog = false) => {
+      if (previewInFlightRef.current) return;
+      previewInFlightRef.current = true;
       setPreviewLoading(true);
       setPreviewError(null);
       setPassphraseDialogError(null);
@@ -337,6 +345,7 @@ export function BackupSettings() {
           }
         }
       } finally {
+        previewInFlightRef.current = false;
         setPreviewLoading(false);
       }
     },
@@ -411,7 +420,8 @@ export function BackupSettings() {
   };
 
   const performImport = async () => {
-    if (!rawPayload || importSelected.size === 0) return;
+    if (!rawPayload || importSelected.size === 0 || importInFlightRef.current) return;
+    importInFlightRef.current = true;
     setImporting(true);
     setPreviewError(null);
     const trimmedProxy = importGlobalProxyUrl.trim();
@@ -439,6 +449,7 @@ export function BackupSettings() {
     } catch (err) {
       setPreviewError(err instanceof Error ? err.message : String(err));
     } finally {
+      importInFlightRef.current = false;
       setImporting(false);
       setConfirmReplaceOpen(false);
       setConfirmProxyFailOpen(false);

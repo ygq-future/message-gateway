@@ -11,6 +11,7 @@ import type { GuardBusy, GuardDraft } from './guard-model';
 
 export interface GuardAdvancedSettingsProps {
   draft: GuardDraft;
+  dirty?: boolean;
   busy: GuardBusy;
   error: string | null;
   remoteMode?: boolean;
@@ -128,6 +129,7 @@ function SkipLabels({
 
 export function GuardAdvancedSettings({
   draft,
+  dirty,
   busy,
   error,
   remoteMode = false,
@@ -212,7 +214,12 @@ export function GuardAdvancedSettings({
         ) : null}
 
         <div className="flex justify-end">
-          <Button size="sm" loading={busy === 'save'} disabled={disabled} onClick={onSave}>
+          <Button
+            size="sm"
+            loading={busy === 'save'}
+            disabled={disabled || dirty === false}
+            onClick={onSave}
+          >
             {t('hub.redaction.guard.save')}
           </Button>
         </div>

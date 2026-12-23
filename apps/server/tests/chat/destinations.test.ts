@@ -349,4 +349,111 @@ describe('Chat Gateway Destinations, Groups & Physical-Binding Deduplication', (
     expect(afterFail.destinations[0]?.targets[0]?.providerAccountId).toBe(b1.id);
     void tgBackup;
   });
+
+  it('preserves unchanged binding IDs on group PATCH and skips cache invalidation on provider rename', async () => {
+    const rt = createChatGatewayRuntime({
+      dbPath: ':memory:',
+      secrets: loadRuntimeSecrets({
+        localMode: false,
+        env: TEST_ENV,
+        dataDir: '/tmp/mg-chat-idem-test',
+      }),
+      fetch: makeFakeFetch([]),
+    });
+    runtimes.push(rt);
+    const app = createChatGatewayApp(rt);
+
+    const bot = (
+      (await (
+        await app.request('/api/providers', {
+          method: 'POST',
+          headers: jsonHeaders(),
+          body: JSON.stringify({
+            providerType: 'telegram',
+            name: 'Bot One',
+            enabled: true,
+            config: {},
+            secret: { botToken: '111:good-token' },
+          }),
+        })
+      ).json()) as { account: { id: string } }
+    ).account;
+
+    const origInvalidate = rt.providers.invalidateAccountCache.bind(rt.providers);
+    let invalidations = 0;
+    rt.providers.invalidateAccountCache = (id, type) => {
+      invalidations += 1;
+      origInvalidate(id, type);
+    };
+
+    const renameRes = await app.request(`/api/providers/${bot.id}`, {
+      method: 'PATCH',
+      headers: jsonHeaders(),
+      body: JSON.stringify({ name: 'Bot Renamed' }),
+    });
+    expect(renameRes.status).toBe(200);
+    expect(invalidations).toBe(0);
+
+    const d1 = (
+      (await (
+        await app.request('/api/destinations', {
+          method: 'POST',
+          headers: jsonHeaders(),
+          body: JSON.stringify({
+            providerAccountId: bot.id,
+            targetType: 'chat',
+            targetId: '101',
+            displayName: 'D1',
+          }),
+        })
+      ).json()) as { destination: { alias: string } }
+    ).destination;
+
+    const d2 = (
+      (await (
+        await app.request('/api/destinations', {
+          method: 'POST',
+          headers: jsonHeaders(),
+          body: JSON.stringify({
+            providerAccountId: bot.id,
+            targetType: 'chat',
+            targetId: '202',
+            displayName: 'D2',
+          }),
+        })
+      ).json()) as { destination: { alias: string } }
+    ).destination;
+
+    const group = (
+      (await (
+        await app.request('/api/destination-groups', {
+          method: 'POST',
+          headers: jsonHeaders(),
+          body: JSON.stringify({
+            displayName: 'G1',
+            enabled: true,
+            memberAliases: [d1.alias],
+          }),
+        })
+      ).json()) as {
+        group: { id: string; targets: Array<{ bindingId: string; targetId: string }> };
+      }
+    ).group;
+    const originalBindingId = group.targets[0]!.bindingId;
+
+    const patched = (
+      (await (
+        await app.request(`/api/destination-groups/${group.id}`, {
+          method: 'PATCH',
+          headers: jsonHeaders(),
+          body: JSON.stringify({
+            displayName: 'G1 Updated',
+            memberAliases: [d1.alias, d2.alias],
+          }),
+        })
+      ).json()) as { group: { allTargets?: Array<{ bindingId: string; targetId: string }> } }
+    ).group;
+    const keptBinding = patched.allTargets?.find((t) => t.targetId === '101');
+    expect(keptBinding?.bindingId).toBe(originalBindingId);
+  });
 });

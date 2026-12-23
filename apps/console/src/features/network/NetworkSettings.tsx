@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type SubmitEvent } from 'react';
+import { useCallback, useEffect, useMemo, useState, type SubmitEvent } from 'react';
 import {
   Badge,
   Button,
@@ -7,6 +7,8 @@ import {
   RadioGroup,
   Select,
   Skeleton,
+  drawerDraftsEqual,
+  useFormSubmission,
   useI18n,
   useToast,
 } from '@mg/ui';
@@ -39,15 +41,59 @@ export function NetworkSettings() {
   const [state, setState] = useState<HubNetworkState | null>(null);
   const [draft, setDraft] = useState<NetworkDraft | null>(null);
   const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   const [qrUrl, setQrUrl] = useState<string | null>(null);
+
+  const dirty = useMemo(
+    () => state !== null && draft !== null && !drawerDraftsEqual(draft, draftFromState(state)),
+    [state, draft],
+  );
 
   const applyState = useCallback((next: HubNetworkState) => {
     setState(next);
     setDraft(draftFromState(next));
     setIngressBaseUrl(next.publicBaseUrl);
   }, []);
+
+  const saveForm = useFormSubmission<[], void>({
+    isDirty: dirty,
+    allowCleanSubmit: false,
+    onSubmit: async () => {
+      if (!state || !draft) return;
+      const port = Number(draft.port);
+      if (!Number.isInteger(port) || port < 1 || port > 65535) {
+        saveForm.setError(t('hub.network.error.port'));
+        return;
+      }
+      const selected = draft.mode === 'lan' ? decodeInterface(draft.interfaceValue) : null;
+      if (draft.mode === 'lan' && !selected) {
+        saveForm.setError(t('hub.network.error.nicRequired'));
+        return;
+      }
+      if (draft.mode === 'custom' && !draft.customBindHost.trim()) {
+        saveForm.setError(t('hub.network.error.bindHostRequired'));
+        return;
+      }
+
+      const payload: NetworkUpdateInput = {
+        mode: draft.mode,
+        port,
+        interfaceName: selected?.interfaceName ?? null,
+        address: selected?.address ?? null,
+        customBindHost: draft.mode === 'custom' ? draft.customBindHost.trim() : null,
+        externalBaseUrl: draft.externalBaseUrl.trim() || null,
+      };
+      const response = await hubApi.updateNetwork(payload);
+      applyState(response.network);
+      toast.notify({ tone: 'success', title: t('hub.network.saved') });
+    },
+    onError: (err) =>
+      t('hub.network.saveFailed', {
+        message: err instanceof Error ? err.message : String(err),
+      }),
+  });
+  const saving = saveForm.submitting;
+  const error = saveForm.error;
+  const setError = saveForm.setError;
 
   useEffect(() => {
     let active = true;
@@ -72,7 +118,7 @@ export function NetworkSettings() {
       active = false;
     };
     // The i18n translator identity changes with locale; reloading keeps error text localized.
-  }, [t, applyState]);
+  }, [t, applyState, setError]);
 
   const refreshInterfaces = async () => {
     setError(null);
@@ -91,49 +137,9 @@ export function NetworkSettings() {
   const patch = (next: Partial<NetworkDraft>) =>
     setDraft((prev) => (prev ? { ...prev, ...next } : prev));
 
-  const save = async (event: SubmitEvent<HTMLFormElement>) => {
+  const save = (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!state || !draft) return;
-    setError(null);
-
-    const port = Number(draft.port);
-    if (!Number.isInteger(port) || port < 1 || port > 65535) {
-      setError(t('hub.network.error.port'));
-      return;
-    }
-    const selected = draft.mode === 'lan' ? decodeInterface(draft.interfaceValue) : null;
-    if (draft.mode === 'lan' && !selected) {
-      setError(t('hub.network.error.nicRequired'));
-      return;
-    }
-    if (draft.mode === 'custom' && !draft.customBindHost.trim()) {
-      setError(t('hub.network.error.bindHostRequired'));
-      return;
-    }
-
-    const payload: NetworkUpdateInput = {
-      mode: draft.mode,
-      port,
-      interfaceName: selected?.interfaceName ?? null,
-      address: selected?.address ?? null,
-      customBindHost: draft.mode === 'custom' ? draft.customBindHost.trim() : null,
-      externalBaseUrl: draft.externalBaseUrl.trim() || null,
-    };
-
-    setSaving(true);
-    try {
-      const response = await hubApi.updateNetwork(payload);
-      applyState(response.network);
-      toast.notify({ tone: 'success', title: t('hub.network.saved') });
-    } catch (err) {
-      setError(
-        t('hub.network.saveFailed', {
-          message: err instanceof Error ? err.message : String(err),
-        }),
-      );
-    } finally {
-      setSaving(false);
-    }
+    void saveForm.submit();
   };
 
   if (loading) {
@@ -347,7 +353,7 @@ export function NetworkSettings() {
         ) : null}
 
         <div className="flex flex-wrap items-center gap-2">
-          <Button type="submit" size="sm" loading={saving}>
+          <Button type="submit" size="sm" loading={saving} disabled={!saveForm.canSubmit}>
             {t('hub.network.save')}
           </Button>
           <Button

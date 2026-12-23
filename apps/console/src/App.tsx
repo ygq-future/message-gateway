@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { APP_VERSION } from '@mg/shared/version';
 import {
   AppShell,
@@ -88,6 +88,7 @@ function HubConsole() {
   );
   const [authStatus, setAuthStatus] = useState<AuthStatus | null>(null);
   const [authSubmitting, setAuthSubmitting] = useState(false);
+  const authInFlightRef = useRef(false);
   const [authError, setAuthError] = useState<string | null>(null);
   const [dryRunSeed, setDryRunSeed] = useState<DryRunSeed | null>(null);
 
@@ -150,6 +151,8 @@ function HubConsole() {
   }, [activeTitle, t]);
 
   const handleSetupPassword = async (password: string) => {
+    if (authInFlightRef.current) return;
+    authInFlightRef.current = true;
     setAuthError(null);
     setAuthSubmitting(true);
     try {
@@ -163,11 +166,14 @@ function HubConsole() {
     } catch (err) {
       setAuthError(err instanceof Error ? err.message : String(err));
     } finally {
+      authInFlightRef.current = false;
       setAuthSubmitting(false);
     }
   };
 
   const handleLogin = async (password: string) => {
+    if (authInFlightRef.current) return;
+    authInFlightRef.current = true;
     setAuthError(null);
     setAuthSubmitting(true);
     try {
@@ -192,11 +198,14 @@ function HubConsole() {
     } catch (err) {
       setAuthError(err instanceof Error ? err.message : String(err));
     } finally {
+      authInFlightRef.current = false;
       setAuthSubmitting(false);
     }
   };
 
   const handleVerifyMfa = async (code: string) => {
+    if (authInFlightRef.current) return;
+    authInFlightRef.current = true;
     setAuthError(null);
     setAuthSubmitting(true);
     try {
@@ -212,6 +221,7 @@ function HubConsole() {
     } catch (err) {
       setAuthError(err instanceof Error ? err.message : String(err));
     } finally {
+      authInFlightRef.current = false;
       setAuthSubmitting(false);
     }
   };

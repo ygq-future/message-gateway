@@ -1,4 +1,4 @@
-import { useEffect, useState, type SubmitEvent } from 'react';
+import { useEffect, useRef, useState, type SubmitEvent } from 'react';
 import { MIN_ADMIN_PASSWORD_LENGTH } from '@mg/shared/defaults';
 import {
   DEFAULT_MESSAGE_RETENTION_DAYS,
@@ -18,6 +18,7 @@ import {
   Skeleton,
   Tabs,
   ThemeToggle,
+  useFormSubmission,
   useI18n,
   useToast,
 } from '@mg/ui';
@@ -56,23 +57,108 @@ export function SettingsPage({
   const [loading, setLoading] = useState(true);
   const [settings, setSettings] = useState<HubSettings | null>(null);
   const [proxyUrl, setProxyUrl] = useState('');
-  const [savingProxy, setSavingProxy] = useState(false);
   const [testingProxy, setTestingProxy] = useState(false);
-  const [proxyError, setProxyError] = useState<string | null>(null);
   const [proxyProbe, setProxyProbe] = useState<BackupProxyTestResponse | null>(null);
   const [proxyStatus, setProxyStatus] = useState<ProxyHealthSnapshot | null>(null);
   const [chatSettings, setChatSettings] = useState<GatewaySettings | null>(null);
   const [chatQqLimit, setChatQqLimit] = useState('1000');
   const [chatQqWarning, setChatQqWarning] = useState('800');
   const [chatHttpTimeout, setChatHttpTimeout] = useState('15000');
-  const [chatSaving, setChatSaving] = useState(false);
-  const [chatError, setChatError] = useState<string | null>(null);
   const [retentionSaving, setRetentionSaving] = useState(false);
+  const retentionInFlightRef = useRef(false);
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
-  const [changingPassword, setChangingPassword] = useState(false);
-  const [passwordError, setPasswordError] = useState<string | null>(null);
+
+  const proxyDirty =
+    settings !== null && (proxyUrl.trim() || null) !== (settings.defaultProxyUrl ?? null);
+  const chatDirty =
+    chatSettings !== null &&
+    (chatQqLimit.trim() !== String(chatSettings.qqDailyQuotaLimit) ||
+      chatQqWarning.trim() !== String(chatSettings.qqDailyQuotaWarningThreshold) ||
+      chatHttpTimeout.trim() !== String(chatSettings.httpTimeoutMs));
+
+  const proxyForm = useFormSubmission<[], void>({
+    isDirty: proxyDirty,
+    allowCleanSubmit: false,
+    onSubmit: async () => {
+      const trimmed = proxyUrl.trim() || null;
+      if (trimmed) {
+        const check = await hubApi.testProxy(trimmed);
+        setProxyProbe(check);
+        if (!check.ok) {
+          proxyForm.setError(t('hub.settings.proxySaveWarn', { error: check.error ?? '' }));
+          return;
+        }
+      } else {
+        setProxyProbe(null);
+      }
+      const response = await hubApi.updateSettings({ defaultProxyUrl: trimmed });
+      setSettings(response);
+      setProxyUrl(response.defaultProxyUrl ?? '');
+      toast.notify({ tone: 'success', title: t('hub.settings.proxySaved') });
+      const snap = await hubApi.getProxyStatus().catch(() => null);
+      if (snap) setProxyStatus(snap);
+    },
+  });
+
+  const chatForm = useFormSubmission<[], void>({
+    isDirty: chatDirty,
+    allowCleanSubmit: false,
+    onSubmit: async () => {
+      const limit = Number(chatQqLimit.trim());
+      const warning = Number(chatQqWarning.trim());
+      const timeout = Number(chatHttpTimeout.trim());
+      if (!Number.isInteger(limit) || !Number.isInteger(warning) || !Number.isInteger(timeout)) {
+        chatForm.setError(t('gateway.settings.invalidNumber'));
+        return;
+      }
+      if (warning > limit) {
+        chatForm.setError(t('gateway.settings.thresholdError'));
+        return;
+      }
+      const res = await gatewayApi.updateSettings({
+        qqDailyQuotaLimit: limit,
+        qqDailyQuotaWarningThreshold: warning,
+        httpTimeoutMs: timeout,
+      });
+      setChatSettings(res.settings);
+      setChatQqLimit(String(res.settings.qqDailyQuotaLimit));
+      setChatQqWarning(String(res.settings.qqDailyQuotaWarningThreshold));
+      setChatHttpTimeout(String(res.settings.httpTimeoutMs));
+      toast.notify({ tone: 'success', title: t('gateway.settings.savedToast') });
+    },
+  });
+
+  const passwordForm = useFormSubmission<[], void>({
+    allowCleanSubmit: true,
+    onSubmit: async () => {
+      if (newPassword.length < MIN_ADMIN_PASSWORD_LENGTH) {
+        passwordForm.setError(
+          t('common.auth.passwordTooShort', { minLength: MIN_ADMIN_PASSWORD_LENGTH }),
+        );
+        return;
+      }
+      if (newPassword !== confirmPassword) {
+        passwordForm.setError(t('common.auth.passwordMismatch'));
+        return;
+      }
+      await hubApi.changePassword(currentPassword, newPassword);
+      setCurrentPassword('');
+      setNewPassword('');
+      setConfirmPassword('');
+      toast.notify({ tone: 'success', title: t('hub.settings.passwordChanged') });
+    },
+  });
+
+  const setProxyError = proxyForm.setError;
+  const setChatError = chatForm.setError;
+  const savingProxy = proxyForm.submitting;
+  const proxyError = proxyForm.error;
+  const chatSaving = chatForm.submitting;
+  const chatError = chatForm.error;
+  const changingPassword = passwordForm.submitting;
+  const passwordError = passwordForm.error;
 
   useEffect(() => {
     let active = true;
@@ -84,7 +170,7 @@ export function SettingsPage({
         setProxyUrl(response.defaultProxyUrl ?? '');
       })
       .catch((err: unknown) => {
-        if (!active) {
+        if (active) {
           toast.notify({
             tone: 'error',
             title: t('hub.settings.loadFailed', {
@@ -119,7 +205,7 @@ export function SettingsPage({
     return () => {
       active = false;
     };
-  }, [t, toast]);
+  }, [t, toast, setChatError]);
 
   useServerEvent('proxy.status', (event) => {
     setProxyStatus(event.snapshot);
@@ -146,74 +232,22 @@ export function SettingsPage({
     }
   };
 
-  const saveProxy = async (event: SubmitEvent<HTMLFormElement>) => {
+  const saveProxy = (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault();
-    setProxyError(null);
-    setSavingProxy(true);
-    const trimmed = proxyUrl.trim() || null;
-    try {
-      if (trimmed) {
-        const check = await hubApi.testProxy(trimmed);
-        setProxyProbe(check);
-        if (!check.ok) {
-          setProxyError(t('hub.settings.proxySaveWarn', { error: check.error ?? '' }));
-          return;
-        }
-      } else {
-        setProxyProbe(null);
-      }
-      const response = await hubApi.updateSettings({
-        defaultProxyUrl: trimmed,
-      });
-      setSettings(response);
-      setProxyUrl(response.defaultProxyUrl ?? '');
-      toast.notify({ tone: 'success', title: t('hub.settings.proxySaved') });
-      const snap = await hubApi.getProxyStatus().catch(() => null);
-      if (snap) setProxyStatus(snap);
-    } catch (err) {
-      setProxyError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setSavingProxy(false);
-    }
+    void proxyForm.submit();
   };
 
-  const saveChatSettings = async (event: SubmitEvent<HTMLFormElement>) => {
+  const saveChatSettings = (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault();
-    setChatError(null);
-    const limit = Number(chatQqLimit.trim());
-    const warning = Number(chatQqWarning.trim());
-    const timeout = Number(chatHttpTimeout.trim());
-    if (!Number.isInteger(limit) || !Number.isInteger(warning) || !Number.isInteger(timeout)) {
-      setChatError(t('gateway.settings.invalidNumber'));
-      return;
-    }
-    if (warning > limit) {
-      setChatError(t('gateway.settings.thresholdError'));
-      return;
-    }
-    setChatSaving(true);
-    try {
-      const res = await gatewayApi.updateSettings({
-        qqDailyQuotaLimit: limit,
-        qqDailyQuotaWarningThreshold: warning,
-        httpTimeoutMs: timeout,
-      });
-      setChatSettings(res.settings);
-      setChatQqLimit(String(res.settings.qqDailyQuotaLimit));
-      setChatQqWarning(String(res.settings.qqDailyQuotaWarningThreshold));
-      setChatHttpTimeout(String(res.settings.httpTimeoutMs));
-      toast.notify({ tone: 'success', title: t('gateway.settings.savedToast') });
-    } catch (err) {
-      setChatError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setChatSaving(false);
-    }
+    void chatForm.submit();
   };
 
   const changeRetention = async (
     update: Pick<Parameters<typeof hubApi.updateSettings>[0], 'messageRetentionDays'>,
   ) => {
-    if (!settings || retentionSaving) return;
+    if (!settings || retentionInFlightRef.current) return;
+    if (update.messageRetentionDays === settings.messageRetentionDays) return;
+    retentionInFlightRef.current = true;
     setRetentionSaving(true);
     try {
       const response = await hubApi.updateSettings(update);
@@ -222,33 +256,14 @@ export function SettingsPage({
     } catch (err) {
       toast.notify({ tone: 'error', title: err instanceof Error ? err.message : String(err) });
     } finally {
+      retentionInFlightRef.current = false;
       setRetentionSaving(false);
     }
   };
 
-  const changePassword = async (event: SubmitEvent<HTMLFormElement>) => {
+  const changePassword = (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault();
-    setPasswordError(null);
-    if (newPassword.length < MIN_ADMIN_PASSWORD_LENGTH) {
-      setPasswordError(t('common.auth.passwordTooShort', { minLength: MIN_ADMIN_PASSWORD_LENGTH }));
-      return;
-    }
-    if (newPassword !== confirmPassword) {
-      setPasswordError(t('common.auth.passwordMismatch'));
-      return;
-    }
-    setChangingPassword(true);
-    try {
-      await hubApi.changePassword(currentPassword, newPassword);
-      setCurrentPassword('');
-      setNewPassword('');
-      setConfirmPassword('');
-      toast.notify({ tone: 'success', title: t('hub.settings.passwordChanged') });
-    } catch (err) {
-      setPasswordError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setChangingPassword(false);
-    }
+    void passwordForm.submit();
   };
 
   if (loading) {
@@ -433,7 +448,12 @@ export function SettingsPage({
                       </p>
                     ) : null}
                     <div>
-                      <Button type="submit" size="sm" loading={savingProxy}>
+                      <Button
+                        type="submit"
+                        size="sm"
+                        loading={savingProxy}
+                        disabled={!proxyForm.canSubmit}
+                      >
                         {t('hub.settings.proxySave')}
                       </Button>
                     </div>
@@ -497,7 +517,12 @@ export function SettingsPage({
                       </p>
                     ) : null}
                     <div>
-                      <Button type="submit" size="sm" loading={chatSaving} disabled={!chatSettings}>
+                      <Button
+                        type="submit"
+                        size="sm"
+                        loading={chatSaving}
+                        disabled={!chatSettings || !chatForm.canSubmit}
+                      >
                         {t('common.action.save')}
                       </Button>
                     </div>

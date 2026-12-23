@@ -55,20 +55,23 @@ export function registerAdminSystemOneRoutes(app: Hono, runtime: WebhookHubRunti
       const stored = getSystemOneConfig(runtime.db, runtime.secrets.encryptKey);
       const nextUrl =
         preserveRedactedProxyUrl(parsed.data.proxyUrl, stored.proxyUrl) ?? parsed.data.proxyUrl;
-      const check = await runtime.proxyMonitor.checkUrl(nextUrl, {
-        immediateFailure: true,
-        suppressAlerts: true,
-      });
-      if (!check.ok) {
-        return c.json(
-          {
-            ok: false,
-            code: PROXY_UNAVAILABLE_CODE,
-            error: `自定义代理不可用，无法保存：${check.error ?? '连接失败'}`,
-            proxyError: check.error,
-          },
-          400,
-        );
+      const proxyChanged = stored.proxyMode !== 'custom' || nextUrl !== stored.proxyUrl;
+      if (proxyChanged) {
+        const check = await runtime.proxyMonitor.checkUrl(nextUrl, {
+          immediateFailure: true,
+          suppressAlerts: true,
+        });
+        if (!check.ok) {
+          return c.json(
+            {
+              ok: false,
+              code: PROXY_UNAVAILABLE_CODE,
+              error: `自定义代理不可用，无法保存：${check.error ?? '连接失败'}`,
+              proxyError: check.error,
+            },
+            400,
+          );
+        }
       }
     }
     try {

@@ -1,16 +1,14 @@
 import { AI_POLICY_MAX_CHARS } from '@mg/shared/contracts';
-import { useEffect, useMemo, useRef, useState, type SubmitEvent } from 'react';
+import { useMemo, useRef, useState, type SubmitEvent } from 'react';
 import {
   Badge,
   Button,
-  Drawer,
+  FormDrawer,
   FormField,
-  StickyFormActions,
   Textarea,
   focusDrawerField,
   focusFirstInvalid,
-  useDrawerCloseGuard,
-  useDrawerDraft,
+  useDrawerForm,
   useI18n,
   useToast,
 } from '@mg/ui';
@@ -32,6 +30,7 @@ import { AiDisabledNotice } from './ai-readiness';
 import { useAiReadiness } from './ai-readiness-context';
 
 const POLICY_DRAFT_KEY = 'hub:ai-policy';
+const POLICY_FORM_ID = 'ai-policy-form';
 
 function sectionFieldId(section: AiPolicySection): string {
   return `ai-policy-${section}`;
@@ -75,96 +74,83 @@ export function AiPolicyDrawer({
   const toast = useToast();
   const { ready: aiReady } = useAiReadiness();
   const [draft, setDraft] = useState<AiPolicyDraft>(() => toPolicyDraft(policy));
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   const [validation, setValidation] = useState<AiPolicyValidation | undefined>(undefined);
   const formRef = useRef<HTMLFormElement>(null);
-  const initializedRef = useRef(false);
 
   const baseline = useMemo(() => toPolicyDraft(policy), [policy]);
-  const formDraft = useDrawerDraft({
-    key: POLICY_DRAFT_KEY,
+  const form = useDrawerForm<AiPolicyDraft>({
+    draftKey: POLICY_DRAFT_KEY,
+    open,
+    isNew: false,
     baseline,
     value: draft,
-    enabled: open,
-  });
-  const close = useDrawerCloseGuard({
-    isDirty: formDraft.isDirty,
-    saving,
+    onInitialize: (initial) => {
+      setDraft({ ...baseline, ...initial });
+      setValidation(undefined);
+    },
     onClose: () => onOpenChange(false),
-    onDiscard: formDraft.discard,
-    onRetain: formDraft.retain,
+    onSubmit: async () => {
+      if (!aiReady) return;
+      const invalid = validatePolicyDraft(draft);
+      if (invalid) {
+        setValidation(invalid);
+        form.setError(t(invalid.errorKey, { max: AI_POLICY_MAX_CHARS }));
+        if (!focusDrawerField(formRef.current, sectionFieldId(invalid.section))) {
+          focusFirstInvalid(formRef.current);
+        }
+        return;
+      }
+      setValidation(undefined);
+      const response = await hubApi.updateAiPolicy(toPolicyPayload(draft));
+      toast.notify({ tone: 'success', title: t('hub.ai.policy.savedToast') });
+      const normalized = toPolicyDraft(response.policy);
+      setDraft(normalized);
+      form.markSaved(normalized);
+      onSaved(response.policy);
+    },
+    onError: (err) =>
+      t('hub.ai.policy.saveFailed', {
+        message: err instanceof Error ? err.message : String(err),
+      }),
   });
-
-  useEffect(() => {
-    if (!open) {
-      initializedRef.current = false;
-      return;
-    }
-    if (initializedRef.current) return;
-    initializedRef.current = true;
-    setDraft({ ...formDraft.baselineValue, ...formDraft.restoredValue });
-    setError(null);
-    setValidation(undefined);
-  }, [open, formDraft.baselineValue, formDraft.restoredValue]);
+  const saving = form.submitting;
 
   const customized = customizedPolicySections(draft, defaults).length;
 
   const restoreDefaults = () => {
     setDraft(toPolicyDraft(defaults));
     setValidation(undefined);
-    setError(null);
+    form.setError(null);
     toast.notify({ tone: 'info', title: t('hub.ai.policy.resetToast') });
   };
 
-  const handleSave = async (event: SubmitEvent<HTMLFormElement>) => {
+  const handleSave = (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (saving) return;
-    setError(null);
-    const invalid = validatePolicyDraft(draft);
-    if (invalid) {
-      setValidation(invalid);
-      setError(t(invalid.errorKey, { max: AI_POLICY_MAX_CHARS }));
-      if (!focusDrawerField(formRef.current, sectionFieldId(invalid.section))) {
-        focusFirstInvalid(formRef.current);
-      }
-      return;
-    }
-    setValidation(undefined);
-    setSaving(true);
-    try {
-      const response = await hubApi.updateAiPolicy(toPolicyPayload(draft));
-      toast.notify({ tone: 'success', title: t('hub.ai.policy.savedToast') });
-      formDraft.markSaved(toPolicyDraft(response.policy));
-      onSaved(response.policy);
-    } catch (err) {
-      setError(
-        t('hub.ai.policy.saveFailed', {
-          message: err instanceof Error ? err.message : String(err),
-        }),
-      );
-    } finally {
-      setSaving(false);
-    }
+    void form.submit();
   };
 
   return (
-    <Drawer
+    <FormDrawer
       open={open}
-      onOpenChange={(next) => {
-        if (next) onOpenChange(true);
-        else close();
-      }}
+      onOpenChange={onOpenChange}
+      onClose={form.close}
+      formId={POLICY_FORM_ID}
       saving={saving}
+      submitDisabled={!aiReady || !form.canSubmit}
+      error={form.error}
       title={t('hub.ai.policy.title')}
       description={t('hub.ai.policy.description')}
+      footerLeading={
+        form.dirty ? (
+          <span className="text-[11px] text-warning">{t('hub.ai.policy.unsaved')}</span>
+        ) : undefined
+      }
     >
       <form
+        id={POLICY_FORM_ID}
         ref={formRef}
         className="flex flex-col gap-3.5"
-        onSubmit={(event) => {
-          void handleSave(event);
-        }}
+        onSubmit={handleSave}
       >
         <AiPolicyFixedConstraints />
         {!aiReady ? <AiDisabledNotice hint={t('hub.ai.policy.aiSectionLocked')} /> : null}
@@ -226,27 +212,7 @@ export function AiPolicyDrawer({
           </Button>
         </div>
         <p className="text-[11px] text-fg-subtle">{t('hub.ai.policy.resetHint')}</p>
-
-        {error ? (
-          <p role="alert" className="text-xs text-danger">
-            {error}
-          </p>
-        ) : null}
-
-        <StickyFormActions>
-          {formDraft.dirty ? (
-            <span className="mr-auto self-center text-[11px] text-warning">
-              {t('hub.ai.policy.unsaved')}
-            </span>
-          ) : null}
-          <Button type="button" variant="outline" onClick={close} disabled={saving}>
-            {t('common.action.cancel')}
-          </Button>
-          <Button type="submit" loading={saving} disabled={!aiReady}>
-            {t('common.action.save')}
-          </Button>
-        </StickyFormActions>
       </form>
-    </Drawer>
+    </FormDrawer>
   );
 }

@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import {
   SecretRequiredError,
+  decryptSecret,
   decryptStoredProxyUrl,
   encryptSecret,
   encryptStoredProxyUrl,
@@ -317,19 +318,34 @@ export function registerAdminProviderRoutes(app: Hono, runtime: ChatGatewayRunti
       throw err;
     }
 
-    let nextSecretEnc: string;
-    try {
-      nextSecretEnc = resolveUpdatedSecret(
-        nextSecretJson,
-        existing.secretEnc,
-        runtime.secrets.encryptKey,
-        providerAccountSecretAad(existing.id),
-      );
-    } catch (err) {
-      if (err instanceof SecretRequiredError) {
-        return c.json({ ok: false, error: err.message }, 400);
+    let secretChanged = false;
+    let nextSecretEnc = existing.secretEnc;
+    if (nextSecretJson !== undefined) {
+      try {
+        const currentPlain = decryptSecret(
+          existing.secretEnc,
+          runtime.secrets.encryptKey,
+          providerAccountSecretAad(existing.id),
+        );
+        secretChanged = nextSecretJson !== currentPlain;
+      } catch {
+        secretChanged = true;
       }
-      throw err;
+      if (secretChanged) {
+        try {
+          nextSecretEnc = resolveUpdatedSecret(
+            nextSecretJson,
+            existing.secretEnc,
+            runtime.secrets.encryptKey,
+            providerAccountSecretAad(existing.id),
+          );
+        } catch (err) {
+          if (err instanceof SecretRequiredError) {
+            return c.json({ ok: false, error: err.message }, 400);
+          }
+          throw err;
+        }
+      }
     }
 
     const existingProxyPlain = decryptStoredProxyUrl(
@@ -352,12 +368,11 @@ export function registerAdminProviderRoutes(app: Hono, runtime: ChatGatewayRunti
         400,
       );
     }
-    const touchesProxy = patch.proxyMode !== undefined || patch.proxyUrl !== undefined;
-    const enabling = patch.enabled === true;
-    const disablingOnly = patch.enabled === false && !touchesProxy && existing.enabled;
+    const proxyChanged =
+      proxy.proxyMode !== existing.proxyMode || proxy.proxyUrl !== existingProxyPlain;
+    const newlyEnabling = patch.enabled === true && !existing.enabled;
     if (
-      !disablingOnly &&
-      (touchesProxy || enabling) &&
+      (proxyChanged || newlyEnabling) &&
       proxy.proxyMode === 'custom' &&
       proxy.proxyUrl &&
       runtime.checkCustomProxy
@@ -375,38 +390,53 @@ export function registerAdminProviderRoutes(app: Hono, runtime: ChatGatewayRunti
         );
       }
     }
-    const nowIso = new Date(runtime.now()).toISOString();
 
-    const updated = {
-      ...existing,
-      name: patch.name ?? existing.name,
-      enabled: patch.enabled ?? existing.enabled,
-      configJson: JSON.stringify(validatedConfig),
-      secretEnc: nextSecretEnc,
-      proxyMode: proxy.proxyMode,
-      proxyUrl: encryptStoredProxyUrl(
-        proxy.proxyUrl,
-        runtime.secrets.encryptKey,
-        providerAccountProxyAad(id),
-      ),
-      updatedAt: nowIso,
-    };
+    const nextName = patch.name ?? existing.name;
+    const nextEnabled = patch.enabled ?? existing.enabled;
+    const nextConfigJson = JSON.stringify(validatedConfig);
+    const configChanged = nextConfigJson !== existing.configJson;
+    const enabledChanged = nextEnabled !== existing.enabled;
+    const runtimeChanged = configChanged || secretChanged || proxyChanged || enabledChanged;
 
-    runtime.db.db
-      .update(providerAccounts)
-      .set({
-        name: updated.name,
-        enabled: updated.enabled,
-        configJson: updated.configJson,
-        secretEnc: updated.secretEnc,
-        proxyMode: updated.proxyMode,
-        proxyUrl: updated.proxyUrl,
-        updatedAt: updated.updatedAt,
-      })
-      .where(eq(providerAccounts.id, id))
-      .run();
+    let updated = existing;
+    if (runtimeChanged || nextName !== existing.name) {
+      const nowIso = new Date(runtime.now()).toISOString();
+      const nextProxyUrlStored = proxyChanged
+        ? encryptStoredProxyUrl(
+            proxy.proxyUrl,
+            runtime.secrets.encryptKey,
+            providerAccountProxyAad(id),
+          )
+        : existing.proxyUrl;
+      updated = {
+        ...existing,
+        name: nextName,
+        enabled: nextEnabled,
+        configJson: nextConfigJson,
+        secretEnc: nextSecretEnc,
+        proxyMode: proxy.proxyMode,
+        proxyUrl: nextProxyUrlStored,
+        updatedAt: nowIso,
+      };
 
-    runtime.providers.invalidateAccountCache(id, existingType);
+      runtime.db.db
+        .update(providerAccounts)
+        .set({
+          name: updated.name,
+          enabled: updated.enabled,
+          configJson: updated.configJson,
+          secretEnc: updated.secretEnc,
+          proxyMode: updated.proxyMode,
+          proxyUrl: updated.proxyUrl,
+          updatedAt: updated.updatedAt,
+        })
+        .where(eq(providerAccounts.id, id))
+        .run();
+
+      if (runtimeChanged) {
+        runtime.providers.invalidateAccountCache(id, existingType);
+      }
+    }
 
     const bindingCountRow = runtime.db.db
       .select({ count: sql<number>`count(*)` })

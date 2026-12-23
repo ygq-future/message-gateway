@@ -68,6 +68,10 @@ export function setUnauthorizedListener(fn: (() => void) | null): void {
   unauthorizedListener = fn;
 }
 
+export function notifyUnauthorized(): void {
+  unauthorizedListener?.();
+}
+
 export async function requestJson<T>(
   path: string,
   init?: RequestInit & {

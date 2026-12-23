@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { useI18n, useToast } from '@mg/ui';
+import { drawerDraftsEqual, useI18n, useToast } from '@mg/ui';
 import {
   normalizeGuardRemoteUrl,
   type GuardInstallation,
@@ -27,6 +27,7 @@ function errorMessage(err: unknown): string {
 export interface GuardLifecycle {
   status: GuardStatus | null;
   draft: GuardDraft;
+  dirty: boolean;
   loading: boolean;
   loadError: string | null;
   draftError: string | null;
@@ -75,7 +76,12 @@ export function useGuardLifecycle(): GuardLifecycle {
   const [installationError, setInstallationError] = useState<string | null>(null);
   const [probeResult, setProbeResult] = useState<GuardRemoteProbeResult | null>(null);
   const [testOpen, setTestOpen] = useState(false);
-  const draftDirty = useRef(false);
+  const dirty =
+    status !== null && !drawerDraftsEqual(draft, guardDraftFromSettings(status.settings));
+  const draftDirtyRef = useRef(false);
+  useEffect(() => {
+    draftDirtyRef.current = dirty;
+  }, [dirty]);
   const busyRef = useRef<GuardBusy>(null);
   const statusRequestId = useRef(0);
   const statusInFlight = useRef(0);
@@ -87,7 +93,7 @@ export function useGuardLifecycle(): GuardLifecycle {
 
   const applyStatus = useCallback((next: GuardStatus) => {
     setStatus(next);
-    if (!draftDirty.current) setDraft(guardDraftFromSettings(next.settings));
+    if (!draftDirtyRef.current) setDraft(guardDraftFromSettings(next.settings));
     setLoadError(null);
     if (!next.settings.enabled || (!next.installed && !next.settings.remoteUrl)) {
       setTestOpen(false);
@@ -189,7 +195,7 @@ export function useGuardLifecycle(): GuardLifecycle {
     changeBusy('save');
     try {
       const next = await hubApi.updateGuard(settings);
-      draftDirty.current = false;
+      draftDirtyRef.current = false;
       commitStatus(next);
       setDraftError(null);
       toast.notify({ tone: 'success', title: t('hub.redaction.guard.savedToast') });
@@ -204,8 +210,13 @@ export function useGuardLifecycle(): GuardLifecycle {
   };
 
   const changeDraft = (patch: Partial<GuardDraft>) => {
-    draftDirty.current = true;
-    setDraft((prev) => ({ ...prev, ...patch }));
+    setDraft((prev) => {
+      const next = { ...prev, ...patch };
+      if (status) {
+        draftDirtyRef.current = !drawerDraftsEqual(next, guardDraftFromSettings(status.settings));
+      }
+      return next;
+    });
     setDraftError(null);
     if (patch.remoteUrl !== undefined) setProbeResult(null);
   };
@@ -234,7 +245,8 @@ export function useGuardLifecycle(): GuardLifecycle {
   };
 
   const saveSettings = () => {
-    if (!status) return;
+    if (!status || busyRef.current !== null) return;
+    if (drawerDraftsEqual(draft, guardDraftFromSettings(status.settings))) return;
     const nextEnabled =
       draft.remoteUrl.trim() === '' && !status.installed ? false : status.settings.enabled;
     const parsed = guardSettingsFromDraft(draft, nextEnabled);
@@ -436,6 +448,7 @@ export function useGuardLifecycle(): GuardLifecycle {
   return {
     status,
     draft,
+    dirty,
     loading,
     loadError,
     draftError,

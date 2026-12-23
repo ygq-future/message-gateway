@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Badge,
   Button,
@@ -10,6 +10,7 @@ import {
   Skeleton,
   Switch,
   Textarea,
+  useFormSubmission,
   useI18n,
   useToast,
 } from '@mg/ui';
@@ -594,10 +595,9 @@ export function SystemOnePanel() {
   const [globalProxyUrl, setGlobalProxyUrl] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [saving, setSaving] = useState(false);
   const [clearingKey, setClearingKey] = useState(false);
+  const clearKeyInFlightRef = useRef(false);
   const [probing, setProbing] = useState(false);
-  const [saveError, setSaveError] = useState<string | null>(null);
   const [probeResult, setProbeResult] = useState<SystemOneProbeResult | null>(null);
   const [test, setTest] = useState<SystemOneTestState>({
     sourceType: 'email',
@@ -647,25 +647,29 @@ export function SystemOnePanel() {
   const fieldErrors = useMemo(() => validateSystemOneDraft(draft), [draft]);
   const dirty = useMemo(() => isSystemOneDirty(draft, settings), [draft, settings]);
 
+  const saveForm = useFormSubmission<[], void>({
+    isDirty: dirty,
+    allowCleanSubmit: false,
+    onSubmit: async () => {
+      if (Object.keys(fieldErrors).length > 0) return;
+      const res = await hubApi.updateSystemOne(toSystemOnePayload(draft));
+      setSettings(res.settings);
+      setDraft(toSystemOneDraft(res.settings));
+      toast.notify({ tone: 'success', title: t('hub.ai.fastPath.savedToast') });
+    },
+    onError: (err) => t('hub.ai.fastPath.saveFailed', { message: errorMessage(err) }),
+  });
+  const saving = saveForm.submitting;
+  const saveError = saveForm.error;
+  const setSaveError = saveForm.setError;
+
   const handleSave = () => {
-    if (saving || Object.keys(fieldErrors).length > 0) return;
-    setSaving(true);
-    setSaveError(null);
-    void hubApi
-      .updateSystemOne(toSystemOnePayload(draft))
-      .then((res) => {
-        setSettings(res.settings);
-        setDraft(toSystemOneDraft(res.settings));
-        toast.notify({ tone: 'success', title: t('hub.ai.fastPath.savedToast') });
-      })
-      .catch((err) => {
-        setSaveError(t('hub.ai.fastPath.saveFailed', { message: errorMessage(err) }));
-      })
-      .finally(() => setSaving(false));
+    void saveForm.submit();
   };
 
   const handleClearApiKey = () => {
-    if (clearingKey) return;
+    if (clearKeyInFlightRef.current || saveForm.isInFlight()) return;
+    clearKeyInFlightRef.current = true;
     setClearingKey(true);
     setSaveError(null);
     void hubApi
@@ -678,7 +682,10 @@ export function SystemOnePanel() {
       .catch((err) => {
         setSaveError(t('hub.ai.fastPath.saveFailed', { message: errorMessage(err) }));
       })
-      .finally(() => setClearingKey(false));
+      .finally(() => {
+        clearKeyInFlightRef.current = false;
+        setClearingKey(false);
+      });
   };
 
   const handleProbe = () => {

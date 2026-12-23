@@ -197,6 +197,17 @@ export function createRoutingRule(
   return created;
 }
 
+function canonicalJson(value: unknown): string {
+  if (value === null || typeof value !== 'object') return JSON.stringify(value);
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`;
+  const record = value as Record<string, unknown>;
+  const keys = Object.keys(record).sort();
+  return `{${keys
+    .filter((key) => record[key] !== undefined)
+    .map((key) => `${JSON.stringify(key)}:${canonicalJson(record[key])}`)
+    .join(',')}}`;
+}
+
 export function updateRoutingRule(
   handle: WebhookHubDbHandle,
   id: string,
@@ -232,24 +243,52 @@ export function updateRoutingRule(
   const aiFailureFallback = patch.aiFailureFallback ?? existing.aiFailureFallback;
   const aiFailureFallbackExplicit =
     patch.aiFailureFallback !== undefined ? true : existing.aiFailureFallbackExplicit;
+  const nextName = patch.name ?? existing.name;
+  const nextEnabled = patch.enabled ?? existing.enabled;
+  const nextPriority = patch.priority ?? existing.priority;
+  const nextStopOnMatch = patch.stopOnMatch ?? existing.stopOnMatch;
+  const nextConditions = patch.conditions ?? existing.conditions;
+  const nextConditionsJson = JSON.stringify(nextConditions);
+  const nextAiPolicy = patch.aiPolicy ?? (patch.mode ? aiPolicyForMode(mode) : existing.aiPolicy);
+  const nextAliasesJson = JSON.stringify(nextAliases);
+  const nextPushLocale = patch.pushLocale ?? existing.pushLocale;
+
+  if (
+    nextName === existing.name &&
+    nextEnabled === existing.enabled &&
+    nextPriority === existing.priority &&
+    nextStopOnMatch === existing.stopOnMatch &&
+    canonicalJson(nextConditions) === canonicalJson(existing.conditions) &&
+    mode === existing.mode &&
+    nextAiPolicy === existing.aiPolicy &&
+    aiFailureFallback === existing.aiFailureFallback &&
+    aiFailureFallbackExplicit === existing.aiFailureFallbackExplicit &&
+    nextPrimaryAlias === existing.targetChannelAlias &&
+    nextAliasesJson === JSON.stringify(existing.targetChannelAliases) &&
+    contentPreset === existing.contentPreset &&
+    nextPushLocale === existing.pushLocale &&
+    messageTemplate === existing.messageTemplate
+  ) {
+    return existing;
+  }
 
   handle.db
     .update(routingRules)
     .set({
-      name: patch.name ?? existing.name,
-      enabled: patch.enabled ?? existing.enabled,
-      priority: patch.priority ?? existing.priority,
-      stopOnMatch: patch.stopOnMatch ?? existing.stopOnMatch,
-      conditionsJson: JSON.stringify(patch.conditions ?? existing.conditions),
+      name: nextName,
+      enabled: nextEnabled,
+      priority: nextPriority,
+      stopOnMatch: nextStopOnMatch,
+      conditionsJson: nextConditionsJson,
       mode,
-      aiPolicy: patch.aiPolicy ?? (patch.mode ? aiPolicyForMode(mode) : existing.aiPolicy),
+      aiPolicy: nextAiPolicy,
       aiFailureFallback,
       aiFailureFallbackExplicit,
       targetChannelAlias: nextPrimaryAlias,
-      targetChannelAliasesJson: JSON.stringify(nextAliases),
+      targetChannelAliasesJson: nextAliasesJson,
       version: existing.version + 1,
       contentPreset,
-      pushLocale: patch.pushLocale ?? existing.pushLocale,
+      pushLocale: nextPushLocale,
       messageTemplate,
       updatedAt: new Date(nowMs).toISOString(),
     })
@@ -321,15 +360,24 @@ export function reorderRoutingRules(
       throw new RoutingValidationError(`Routing rule "${id}" not found`);
     }
   }
+  const changes: Array<{ id: string; priority: number }> = [];
+  ids.forEach((id, index) => {
+    const nextPriority = index * ROUTING_RULE_DEFAULTS.priorityStep;
+    if (existing.get(id)?.priority !== nextPriority) {
+      changes.push({ id, priority: nextPriority });
+    }
+  });
+  if (changes.length === 0) return listRoutingRules(handle);
+
   const nowIso = new Date(nowMs).toISOString();
   handle.client.transaction(() => {
-    ids.forEach((id, index) => {
+    for (const change of changes) {
       handle.db
         .update(routingRules)
-        .set({ priority: index * ROUTING_RULE_DEFAULTS.priorityStep, updatedAt: nowIso })
-        .where(eq(routingRules.id, id))
+        .set({ priority: change.priority, updatedAt: nowIso })
+        .where(eq(routingRules.id, change.id))
         .run();
-    });
+    }
   })();
   return listRoutingRules(handle);
 }

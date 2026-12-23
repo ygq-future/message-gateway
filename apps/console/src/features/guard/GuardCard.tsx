@@ -45,6 +45,7 @@ export function GuardCard() {
     <GuardCardView
       status={status}
       draft={guard.draft}
+      dirty={guard.dirty}
       installation={guard.installation}
       installationError={guard.installationError}
       probeResult={guard.probeResult}

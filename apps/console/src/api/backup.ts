@@ -9,7 +9,7 @@ import type {
   BackupSummaryResponse,
 } from '@mg/shared/contracts';
 import { withConsoleBasePath } from '../shared/base-path';
-import { HubApiError, requestJson } from './http';
+import { HubApiError, notifyUnauthorized, requestJson } from './http';
 
 function parseFilename(disposition: string | null): string {
   const match = disposition?.match(/filename="([^"]+)"/i);
@@ -31,6 +31,7 @@ export const backupApi = {
         error?: string;
         code?: string;
       } | null;
+      if (response.status === 401) notifyUnauthorized();
       throw new HubApiError(
         data?.error ?? `HTTP ${response.status}`,
         response.status,

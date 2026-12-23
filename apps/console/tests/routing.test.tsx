@@ -345,10 +345,7 @@ describe('Routing AI category selection', () => {
             onRunPreview={() => {}}
             previewing={false}
             preview={null}
-            saving={false}
-            error={null}
             onSubmit={() => {}}
-            onClose={() => {}}
           />
         </AiReadinessProvider>
       </MgUiProvider>,
@@ -531,11 +528,8 @@ describe('Routing UI surfaces', () => {
             onRunPreview={() => {}}
             previewing={false}
             preview={null}
-            saving={false}
-            error={null}
             versionConflict
             onSubmit={() => {}}
-            onClose={() => {}}
           />
         </AiReadinessProvider>
       </MgUiProvider>,
@@ -592,10 +586,7 @@ describe('Routing UI surfaces', () => {
               onRunPreview={() => {}}
               previewing={false}
               preview={null}
-              saving={false}
-              error={null}
               onSubmit={() => {}}
-              onClose={() => {}}
             />
           </AiReadinessProvider>
         </MgUiProvider>,
@@ -643,10 +634,7 @@ describe('Routing UI surfaces', () => {
             onRunPreview={() => {}}
             previewing={false}
             preview={null}
-            saving={false}
-            error={null}
             onSubmit={() => {}}
-            onClose={() => {}}
           />
         </AiReadinessProvider>
       </MgUiProvider>,
@@ -778,10 +766,7 @@ describe('Routing form simplification', () => {
             onRunPreview={() => {}}
             previewing={false}
             preview={null}
-            saving={false}
-            error={null}
             onSubmit={() => {}}
-            onClose={() => {}}
             {...overrides}
           />
         </AiReadinessProvider>
@@ -1182,10 +1167,7 @@ describe('Routing deep links and source prefill', () => {
             onRunPreview={() => {}}
             previewing={false}
             preview={null}
-            saving={false}
-            error={null}
             onSubmit={() => {}}
-            onClose={() => {}}
           />
         </AiReadinessProvider>
       </MgUiProvider>,
@@ -1313,10 +1295,7 @@ describe('Routing editor details and AI filter behavior', () => {
             onRunPreview={() => {}}
             previewing={false}
             preview={null}
-            saving={false}
-            error={null}
             onSubmit={() => {}}
-            onClose={() => {}}
             {...overrides}
           />
         </AiReadinessProvider>

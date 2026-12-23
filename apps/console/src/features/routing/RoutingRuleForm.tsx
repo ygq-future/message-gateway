@@ -8,12 +8,11 @@ import {
   FormField,
   Input,
   Select,
-  StickyFormActions,
   Switch,
   useI18n,
   type SelectOption,
 } from '@mg/ui';
-import { ChevronDown, Trash2 } from 'lucide-react';
+import { ChevronDown } from 'lucide-react';
 import { AiDisabledNotice } from '../ai/ai-readiness';
 import { useAiReadiness } from '../ai/ai-readiness-context';
 import { SOURCE_ADAPTER_TYPES } from '@mg/shared/contracts';
@@ -109,6 +108,7 @@ function TextConditionEditor({
 }
 
 export interface RoutingRuleFormProps {
+  formId?: string;
   draft: RoutingDraft;
   patch: (next: Partial<RoutingDraft>) => void;
   channels: ReadonlyArray<ChannelAliasSummary>;
@@ -135,15 +135,12 @@ export interface RoutingRuleFormProps {
   onRefreshConflict?: () => void;
   previewing: boolean;
   preview: RoutingPreviewState | null;
-  saving: boolean;
-  error: string | null;
   formRef?: RefObject<HTMLFormElement | null>;
   onSubmit: (event: SubmitEvent<HTMLFormElement>) => void;
-  onClose: () => void;
-  onDelete?: () => void;
 }
 
 export function RoutingRuleForm({
+  formId,
   draft,
   patch,
   channels,
@@ -165,12 +162,8 @@ export function RoutingRuleForm({
   onRefreshConflict,
   previewing,
   preview,
-  saving,
-  error,
   formRef,
   onSubmit,
-  onClose,
-  onDelete,
 }: RoutingRuleFormProps) {
   const { t } = useI18n();
   const { ready: aiReady } = useAiReadiness();
@@ -305,7 +298,7 @@ export function RoutingRuleForm({
   };
 
   return (
-    <form ref={formRef} className="flex flex-col gap-4" onSubmit={onSubmit}>
+    <form id={formId} ref={formRef} className="flex flex-col gap-4" onSubmit={onSubmit}>
       {versionConflict ? (
         <div
           role="alert"
@@ -556,33 +549,6 @@ export function RoutingRuleForm({
         previewing={previewing}
         preview={preview}
       />
-
-      {error ? (
-        <p role="alert" className="text-xs text-danger">
-          {error}
-        </p>
-      ) : null}
-
-      <StickyFormActions>
-        {!isNewRule && onDelete ? (
-          <Button
-            type="button"
-            variant="danger"
-            className="mr-auto"
-            leadingIcon={<Trash2 className="size-3.5" />}
-            disabled={saving}
-            onClick={onDelete}
-          >
-            {t('common.action.delete')}
-          </Button>
-        ) : null}
-        <Button type="button" variant="outline" onClick={onClose} disabled={saving}>
-          {t('common.action.cancel')}
-        </Button>
-        <Button type="submit" loading={saving} disabled={selectedChannels.length === 0}>
-          {t('common.action.save')}
-        </Button>
-      </StickyFormActions>
     </form>
   );
 }

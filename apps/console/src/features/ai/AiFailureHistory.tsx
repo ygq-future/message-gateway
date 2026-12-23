@@ -1,5 +1,5 @@
 import { DEFAULT_PAGE_SIZE } from '@mg/shared/contracts';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Badge, Button, ConfirmDialog, Input, Select, useI18n, useToast } from '@mg/ui';
 import { RefreshCw, Trash2 } from 'lucide-react';
 import {
@@ -51,6 +51,7 @@ export function AiFailureHistoryPanel() {
   const [error, setError] = useState<string | null>(null);
   const [settings, setSettings] = useState<AiFailureSettingsResponse | null>(null);
   const [settingsBusy, setSettingsBusy] = useState(false);
+  const settingsInFlightRef = useRef(false);
   const [detail, setDetail] = useState<AiFailureDetailView | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [pendingDelete, setPendingDelete] = useState<PendingDelete | null>(null);
@@ -143,6 +144,9 @@ export function AiFailureHistoryPanel() {
 
   const handleRetentionChange = useCallback(
     async (days: number) => {
+      if (settingsInFlightRef.current) return;
+      if (settings && days === settings.retentionDays) return;
+      settingsInFlightRef.current = true;
       setSettingsBusy(true);
       try {
         const response = await hubApi.updateAiFailureSettings(days);
@@ -157,10 +161,11 @@ export function AiFailureHistoryPanel() {
           }),
         });
       } finally {
+        settingsInFlightRef.current = false;
         setSettingsBusy(false);
       }
     },
-    [t, toast],
+    [settings, t, toast],
   );
 
   const runDelete = useCallback(async () => {

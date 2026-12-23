@@ -362,30 +362,56 @@ export function findRedactionRuleByKey(
  */
 export function ensureBuiltInRedactionRules(handle: WebhookHubDbHandle, nowMs = Date.now()): void {
   const nowIso = new Date(nowMs).toISOString();
-  BUILT_IN_REDACTION_RULES.forEach((rule, index) => {
-    const values: RedactionRuleInsert = {
-      id: `builtin:${rule.key}`,
-      key: rule.key,
-      name: rule.name,
-      description: rule.description ?? REDACTION_RULE_DEFAULTS.description,
-      category: rule.category,
-      placeholderType: rule.placeholderType,
-      pattern: rule.pattern,
-      flags: rule.flags ?? REDACTION_RULE_DEFAULTS.flags,
-      validator: rule.validator ?? REDACTION_RULE_DEFAULTS.validator,
-      captureGroup: rule.captureGroup ?? REDACTION_RULE_DEFAULTS.captureGroup,
-      enabled: true,
-      builtIn: true,
-      sortOrder: (index + 1) * 10,
-      createdAt: nowIso,
-      updatedAt: nowIso,
-    };
+  const existingById = new Map(
     handle.db
-      .insert(redactionRules)
-      .values(values)
-      .onConflictDoUpdate({
-        target: redactionRules.id,
-        set: {
+      .select()
+      .from(redactionRules)
+      .where(eq(redactionRules.builtIn, true))
+      .all()
+      .map((row) => [row.id, row]),
+  );
+
+  handle.client.transaction(() => {
+    BUILT_IN_REDACTION_RULES.forEach((rule, index) => {
+      const id = `builtin:${rule.key}`;
+      const values: RedactionRuleInsert = {
+        id,
+        key: rule.key,
+        name: rule.name,
+        description: rule.description ?? REDACTION_RULE_DEFAULTS.description,
+        category: rule.category,
+        placeholderType: rule.placeholderType,
+        pattern: rule.pattern,
+        flags: rule.flags ?? REDACTION_RULE_DEFAULTS.flags,
+        validator: rule.validator ?? REDACTION_RULE_DEFAULTS.validator,
+        captureGroup: rule.captureGroup ?? REDACTION_RULE_DEFAULTS.captureGroup,
+        enabled: true,
+        builtIn: true,
+        sortOrder: (index + 1) * 10,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
+      const existing = existingById.get(id);
+      if (!existing) {
+        handle.db.insert(redactionRules).values(values).run();
+        return;
+      }
+      if (
+        existing.name === values.name &&
+        existing.description === values.description &&
+        existing.category === values.category &&
+        existing.placeholderType === values.placeholderType &&
+        existing.pattern === values.pattern &&
+        existing.flags === values.flags &&
+        existing.validator === values.validator &&
+        existing.captureGroup === values.captureGroup &&
+        existing.sortOrder === values.sortOrder
+      ) {
+        return;
+      }
+      handle.db
+        .update(redactionRules)
+        .set({
           name: values.name,
           description: values.description,
           category: values.category,
@@ -396,10 +422,11 @@ export function ensureBuiltInRedactionRules(handle: WebhookHubDbHandle, nowMs = 
           captureGroup: values.captureGroup,
           sortOrder: values.sortOrder,
           updatedAt: values.updatedAt,
-        },
-      })
-      .run();
-  });
+        })
+        .where(eq(redactionRules.id, id))
+        .run();
+    });
+  })();
 }
 
 export function createCustomRedactionRule(
@@ -448,7 +475,7 @@ export function updateRedactionRule(
     if (changedKeys.length > 0) {
       throw new RedactionRuleError('Built-in redaction rules only allow toggling enabled');
     }
-    if (patch.enabled === undefined) return existing;
+    if (patch.enabled === undefined || patch.enabled === existing.enabled) return existing;
     handle.db
       .update(redactionRules)
       .set({ enabled: patch.enabled, updatedAt: new Date(nowMs).toISOString() })
@@ -470,6 +497,20 @@ export function updateRedactionRule(
   };
   merged.flags = compileSafePattern(merged.pattern, merged.flags).flags;
   assertCaptureGroupIndex(merged.pattern, merged.captureGroup);
+
+  if (
+    merged.name === existing.name &&
+    merged.description === existing.description &&
+    merged.placeholderType === existing.placeholderType &&
+    merged.pattern === existing.pattern &&
+    merged.flags === existing.flags &&
+    merged.validator === existing.validator &&
+    merged.captureGroup === existing.captureGroup &&
+    merged.enabled === existing.enabled &&
+    merged.sortOrder === existing.sortOrder
+  ) {
+    return existing;
+  }
 
   handle.db
     .update(redactionRules)

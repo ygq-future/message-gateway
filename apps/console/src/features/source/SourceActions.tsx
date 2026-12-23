@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { Button, useI18n, useToast } from '@mg/ui';
+import { useCallback } from 'react';
+import { Button, useFormSubmission, useI18n, useToast } from '@mg/ui';
 import { Copy, Power, PowerOff, QrCode, RefreshCw, RotateCcw } from 'lucide-react';
 import { hubApi, type AdminSource } from '../../api';
 import type { MailAccount } from '../../api/mail';
@@ -25,32 +25,46 @@ export function SourceActions({
   const { mail, hook } = row;
   const { t } = useI18n();
   const toast = useToast();
-  const [busy, setBusy] = useState(false);
-  const handlePollMailbox = async (mailbox: MailAccount) => {
-    setBusy(true);
-    try {
+  const pollAction = useFormSubmission<[MailAccount], void>({
+    allowCleanSubmit: true,
+    onSubmit: async (mailbox) => {
       await hubApi.pollMailbox(mailbox.id);
       await onPoll();
       toast.notify({ tone: 'success', title: t('hub.sources.mailbox.pollBtn') });
-    } catch (err) {
+    },
+    onError: (err) => {
       toast.notify({ tone: 'error', title: err instanceof Error ? err.message : String(err) });
-    } finally {
-      setBusy(false);
-    }
-  };
+      return null;
+    },
+  });
 
-  const toggleSource = async (source: AdminSource, enabled: boolean) => {
-    setBusy(true);
-    try {
+  const toggleAction = useFormSubmission<[AdminSource, boolean], void>({
+    allowCleanSubmit: true,
+    onSubmit: async (source, enabled) => {
+      if (enabled === source.enabled) return;
       const response = await hubApi.updateSource(source.id, { enabled });
       onUpdate(response.source);
       toast.notify({ tone: 'success', title: t('hub.sources.toggleToast') });
-    } catch (err) {
+    },
+    onError: (err) => {
       toast.notify({ tone: 'error', title: err instanceof Error ? err.message : String(err) });
-    } finally {
-      setBusy(false);
-    }
-  };
+      return null;
+    },
+  });
+
+  const busy = pollAction.submitting || toggleAction.submitting;
+  const handlePollMailbox = useCallback(
+    (mailbox: MailAccount) => {
+      void pollAction.submit(mailbox);
+    },
+    [pollAction],
+  );
+  const toggleSource = useCallback(
+    (source: AdminSource, enabled: boolean) => {
+      void toggleAction.submit(source, enabled);
+    },
+    [toggleAction],
+  );
 
   const actions: ActionMenuItem[] = mail
     ? [

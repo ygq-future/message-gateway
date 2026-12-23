@@ -1,4 +1,4 @@
-import { useEffect, useState, type SubmitEvent } from 'react';
+import { useEffect, useRef, useState, type SubmitEvent } from 'react';
 import {
   Badge,
   Button,
@@ -25,6 +25,7 @@ export function TwoFactorSection({ onSignedOutAll }: { onSignedOutAll?: () => vo
   const [currentPassword, setCurrentPassword] = useState('');
   const [code, setCode] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const inFlightRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
   const [logoutAllOpen, setLogoutAllOpen] = useState(false);
 
@@ -53,7 +54,8 @@ export function TwoFactorSection({ onSignedOutAll }: { onSignedOutAll?: () => vo
 
   const handleStartSetup = async (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (submitting) return;
+    if (inFlightRef.current) return;
+    inFlightRef.current = true;
     setError(null);
     setSubmitting(true);
     try {
@@ -63,13 +65,15 @@ export function TwoFactorSection({ onSignedOutAll }: { onSignedOutAll?: () => vo
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
+      inFlightRef.current = false;
       setSubmitting(false);
     }
   };
 
   const handleConfirmSetup = async (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (submitting) return;
+    if (inFlightRef.current) return;
+    inFlightRef.current = true;
     setError(null);
     setSubmitting(true);
     try {
@@ -86,13 +90,15 @@ export function TwoFactorSection({ onSignedOutAll }: { onSignedOutAll?: () => vo
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
+      inFlightRef.current = false;
       setSubmitting(false);
     }
   };
 
   const handleDisable = async (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (submitting) return;
+    if (inFlightRef.current) return;
+    inFlightRef.current = true;
     setError(null);
     setSubmitting(true);
     try {
@@ -104,13 +110,15 @@ export function TwoFactorSection({ onSignedOutAll }: { onSignedOutAll?: () => vo
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
+      inFlightRef.current = false;
       setSubmitting(false);
     }
   };
 
   const handleRegen = async (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (submitting) return;
+    if (inFlightRef.current) return;
+    inFlightRef.current = true;
     setError(null);
     setSubmitting(true);
     try {
@@ -124,6 +132,7 @@ export function TwoFactorSection({ onSignedOutAll }: { onSignedOutAll?: () => vo
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
+      inFlightRef.current = false;
       setSubmitting(false);
     }
   };

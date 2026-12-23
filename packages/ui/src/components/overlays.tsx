@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactElement, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactElement, type ReactNode } from 'react';
 import { AlertDialog as BaseAlertDialog } from '@base-ui/react/alert-dialog';
 import { Dialog as BaseDialog } from '@base-ui/react/dialog';
 import { Drawer as BaseDrawer } from '@base-ui/react/drawer';
@@ -274,9 +274,26 @@ export function ConfirmDialog({
   onConfirm,
 }: ConfirmDialogProps) {
   const { t } = useI18n();
+  const confirmInFlightRef = useRef(false);
+
+  const handleConfirm = async () => {
+    if (loading || confirmInFlightRef.current) return;
+    confirmInFlightRef.current = true;
+    try {
+      await onConfirm();
+    } finally {
+      confirmInFlightRef.current = false;
+    }
+  };
 
   return (
-    <BaseAlertDialog.Root open={open} onOpenChange={(next) => onOpenChange(next)}>
+    <BaseAlertDialog.Root
+      open={open}
+      onOpenChange={(next) => {
+        if (!next && (loading || confirmInFlightRef.current)) return;
+        onOpenChange(next);
+      }}
+    >
       <BaseAlertDialog.Portal>
         <BaseAlertDialog.Backdrop className="fixed inset-0 z-50 bg-scrim backdrop-blur-[1px] transition-opacity duration-200 ease-out data-ending-style:opacity-0 data-starting-style:opacity-0" />
         <BaseAlertDialog.Viewport className="fixed inset-0 z-50 flex items-center justify-center p-4">
@@ -300,7 +317,7 @@ export function ConfirmDialog({
                 variant={variant === 'danger' ? 'danger' : 'primary'}
                 loading={loading}
                 onClick={() => {
-                  void onConfirm();
+                  void handleConfirm();
                 }}
               >
                 {confirmLabel ?? t('common.action.confirm')}

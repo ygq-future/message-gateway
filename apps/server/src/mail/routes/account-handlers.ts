@@ -227,12 +227,11 @@ export async function handleUpdateAccount(c: Context, runtime: MailCollectorRunt
     },
   );
   if (!proxy.ok) return c.json({ ok: false, error: proxy.error }, 400);
-  const touchesProxy = patch.proxyMode !== undefined || patch.proxyUrl !== undefined;
-  const enabling = patch.enabled === true;
-  const disablingOnly = patch.enabled === false && !touchesProxy && existing.enabled;
+  const proxyChanged =
+    proxy.proxyMode !== existing.proxyMode || proxy.proxyUrl !== existingProxyPlain;
+  const newlyEnabling = patch.enabled === true && !existing.enabled;
   if (
-    !disablingOnly &&
-    (touchesProxy || enabling) &&
+    (proxyChanged || newlyEnabling) &&
     proxy.proxyMode === 'custom' &&
     proxy.proxyUrl &&
     runtime.checkCustomProxy
@@ -255,38 +254,90 @@ export async function handleUpdateAccount(c: Context, runtime: MailCollectorRunt
     incomingPassword === undefined
       ? null
       : normalizeMailSecret(nextProviderPreset, incomingPassword);
-  const nextSecretEnc =
-    normalizedPassword !== null && normalizedPassword.length > 0
-      ? encryptMailAccountSecret(
-          normalizedPassword,
-          runtime.secrets.encryptKey,
-          mailAccountSecretAad(existing.id),
-        )
-      : existing.secretEnc;
+  let secretChanged = false;
+  let nextSecretEnc = existing.secretEnc;
+  if (normalizedPassword !== null && normalizedPassword.length > 0) {
+    try {
+      const currentSecret = readAccountSecret(
+        existing.secretEnc,
+        existing.id,
+        runtime.secrets.encryptKey,
+      );
+      secretChanged = normalizedPassword !== currentSecret;
+    } catch {
+      secretChanged = true;
+    }
+    if (secretChanged) {
+      nextSecretEnc = encryptMailAccountSecret(
+        normalizedPassword,
+        runtime.secrets.encryptKey,
+        mailAccountSecretAad(existing.id),
+      );
+    }
+  }
+
+  const nextName = patch.name ?? existing.name;
+  const nextEmailAddress = patch.emailAddress ?? existing.emailAddress;
+  const nextImapHost = patch.imapHost ?? existing.imapHost;
+  const nextImapPort = patch.imapPort ?? existing.imapPort;
+  const nextImapSecure = patch.imapSecure ?? existing.imapSecure;
+  const nextUsername = patch.username ?? existing.username;
+  const nextAuthType = patch.authType ?? existing.authType;
+  const nextFoldersJson = patch.folders ? JSON.stringify(patch.folders) : existing.foldersJson;
+  const nextPollIntervalSeconds = patch.pollIntervalSeconds ?? existing.pollIntervalSeconds;
+  const nextFirstSyncPolicy = patch.firstSyncPolicy ?? existing.firstSyncPolicy;
+  const nextLatestN = patch.latestN ?? existing.latestN;
+  const nextBodyMaxChars = patch.bodyMaxChars ?? existing.bodyMaxChars;
+  const nextEnabled = patch.enabled ?? existing.enabled;
+
+  const schedulerChanged =
+    nextProviderPreset !== existing.providerPreset ||
+    nextEmailAddress !== existing.emailAddress ||
+    nextImapHost !== existing.imapHost ||
+    nextImapPort !== existing.imapPort ||
+    nextImapSecure !== existing.imapSecure ||
+    nextUsername !== existing.username ||
+    secretChanged ||
+    nextAuthType !== existing.authType ||
+    nextFoldersJson !== existing.foldersJson ||
+    nextPollIntervalSeconds !== existing.pollIntervalSeconds ||
+    nextFirstSyncPolicy !== existing.firstSyncPolicy ||
+    nextLatestN !== existing.latestN ||
+    nextBodyMaxChars !== existing.bodyMaxChars ||
+    nextEnabled !== existing.enabled ||
+    proxyChanged;
+
+  if (!schedulerChanged && nextName === existing.name) {
+    return c.json({ ok: true, account: sanitizeMailAccount(existing, runtime.secrets.encryptKey) });
+  }
+
+  const nextProxyUrlStored = proxyChanged
+    ? encryptStoredProxyUrl(
+        proxy.proxyUrl,
+        runtime.secrets.encryptKey,
+        mailAccountProxyAad(existing.id),
+      )
+    : existing.proxyUrl;
 
   const updated = {
     ...existing,
-    name: patch.name ?? existing.name,
-    providerPreset: patch.providerPreset ?? existing.providerPreset,
-    emailAddress: patch.emailAddress ?? existing.emailAddress,
-    imapHost: patch.imapHost ?? existing.imapHost,
-    imapPort: patch.imapPort ?? existing.imapPort,
-    imapSecure: patch.imapSecure ?? existing.imapSecure,
-    username: patch.username ?? existing.username,
+    name: nextName,
+    providerPreset: nextProviderPreset,
+    emailAddress: nextEmailAddress,
+    imapHost: nextImapHost,
+    imapPort: nextImapPort,
+    imapSecure: nextImapSecure,
+    username: nextUsername,
     secretEnc: nextSecretEnc,
-    authType: patch.authType ?? existing.authType,
-    foldersJson: patch.folders ? JSON.stringify(patch.folders) : existing.foldersJson,
-    pollIntervalSeconds: patch.pollIntervalSeconds ?? existing.pollIntervalSeconds,
-    firstSyncPolicy: patch.firstSyncPolicy ?? existing.firstSyncPolicy,
-    latestN: patch.latestN ?? existing.latestN,
-    bodyMaxChars: patch.bodyMaxChars ?? existing.bodyMaxChars,
-    enabled: patch.enabled ?? existing.enabled,
+    authType: nextAuthType,
+    foldersJson: nextFoldersJson,
+    pollIntervalSeconds: nextPollIntervalSeconds,
+    firstSyncPolicy: nextFirstSyncPolicy,
+    latestN: nextLatestN,
+    bodyMaxChars: nextBodyMaxChars,
+    enabled: nextEnabled,
     proxyMode: proxy.proxyMode,
-    proxyUrl: encryptStoredProxyUrl(
-      proxy.proxyUrl,
-      runtime.secrets.encryptKey,
-      mailAccountProxyAad(existing.id),
-    ),
+    proxyUrl: nextProxyUrlStored,
     updatedAt: new Date(runtime.now()).toISOString(),
   };
 
@@ -315,7 +366,9 @@ export async function handleUpdateAccount(c: Context, runtime: MailCollectorRunt
     .where(eq(mailAccounts.id, id))
     .run();
 
-  runtime.scheduler.refresh(id);
+  if (schedulerChanged) {
+    runtime.scheduler.refresh(id);
+  }
   return c.json({ ok: true, account: sanitizeMailAccount(updated, runtime.secrets.encryptKey) });
 }
 

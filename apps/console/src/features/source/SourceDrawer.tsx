@@ -1,9 +1,9 @@
 import { DESTINATION_DRAFT_KEY } from '../destination/DestinationQuickWizard';
-import { useEffect, useMemo, useRef, useState, type SubmitEvent } from 'react';
+import { useMemo, useRef, useState, type SubmitEvent } from 'react';
 import {
   Button,
   CodeBlock,
-  Drawer,
+  FormDrawer,
   FormField,
   Input,
   SecretInput,
@@ -11,8 +11,7 @@ import {
   Switch,
   focusDrawerField,
   focusFirstInvalid,
-  useDrawerCloseGuard,
-  useDrawerDraft,
+  useDrawerForm,
   useI18n,
   useToast,
 } from '@mg/ui';
@@ -40,6 +39,8 @@ import {
   shoutrrrUrl,
   type SourceDraft,
 } from './model';
+
+const SOURCE_FORM_ID = 'source-drawer-form';
 
 export interface SourceDrawerProps {
   open: boolean;
@@ -165,11 +166,8 @@ export function SourceDrawer({
     source ? draftFromSource(source) : newBaseline,
   );
   const [keyTouched, setKeyTouched] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   const [qrOpen, setQrOpen] = useState(false);
   const formRef = useRef<HTMLFormElement>(null);
-  const initializedKeyRef = useRef<string | null>(null);
   const existingKeysRef = useRef<Set<string>>(new Set());
   const reportedCreatedIdRef = useRef<string | null>(null);
 
@@ -178,7 +176,6 @@ export function SourceDrawer({
     () => (source ? draftFromSource(source) : newBaseline),
     [source, newBaseline],
   );
-  const formDraft = useDrawerDraft({ key: draftKey, baseline, value: draft, enabled: open });
 
   const reportCreated = (): boolean => {
     if (!created || reportedCreatedIdRef.current === created.source.id) return false;
@@ -187,49 +184,8 @@ export function SourceDrawer({
     return true;
   };
 
-  const close = useDrawerCloseGuard({
-    isDirty: formDraft.isDirty,
-    saving,
-    nestedDraftKey: DESTINATION_DRAFT_KEY,
-    onClose: () => {
-      if (reportCreated()) return;
-      if (savedSource && savedSource !== source) onSaved(savedSource);
-      else onOpenChange(false);
-    },
-    onDiscard: formDraft.discard,
-    onRetain: formDraft.retain,
-  });
-
-  useEffect(() => {
-    if (!open) {
-      initializedKeyRef.current = null;
-      return;
-    }
-    if (initializedKeyRef.current === draftKey) return;
-    initializedKeyRef.current = draftKey;
-    setSavedSource(source);
-    setCreated(null);
-    setDraft(formDraft.restoredValue ?? formDraft.baselineValue);
-    setError(null);
-    setKeyTouched(false);
-  }, [open, draftKey, formDraft.baselineValue, formDraft.restoredValue, source]);
-
-  const patch = (next: Partial<SourceDraft>) => setDraft((prev) => ({ ...prev, ...next }));
-  const handleNameChange = (value: string) => {
-    setDraft((prev) => ({
-      ...prev,
-      name: value,
-      ...(source || keyTouched ? {} : { key: generateSourceKey(value, existingKeysRef.current) }),
-    }));
-  };
-
-  const regenerateKey = () => {
-    setKeyTouched(true);
-    patch({ key: generateSourceKey(draft.name, existingKeysRef.current) });
-  };
-
   const fail = (message: string, fieldId: string) => {
-    setError(message);
+    form.setError(message);
     globalThis.setTimeout(() => {
       const container = formRef.current;
       const target = container?.querySelector<HTMLElement>(`[id="${fieldId}"]`);
@@ -244,59 +200,72 @@ export function SourceDrawer({
     }, 0);
   };
 
-  const handleSave = async (event: SubmitEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    if (saving) return;
-    setError(null);
-    if (!draft.name.trim()) {
-      fail(t('hub.sources.error.nameRequired'), 'source-name');
-      return;
-    }
-    let key = draft.key.trim();
-    if (!source) {
-      if (!key || existingKeysRef.current.has(key)) {
-        key = generateSourceKey(draft.name, existingKeysRef.current);
-        patch({ key });
-      }
-      if (!sourceKeyIsValid(key)) {
-        fail(t('hub.sources.error.keyInvalid'), 'source-key');
+  const form = useDrawerForm<SourceDraft>({
+    draftKey,
+    open,
+    isNew: source === null,
+    baseline,
+    value: draft,
+    nestedDraftKey: DESTINATION_DRAFT_KEY,
+    onInitialize: (initial) => {
+      setSavedSource(source);
+      setCreated(null);
+      setDraft(initial);
+      setKeyTouched(false);
+    },
+    onClose: () => {
+      if (reportCreated()) return;
+      if (savedSource && savedSource !== source) onSaved(savedSource);
+      else onOpenChange(false);
+    },
+    onSubmit: async () => {
+      if (!draft.name.trim()) {
+        fail(t('hub.sources.error.nameRequired'), 'source-name');
         return;
       }
-    }
-    const numericFields = [
-      { id: 'source-rate-limit', value: Number(draft.rateLimit) },
-      { id: 'source-rate-window', value: Number(draft.rateWindow) },
-      { id: 'source-dedup-window', value: Number(draft.dedupWindow) },
-      { id: 'source-reply-status', value: Number(draft.replyStatus) },
-      { id: 'source-hmac-tolerance', value: Number(draft.hmac.timestampToleranceSeconds) },
-    ];
-    const invalidNumber = numericFields.find((field) => !Number.isInteger(field.value));
-    if (invalidNumber) {
-      fail(t('hub.sources.error.number'), invalidNumber.id);
-      return;
-    }
-    if (
-      (draft.adapterType === 'generic_json' || draft.adapterType === 'generic_form') &&
-      !draft.mapping.contentPath.trim()
-    ) {
-      fail(t('hub.sources.error.contentPathRequired'), 'source-mapping-content');
-      return;
-    }
-    let replyBody: unknown = draft.replyBody;
-    if (draft.replyBodyType === 'json') {
-      try {
-        replyBody = JSON.parse(draft.replyBody);
-      } catch {
-        fail(t('hub.sources.error.json'), 'source-reply-body');
+      let key = draft.key.trim();
+      if (!source) {
+        if (!key || existingKeysRef.current.has(key)) {
+          key = generateSourceKey(draft.name, existingKeysRef.current);
+          patch({ key });
+        }
+        if (!sourceKeyIsValid(key)) {
+          fail(t('hub.sources.error.keyInvalid'), 'source-key');
+          return;
+        }
+      }
+      const numericFields = [
+        { id: 'source-rate-limit', value: Number(draft.rateLimit) },
+        { id: 'source-rate-window', value: Number(draft.rateWindow) },
+        { id: 'source-dedup-window', value: Number(draft.dedupWindow) },
+        { id: 'source-reply-status', value: Number(draft.replyStatus) },
+        { id: 'source-hmac-tolerance', value: Number(draft.hmac.timestampToleranceSeconds) },
+      ];
+      const invalidNumber = numericFields.find((field) => !Number.isInteger(field.value));
+      if (invalidNumber) {
+        fail(t('hub.sources.error.number'), invalidNumber.id);
         return;
       }
-    }
+      if (
+        (draft.adapterType === 'generic_json' || draft.adapterType === 'generic_form') &&
+        !draft.mapping.contentPath.trim()
+      ) {
+        fail(t('hub.sources.error.contentPathRequired'), 'source-mapping-content');
+        return;
+      }
+      let replyBody: unknown = draft.replyBody;
+      if (draft.replyBodyType === 'json') {
+        try {
+          replyBody = JSON.parse(draft.replyBody);
+        } catch {
+          fail(t('hub.sources.error.json'), 'source-reply-body');
+          return;
+        }
+      }
 
-    setSaving(true);
-    const isCreate = !savedSource;
-    let currentSource: AdminSource | null = savedSource;
-    let secret = draft.secret.trim();
-    try {
+      const isCreate = !savedSource;
+      let currentSource: AdminSource | null = savedSource;
+      let secret = draft.secret.trim();
       if (currentSource) {
         const payload = buildSourcePayload({ ...draft, key: currentSource.key }, replyBody);
         const { key: _key, ...patchBody } = payload;
@@ -319,23 +288,43 @@ export function SourceDrawer({
         if (createdKey !== draft.key) setDraft((prev) => ({ ...prev, key: createdKey }));
       }
       setSavedSource(currentSource);
-    } catch (err) {
+      toast.notify({ tone: 'success', title: t('hub.sources.savedToast') });
+      const normalizedDraft = draftFromSource(currentSource);
+      setDraft(normalizedDraft);
+      form.markSaved(normalizedDraft);
+      if (isCreate || (draft.adapterType === 'shoutrrr' && secret)) {
+        setCreated({ source: currentSource, secret: secret || null });
+      } else {
+        onSaved(currentSource);
+      }
+    },
+    onError: (err) => {
       if (err instanceof HubApiError && err.issues && err.issues.length > 0) {
         const issue = err.issues[0];
-        setError(issue ? `${err.message}: ${issue.path} ${issue.message}` : err.message);
-      } else {
-        setError(err instanceof Error ? err.message : String(err));
+        return issue ? `${err.message}: ${issue.path} ${issue.message}` : err.message;
       }
-      setSaving(false);
-      return;
-    }
+      return err instanceof Error ? err.message : String(err);
+    },
+  });
+  const saving = form.submitting;
 
-    toast.notify({ tone: 'success', title: t('hub.sources.savedToast') });
-    formDraft.markSaved();
-    if (isCreate || (draft.adapterType === 'shoutrrr' && secret))
-      setCreated({ source: currentSource, secret: secret || null });
-    else onSaved(currentSource);
-    setSaving(false);
+  const patch = (next: Partial<SourceDraft>) => setDraft((prev) => ({ ...prev, ...next }));
+  const handleNameChange = (value: string) => {
+    setDraft((prev) => ({
+      ...prev,
+      name: value,
+      ...(source || keyTouched ? {} : { key: generateSourceKey(value, existingKeysRef.current) }),
+    }));
+  };
+
+  const regenerateKey = () => {
+    setKeyTouched(true);
+    patch({ key: generateSourceKey(draft.name, existingKeysRef.current) });
+  };
+
+  const handleSave = (event: SubmitEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    void form.submit();
   };
 
   const hookUrl = publicHookUrl(created?.source.key ?? (draft.key.trim() || 'your-source-key'));
@@ -343,14 +332,29 @@ export function SourceDrawer({
   const createdAuth = created ? sourceAuthInfo(created.source.auth, created.secret) : null;
 
   return (
-    <Drawer
+    <FormDrawer
       open={open}
-      onOpenChange={(next) => {
-        if (next) onOpenChange(true);
-        else close();
-      }}
+      onOpenChange={onOpenChange}
+      onClose={form.close}
+      formId={SOURCE_FORM_ID}
       saving={saving}
+      submitDisabled={!form.canSubmit}
+      error={form.error}
+      hideFooter={created !== null}
       title={source ? t('hub.sources.editTitle') : t('hub.sources.addWebhook')}
+      footerLeading={
+        source && onDelete ? (
+          <Button
+            type="button"
+            variant="danger"
+            leadingIcon={<Trash2 className="size-3.5" />}
+            disabled={saving}
+            onClick={onDelete}
+          >
+            {t('common.action.delete')}
+          </Button>
+        ) : undefined
+      }
     >
       {created ? (
         <div className="flex flex-col gap-4">
@@ -394,11 +398,10 @@ export function SourceDrawer({
         </div>
       ) : (
         <form
+          id={SOURCE_FORM_ID}
           ref={formRef}
           className="flex flex-col gap-3"
-          onSubmit={(event) => {
-            void handleSave(event);
-          }}
+          onSubmit={handleSave}
         >
           <SourceIdentityFields
             name={draft.name}
@@ -433,33 +436,6 @@ export function SourceDrawer({
             regenerateKey={regenerateKey}
             setQrOpen={setQrOpen}
           />
-
-          {error ? (
-            <p role="alert" className="text-xs text-danger">
-              {error}
-            </p>
-          ) : null}
-
-          <StickyFormActions>
-            {source && onDelete ? (
-              <Button
-                type="button"
-                variant="danger"
-                className="mr-auto"
-                leadingIcon={<Trash2 className="size-3.5" />}
-                disabled={saving}
-                onClick={onDelete}
-              >
-                {t('common.action.delete')}
-              </Button>
-            ) : null}
-            <Button type="button" variant="outline" onClick={close} disabled={saving}>
-              {t('common.action.cancel')}
-            </Button>
-            <Button type="submit" loading={saving}>
-              {t('common.action.save')}
-            </Button>
-          </StickyFormActions>
         </form>
       )}
       <IngressQrDialog
@@ -468,6 +444,6 @@ export function SourceDrawer({
         url={hookUrl}
         title={t('hub.network.qrTitle')}
       />
-    </Drawer>
+    </FormDrawer>
   );
 }

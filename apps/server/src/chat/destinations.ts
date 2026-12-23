@@ -433,25 +433,47 @@ export function updateDestination(
       error: 'Destination not found',
     };
   }
-  const nowIso = new Date(runtime.now()).toISOString();
-  runtime.db.client.transaction(() => {
-    runtime.db.db
-      .update(channelAliases)
-      .set({
-        displayName: patch.displayName ?? existing.displayName,
-        enabled: patch.enabled ?? existing.enabled,
-        updatedAt: nowIso,
-      })
-      .where(eq(channelAliases.id, channelId))
-      .run();
-    if (patch.targetLabel !== undefined) {
-      runtime.db.db
-        .update(channelBindings)
-        .set({ targetLabel: patch.targetLabel, updatedAt: nowIso })
-        .where(eq(channelBindings.channelAliasId, channelId))
-        .run();
-    }
-  })();
+  const nextDisplayName = patch.displayName ?? existing.displayName;
+  const nextEnabled = patch.enabled ?? existing.enabled;
+  const aliasChanged = nextDisplayName !== existing.displayName || nextEnabled !== existing.enabled;
+  const labelBindings =
+    patch.targetLabel !== undefined
+      ? runtime.db.db
+          .select({ id: channelBindings.id, targetLabel: channelBindings.targetLabel })
+          .from(channelBindings)
+          .where(eq(channelBindings.channelAliasId, channelId))
+          .all()
+      : [];
+  const labelChanged =
+    patch.targetLabel !== undefined &&
+    labelBindings.some((row) => row.targetLabel !== patch.targetLabel);
+
+  if (aliasChanged || labelChanged) {
+    const nowIso = new Date(runtime.now()).toISOString();
+    runtime.db.client.transaction(() => {
+      if (aliasChanged) {
+        runtime.db.db
+          .update(channelAliases)
+          .set({
+            displayName: nextDisplayName,
+            enabled: nextEnabled,
+            updatedAt: nowIso,
+          })
+          .where(eq(channelAliases.id, channelId))
+          .run();
+      }
+      if (labelChanged && patch.targetLabel !== undefined) {
+        for (const row of labelBindings) {
+          if (row.targetLabel === patch.targetLabel) continue;
+          runtime.db.db
+            .update(channelBindings)
+            .set({ targetLabel: patch.targetLabel, updatedAt: nowIso })
+            .where(eq(channelBindings.id, row.id))
+            .run();
+        }
+      }
+    })();
+  }
 
   const updated = listChannelSummaries(runtime, { includeDisabled: true }).find(
     (item) => item.id === channelId,
@@ -619,26 +641,102 @@ export function updateDestinationGroup(
     : undefined;
   if (resolved && !resolved.ok) return resolved;
 
-  const nowIso = new Date(runtime.now()).toISOString();
-  runtime.db.client.transaction(() => {
-    runtime.db.db
-      .update(channelAliases)
-      .set({
-        displayName: patch.displayName ?? existing.displayName,
-        description: patch.description === undefined ? existing.description : patch.description,
-        kind: 'group',
-        enabled: patch.enabled ?? existing.enabled,
-        updatedAt: nowIso,
-      })
-      .where(eq(channelAliases.id, channelId))
-      .run();
+  const nextDisplayName = patch.displayName ?? existing.displayName;
+  const nextDescription =
+    patch.description === undefined ? existing.description : patch.description;
+  const nextEnabled = patch.enabled ?? existing.enabled;
+  const aliasChanged =
+    nextDisplayName !== existing.displayName ||
+    nextDescription !== existing.description ||
+    existing.kind !== 'group' ||
+    nextEnabled !== existing.enabled;
 
-    if (resolved && resolved.ok) {
-      runtime.db.db
-        .delete(channelBindings)
+  const currentBindings = resolved?.ok
+    ? runtime.db.db
+        .select()
+        .from(channelBindings)
         .where(eq(channelBindings.channelAliasId, channelId))
-        .run();
-      for (const member of resolved.bindings) {
+        .all()
+    : [];
+
+  const bindingKey = (b: { providerAccountId: string; targetType: string; targetId: string }) =>
+    `${b.providerAccountId}\0${b.targetType}\0${b.targetId}`;
+
+  const toDelete: string[] = [];
+  const toUpdate: Array<{ id: string; targetLabel: string | null; chatKind: string }> = [];
+  const toInsert: Array<{
+    providerAccountId: string;
+    targetType: string;
+    targetId: string;
+    targetLabel: string | null;
+    chatKind: string;
+  }> = [];
+
+  if (resolved && resolved.ok) {
+    const existingByKey = new Map(currentBindings.map((row) => [bindingKey(row), row]));
+    const desiredKeys = new Set<string>();
+    for (const member of resolved.bindings) {
+      const key = bindingKey(member);
+      desiredKeys.add(key);
+      const prev = existingByKey.get(key);
+      if (!prev) {
+        toInsert.push({
+          providerAccountId: member.providerAccountId,
+          targetType: member.targetType,
+          targetId: member.targetId,
+          targetLabel: member.targetLabel,
+          chatKind: member.chatKind,
+        });
+      } else if (
+        prev.targetLabel !== member.targetLabel ||
+        prev.chatKind !== member.chatKind ||
+        !prev.enabled
+      ) {
+        toUpdate.push({
+          id: prev.id,
+          targetLabel: member.targetLabel,
+          chatKind: member.chatKind,
+        });
+      }
+    }
+    for (const row of currentBindings) {
+      if (!desiredKeys.has(bindingKey(row))) toDelete.push(row.id);
+    }
+  }
+
+  const bindingsChanged = toDelete.length > 0 || toUpdate.length > 0 || toInsert.length > 0;
+  if (aliasChanged || bindingsChanged) {
+    const nowIso = new Date(runtime.now()).toISOString();
+    runtime.db.client.transaction(() => {
+      if (aliasChanged) {
+        runtime.db.db
+          .update(channelAliases)
+          .set({
+            displayName: nextDisplayName,
+            description: nextDescription,
+            kind: 'group',
+            enabled: nextEnabled,
+            updatedAt: nowIso,
+          })
+          .where(eq(channelAliases.id, channelId))
+          .run();
+      }
+      for (const id of toDelete) {
+        runtime.db.db.delete(channelBindings).where(eq(channelBindings.id, id)).run();
+      }
+      for (const entry of toUpdate) {
+        runtime.db.db
+          .update(channelBindings)
+          .set({
+            targetLabel: entry.targetLabel,
+            chatKind: entry.chatKind,
+            enabled: true,
+            updatedAt: nowIso,
+          })
+          .where(eq(channelBindings.id, entry.id))
+          .run();
+      }
+      for (const member of toInsert) {
         runtime.db.db
           .insert(channelBindings)
           .values({
@@ -655,8 +753,8 @@ export function updateDestinationGroup(
           })
           .run();
       }
-    }
-  })();
+    })();
+  }
 
   const updated = listChannelSummaries(runtime, { includeDisabled: true }).find(
     (item) => item.id === channelId,

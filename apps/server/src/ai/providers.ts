@@ -232,19 +232,7 @@ export function setAiMasterSwitch(
   enabled: boolean,
   nowMs = Date.now(),
 ): void {
-  const updatedAt = new Date(nowMs).toISOString();
-  handle.db
-    .insert(systemSettings)
-    .values({
-      key: AI_MASTER_SWITCH_SETTING_KEY,
-      valueJson: JSON.stringify(enabled),
-      updatedAt,
-    })
-    .onConflictDoUpdate({
-      target: systemSettings.key,
-      set: { valueJson: JSON.stringify(enabled), updatedAt },
-    })
-    .run();
+  writeSetting(handle, AI_MASTER_SWITCH_SETTING_KEY, enabled, nowMs);
 }
 
 /** Operator-editable prompt sections; `extra` is optional additional guidance. */
@@ -427,31 +415,54 @@ export function updateAiProvider(
       apiKeyChanged = true;
     }
   }
+  const nextName = patch.name ?? existing.name;
+  const nextResponseLanguage = patch.responseLanguage ?? existing.responseLanguage;
+  const nextPriority = patch.priority ?? existing.priority;
+  const nextEnabled = patch.enabled ?? existing.enabled;
+  const proxyChanged =
+    proxy.proxyMode !== existing.proxyMode || proxy.proxyUrl !== existingProxyPlain;
   const connectionChanged =
     nextBaseUrl !== existing.baseUrl ||
     nextModel !== existing.model ||
     nextTimeoutMs !== existing.timeoutMs ||
-    proxy.proxyMode !== existing.proxyMode ||
-    proxy.proxyUrl !== existingProxyPlain ||
+    proxyChanged ||
     apiKeyChanged;
 
-  const apiKeyEnc =
-    resolveOptionalUpdatedSecret(patch.apiKey, existing.apiKeyEnc, encryptKey, providerAad(id)) ??
-    existing.apiKeyEnc;
+  if (
+    !connectionChanged &&
+    nextName === existing.name &&
+    nextResponseLanguage === existing.responseLanguage &&
+    nextPriority === existing.priority &&
+    nextEnabled === existing.enabled
+  ) {
+    return findAiProviderById(handle, id, encryptKey);
+  }
+
+  const apiKeyEnc = apiKeyChanged
+    ? (resolveOptionalUpdatedSecret(
+        patch.apiKey,
+        existing.apiKeyEnc,
+        encryptKey,
+        providerAad(id),
+      ) ?? existing.apiKeyEnc)
+    : existing.apiKeyEnc;
+  const proxyUrlStored = proxyChanged
+    ? encryptStoredProxyUrl(proxy.proxyUrl, encryptKey, providerProxyAad(id))
+    : existing.proxyUrl;
 
   handle.db
     .update(aiProviders)
     .set({
-      name: patch.name ?? existing.name,
+      name: nextName,
       baseUrl: nextBaseUrl,
       apiKeyEnc,
       model: nextModel,
-      responseLanguage: patch.responseLanguage ?? existing.responseLanguage,
+      responseLanguage: nextResponseLanguage,
       timeoutMs: nextTimeoutMs,
-      priority: patch.priority ?? existing.priority,
-      enabled: patch.enabled ?? existing.enabled,
+      priority: nextPriority,
+      enabled: nextEnabled,
       proxyMode: proxy.proxyMode,
-      proxyUrl: encryptStoredProxyUrl(proxy.proxyUrl, encryptKey, providerProxyAad(id)),
+      proxyUrl: proxyUrlStored,
       configVersion: connectionChanged ? existing.configVersion + 1 : existing.configVersion,
       updatedAt: new Date(nowMs).toISOString(),
     })

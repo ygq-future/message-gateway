@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   DrawerPresence,
   Badge,
@@ -137,7 +137,12 @@ export function AiPage() {
     };
   }, [t]);
 
+  const masterInFlightRef = useRef(false);
+  const providerBusyRef = useRef(new Set<string>());
+
   const toggleMaster = async (enabled: boolean) => {
+    if (masterInFlightRef.current || enabled === masterEnabled) return;
+    masterInFlightRef.current = true;
     setSwitching(true);
     try {
       const response = await hubApi.updateAiSettings(enabled);
@@ -147,11 +152,14 @@ export function AiPage() {
     } catch (err) {
       toast.notify({ tone: 'error', title: err instanceof Error ? err.message : String(err) });
     } finally {
+      masterInFlightRef.current = false;
       setSwitching(false);
     }
   };
 
   const toggleProvider = async (provider: AiProviderAdmin, enabled: boolean) => {
+    if (providerBusyRef.current.has(provider.id) || enabled === provider.enabled) return;
+    providerBusyRef.current.add(provider.id);
     setBusyId(provider.id);
     try {
       const response = await hubApi.updateAiProvider(provider.id, { enabled });
@@ -161,6 +169,7 @@ export function AiPage() {
     } catch (err) {
       toast.notify({ tone: 'error', title: err instanceof Error ? err.message : String(err) });
     } finally {
+      providerBusyRef.current.delete(provider.id);
       setBusyId(null);
     }
   };

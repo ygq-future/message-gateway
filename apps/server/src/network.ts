@@ -461,6 +461,16 @@ export function createIngressNetwork(
       const target = ingressBindTarget(buildIngressNetworkState(next, available, applied));
       const bindChanged =
         applied === null || applied.host !== target.host || applied.port !== target.port;
+      const settingsChanged =
+        next.mode !== current.mode ||
+        next.port !== current.port ||
+        next.interfaceName !== current.interfaceName ||
+        next.address !== current.address ||
+        next.customBindHost !== current.customBindHost ||
+        next.externalBaseUrl !== current.externalBaseUrl;
+      if (!settingsChanged && !bindChanged) {
+        return state();
+      }
       updating = true;
       try {
         if (options.applyBind && bindChanged) {
@@ -474,11 +484,13 @@ export function createIngressNetwork(
             );
           }
         }
-        try {
-          writeStoredSettings(options.db, next, options.now());
-        } catch (error) {
-          if (options.applyBind && bindChanged && applied) await options.applyBind(applied);
-          throw error;
+        if (settingsChanged) {
+          try {
+            writeStoredSettings(options.db, next, options.now());
+          } catch (error) {
+            if (options.applyBind && bindChanged && applied) await options.applyBind(applied);
+            throw error;
+          }
         }
         current = next;
         applied = options.applyBind ? target : applied;
