@@ -129,7 +129,7 @@ interface HistoryRow {
   error: number;
 }
 
-export async function listMessageDeliveries(
+export function listMessageDeliveries(
   hub: WebhookHubRuntime,
   mail: MailCollectorRuntime,
   chat: ChatGatewayRuntime,
@@ -168,7 +168,7 @@ export async function listMessageDeliveries(
   for (const job of readDeliveryJobs(chat, [...jobTargets.keys()]))
     jobTargets.get(job.id)?.push(job);
   const entries = new Map(readOutboxEntries(mail, mailIds).map((entry) => [entry.id, entry]));
-  const audits = await readHistoryAudits(
+  const audits = readHistoryAudits(
     hub,
     auditIds,
     (eventId) =>

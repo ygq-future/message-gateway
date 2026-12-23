@@ -75,6 +75,8 @@ export interface EventProcessingResult {
   aiStatus: AiPipelineResult['status'];
   matchedRuleCount: number;
   routeCount: number;
+  routes: AuditRouteOutcome[];
+  suppressionReason?: string;
 }
 
 async function analyzeSafely(
@@ -265,6 +267,8 @@ export async function processEvent(
       aiStatus: 'skipped',
       matchedRuleCount: 0,
       routeCount: 0,
+      routes: [],
+      suppressionReason: 'source_notifications_paused',
     };
   }
 
@@ -418,7 +422,7 @@ export async function processEvent(
     });
 
     try {
-      const response = await deps.gateway.dispatch(request, dispatchId);
+      const response = deps.gateway.dispatch(request, dispatchId);
       outcomes.push({
         ruleId: rule.id,
         ruleName: rule.name,
@@ -524,5 +528,7 @@ export async function processEvent(
     aiStatus: aiResult.status,
     matchedRuleCount: matchedRules.length,
     routeCount: outcomes.length,
+    routes: outcomes,
+    ...(suppressionReason ? { suppressionReason } : {}),
   };
 }

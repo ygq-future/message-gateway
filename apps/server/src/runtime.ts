@@ -6,7 +6,6 @@ import {
   loadRuntimeSecrets,
   parseTrustedProxyIps,
   type CanonicalEvent,
-  type ChannelAliasSummary,
   type GatewayDeliveryStatusItem,
   type LoadRuntimeSecretsOptions,
   type MailboxSummary,
@@ -42,13 +41,6 @@ export class GatewayRequestError extends Error {
   }
 }
 
-export interface ChannelsSyncResult {
-  channels: ChannelAliasSummary[];
-  fetchedAt: number | null;
-  stale: boolean;
-  error?: string;
-}
-
 export interface GatewayActionResult {
   status: number;
   data: Record<string, unknown>;
@@ -56,27 +48,28 @@ export interface GatewayActionResult {
 
 /** In-process chat-gateway seam used by the hub runtime and focused unit tests. */
 export interface ChatGatewayPort {
-  listChannels(options?: { force?: boolean }): Promise<ChannelsSyncResult>;
-  dispatch(request: PushDispatchRequest, requestId: string): Promise<PushDispatchResponse>;
-  retryDelivery(deliveryId: string): Promise<GatewayActionResult>;
+  dispatch(request: PushDispatchRequest, requestId: string): PushDispatchResponse;
+  retryDelivery(deliveryId: string): GatewayActionResult;
   lookupDeliveries(params: {
     dispatchIds?: string[];
     eventIds?: string[];
-  }): Promise<GatewayDeliveryLookupOutcome>;
+  }): GatewayDeliveryLookupOutcome;
 }
 
 export function createUnavailableChatGatewayPort(): ChatGatewayPort {
   return {
-    listChannels: () => Promise.resolve({ channels: [], fetchedAt: null, stale: true }),
-    dispatch: () =>
-      Promise.reject(new GatewayRequestError('Chat gateway is not wired in this hub runtime')),
-    retryDelivery: () =>
-      Promise.resolve({
-        status: 503,
-        data: { ok: false, code: 'gateway_unavailable', error: 'Chat gateway is not wired' },
-      }),
-    lookupDeliveries: () =>
-      Promise.resolve({ ok: false, offline: true, error: 'Chat gateway is not wired' }),
+    dispatch: () => {
+      throw new GatewayRequestError('Chat gateway is not wired in this hub runtime');
+    },
+    retryDelivery: () => ({
+      status: 503,
+      data: { ok: false, code: 'gateway_unavailable', error: 'Chat gateway is not wired' },
+    }),
+    lookupDeliveries: () => ({
+      ok: false,
+      offline: true,
+      error: 'Chat gateway is not wired',
+    }),
   };
 }
 
@@ -90,17 +83,16 @@ export interface MailboxDiscovery {
 
 /** In-process mail-source seam used by the hub runtime and focused unit tests. */
 export interface MailSourcePort {
-  listMailboxes(options?: { force?: boolean }): Promise<MailboxDiscovery>;
+  listMailboxes(options?: { force?: boolean }): MailboxDiscovery;
 }
 
 export function createUnavailableMailSourcePort(): MailSourcePort {
   return {
-    listMailboxes: () =>
-      Promise.resolve({
-        sourceKey: INTERNAL_MAIL_SOURCE_KEY,
-        mailboxes: [],
-        fetchedAt: null,
-      }),
+    listMailboxes: () => ({
+      sourceKey: INTERNAL_MAIL_SOURCE_KEY,
+      mailboxes: [],
+      fetchedAt: null,
+    }),
   };
 }
 import {
@@ -182,6 +174,8 @@ export type WebhookHubEventSink = (
 ) => void | Promise<void>;
 
 export interface CreateWebhookHubRuntimeOptions {
+  /** Shared database handle owned by the caller; when omitted, opens `dbPath`. */
+  db?: WebhookHubDbHandle;
   /** Path to `webhook-hub.db` or `':memory:'`. Defaults to `<secrets.dataDir>/webhook-hub.db`. */
   dbPath?: string;
   /** Pre-loaded runtime secrets (useful for deterministic testing). */
@@ -288,7 +282,8 @@ export function createWebhookHubRuntime(
   const logger = options?.logger ?? createServiceLogger({ service: 'webhook-hub', now });
   const secrets = options?.secrets ?? loadRuntimeSecrets(options?.secretsOptions);
   const dbPath = options?.dbPath ?? path.join(secrets.dataDir, 'webhook-hub.db');
-  const db = openWebhookHubDatabase(dbPath);
+  const ownsDb = options?.db === undefined;
+  const db = options?.db ?? openWebhookHubDatabase(dbPath);
   ensureBuiltInRedactionRules(db, now());
   const adminPort =
     options?.adminPort ?? Number(Bun.env.WEBHOOK_HUB_ADMIN_PORT ?? DEFAULT_PORTS.webhookHubAdmin);
@@ -443,7 +438,7 @@ export function createWebhookHubRuntime(
       void Promise.resolve(guard.close()).catch(() => {
         logger.warn('redaction', 'AstrLink Guard shutdown failed', { code: 'guard_shutdown' });
       });
-      db.close();
+      if (ownsDb) db.close();
       logger.flush();
     },
   };

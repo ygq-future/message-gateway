@@ -7,21 +7,29 @@ import { registerAdminProviderRoutes } from './routes/admin-providers';
 import type { ChatGatewayRuntime } from './runtime';
 
 /**
- * Management routes for the chat module. Authentication and request logging are owned by the
- * single hub admin app, which mounts this app under `/api/chat` (or tests call it directly).
+ * Route group for the chat module (without `/api` prefix). Mounted natively under `/api/chat`
+ * on the single hub admin app so requests skip cloning and forwarding.
  */
-export function createChatGatewayApp(runtime: ChatGatewayRuntime): Hono {
+export function createChatGatewayRoutes(runtime: ChatGatewayRuntime): Hono {
   const app = new Hono();
 
-  app.get('/api/health', (c) => c.json(createHealthPayload('chat-gateway')));
+  app.get('/health', (c) => c.json(createHealthPayload('chat-gateway')));
 
   registerAdminProviderRoutes(app, runtime);
   registerAdminBindingRoutes(app, runtime);
   registerAdminChannelRoutes(app, runtime);
   registerAdminOperationRoutes(app, runtime);
 
-  app.all('*', (c) => c.json({ ok: false, error: 'Not Found' }, 404));
+  return app;
+}
 
+/**
+ * Standalone management app exposing chat routes under `/api/*` for focused module tests.
+ */
+export function createChatGatewayApp(runtime: ChatGatewayRuntime): Hono {
+  const app = new Hono();
+  app.route('/api', createChatGatewayRoutes(runtime));
+  app.all('*', (c) => c.json({ ok: false, error: 'Not Found' }, 404));
   return app;
 }
 

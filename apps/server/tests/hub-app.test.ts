@@ -92,7 +92,7 @@ describe('webhook-hub custom console base path', () => {
     writeFileSync(path.join(distRoot, 'assets', 'app.js'), 'console.log("ok");');
 
     const mailApp = new Hono();
-    mailApp.get('/api/ping', (c) => c.json({ ok: true, module: 'mail' }));
+    mailApp.get('/ping', (c) => c.json({ ok: true, module: 'mail' }));
 
     const runtime = createTestRuntime();
     try {

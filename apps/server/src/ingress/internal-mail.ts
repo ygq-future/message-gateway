@@ -1,12 +1,10 @@
 import {
   canonicalEventSchema,
-  eventIngestAcceptedResponseSchema,
   type MailHubFinalStatus,
   type MailHubOutcome,
   type MailHubRouteSummary,
 } from '@mg/shared';
 import { MAIL_ROUTE_REASON_MAX_CHARS } from '@mg/shared/contracts';
-import { findEventAudit } from '../audit/store';
 import { isAuditFilterStatus, type AuditRouteOutcome, type AuditStatus } from '../audit/types';
 import type { WebhookHubRuntime } from '../runtime';
 import { claimDedupKey, releaseDedupKey } from './dedup';
@@ -16,15 +14,12 @@ export const INTERNAL_EVENT_DEDUP_WINDOW_SECONDS = 300;
 
 export interface InternalMailIngestInput {
   rawBody: Buffer | string;
-  contentType: string | null;
-  headers: Record<string, string>;
   generation: number;
 }
 
-export interface InternalMailIngestResult {
-  status: number;
-  body: unknown;
-}
+export type InternalMailIngestResult =
+  | { ok: true; status: 'accepted' | 'deduplicated'; hubOutcome?: MailHubOutcome }
+  | { ok: false; retryable: boolean; error: string };
 
 /**
  * Maps an audit outcome onto the terminal Hub status stored on `push_outbox`.
@@ -93,21 +88,20 @@ export async function ingestInternalMail(
   try {
     parsedJson = JSON.parse(rawBody.toString('utf8'));
   } catch {
-    return { status: 400, body: { ok: false, error: 'Invalid JSON request body' } };
+    return { ok: false, retryable: false, error: 'Invalid JSON request body' };
   }
 
   const parsed = canonicalEventSchema.safeParse(parsedJson);
   if (!parsed.success) {
+    const detail = parsed.error.issues
+      .map((issue) => `${issue.path.join('.')}: ${issue.message}`)
+      .join('; ');
     return {
-      status: 400,
-      body: {
-        ok: false,
-        error: 'Invalid CanonicalEvent payload',
-        issues: parsed.error.issues.map((issue) => ({
-          path: issue.path.join('.'),
-          message: issue.message,
-        })),
-      },
+      ok: false,
+      retryable: false,
+      error: detail
+        ? `Invalid CanonicalEvent payload: ${detail}`
+        : 'Invalid CanonicalEvent payload',
     };
   }
 
@@ -115,8 +109,6 @@ export async function ingestInternalMail(
   const generation = input.generation;
   const scope = `internal:${event.sourceKey}`;
   const nowMs = runtime.now();
-  const headers = input.headers;
-  const contentType = input.contentType;
 
   const claimKey = `${event.idempotencyKey}#${generation}`;
   const claim = claimDedupKey(runtime.db, {
@@ -127,15 +119,7 @@ export async function ingestInternalMail(
   });
 
   if (claim.status === 'deduplicated') {
-    return {
-      status: 200,
-      body: eventIngestAcceptedResponseSchema.parse({
-        ok: true,
-        eventId: event.eventId,
-        idempotencyKey: event.idempotencyKey,
-        status: 'deduplicated',
-      }),
-    };
+    return { ok: true, status: 'deduplicated' };
   }
 
   let hubOutcome: MailHubOutcome | undefined;
@@ -149,21 +133,16 @@ export async function ingestInternalMail(
           receivedAt: event.receivedAt,
           dedupKey: event.idempotencyKey,
           rawBody,
-          contentType,
-          headers,
+          contentType: 'application/json',
+          headers: {},
         };
         if (runtime.hasCustomEventSink) {
           await runtime.emitEvent(event, context);
           return;
         }
         const result = await runtime.processEvent(event, context);
-        const audit = findEventAudit(runtime.db, result.auditId);
-        const routes = toRouteSummaries(audit?.routing.routes ?? []);
-        const resolved = resolveHubStatus(
-          audit?.status ?? result.status,
-          routes,
-          audit?.routing.suppressionReason,
-        );
+        const routes = toRouteSummaries(result.routes);
+        const resolved = resolveHubStatus(result.status, routes, result.suppressionReason);
         hubOutcome = {
           status: resolved.status,
           ...(resolved.reason
@@ -187,14 +166,9 @@ export async function ingestInternalMail(
     }
 
     return {
-      status: status === 'accepted' ? 202 : 200,
-      body: eventIngestAcceptedResponseSchema.parse({
-        ok: true,
-        eventId: event.eventId,
-        idempotencyKey: event.idempotencyKey,
-        status,
-        ...(hubOutcome ? { hubOutcome } : {}),
-      }),
+      ok: true,
+      status,
+      ...(hubOutcome ? { hubOutcome } : {}),
     };
   } catch (err) {
     releaseDedupKey(runtime.db, scope, claimKey);
@@ -203,6 +177,6 @@ export async function ingestInternalMail(
       eventId: event.eventId,
       error: err,
     });
-    return { status: 500, body: { ok: false, error: 'Event processing failed' } };
+    return { ok: false, retryable: true, error: 'Event processing failed' };
   }
 }

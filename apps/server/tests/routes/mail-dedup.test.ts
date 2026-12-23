@@ -1,12 +1,7 @@
 import { afterEach, expect, it } from 'bun:test';
 import type { CanonicalEvent, MailDedupSettings } from '@mg/shared';
 import { eventAudits, mailBodyClaims } from '../../src/db';
-import {
-  adminCookieHeader,
-  createTestAdminApp,
-  createTestRuntime,
-  TEST_INTERNAL_TOKEN,
-} from '../testing';
+import { adminCookieHeader, createTestAdminApp, createTestRuntime } from '../testing';
 import type { WebhookHubRuntime } from '../../src/runtime';
 import { runAuditRetentionPass } from '../../src/audit/retention';
 
@@ -69,14 +64,9 @@ function setup(onEvent?: (event: CanonicalEvent) => Promise<void>) {
         content: 'private truncated preview',
         metadata: { accountId, bodyHashes },
       }),
-      contentType: 'application/json',
-      headers: {
-        authorization: `Bearer ${TEST_INTERNAL_TOKEN}`,
-        'content-type': 'application/json',
-      },
       generation,
     });
-    return result.status;
+    return result.ok ? (result.status === 'accepted' ? 202 : 200) : 500;
   };
   return { runtime, delivered, admin, send, advance: (ms: number) => (now += ms) };
 }

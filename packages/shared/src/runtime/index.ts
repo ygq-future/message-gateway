@@ -12,6 +12,7 @@ export {
 } from './bootstrap';
 export {
   buildEmbeddedMigrations,
+  createSqliteSchemaView,
   openSqliteDatabase,
   readSqlitePragmas,
   runSqliteMigrations,

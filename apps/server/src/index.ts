@@ -9,7 +9,6 @@ import {
   decryptStoredProxyUrl,
   loadRuntimeSecrets,
   normalizeBasePath,
-  pushDispatchResponseSchema,
   type RuntimeSecrets,
   type RuntimePathOptions,
 } from '@mg/shared';
@@ -17,10 +16,9 @@ import { DEFAULT_LISTEN_HOST, DEFAULT_PORTS } from '@mg/shared/defaults';
 import { eq } from 'drizzle-orm';
 import { providerProxyAad } from './ai/providers';
 import {
-  createChatGatewayApp,
+  createChatGatewayRoutes,
   createChatGatewayRuntime,
   dispatchPush,
-  listChannelSummaries,
   lookupGatewayDeliveries,
   type ChatGatewayRuntime,
 } from './chat';
@@ -28,7 +26,7 @@ import { providerAccounts } from './chat/db';
 import { providerAccountProxyAad } from './chat/providers/types';
 import { aiProviders } from './db/schema';
 import {
-  createMailCollectorApp,
+  createMailCollectorRoutes,
   createMailCollectorRuntime,
   listMailboxSummaries,
   type MailCollectorRuntime,
@@ -46,7 +44,7 @@ import {
   type MailSourcePort,
   type WebhookHubRuntime,
 } from './hub-app';
-import { prepareDatabase } from './database';
+import { UNIFIED_DATABASE_FILENAME, openAppDatabase, type AppDatabaseHandle } from './database';
 import { ServerEventBus } from './events';
 import { listMessageDeliveries } from './message-deliveries';
 import {
@@ -106,63 +104,54 @@ export interface DevBackendHandle {
 
 function createInProcessChatGatewayPort(runtime: ChatGatewayRuntime): ChatGatewayPort {
   return {
-    listChannels: () =>
-      Promise.resolve({
-        channels: listChannelSummaries(runtime, { includeDisabled: true, detailed: true }),
-        fetchedAt: runtime.now(),
-        stale: false,
-      }),
     dispatch(request, requestId) {
       const result = dispatchPush(runtime, request, requestId);
-      if (result.status >= 300 || result.data.ok !== true) {
-        const message =
-          typeof result.data.error === 'string' ? result.data.error : 'dispatch failed';
-        return Promise.reject(new Error(message));
+      if (result.status !== 202) {
+        throw new Error(result.data.error);
       }
-      return Promise.resolve(pushDispatchResponseSchema.parse(result.data));
+      return result.data;
     },
     retryDelivery: (deliveryId) => {
       const outcome = runtime.worker.redriveJob(deliveryId);
       if (!outcome.ok) {
         if (outcome.reason === 'not_found') {
-          return Promise.resolve({
+          return {
             status: 404,
             data: { ok: false, error: 'Delivery job not found' },
-          });
+          };
         }
-        return Promise.resolve({
+        return {
           status: 409,
           data: {
             ok: false,
             error: `Delivery job in status "${outcome.currentStatus ?? 'unknown'}" cannot be redriven`,
           },
-        });
+        };
       }
-      return Promise.resolve({ status: 200, data: { ok: true, delivery: outcome.job } });
+      return { status: 200, data: { ok: true, delivery: outcome.job } };
     },
-    lookupDeliveries: (params) =>
-      Promise.resolve({
-        ok: true,
-        deliveries: lookupGatewayDeliveries(runtime, {
-          ...(params.dispatchIds ? { dispatchIds: params.dispatchIds } : {}),
-          ...(params.eventIds ? { eventIds: params.eventIds } : {}),
-        }),
+    lookupDeliveries: (params) => ({
+      ok: true,
+      deliveries: lookupGatewayDeliveries(runtime, {
+        ...(params.dispatchIds ? { dispatchIds: params.dispatchIds } : {}),
+        ...(params.eventIds ? { eventIds: params.eventIds } : {}),
       }),
+    }),
   };
 }
 
 function createInProcessMailSourcePort(runtime: MailCollectorRuntime): MailSourcePort {
   return {
-    listMailboxes: () =>
-      Promise.resolve({
-        sourceKey: 'mail-collector' as const,
-        mailboxes: listMailboxSummaries(runtime.db, runtime.secrets.encryptKey),
-        fetchedAt: runtime.now(),
-      }),
+    listMailboxes: () => ({
+      sourceKey: 'mail-collector' as const,
+      mailboxes: listMailboxSummaries(runtime.db, runtime.secrets.encryptKey),
+      fetchedAt: runtime.now(),
+    }),
   };
 }
 
 interface ComposedRuntimes {
+  appDb: AppDatabaseHandle;
   runtime: WebhookHubRuntime;
   mailRuntime: MailCollectorRuntime;
   chatRuntime: ChatGatewayRuntime;
@@ -173,7 +162,7 @@ interface ComposedRuntimes {
 
 function composeRuntimes(options: {
   secrets: RuntimeSecrets;
-  dbPath: string;
+  appDb: AppDatabaseHandle;
   adminHost: string;
   adminPort: number;
   adminBasePath: string;
@@ -185,7 +174,7 @@ function composeRuntimes(options: {
   providerFetch?: NonNullable<Parameters<typeof createChatGatewayRuntime>[0]>['fetch'];
   applyIngressBind: (target: { host: string; port: number }) => Promise<void>;
 }): ComposedRuntimes {
-  const { secrets, dbPath } = options;
+  const { secrets, appDb } = options;
   const logger = createServiceLogger({ service: 'message-gateway' });
   const events = new ServerEventBus();
   const alertsRef: { current?: SystemAlertNotifier } = {};
@@ -204,7 +193,7 @@ function composeRuntimes(options: {
   const chatRuntime = createChatGatewayRuntime({
     logger,
     ...(options.providerFetch ? { fetch: options.providerFetch } : {}),
-    dbPath,
+    db: appDb.chatDb,
     secrets,
     startWorker: false,
     checkCustomProxy,
@@ -227,11 +216,11 @@ function composeRuntimes(options: {
       });
     },
   });
-  const chatApp = createChatGatewayApp(chatRuntime);
+  const chatRoutes = createChatGatewayRoutes(chatRuntime);
 
   const mailRuntime = createMailCollectorRuntime({
     logger,
-    dbPath,
+    db: appDb.mailDb,
     secrets,
     startWorkers: false,
     checkCustomProxy,
@@ -265,20 +254,17 @@ function composeRuntimes(options: {
     onOutboxChange: (ids) => {
       events.emit({ type: 'outbox.changed', ids });
     },
-    deliverToHub: (input) => {
-      return runtime.ingestMailEvent({
+    deliverToHub: (input) =>
+      runtime.ingestMailEvent({
         rawBody: input.payloadJson,
-        contentType: input.contentType,
-        headers: input.headers,
         generation: input.generation,
-      });
-    },
+      }),
   });
-  const mailApp = createMailCollectorApp(mailRuntime);
+  const mailRoutes = createMailCollectorRoutes(mailRuntime);
 
   const runtime = createWebhookHubRuntime({
     logger,
-    dbPath,
+    db: appDb.hubDb,
     secrets,
     events,
     adminPort: options.adminPort,
@@ -407,8 +393,8 @@ function composeRuntimes(options: {
   const envCookieSecure = /^(1|true|yes)$/i.test((Bun.env.COOKIE_SECURE ?? '').trim());
   const cookieSecure = options.cookieSecure ?? envCookieSecure;
   const adminApp = createWebhookHubAdminApp(runtime, {
-    listMessageDeliveries: async (query) =>
-      Response.json(await listMessageDeliveries(runtime, mailRuntime, chatRuntime, query)),
+    listMessageDeliveries: (query) =>
+      Response.json(listMessageDeliveries(runtime, mailRuntime, chatRuntime, query)),
     onProxyChanged: () => {
       mailRuntime.scheduler.refresh();
       void proxyMonitor.refresh();
@@ -417,8 +403,8 @@ function composeRuntimes(options: {
     ...(options.adminBasePath ? { basePath: options.adminBasePath } : {}),
     cookieSecure,
     moduleApps: [
-      { prefix: '/api/mail', app: mailApp },
-      { prefix: '/api/chat', app: chatApp },
+      { prefix: '/api/mail', app: mailRoutes },
+      { prefix: '/api/chat', app: chatRoutes },
     ],
   });
   const publicApp = createWebhookHubPublicApp(runtime, { cookieSecure });
@@ -429,7 +415,7 @@ function composeRuntimes(options: {
     proxyMonitor.start();
   }
 
-  return { runtime, mailRuntime, chatRuntime, proxyMonitor, publicApp, adminApp };
+  return { appDb, runtime, mailRuntime, chatRuntime, proxyMonitor, publicApp, adminApp };
 }
 
 function resolveEndpoints(options: StartApplicationOptions): {
@@ -482,7 +468,7 @@ async function startComposed(
 }> {
   const endpoints = resolveEndpoints(options);
   const secrets = resolveSecrets(options);
-  const dbPath = prepareDatabase(secrets);
+  const appDb = openAppDatabase(path.join(secrets.dataDir, UNIFIED_DATABASE_FILENAME));
 
   let publicServer: Bun.Server<undefined> | undefined;
   const publicFetchRef: { current?: (request: Request) => Response | Promise<Response> } = {};
@@ -523,20 +509,26 @@ async function startComposed(
     }
   }
 
-  const composed = composeRuntimes({
-    secrets,
-    dbPath,
-    adminHost: endpoints.adminHost,
-    adminPort: endpoints.adminPort,
-    adminBasePath: endpoints.adminBasePath,
-    publicHost: endpoints.publicHost,
-    publicPort: endpoints.publicPort,
-    ...(options.distRoot !== undefined ? { distRoot: options.distRoot } : {}),
-    ...(options.cookieSecure !== undefined ? { cookieSecure: options.cookieSecure } : {}),
-    ...(options.disableWorkers !== undefined ? { disableWorkers: options.disableWorkers } : {}),
-    providerFetch: options.providerFetch,
-    applyIngressBind: rebindPublicListener,
-  });
+  let composed: ComposedRuntimes;
+  try {
+    composed = composeRuntimes({
+      secrets,
+      appDb,
+      adminHost: endpoints.adminHost,
+      adminPort: endpoints.adminPort,
+      adminBasePath: endpoints.adminBasePath,
+      publicHost: endpoints.publicHost,
+      publicPort: endpoints.publicPort,
+      ...(options.distRoot !== undefined ? { distRoot: options.distRoot } : {}),
+      ...(options.cookieSecure !== undefined ? { cookieSecure: options.cookieSecure } : {}),
+      ...(options.disableWorkers !== undefined ? { disableWorkers: options.disableWorkers } : {}),
+      providerFetch: options.providerFetch,
+      applyIngressBind: rebindPublicListener,
+    });
+  } catch (err) {
+    appDb.close();
+    throw err;
+  }
   publicFetchRef.current = (request) => composed.publicApp.fetch(request);
 
   let adminServer: Bun.Server<undefined> | undefined;
@@ -612,6 +604,7 @@ async function stopComposed(composed: ComposedRuntimes): Promise<void> {
   await composed.mailRuntime.close();
   composed.runtime.close();
   await composed.chatRuntime.close();
+  composed.appDb.close();
 }
 
 export async function startApplication(

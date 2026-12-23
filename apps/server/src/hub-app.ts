@@ -58,12 +58,12 @@ export function createWebhookHubPublicApp(
 export interface MountedModuleApp {
   /** URL prefix on the admin app, e.g. `/api/mail`. */
   prefix: string;
-  /** Module admin app whose routes live under `/api/...`. */
+  /** Module Hono route group registered relative to `prefix` (no leading `/api`). */
   app: Hono;
 }
 
 export interface CreateWebhookHubAdminAppOptions {
-  listMessageDeliveries?: (query: MessageDeliveryQuery) => Promise<Response>;
+  listMessageDeliveries?: (query: MessageDeliveryQuery) => Response;
   onProxyChanged?: () => void;
   distRoot?: string;
   cookieSecure?: boolean;
@@ -130,7 +130,7 @@ export function createWebhookHubAdminApp(
 
   const listDeliveries = options?.listMessageDeliveries;
   if (listDeliveries) {
-    app.get('/api/message-deliveries', async (c) => {
+    app.get('/api/message-deliveries', (c) => {
       const query = historyQuerySchema.safeParse(c.req.query());
       if (!query.success)
         return c.json({ ok: false, error: 'Invalid message delivery query' }, 400);
@@ -155,12 +155,7 @@ export function createWebhookHubAdminApp(
 
   for (const mounted of options?.moduleApps ?? []) {
     const prefix = mounted.prefix.replace(/\/+$/, '');
-    app.all(`${prefix}/*`, (c) => {
-      const url = new URL(c.req.url);
-      const stripped = url.pathname.slice(prefix.length) || '/';
-      url.pathname = `/api${stripped}`;
-      return mounted.app.fetch(new Request(url, c.req.raw));
-    });
+    app.route(prefix, mounted.app);
   }
 
   app.all('/api/*', (c) => c.json({ ok: false, error: 'Not Found' }, 404));

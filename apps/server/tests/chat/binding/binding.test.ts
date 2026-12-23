@@ -904,22 +904,11 @@ describe('Slice 04: Credential verification, test push, overview & module settin
     expect(tgTestPushBody.result?.providerMessageId).toBe('501');
   });
 
-  it('supports overview summary and settings capabilities in local mode vs production mode', async () => {
+  it('removes legacy module overview and keeps settings capabilities in local mode vs production mode', async () => {
     const localHarness = createHarness({ localMode: true });
 
-    // Overview works on clean DB
     const overviewRes = await localHarness.app.request('/api/overview');
-    expect(overviewRes.status).toBe(200);
-    const overview = (await overviewRes.json()) as {
-      ok: boolean;
-      date: string;
-      deliveries: { deliveredToday: number; retrying: number; deadLetter: number };
-      providers: { total: number; enabled: number };
-      quotas: unknown[];
-    };
-    expect(overview.ok).toBe(true);
-    expect(overview.date).toBe('2026-12-10');
-    expect(overview.deliveries.deliveredToday).toBe(0);
+    expect(overviewRes.status).toBe(404);
 
     // Settings reports local capabilities owned by the hub auth layer
     const settingsRes = await localHarness.app.request('/api/settings');

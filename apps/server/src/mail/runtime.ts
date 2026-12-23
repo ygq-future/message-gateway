@@ -14,6 +14,8 @@ import type { MailConnectionFactory } from './imap/types';
 import { PushOutboxWorker, type DeliverToHub } from './outbox/worker';
 
 export interface CreateMailCollectorRuntimeOptions {
+  /** Shared database handle owned by the caller; when omitted, opens `dbPath`. */
+  db?: MailCollectorDbHandle;
   /** Path to `mail-collector.db` or `':memory:'`. Defaults to `<secrets.dataDir>/mail-collector.db`. */
   dbPath?: string;
   /** Pre-loaded runtime secrets (useful for deterministic testing). */
@@ -79,10 +81,16 @@ export function createMailCollectorRuntime(
   const logger = options?.logger ?? createServiceLogger({ service: 'mail-collector', now });
   const secrets = options?.secrets ?? loadRuntimeSecrets(options?.secretsOptions);
   const dbPath = options?.dbPath ?? path.join(secrets.dataDir, 'mail-collector.db');
-  const db = openMailCollectorDatabase(dbPath);
+  const ownsDb = options?.db === undefined;
+  const db = options?.db ?? openMailCollectorDatabase(dbPath);
   const deliverToHub: DeliverToHub =
     options?.deliverToHub ??
-    (() => Promise.reject(new Error('Hub is not wired in this mail collector runtime')));
+    (() =>
+      Promise.resolve({
+        ok: false,
+        retryable: true,
+        error: 'Hub is not wired in this mail collector runtime',
+      }));
   const imapFactory =
     options?.imapFactory ??
     createImapConnectionFactory({
@@ -160,7 +168,7 @@ export function createMailCollectorRuntime(
       logger.info('runtime', 'Shutting down mail-collector runtime');
       await scheduler.stop();
       await outbox.stop();
-      db.close();
+      if (ownsDb) db.close();
       logger.flush();
     },
   };

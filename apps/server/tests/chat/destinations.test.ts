@@ -334,7 +334,7 @@ describe('Chat Gateway Destinations, Groups & Physical-Binding Deduplication', (
         })
       ).json()) as { destination: { targets: Array<{ bindingId: string }> } }
     ).destination;
-    const switchFail = await badApp.request(
+    const switchRemoved = await badApp.request(
       `/api/bindings/${d1.targets[0]!.bindingId}/switch-provider`,
       {
         method: 'POST',
@@ -342,7 +342,7 @@ describe('Chat Gateway Destinations, Groups & Physical-Binding Deduplication', (
         body: JSON.stringify({ newProviderAccountId: b2.id, sendTestMessage: true }),
       },
     );
-    expect(switchFail.status).toBeGreaterThanOrEqual(400);
+    expect(switchRemoved.status).toBe(404);
     const afterFail = (await (await badApp.request('/api/destinations')).json()) as {
       destinations: Array<{ targets: Array<{ providerAccountId?: string }> }>;
     };

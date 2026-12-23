@@ -92,16 +92,16 @@ function systemOneJsonResponse(overrides: {
 
 function createFakeGateway(dispatched: PushDispatchRequest[]): ChatGatewayPort {
   return createFakeChatGatewayPort({
-    dispatch: (request): Promise<PushDispatchResponse> => {
+    dispatch: (request): PushDispatchResponse => {
       dispatched.push(request);
-      return Promise.resolve({
+      return {
         ok: true,
         dispatchId: request.dispatchId,
         channelAlias: request.channelAlias,
         acceptedCount: 1,
         deduplicatedCount: 0,
         deliveries: [],
-      });
+      };
     },
   });
 }

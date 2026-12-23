@@ -60,15 +60,7 @@ describe('mail-collector server', () => {
       now: () => NOW_MS,
       deliverToHub: (input) => {
         deliveries.push({ payloadJson: input.payloadJson, generation: input.generation });
-        return Promise.resolve({
-          status: 202,
-          body: {
-            ok: true,
-            eventId: event.eventId,
-            idempotencyKey: event.idempotencyKey,
-            status: 'accepted',
-          },
-        });
+        return Promise.resolve({ ok: true });
       },
     });
     runtimes.push(runtime);

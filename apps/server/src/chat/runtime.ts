@@ -23,6 +23,8 @@ import {
 } from './providers';
 import { DeliveryWorker } from './worker/delivery-worker';
 export interface CreateChatGatewayRuntimeOptions {
+  /** Shared database handle owned by the caller; when omitted, opens `dbPath`. */
+  db?: ChatGatewayDbHandle;
   /** Path to `chat-gateway.db` or `':memory:'`. Defaults to `<secrets.dataDir>/chat-gateway.db`. */
   dbPath?: string;
   /** Pre-loaded runtime secrets (useful for deterministic testing). */
@@ -97,7 +99,8 @@ export function createChatGatewayRuntime(
   const logger = options?.logger ?? createServiceLogger({ service: 'chat-gateway', now });
   const secrets = options?.secrets ?? loadRuntimeSecrets(options?.secretsOptions);
   const dbPath = options?.dbPath ?? path.join(secrets.dataDir, 'chat-gateway.db');
-  const db = openChatGatewayDatabase(dbPath);
+  const ownsDb = options?.db === undefined;
+  const db = options?.db ?? openChatGatewayDatabase(dbPath);
 
   const providers =
     options?.providers ??
@@ -155,7 +158,7 @@ export function createChatGatewayRuntime(
       logger.info('runtime', 'Shutting down chat-gateway runtime');
       bindingSessions.closeAll();
       await worker.stop();
-      db.close();
+      if (ownsDb) db.close();
       logger.flush();
     },
   };

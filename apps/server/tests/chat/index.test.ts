@@ -6,7 +6,9 @@ import {
   pushDispatchResponseSchema,
   type ChannelTargetSummary,
 } from '@mg/shared';
+import { eq } from 'drizzle-orm';
 import { z } from 'zod';
+import { channelAliases, channelBindings, deliveryJobs, quotaCounters } from '../../src/chat/db';
 import { listChannelSummaries } from '../../src/chat/destinations';
 import { dispatchPush } from '../../src/chat/dispatch';
 import { createChatGatewayApp } from '../../src/chat';
@@ -25,11 +27,6 @@ const accountEnvelopeSchema = z.object({
 const accountsListSchema = z.object({
   ok: z.literal(true),
   accounts: z.array(z.object({ id: z.string(), providerType: z.string() })),
-});
-
-const channelEnvelopeSchema = z.object({
-  ok: z.literal(true),
-  channel: z.object({ id: z.string() }),
 });
 
 const settingsEnvelopeSchema = z.object({
@@ -104,13 +101,19 @@ describe('Chat Gateway HTTP API seams (multi-account, auth, idempotent dispatch 
       '/api/provider-types',
       '/api/providers',
       '/api/channels',
-      '/api/bindings',
-      '/api/deliveries',
-      '/api/quotas',
+      '/api/destinations',
       '/api/settings',
     ]) {
       const res = await app.request(modulePath);
       expect(res.status).toBe(200);
+    }
+    for (const removedPath of [
+      '/api/overview',
+      '/api/bindings',
+      '/api/deliveries',
+      '/api/quotas',
+    ]) {
+      expect((await app.request(removedPath)).status).toBe(404);
     }
     expect((await app.request('/api/unknown-route')).status).toBe(404);
     expect(
@@ -252,30 +255,23 @@ describe('Chat Gateway HTTP API seams (multi-account, auth, idempotent dispatch 
     expect(accountEnvelopeSchema.parse(JSON.parse(patchBlankText)).account.name).toBe(
       'Personal QQ Bot Renamed',
     );
-    const channelRes = await app.request('/api/channels', {
-      method: 'POST',
-      headers: authHeaders,
-      body: JSON.stringify({
+    const nowIso = new Date(Date.now()).toISOString();
+    const channelId = 'ch-important-alert';
+    runtime.db.db
+      .insert(channelAliases)
+      .values({
+        id: channelId,
         alias: 'important_alert',
         displayName: 'Important Alerts',
         description: 'Fan-out across 2 QQ bots and 2 TG bots',
-      }),
-    });
-    expect(channelRes.status).toBe(201);
-    const channelId = channelEnvelopeSchema.parse(await channelRes.json()).channel.id;
-    // Invalid targetType for provider type must be rejected with 400
-    const badBindingRes = await app.request(`/api/channels/${channelId}/bindings`, {
-      method: 'POST',
-      headers: authHeaders,
-      body: JSON.stringify({
-        providerAccountId: qqA.id,
-        targetType: 'chat',
-        targetId: '12345',
-      }),
-    });
-    expect(badBindingRes.status).toBe(400);
-
-    for (const bindingPayload of [
+        kind: 'group',
+        enabled: true,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      })
+      .run();
+    const memberAliases: string[] = [];
+    for (const [idx, bindingPayload] of [
       { providerAccountId: qqA.id, targetType: 'c2c', targetId: 'OPENID_A', targetLabel: 'Me' },
       {
         providerAccountId: qqB.id,
@@ -290,14 +286,36 @@ describe('Chat Gateway HTTP API seams (multi-account, auth, idempotent dispatch 
         targetId: '-100200',
         targetLabel: 'TG Ops',
       },
-    ]) {
-      const bindRes = await app.request(`/api/channels/${channelId}/bindings`, {
-        method: 'POST',
-        headers: authHeaders,
-        body: JSON.stringify(bindingPayload),
-      });
-      expect(bindRes.status).toBe(201);
+    ].entries()) {
+      runtime.db.db
+        .insert(channelBindings)
+        .values({
+          id: `bind-multi-${idx}`,
+          channelAliasId: channelId,
+          providerAccountId: bindingPayload.providerAccountId,
+          targetType: bindingPayload.targetType,
+          targetId: bindingPayload.targetId,
+          targetLabel: bindingPayload.targetLabel,
+          enabled: true,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        })
+        .run();
+      memberAliases.push(bindingPayload.targetId);
     }
+    void memberAliases;
+
+    // 5b. Invalid targetType for provider type must be rejected via destinations API
+    const badDestRes = await app.request('/api/destinations', {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({
+        providerAccountId: qqA.id,
+        targetType: 'chat',
+        targetId: '12345',
+      }),
+    });
+    expect(badDestRes.status).toBe(400);
 
     // 6. Verify channel discovery reflects all 4 bindings
     const parsedChannels = channelAliasListResponseSchema.parse({
@@ -384,18 +402,10 @@ describe('Chat Gateway HTTP API seams (multi-account, auth, idempotent dispatch 
     expect(sentUrls.some((u) => u.includes('202020%3ATG_TOKEN_BETA_002'))).toBe(true);
 
     // 9. Verify independent daily quota counters for both QQ Bots
-    const quotasRes = await app.request('/api/quotas');
-    expect(quotasRes.status).toBe(200);
-    const quotasBody = (await quotasRes.json()) as {
-      quotas: Array<{
-        providerAccountId: string;
-        sentCount: number;
-        warningTriggered: boolean;
-      }>;
-    };
-    expect(quotasBody.quotas).toHaveLength(2);
-    const quotaA = quotasBody.quotas.find((q) => q.providerAccountId === qqA.id);
-    const quotaB = quotasBody.quotas.find((q) => q.providerAccountId === qqB.id);
+    const quotaRows = runtime.db.db.select().from(quotaCounters).all();
+    expect(quotaRows).toHaveLength(2);
+    const quotaA = quotaRows.find((q) => q.providerAccountId === qqA.id);
+    const quotaB = quotaRows.find((q) => q.providerAccountId === qqB.id);
     expect(quotaA?.sentCount).toBe(1);
     expect(quotaA?.warningTriggered).toBe(true);
     expect(quotaB?.sentCount).toBe(1);
@@ -473,21 +483,19 @@ describe('Chat Gateway HTTP API seams (multi-account, auth, idempotent dispatch 
     });
     const accId = accountEnvelopeSchema.parse(await accRes.json()).account.id;
 
-    const chRes = await app.request('/api/channels', {
-      method: 'POST',
-      headers: authHeaders,
-      body: JSON.stringify({ alias: 'dlq_test', displayName: 'DLQ Test' }),
-    });
-    const chId = channelEnvelopeSchema.parse(await chRes.json()).channel.id;
-    await app.request(`/api/channels/${chId}/bindings`, {
+    const destRes = await app.request('/api/destinations', {
       method: 'POST',
       headers: authHeaders,
       body: JSON.stringify({
         providerAccountId: accId,
         targetType: 'chat',
         targetId: '12345',
+        alias: 'dlq_test',
+        displayName: 'DLQ Test',
       }),
     });
+    expect(destRes.status).toBe(201);
+    const chId = ((await destRes.json()) as { destination: { id: string } }).destination.id;
 
     const dispRes = dispatchPush(runtime, {
       dispatchId: 'disp-dlq-http-1',
@@ -506,16 +514,14 @@ describe('Chat Gateway HTTP API seams (multi-account, auth, idempotent dispatch 
       if (delay > 0) setNow(getNow() + delay);
     }
 
-    const dlqListRes = await app.request('/api/deliveries?status=dead_letter');
-    expect(dlqListRes.status).toBe(200);
-    const dlqBody = (await dlqListRes.json()) as {
-      items: Array<{ id: string; status: string; attemptCount: number }>;
-      summary: { deadLetter: number };
-    };
-    expect(dlqBody.items).toHaveLength(1);
-    expect(dlqBody.items[0]?.id).toBe(jobId);
-    expect(dlqBody.items[0]?.attemptCount).toBe(5);
-    expect(dlqBody.summary.deadLetter).toBe(1);
+    const deadRows = runtime.db.db
+      .select()
+      .from(deliveryJobs)
+      .where(eq(deliveryJobs.status, 'dead_letter'))
+      .all();
+    expect(deadRows).toHaveLength(1);
+    expect(deadRows[0]?.id).toBe(jobId);
+    expect(deadRows[0]?.attemptCount).toBe(5);
 
     // Upstream recovers -> manual redrive via HTTP endpoint succeeds
     failUpstream = false;
@@ -525,13 +531,13 @@ describe('Chat Gateway HTTP API seams (multi-account, auth, idempotent dispatch 
     expect(redriveRes.status).toBe(200);
     await runtime.worker.flush();
 
-    const detailRes = await app.request(`/api/deliveries/${jobId}`);
-    expect(detailRes.status).toBe(200);
-    const detail = (await detailRes.json()) as {
-      delivery: { status: string; providerMessageId: string };
-    };
-    expect(detail.delivery.status).toBe('delivered');
-    expect(detail.delivery.providerMessageId).toBe('888');
+    const detailRow = runtime.db.db
+      .select()
+      .from(deliveryJobs)
+      .where(eq(deliveryJobs.id, jobId))
+      .get();
+    expect(detailRow?.status).toBe('delivered');
+    expect(detailRow?.providerMessageId).toBe('888');
 
     // Redriving an already delivered job must return 409 Conflict
     const repeatRedriveRes = await app.request(`/api/deliveries/${jobId}/redrive`, {
@@ -555,32 +561,6 @@ describe('Chat Gateway HTTP API seams (multi-account, auth, idempotent dispatch 
       if (delay > 0) setNow(getNow() + delay);
     }
 
-    const dlqPageOneRes = await app.request('/api/deliveries?status=dead_letter&limit=1&offset=0');
-    expect(dlqPageOneRes.status).toBe(200);
-    const dlqPageOne = (await dlqPageOneRes.json()) as {
-      items: Array<{ id: string; status: string }>;
-      total: number;
-      limit: number;
-      offset: number;
-    };
-    expect(dlqPageOne.total).toBe(2);
-    expect(dlqPageOne.limit).toBe(1);
-    expect(dlqPageOne.offset).toBe(0);
-    expect(dlqPageOne.items).toHaveLength(1);
-    expect(dlqPageOne.items[0]?.status).toBe('dead_letter');
-
-    const dlqPageTwoRes = await app.request('/api/deliveries?status=dead_letter&limit=1&offset=1');
-    const dlqPageTwo = (await dlqPageTwoRes.json()) as {
-      items: Array<{ id: string; status: string }>;
-      total: number;
-      offset: number;
-    };
-    expect(dlqPageTwo.total).toBe(2);
-    expect(dlqPageTwo.offset).toBe(1);
-    expect(dlqPageTwo.items).toHaveLength(1);
-    expect(dlqPageTwo.items[0]?.status).toBe('dead_letter');
-    expect(dlqPageTwo.items[0]?.id).not.toBe(dlqPageOne.items[0]?.id);
-
     failUpstream = false;
     const batchRedriveRes = await app.request('/api/deliveries/redrive', {
       method: 'POST',
@@ -597,47 +577,10 @@ describe('Chat Gateway HTTP API seams (multi-account, auth, idempotent dispatch 
     expect(batchBody.ids).toHaveLength(2);
     await runtime.worker.flush();
 
-    const finalSummaryRes = await app.request('/api/deliveries');
-    const finalSummary = (await finalSummaryRes.json()) as {
-      items: Array<{ id: string }>;
-      total: number;
-      summary: { delivered: number; deadLetter: number };
-    };
-    expect(finalSummary.summary.delivered).toBe(3);
-    expect(finalSummary.summary.deadLetter).toBe(0);
-    expect(finalSummary.total).toBe(3);
-
-    const deliveriesPageOneRes = await app.request('/api/deliveries?limit=2&offset=0');
-    const deliveriesPageOne = (await deliveriesPageOneRes.json()) as {
-      items: Array<{ id: string }>;
-      total: number;
-      limit: number;
-      offset: number;
-    };
-    expect(deliveriesPageOne.total).toBe(3);
-    expect(deliveriesPageOne.limit).toBe(2);
-    expect(deliveriesPageOne.offset).toBe(0);
-    expect(deliveriesPageOne.items).toHaveLength(2);
-
-    const deliveriesPageTwoRes = await app.request('/api/deliveries?limit=2&offset=2');
-    const deliveriesPageTwo = (await deliveriesPageTwoRes.json()) as {
-      items: Array<{ id: string }>;
-      total: number;
-      offset: number;
-    };
-    expect(deliveriesPageTwo.total).toBe(3);
-    expect(deliveriesPageTwo.offset).toBe(2);
-    expect(deliveriesPageTwo.items).toHaveLength(1);
-    expect(deliveriesPageTwo.items[0]?.id).not.toBe(deliveriesPageOne.items[0]?.id);
-    expect(deliveriesPageTwo.items[0]?.id).not.toBe(deliveriesPageOne.items[1]?.id);
-
-    const boundedDeliveriesRes = await app.request('/api/deliveries?limit=9999&offset=-5');
-    const boundedDeliveries = (await boundedDeliveriesRes.json()) as {
-      limit: number;
-      offset: number;
-    };
-    expect(boundedDeliveries.limit).toBe(200);
-    expect(boundedDeliveries.offset).toBe(0);
+    const allDeliveries = runtime.db.db.select().from(deliveryJobs).all();
+    expect(allDeliveries).toHaveLength(3);
+    expect(allDeliveries.filter((j) => j.status === 'delivered')).toHaveLength(3);
+    expect(allDeliveries.filter((j) => j.status === 'dead_letter')).toHaveLength(0);
 
     // Deleting a provider account cascades its bindings while preserving historical deliveries
     const deleteAccRes = await app.request(`/api/providers/${accId}`, {
@@ -645,12 +588,19 @@ describe('Chat Gateway HTTP API seams (multi-account, auth, idempotent dispatch 
     });
     expect(deleteAccRes.status).toBe(200);
 
-    const remainingBindingsRes = await app.request(`/api/bindings?channelAliasId=${chId}`);
-    const remainingBindings = (await remainingBindingsRes.json()) as { bindings: unknown[] };
-    expect(remainingBindings.bindings).toHaveLength(0);
+    const remainingBindings = runtime.db.db
+      .select()
+      .from(channelBindings)
+      .where(eq(channelBindings.channelAliasId, chId))
+      .all();
+    expect(remainingBindings).toHaveLength(0);
 
-    const preservedDeliveriesRes = await app.request(`/api/deliveries/${jobId}`);
-    expect(preservedDeliveriesRes.status).toBe(200);
+    const preservedJob = runtime.db.db
+      .select()
+      .from(deliveryJobs)
+      .where(eq(deliveryJobs.id, jobId))
+      .get();
+    expect(preservedJob?.id).toBe(jobId);
   });
 
   it('serves health directly from the module app without binding a listener', async () => {

@@ -2,19 +2,25 @@ import { randomUUID } from 'node:crypto';
 import {
   INTERNAL_REQUEST_ID_HEADER,
   pushDispatchRequestSchema,
-  pushDispatchResponseSchema,
   pushProviderTypeSchema,
   type PushDispatchDeliveryReceipt,
   type PushDispatchRequest,
+  type PushDispatchResponse,
 } from '@mg/shared';
 import { and, asc, eq, inArray } from 'drizzle-orm';
 import { channelAliases, channelBindings, deliveryJobs, providerAccounts } from './db';
 import type { ChatGatewayRuntime } from './runtime';
 
-export interface PushDispatchResult {
-  status: number;
-  data: Record<string, unknown>;
-}
+export type PushDispatchResult =
+  | { status: 202; data: PushDispatchResponse }
+  | {
+      status: 400 | 404 | 409;
+      data: {
+        ok: false;
+        error: string;
+        issues?: Array<{ path: string; message: string }>;
+      };
+    };
 
 /**
  * In-process push dispatch used by the hub pipeline (and direct service tests). Deduplicates
@@ -200,15 +206,15 @@ export function dispatchPush(
   if (acceptedCount > 0 && runtime.autoKickWorker) {
     runtime.worker.kick();
   }
-  const response = pushDispatchResponseSchema.parse({
+  const data: PushDispatchResponse = {
     ok: true,
     dispatchId: req.dispatchId,
     channelAlias: primaryAliasRow.alias,
     acceptedCount,
     deduplicatedCount,
     deliveries,
-  });
-  return { status: 202, data: response };
+  };
+  return { status: 202, data };
 }
 
 export { INTERNAL_REQUEST_ID_HEADER };

@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it } from 'bun:test';
 import { decryptSecret, INTERNAL_MAIL_SOURCE_KEY, writeGlobalProxyUrl } from '@mg/shared';
 import { eq } from 'drizzle-orm';
 import type { Hono } from 'hono';
-import { mailAccounts } from '../../../src/mail/db';
+import { mailAccounts, pushOutbox } from '../../../src/mail/db';
 import { mailAccountSecretAad } from '../../../src/mail/imap/probe';
 import {
   ImapConnectionError,
@@ -447,7 +447,7 @@ describe('mail-collector admin HTTP seams', () => {
   it('serves the console during parsing and commits the poll after the caller disconnects', async () => {
     const controller = new AbortController();
     const connected = Promise.withResolvers<void>();
-    const { app, cookie } = await createHarness({
+    const { app, cookie, runtime } = await createHarness({
       onConnect: () => {
         controller.abort();
         connected.resolve();
@@ -467,16 +467,19 @@ describe('mail-collector admin HTTP seams', () => {
     });
     await connected.promise;
     expect(controller.signal.aborted).toBe(true);
-    const overview = await app.request('/api/overview', { headers: { cookie } });
-    expect(overview.status).toBe(200);
-    expect(await overview.json()).toMatchObject({ overview: { outbox: { pending: 0 } } });
+    expect((await app.request('/api/overview', { headers: { cookie } })).status).toBe(404);
+    expect(runtime.db.db.select().from(pushOutbox).all()).toHaveLength(0);
     expect((await poll).status).toBe(200);
-    const outbox = await app.request('/api/outbox?status=pending', { headers: { cookie } });
-    expect(await outbox.json()).toMatchObject({ entries: [{ title: 'Existing' }] });
+    expect((await app.request('/api/outbox?status=pending', { headers: { cookie } })).status).toBe(
+      404,
+    );
+    const pendingRows = runtime.db.db.select().from(pushOutbox).all();
+    expect(pendingRows).toHaveLength(1);
+    expect(JSON.parse(pendingRows[0]!.payloadJson)).toMatchObject({ title: 'Existing' });
   });
 
-  it('polls new UIDs into the outbox, exposes logs/overview and resets cursors', async () => {
-    const { app, cookie, folders } = await createHarness();
+  it('polls new UIDs into the outbox, exposes logs and resets cursors', async () => {
+    const { app, cookie, folders, runtime } = await createHarness();
     const createdRes = await app.request('/api/accounts', {
       method: 'POST',
       headers: jsonHeaders(cookie),
@@ -506,17 +509,11 @@ describe('mail-collector admin HTTP seams', () => {
       ((await secondPoll.json()) as { result: { emittedCount: number } }).result.emittedCount,
     ).toBe(1);
 
-    const outboxRes = await app.request('/api/outbox?status=pending', {
-      headers: { cookie },
-    });
-    expect(outboxRes.status).toBe(200);
-    const outbox = (await outboxRes.json()) as {
-      entries: { title: string; status: string; idempotencyKey: string }[];
-    };
-    expect(outbox.entries).toHaveLength(1);
-    expect(outbox.entries[0]?.title).toBe('Fresh mail');
+    const outboxRows = runtime.db.db.select().from(pushOutbox).all();
+    expect(outboxRows).toHaveLength(1);
+    expect(JSON.parse(outboxRows[0]!.payloadJson)).toMatchObject({ title: 'Fresh mail' });
     const digest = createHash('sha256').update(fresh.source).digest('hex');
-    expect(outbox.entries[0]?.idempotencyKey).toBe(`mail:${accountId}:source:${digest}`);
+    expect(outboxRows[0]?.idempotencyKey).toBe(`mail:${accountId}:source:${digest}`);
 
     const cursorsRes = await app.request(`/api/accounts/${accountId}/cursors`, {
       headers: { cookie },
@@ -529,17 +526,7 @@ describe('mail-collector admin HTTP seams', () => {
     expect(cursors.cursors[0]?.lastUid).toBe(2);
     expect(cursors.cursors[0]?.uidValidity).toBe(100);
 
-    const overviewRes = await app.request('/api/overview', { headers: { cookie } });
-    const overview = (await overviewRes.json()) as {
-      overview: {
-        accounts: { total: number; enabled: number };
-        outbox: { pending: number };
-        collected24h: number;
-      };
-    };
-    expect(overview.overview.accounts).toEqual({ total: 1, enabled: 1 });
-    expect(overview.overview.outbox.pending).toBe(1);
-    expect(overview.overview.collected24h).toBe(1);
+    expect((await app.request('/api/overview', { headers: { cookie } })).status).toBe(404);
 
     const logsRes = await app.request(`/api/poll-logs?accountId=${accountId}`, {
       headers: { cookie },

@@ -15,9 +15,9 @@ import {
 } from './account-handlers';
 
 export function registerAdminAccountRoutes(app: Hono, runtime: MailCollectorRuntime): void {
-  app.get('/api/presets', (c) => c.json({ ok: true, presets: MAIL_PROVIDER_PRESETS }));
+  app.get('/presets', (c) => c.json({ ok: true, presets: MAIL_PROVIDER_PRESETS }));
 
-  app.get('/api/accounts', (c) => {
+  app.get('/accounts', (c) => {
     const rows = runtime.db.db
       .select()
       .from(mailAccounts)
@@ -31,7 +31,7 @@ export function registerAdminAccountRoutes(app: Hono, runtime: MailCollectorRunt
     });
   });
 
-  app.get('/api/accounts/:id', (c) => {
+  app.get('/accounts/:id', (c) => {
     const row = runtime.db.db
       .select()
       .from(mailAccounts)
@@ -41,13 +41,13 @@ export function registerAdminAccountRoutes(app: Hono, runtime: MailCollectorRunt
     return c.json({ ok: true, account: sanitizeMailAccount(row, runtime.secrets.encryptKey) });
   });
 
-  app.post('/api/accounts', (c) => handleCreateAccount(c, runtime));
-  app.patch('/api/accounts/:id', (c) => handleUpdateAccount(c, runtime, c.req.param('id')));
-  app.delete('/api/accounts/:id', (c) => handleDeleteAccount(c, runtime, c.req.param('id')));
-  app.post('/api/accounts/probe', (c) => handleDraftProbe(c, runtime));
-  app.post('/api/accounts/:id/probe', (c) => handleStoredProbe(c, runtime, c.req.param('id')));
+  app.post('/accounts', (c) => handleCreateAccount(c, runtime));
+  app.patch('/accounts/:id', (c) => handleUpdateAccount(c, runtime, c.req.param('id')));
+  app.delete('/accounts/:id', (c) => handleDeleteAccount(c, runtime, c.req.param('id')));
+  app.post('/accounts/probe', (c) => handleDraftProbe(c, runtime));
+  app.post('/accounts/:id/probe', (c) => handleStoredProbe(c, runtime, c.req.param('id')));
 
-  app.get('/api/accounts/:id/cursors', (c) => {
+  app.get('/accounts/:id/cursors', (c) => {
     const id = c.req.param('id');
     const account = runtime.db.db
       .select({ id: mailAccounts.id })
@@ -64,8 +64,6 @@ export function registerAdminAccountRoutes(app: Hono, runtime: MailCollectorRunt
     return c.json({ ok: true, cursors });
   });
 
-  app.post('/api/accounts/:id/cursors/reset', (c) =>
-    handleResetCursors(c, runtime, c.req.param('id')),
-  );
-  app.post('/api/accounts/:id/poll', (c) => handlePollAccount(c, runtime, c.req.param('id')));
+  app.post('/accounts/:id/cursors/reset', (c) => handleResetCursors(c, runtime, c.req.param('id')));
+  app.post('/accounts/:id/poll', (c) => handlePollAccount(c, runtime, c.req.param('id')));
 }

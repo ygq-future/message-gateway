@@ -5,19 +5,27 @@ import { registerAdminOperationRoutes } from './routes/admin-operations';
 import type { MailCollectorRuntime } from './runtime';
 
 /**
- * Management routes for the mail module. Authentication and request logging are owned by the
- * single hub admin app, which mounts this app under `/api/mail` (or tests call it directly).
+ * Route group for the mail module (without `/api` prefix). Mounted natively under `/api/mail`
+ * on the single hub admin app so requests skip cloning and forwarding.
  */
-export function createMailCollectorApp(runtime: MailCollectorRuntime): Hono {
+export function createMailCollectorRoutes(runtime: MailCollectorRuntime): Hono {
   const app = new Hono();
 
-  app.get('/api/health', (c) => c.json(createHealthPayload('mail-collector')));
+  app.get('/health', (c) => c.json(createHealthPayload('mail-collector')));
 
   registerAdminAccountRoutes(app, runtime);
   registerAdminOperationRoutes(app, runtime);
 
-  app.all('*', (c) => c.json({ ok: false, error: 'Not Found' }, 404));
+  return app;
+}
 
+/**
+ * Standalone management app exposing mail routes under `/api/*` for focused module tests.
+ */
+export function createMailCollectorApp(runtime: MailCollectorRuntime): Hono {
+  const app = new Hono();
+  app.route('/api', createMailCollectorRoutes(runtime));
+  app.all('*', (c) => c.json({ ok: false, error: 'Not Found' }, 404));
   return app;
 }
 

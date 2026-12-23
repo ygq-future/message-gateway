@@ -128,14 +128,14 @@ function createHarness(options?: {
   const gateway = createFakeChatGatewayPort({
     dispatch: (request) => {
       dispatchCalls.push(request);
-      return Promise.resolve({
+      return {
         ok: true,
         dispatchId: request.dispatchId,
         channelAlias: request.channelAlias,
         acceptedCount: 1,
         deduplicatedCount: 0,
         deliveries: [],
-      });
+      };
     },
   });
   const fetchImpl: FetchLike = (input, init) => {

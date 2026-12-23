@@ -25,16 +25,15 @@ function headers(nowMs = NOW_MS): Record<string, string> {
 
 function dispatchGateway(): ChatGatewayPort {
   return createFakeChatGatewayPort({
-    dispatch: (request) =>
-      Promise.resolve({
-        ok: true,
-        dispatchId: request.dispatchId,
-        channelAlias: request.channelAlias,
-        acceptedCount: 1,
-        deduplicatedCount: 0,
-        deliveries: [],
-      }),
-    lookupDeliveries: () => Promise.resolve({ ok: true, deliveries: [] }),
+    dispatch: (request) => ({
+      ok: true,
+      dispatchId: request.dispatchId,
+      channelAlias: request.channelAlias,
+      acceptedCount: 1,
+      deduplicatedCount: 0,
+      deliveries: [],
+    }),
+    lookupDeliveries: () => ({ ok: true, deliveries: [] }),
   });
 }
 

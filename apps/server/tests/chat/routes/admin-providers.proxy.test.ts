@@ -264,25 +264,34 @@ describe('per-account provider proxy modes', () => {
     }
 
     // Deliveries resolve the same way through the worker.
-    const channelRes = await harness.app.request('/api/channels', {
-      method: 'POST',
-      headers: harness.headers,
-      body: JSON.stringify({ alias: 'proxy_alerts', displayName: 'Proxy Alerts' }),
-    });
-    const channelId = z
-      .object({ channel: z.object({ id: z.string() }) })
-      .parse(await channelRes.json()).channel.id;
+    const memberAliases: string[] = [];
     for (const accountId of [inheritId, directId, customId]) {
-      await harness.app.request(`/api/channels/${channelId}/bindings`, {
+      const destRes = await harness.app.request('/api/destinations', {
         method: 'POST',
         headers: harness.headers,
         body: JSON.stringify({
           providerAccountId: accountId,
           targetType: 'chat',
           targetId: `tg-${accountId}`,
+          displayName: `Target ${accountId}`,
         }),
       });
+      expect(destRes.status).toBe(201);
+      const alias = z
+        .object({ destination: z.object({ alias: z.string() }) })
+        .parse(await destRes.json()).destination.alias;
+      memberAliases.push(alias);
     }
+    const groupRes = await harness.app.request('/api/destination-groups', {
+      method: 'POST',
+      headers: harness.headers,
+      body: JSON.stringify({
+        alias: 'proxy_alerts',
+        displayName: 'Proxy Alerts',
+        memberAliases,
+      }),
+    });
+    expect(groupRes.status).toBe(201);
 
     const dispatchRes = dispatchPush(harness.runtime, {
       dispatchId: 'disp-proxy-modes',

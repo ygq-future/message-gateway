@@ -240,7 +240,7 @@ export function registerAdminBindingRoutes(app: Hono, runtime: ChatGatewayRuntim
   // ---------------------------------------------------------------------------
   // Credential Verification (draft credentials or existing account)
   // ---------------------------------------------------------------------------
-  app.post('/api/providers/verify', async (c) => {
+  app.post('/providers/verify', async (c) => {
     const body = await readOptionalJsonBody(c);
     if (!body.ok) {
       return c.json({ ok: false, error: 'Invalid JSON request body' }, 400);
@@ -261,7 +261,7 @@ export function registerAdminBindingRoutes(app: Hono, runtime: ChatGatewayRuntim
     return runCredentialVerification(c, parsed.data);
   });
 
-  app.post('/api/providers/:id/verify', async (c) => {
+  app.post('/providers/:id/verify', async (c) => {
     const id = c.req.param('id');
     const body = await readOptionalJsonBody(c);
     if (!body.ok) {
@@ -289,7 +289,7 @@ export function registerAdminBindingRoutes(app: Hono, runtime: ChatGatewayRuntim
   // ---------------------------------------------------------------------------
   // Test Push with Bilingual Troubleshooting Diagnostics
   // ---------------------------------------------------------------------------
-  app.post('/api/providers/:id/test-push', async (c) => {
+  app.post('/providers/:id/test-push', async (c) => {
     const id = c.req.param('id');
     const existing = runtime.db.db
       .select()
@@ -414,7 +414,7 @@ export function registerAdminBindingRoutes(app: Hono, runtime: ChatGatewayRuntim
   // ---------------------------------------------------------------------------
   // On-Demand 120s Temporary Binding Sessions
   // ---------------------------------------------------------------------------
-  app.post('/api/binding-sessions', async (c) => {
+  app.post('/binding-sessions', async (c) => {
     const body = await readOptionalJsonBody(c);
     if (!body.ok) {
       return c.json({ ok: false, error: 'Invalid JSON request body' }, 400);
@@ -465,7 +465,7 @@ export function registerAdminBindingRoutes(app: Hono, runtime: ChatGatewayRuntim
     return c.json({ ok: true, session }, 201);
   });
 
-  app.get('/api/binding-sessions', (c) => {
+  app.get('/binding-sessions', (c) => {
     const providerAccountId = c.req.query('providerAccountId') || undefined;
     return c.json({
       ok: true,
@@ -473,7 +473,7 @@ export function registerAdminBindingRoutes(app: Hono, runtime: ChatGatewayRuntim
     });
   });
 
-  app.get('/api/binding-sessions/:id', (c) => {
+  app.get('/binding-sessions/:id', (c) => {
     const id = c.req.param('id');
     const session = runtime.bindingSessions.getSession(id);
     if (!session) {
@@ -482,7 +482,7 @@ export function registerAdminBindingRoutes(app: Hono, runtime: ChatGatewayRuntim
     return c.json({ ok: true, session });
   });
 
-  app.delete('/api/binding-sessions/:id', (c) => {
+  app.delete('/binding-sessions/:id', (c) => {
     const id = c.req.param('id');
     const session = runtime.bindingSessions.cancelSession(id);
     if (!session) {

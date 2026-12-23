@@ -1,5 +1,4 @@
 import { describe, expect, it } from 'bun:test';
-import { eventIngestResponseSchema } from '@mg/shared';
 import type { WebhookHubRuntime } from '../../src/runtime';
 import { createTestRuntime } from '../testing';
 
@@ -23,8 +22,6 @@ const canonicalEvent = {
 function internalRequest(runtime: WebhookHubRuntime, options?: { body?: string }) {
   return runtime.ingestMailEvent({
     rawBody: options?.body ?? JSON.stringify(canonicalEvent),
-    contentType: 'application/json',
-    headers: { 'content-type': 'application/json' },
     generation: 0,
   });
 }
@@ -38,15 +35,13 @@ describe('internal event ingestion', () => {
     });
     try {
       const first = await internalRequest(runtime);
-      expect(first.status).toBe(202);
-      const firstPayload = eventIngestResponseSchema.parse(first.body);
-      expect(firstPayload.status).toBe('accepted');
+      expect(first.ok).toBe(true);
+      if (first.ok) expect(first.status).toBe('accepted');
       expect(sinkCalls).toBe(1);
 
       const second = await internalRequest(runtime);
-      expect(second.status).toBe(200);
-      const secondPayload = eventIngestResponseSchema.parse(second.body);
-      expect(secondPayload.status).toBe('deduplicated');
+      expect(second.ok).toBe(true);
+      if (second.ok) expect(second.status).toBe('deduplicated');
       expect(sinkCalls).toBe(1);
     } finally {
       runtime.close();
@@ -57,10 +52,10 @@ describe('internal event ingestion', () => {
     const runtime = createTestRuntime({ now: () => NOW_MS });
     try {
       const invalidJson = await internalRequest(runtime, { body: 'not json' });
-      expect(invalidJson.status).toBe(400);
+      expect(invalidJson).toMatchObject({ ok: false, retryable: false });
 
       const invalidBody = await internalRequest(runtime, { body: '{"schemaVersion":1}' });
-      expect(invalidBody.status).toBe(400);
+      expect(invalidBody).toMatchObject({ ok: false, retryable: false });
     } finally {
       runtime.close();
     }

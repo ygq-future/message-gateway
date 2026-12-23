@@ -1,9 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import {
-  canonicalEventSchema,
-  eventIngestAcceptedResponseSchema,
-  type CanonicalEvent,
-} from '@mg/shared';
+import { canonicalEventSchema, type CanonicalEvent } from '@mg/shared';
 import { routingRuleInputSchema } from '../../src/routing/types';
 import { createRoutingRule } from '../../src/routing/store';
 import { createFakeChatGatewayPort, createTestRuntime } from '../testing';
@@ -78,15 +74,14 @@ describe('resolveHubStatus', () => {
 describe('ingestInternalMail direct in-process pipeline', () => {
   it('processes an email directly and returns the terminal hubOutcome in one turn', async () => {
     const gateway = createFakeChatGatewayPort({
-      dispatch: (req) =>
-        Promise.resolve({
-          ok: true,
-          dispatchId: req.dispatchId,
-          channelAlias: req.channelAlias,
-          acceptedCount: 1,
-          deduplicatedCount: 0,
-          deliveries: [],
-        }),
+      dispatch: (req) => ({
+        ok: true,
+        dispatchId: req.dispatchId,
+        channelAlias: req.channelAlias,
+        acceptedCount: 1,
+        deduplicatedCount: 0,
+        deliveries: [],
+      }),
     });
     const runtime = createTestRuntime({ now: () => NOW_MS, gateway });
     try {
@@ -104,41 +99,35 @@ describe('ingestInternalMail direct in-process pipeline', () => {
       const event = makeMailEvent();
       const res = await runtime.ingestMailEvent({
         rawBody: JSON.stringify(event),
-        contentType: 'application/json',
-        headers: { 'x-mg-dispatch-generation': '0' },
         generation: 0,
       });
 
-      expect(res.status).toBe(202);
-      const body = eventIngestAcceptedResponseSchema.parse(res.body);
-      expect(body.status).toBe('accepted');
-      expect(body.hubOutcome).toMatchObject({
+      expect(res.ok).toBe(true);
+      if (!res.ok) throw new Error('expected ok');
+      expect(res.status).toBe('accepted');
+      expect(res.hubOutcome).toMatchObject({
         status: 'dispatched',
         routes: [{ channelAlias: 'ops', status: 'dispatched', acceptedCount: 1 }],
       });
-      expect(body.hubOutcome?.auditId).toBeTruthy();
+      expect(res.hubOutcome?.auditId).toBeTruthy();
 
       // Same generation is deduplicated without re-running the pipeline.
       const dup = await runtime.ingestMailEvent({
         rawBody: JSON.stringify(event),
-        contentType: 'application/json',
-        headers: { 'x-mg-dispatch-generation': '0' },
         generation: 0,
       });
-      expect(dup.status).toBe(200);
-      expect(eventIngestAcceptedResponseSchema.parse(dup.body).status).toBe('deduplicated');
+      expect(dup).toEqual({ ok: true, status: 'deduplicated' });
 
       // Higher replay generation re-runs the pipeline cleanly.
       const replay = await runtime.ingestMailEvent({
         rawBody: JSON.stringify(event),
-        contentType: 'application/json',
-        headers: { 'x-mg-dispatch-generation': '1' },
         generation: 1,
       });
-      expect(replay.status).toBe(202);
-      expect(eventIngestAcceptedResponseSchema.parse(replay.body).hubOutcome?.status).toBe(
-        'dispatched',
-      );
+      expect(replay.ok).toBe(true);
+      if (replay.ok) {
+        expect(replay.status).toBe('accepted');
+        expect(replay.hubOutcome?.status).toBe('dispatched');
+      }
     } finally {
       runtime.close();
     }
@@ -149,11 +138,10 @@ describe('ingestInternalMail direct in-process pipeline', () => {
     try {
       const first = await runtime.ingestMailEvent({
         rawBody: JSON.stringify(makeMailEvent()),
-        contentType: 'application/json',
-        headers: {},
         generation: 0,
       });
-      expect(first.status).toBe(202);
+      expect(first.ok).toBe(true);
+      if (first.ok) expect(first.status).toBe('accepted');
 
       const second = await runtime.ingestMailEvent({
         rawBody: JSON.stringify(
@@ -171,17 +159,16 @@ describe('ingestInternalMail direct in-process pipeline', () => {
             },
           }),
         ),
-        contentType: 'application/json',
-        headers: {},
         generation: 0,
       });
-      expect(second.status).toBe(200);
-      const body = eventIngestAcceptedResponseSchema.parse(second.body);
-      expect(body.status).toBe('deduplicated');
-      expect(body.hubOutcome).toMatchObject({
-        status: 'deduplicated',
-        reason: 'duplicate_mail_body',
-      });
+      expect(second.ok).toBe(true);
+      if (second.ok) {
+        expect(second.status).toBe('deduplicated');
+        expect(second.hubOutcome).toMatchObject({
+          status: 'deduplicated',
+          reason: 'duplicate_mail_body',
+        });
+      }
     } finally {
       runtime.close();
     }
@@ -200,20 +187,16 @@ describe('ingestInternalMail direct in-process pipeline', () => {
       const event = makeMailEvent();
       const failed = await runtime.ingestMailEvent({
         rawBody: JSON.stringify(event),
-        contentType: 'application/json',
-        headers: {},
         generation: 0,
       });
-      expect(failed.status).toBe(500);
+      expect(failed).toMatchObject({ ok: false, retryable: true });
 
       shouldFail = false;
       const retried = await runtime.ingestMailEvent({
         rawBody: JSON.stringify(event),
-        contentType: 'application/json',
-        headers: {},
         generation: 0,
       });
-      expect(retried.status).toBe(202);
+      expect(retried).toMatchObject({ ok: true, status: 'accepted' });
     } finally {
       runtime.close();
     }

@@ -1,8 +1,5 @@
 import {
-  CANONICAL_EVENT_SCHEMA_VERSION,
-  MAIL_DISPATCH_GENERATION_HEADER,
   createSilentLogger,
-  eventIngestAcceptedResponseSchema,
   mailOutboxStatusSchema,
   type MailHubOutcome,
   type ServiceLogger,
@@ -10,16 +7,7 @@ import {
 import { and, asc, eq, inArray, lte } from 'drizzle-orm';
 import { MAIL_DIAGNOSTICS_LIMITS, MAIL_OUTBOX_DEFAULTS, MAIL_OUTBOX_LIMITS } from '../defaults';
 import { pushOutbox, type MailCollectorDbHandle, type PushOutboxRow } from '../db';
-import {
-  applyHubStatus,
-  clearHubStatus,
-  isPurgeable,
-  isRetryable,
-  markHubLegacyAccepted,
-  reserveDispatchAttempt,
-  retryModeFor,
-  type OutboxRetryMode,
-} from './status';
+import { isPurgeable, isRetryable, retryModeFor, type OutboxRetryMode } from './status';
 
 export const OUTBOX_STATUSES = mailOutboxStatusSchema.options;
 export type OutboxStatus = (typeof OUTBOX_STATUSES)[number];
@@ -27,14 +15,10 @@ export type OutboxStatus = (typeof OUTBOX_STATUSES)[number];
 export interface HubDeliveryInput {
   payloadJson: string;
   generation: number;
-  contentType: string | null;
-  headers: Record<string, string>;
 }
 
-export interface HubDeliveryResult {
-  status: number;
-  body: unknown;
-}
+export type HubDeliveryResult =
+  { ok: true; hubOutcome?: MailHubOutcome } | { ok: false; retryable: boolean; error: string };
 
 /** In-process hub ingestion seam; production wires this directly to the hub runtime. */
 export type DeliverToHub = (input: HubDeliveryInput) => Promise<HubDeliveryResult>;
@@ -83,47 +67,15 @@ export type SingleRetryOutcome =
   | { ok: true; job: PushOutboxRow; mode: OutboxRetryMode }
   | { ok: false; reason: 'not_found' | 'invalid_status'; currentStatus?: string };
 
-const PERMANENT_FAILURE_STATUSES: Record<number, true> = {
-  400: true,
-  401: true,
-  403: true,
-  404: true,
-  405: true,
-  409: true,
-  410: true,
-  413: true,
-  415: true,
-  422: true,
-};
-
-function isRetryableStatus(status: number): boolean {
-  if (PERMANENT_FAILURE_STATUSES[status] === true) return false;
-  return status === 408 || status === 425 || status === 429 || status >= 500;
-}
-
 function describeError(err: unknown): string {
   const max = MAIL_DIAGNOSTICS_LIMITS.errorMessageMaxChars;
   if (err instanceof Error) return err.message.replace(/\s+/g, ' ').trim().slice(0, max);
   return String(err).slice(0, max);
 }
 
-function describeHubBody(body: unknown): string {
-  if (body === undefined || body === null) return '';
-  if (typeof body === 'string') return body.trim();
-  if (body !== null && typeof body === 'object' && 'error' in body) {
-    const error = body.error;
-    if (typeof error === 'string') return error.trim();
-  }
-  try {
-    return JSON.stringify(body);
-  } catch {
-    return '';
-  }
-}
-
 /**
- * Drains the local `push_outbox` into the in-process Webhook Hub. Transport/5xx failures back off
- * exponentially up to `maxAttemptCount`; permanent 4xx failures park the row as `failed`
+ * Drains the local `push_outbox` into the in-process Webhook Hub. Retryable failures back off
+ * exponentially up to `maxAttemptCount`; permanent validation failures park the row as `failed`
  * immediately. Either way an operator can retry the row from the console.
  */
 export class PushOutboxWorker {
@@ -446,101 +398,77 @@ export class PushOutboxWorker {
   }
 
   private async executeJob(job: PushOutboxRow): Promise<void> {
-    // Reserve the generation before the call leaves: a Hub callback can arrive before Mail has
-    // read the acknowledgement, and it must match this row instead of looking like a future one.
-    reserveDispatchAttempt(this.db, job.id, this.now());
     try {
       const result = await this.deliverToHub({
         payloadJson: job.payloadJson,
         generation: job.dispatchAttempt,
-        contentType: 'application/json',
-        headers: { [MAIL_DISPATCH_GENERATION_HEADER]: String(job.dispatchAttempt) },
       });
 
-      if (result.status >= 200 && result.status < 300) {
-        const accepted = this.parseIngestResponse(result.body, result.status);
-        this.markDelivered(job.id, result.status);
-        if (accepted.hubOutcome) {
-          applyHubStatus(
-            this.db,
-            {
-              schemaVersion: CANONICAL_EVENT_SCHEMA_VERSION,
-              eventId: job.eventId,
-              idempotencyKey: job.idempotencyKey,
-              attempt: job.dispatchAttempt,
-              ...accepted.hubOutcome,
-            },
-            this.now(),
-          );
-        } else {
-          markHubLegacyAccepted(this.db, job.id, job.dispatchAttempt, this.now());
-        }
-        this.onOutboxChange?.([job.id]);
+      if (result.ok) {
+        this.completeJob(job, result.hubOutcome);
         return;
       }
 
-      const detail = describeHubBody(result.body).slice(0, MAIL_DIAGNOSTICS_LIMITS.detailMaxChars);
-      if (isRetryableStatus(result.status)) {
-        this.markRetry(
-          job,
-          `Hub responded ${result.status}${detail ? `: ${detail}` : ''}`,
-          result.status,
-        );
+      const detail = result.error.slice(0, MAIL_DIAGNOSTICS_LIMITS.errorMessageMaxChars);
+      if (result.retryable) {
+        this.markRetry(job, detail);
         return;
       }
-      this.markFailed(
-        job,
-        `Hub rejected event with ${result.status}${detail ? `: ${detail}` : ''}`,
-        result.status,
-      );
+      this.markFailed(job, detail);
     } catch (err) {
       if (this.stopped) {
         this.requeueInterruptedJob(job.id);
         return;
       }
-      this.markRetry(job, describeError(err), null);
+      this.markRetry(job, describeError(err));
     }
   }
 
-  /** Reads the ingest acknowledgement and extracts any direct terminal Hub outcome. */
-  private parseIngestResponse(raw: unknown, status: number): { hubOutcome?: MailHubOutcome } {
-    const parsed = eventIngestAcceptedResponseSchema.safeParse(raw);
-    if (!parsed.success) {
-      this.logger.warn('outbox', 'Hub accepted event with an unexpected response shape', {
-        status,
-      });
-      return {};
-    }
-    return parsed.data.hubOutcome ? { hubOutcome: parsed.data.hubOutcome } : {};
-  }
+  private static readonly clearedHubOutcome = {
+    hubStatus: null,
+    hubStatusReason: null,
+    hubRoutesJson: null,
+    hubUpdatedAt: null,
+    hubAttempt: null,
+  } as const;
 
-  private markDelivered(jobId: string, statusCode: number): void {
+  private completeJob(job: PushOutboxRow, hubOutcome?: MailHubOutcome): void {
     const nowIso = new Date(this.now()).toISOString();
-    this.db.db
+    const updated = this.db.db
       .update(pushOutbox)
       .set({
         status: 'delivered',
         lastError: null,
-        lastStatusCode: statusCode,
+        lastStatusCode: null,
         deliveredAt: nowIso,
         updatedAt: nowIso,
+        ...(hubOutcome
+          ? {
+              hubStatus: hubOutcome.status,
+              hubStatusReason: hubOutcome.reason ?? null,
+              hubRoutesJson: JSON.stringify(hubOutcome.routes),
+              hubUpdatedAt: nowIso,
+              hubAttempt: job.dispatchAttempt,
+            }
+          : PushOutboxWorker.clearedHubOutcome),
       })
-      .where(eq(pushOutbox.id, jobId))
-      .run();
+      .where(and(eq(pushOutbox.id, job.id), eq(pushOutbox.dispatchAttempt, job.dispatchAttempt)))
+      .returning({ id: pushOutbox.id })
+      .all();
+    if (updated.length > 0) this.onOutboxChange?.([job.id]);
   }
 
-  private markRetry(job: PushOutboxRow, message: string, statusCode: number | null): void {
+  private markRetry(job: PushOutboxRow, message: string): void {
     const nowMs = this.now();
     const attemptCount = job.attemptCount + 1;
     // The cap is judged on the attempt that just failed, never before trying: a row that already
     // exceeded the cap (an older build, a lowered setting) still gets this attempt.
     if (attemptCount >= this.maxAttemptCount) {
-      this.markFailed(job, message, statusCode);
+      this.markFailed(job, message);
       this.logger.error('outbox', 'Hub delivery attempts exhausted', {
         outboxId: job.id,
         attemptCount,
         maxAttemptCount: this.maxAttemptCount,
-        statusCode,
         error: message,
       });
       return;
@@ -549,47 +477,47 @@ export class PushOutboxWorker {
       this.backoffScheduleMs[
         Math.min(job.attemptCount, Math.max(0, this.backoffScheduleMs.length - 1))
       ] ?? MAIL_OUTBOX_DEFAULTS.retryFallbackDelayMs;
-    this.db.db
+    const updated = this.db.db
       .update(pushOutbox)
       .set({
         status: 'pending',
         attemptCount,
         nextAttemptAt: nowMs + delay,
         lastError: message.slice(0, MAIL_DIAGNOSTICS_LIMITS.errorMessageMaxChars),
-        lastStatusCode: statusCode,
+        lastStatusCode: null,
+        ...PushOutboxWorker.clearedHubOutcome,
         updatedAt: new Date(nowMs).toISOString(),
       })
-      .where(eq(pushOutbox.id, job.id))
-      .run();
-    clearHubStatus(this.db, job.id, nowMs);
-    this.onOutboxChange?.([job.id]);
+      .where(and(eq(pushOutbox.id, job.id), eq(pushOutbox.dispatchAttempt, job.dispatchAttempt)))
+      .returning({ id: pushOutbox.id })
+      .all();
+    if (updated.length > 0) this.onOutboxChange?.([job.id]);
     this.logger.warn('outbox', 'Hub delivery failed; retry scheduled', {
       outboxId: job.id,
       attemptCount,
       retryInMs: delay,
-      statusCode,
       error: message,
     });
   }
 
-  private markFailed(job: PushOutboxRow, message: string, statusCode: number | null): void {
+  private markFailed(job: PushOutboxRow, message: string): void {
     const nowMs = this.now();
-    this.db.db
+    const updated = this.db.db
       .update(pushOutbox)
       .set({
         status: 'failed',
         attemptCount: job.attemptCount + 1,
         lastError: message.slice(0, MAIL_DIAGNOSTICS_LIMITS.errorMessageMaxChars),
-        lastStatusCode: statusCode,
+        lastStatusCode: null,
+        ...PushOutboxWorker.clearedHubOutcome,
         updatedAt: new Date(nowMs).toISOString(),
       })
-      .where(eq(pushOutbox.id, job.id))
-      .run();
-    clearHubStatus(this.db, job.id, nowMs);
-    this.onOutboxChange?.([job.id]);
+      .where(and(eq(pushOutbox.id, job.id), eq(pushOutbox.dispatchAttempt, job.dispatchAttempt)))
+      .returning({ id: pushOutbox.id })
+      .all();
+    if (updated.length > 0) this.onOutboxChange?.([job.id]);
     this.logger.error('outbox', 'Hub permanently rejected event', {
       outboxId: job.id,
-      statusCode,
       error: message,
     });
   }

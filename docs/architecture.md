@@ -27,7 +27,7 @@ Message Gateway 在一个 Bun 进程内完成邮件采集、Webhook 接入、隐
 | Shared Security        | `packages/shared/src/security/`                       | AES-256-GCM、scrypt、入站 HMAC 验签、会话 Cookie、TOTP 2FA 与防爆破退避锁                                |
 | Shared UI Base         | `packages/ui/src/`                                    | OKLCH 明暗三态、强类型 `zh-CN`/`en-US` i18n、History 路由、Base UI 封装原语与动效                        |
 | App Entry              | `apps/server/src/index.ts`                            | 单进程启动、优雅关闭与模块装配                                                                           |
-| Unified Database       | `apps/server/src/database.ts`                         | 统一 `message-gateway.db` 初始化、三套隔离迁移账本执行与旧代理设置收敛                                   |
+| Unified Database       | `apps/server/src/database.ts`                         | 统一 `message-gateway.db` 单连接初始化（`openAppDatabase`），通过 schema 视图共享给 Hub/Mail/Chat        |
 | HTTP Entry & Isolation | `apps/server/src/hub-app.ts`                          | 公网 Webhook `:3000` 与管理后台 `:3001` 双端口物理隔离挂载                                               |
 | Static Hosting         | `apps/server/src/static.ts`                           | 兼容磁盘 `out/dist/console/` 与单文件内嵌资源的 Hono 静态托管                                            |
 | Realtime SSE           | `apps/server/src/events.ts`                           | 进程内事件总线与 `/api/events` SSE 推送（心跳保活与断连清理）                                            |
@@ -43,7 +43,7 @@ Message Gateway 在一个 Bun 进程内完成邮件采集、Webhook 接入、隐
 | Delivery Aggregation   | `apps/server/src/message-deliveries.ts`               | 按事件/派发 ID 聚合邮件出队、审计与目标投递，折叠重复邮件后分页                                          |
 | Mail Selective Fetch   | `apps/server/src/mail/imap/structure.ts`              | 基于 `ENVELOPE` + `BODYSTRUCTURE` 按分片拉取正文、跳过附件二进制并提取附件元数据                         |
 | Mail Body Hashes       | `apps/server/src/mail/imap/body-hashes.ts`            | 截断前计算精确/标准化/去转发头正文 SHA-256 指纹，供跨账号去重使用                                        |
-| Mail Outbox Receipts   | `apps/server/src/mail/outbox/status.ts`               | 区分传输与处理状态，判定回写结果及重试/删除资格                                                          |
+| Mail Outbox Receipts   | `apps/server/src/mail/outbox/status.ts`               | 区分传输与处理状态，判定重试/重放/删除资格并兼容历史 `legacy` 状态                                       |
 | Chat Destinations      | `apps/server/src/chat/destinations.ts`                | 接收位置/接收组投影、物理绑定去重、切换机器人校验与投递关联查询                                          |
 | Chat Binding & Worker  | `apps/server/src/chat/{binding,worker}/`              | 120s 临时绑定会话引擎与 SQLite 持久化投递重试队列（5 次转死信）                                          |
 | Console App            | `apps/console/src/`                                   | 独立管理控制台（`pages/` 8 个页面 + `DryRunTimeline.tsx`、`features/` 11 个业务目录、`api/`、`shared/`） |

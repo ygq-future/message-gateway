@@ -42,11 +42,11 @@ describe('internal source discovery API', () => {
       mailSources: createFakeMailSourcePort({
         listMailboxes: (options) => {
           forceCalls.push(options?.force);
-          return Promise.resolve({
+          return {
             sourceKey: INTERNAL_MAIL_SOURCE_KEY,
             mailboxes: [mailbox('work')],
             fetchedAt: NOW_MS,
-          });
+          };
         },
       }),
     });

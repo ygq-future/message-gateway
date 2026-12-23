@@ -1,13 +1,9 @@
-import type { MailEventStatusCallback } from '@mg/shared';
-import { and, eq } from 'drizzle-orm';
-import { pushOutbox, type MailCollectorDbHandle, type PushOutboxRow } from '../db';
+import type { PushOutboxRow } from '../db';
 
 /**
  * Hub outcome stored on `push_outbox.hub_status`.
  *
- * `processing` means the Hub durably queued the event and will call back; `legacy` means an older
- * Hub accepted it without callback support, so no further status will ever arrive. Both are
- * distinct from the transport `status` column, which only tracks Mail → Hub delivery.
+ * `processing` and `legacy` remain in the union so historical database rows deserialize cleanly.
  */
 export const MAIL_HUB_STATUSES = [
   'processing',
@@ -29,138 +25,6 @@ const REPLAYABLE_HUB_STATUSES: Record<string, true> = {
   suppressed: true,
   legacy: true,
 };
-
-export type StatusApplyOutcome = 'applied' | 'duplicate' | 'stale' | 'unknown';
-
-/**
- * Applies a Hub status callback to the outbox row.
- *
- * Ordering is decided by the dispatch generation, never by arrival time: a callback for an older
- * generation is `stale`, and a replay of the generation already applied is `duplicate`. That keeps
- * a retried callback and a late callback for an abandoned attempt from overwriting a newer result.
- */
-export function applyHubStatus(
-  handle: MailCollectorDbHandle,
-  callback: MailEventStatusCallback,
-  nowMs: number,
-): StatusApplyOutcome {
-  return handle.client.transaction((): StatusApplyOutcome => {
-    const row = handle.db
-      .select()
-      .from(pushOutbox)
-      .where(
-        and(
-          eq(pushOutbox.eventId, callback.eventId),
-          eq(pushOutbox.idempotencyKey, callback.idempotencyKey),
-        ),
-      )
-      .get();
-    if (!row) return 'unknown';
-
-    const current = row.hubAttempt;
-    if (callback.attempt < Math.max(row.dispatchAttempt, current ?? 0)) return 'stale';
-    if (
-      current === callback.attempt &&
-      row.hubStatus === callback.status &&
-      row.hubStatusReason === (callback.reason ?? null)
-    ) {
-      return 'duplicate';
-    }
-    // A callback for the same generation that is still `processing` locally is a legitimate
-    // upgrade to the terminal status; anything with a smaller generation is already handled above.
-
-    handle.db
-      .update(pushOutbox)
-      .set({
-        hubStatus: callback.status,
-        hubStatusReason: callback.reason ?? null,
-        hubRoutesJson: JSON.stringify(callback.routes),
-        hubUpdatedAt: new Date(nowMs).toISOString(),
-        hubAttempt: callback.attempt,
-        updatedAt: new Date(nowMs).toISOString(),
-      })
-      .where(eq(pushOutbox.id, row.id))
-      .run();
-    return 'applied';
-  })();
-}
-
-/**
- * Records that an older Hub accepted the event without returning a terminal `hubOutcome`.
- */
-export function markHubLegacyAccepted(
-  handle: MailCollectorDbHandle,
-  outboxId: string,
-  attempt: number,
-  nowMs: number,
-): void {
-  const nowIso = new Date(nowMs).toISOString();
-  handle.client.transaction(() => {
-    const row = handle.db.select().from(pushOutbox).where(eq(pushOutbox.id, outboxId)).get();
-    if (!row) return;
-    // Monotonic rule: never regress an already-applied terminal outcome.
-    if (row.hubAttempt !== null && row.hubAttempt > attempt) return;
-    if (row.hubAttempt === attempt && row.hubStatus !== null && row.hubStatus !== 'processing') {
-      return;
-    }
-    handle.db
-      .update(pushOutbox)
-      .set({
-        hubStatus: 'legacy',
-        hubStatusReason: 'hub_without_status_callback',
-        hubAttempt: attempt,
-        hubUpdatedAt: nowIso,
-        updatedAt: nowIso,
-      })
-      .where(eq(pushOutbox.id, outboxId))
-      .run();
-  })();
-}
-
-/**
- * Reserves the next dispatch generation *before* the HTTP request is sent.
- *
- * Reserving up front (rather than after the ACK) means a Hub callback that arrives before Mail has
- * finished reading the response still matches the row's generation. A transport retry reuses the
- * reserved generation, while a manual replay increments it.
- */
-export function reserveDispatchAttempt(
-  handle: MailCollectorDbHandle,
-  outboxId: string,
-  nowMs: number,
-): number {
-  return handle.client.transaction((): number => {
-    const row = handle.db.select().from(pushOutbox).where(eq(pushOutbox.id, outboxId)).get();
-    if (!row) return 0;
-    if (row.hubAttempt === row.dispatchAttempt) return row.dispatchAttempt;
-    handle.db
-      .update(pushOutbox)
-      .set({ hubAttempt: row.dispatchAttempt, updatedAt: new Date(nowMs).toISOString() })
-      .where(eq(pushOutbox.id, outboxId))
-      .run();
-    return row.dispatchAttempt;
-  })();
-}
-
-/** Transport failure means no Hub outcome exists; clearing it avoids a stale status from a replay. */
-export function clearHubStatus(
-  handle: MailCollectorDbHandle,
-  outboxId: string,
-  nowMs: number,
-): void {
-  handle.db
-    .update(pushOutbox)
-    .set({
-      hubStatus: null,
-      hubStatusReason: null,
-      hubRoutesJson: null,
-      hubUpdatedAt: null,
-      hubAttempt: null,
-      updatedAt: new Date(nowMs).toISOString(),
-    })
-    .where(eq(pushOutbox.id, outboxId))
-    .run();
-}
 
 export function isReplayable(row: PushOutboxRow): boolean {
   if (row.status === 'failed') return true;

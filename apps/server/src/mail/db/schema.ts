@@ -2,7 +2,6 @@ import { index, integer, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqli
 import { MAIL_ACCOUNT_DEFAULTS } from '@mg/shared/defaults';
 
 export const MAIL_ACCOUNTS_TABLE = 'mail_accounts';
-export const MAIL_COLLECTOR_SYSTEM_SETTINGS_TABLE = 'mail_collector_system_settings';
 
 export const mailAccounts = sqliteTable(
   MAIL_ACCOUNTS_TABLE,
@@ -132,18 +131,11 @@ export const pollLogs = sqliteTable(
   ],
 );
 
-export const systemSettings = sqliteTable(MAIL_COLLECTOR_SYSTEM_SETTINGS_TABLE, {
-  key: text('key').primaryKey(),
-  valueJson: text('value_json').notNull(),
-  updatedAt: text('updated_at').notNull(),
-});
-
 export const mailCollectorSchema = {
   mailAccounts,
   mailboxCursors,
   pushOutbox,
   pollLogs,
-  systemSettings,
 };
 
 export type MailCollectorSchema = typeof mailCollectorSchema;
@@ -151,4 +143,3 @@ export type MailAccountRow = typeof mailAccounts.$inferSelect;
 export type MailboxCursorRow = typeof mailboxCursors.$inferSelect;
 export type PushOutboxRow = typeof pushOutbox.$inferSelect;
 export type PollLogRow = typeof pollLogs.$inferSelect;
-export type SystemSettingRow = typeof systemSettings.$inferSelect;

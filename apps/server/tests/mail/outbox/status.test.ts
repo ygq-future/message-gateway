@@ -1,12 +1,11 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { randomUUID } from 'node:crypto';
-import { canonicalEventSchema, type MailHubRouteSummary } from '@mg/shared';
+import { canonicalEventSchema } from '@mg/shared';
 import { eq } from 'drizzle-orm';
 import { pushOutbox, type MailCollectorDbHandle } from '../../../src/mail/db';
 import { createTestApp, createTestRuntime, loginAsAdmin } from '../testing';
 import type { MailCollectorRuntime } from '../../../src/mail/runtime';
 import {
-  applyHubStatus,
   isPurgeable,
   isRetryable,
   parseHubRoutes,
@@ -49,6 +48,9 @@ function insertOutbox(
     dispatchAttempt?: number;
     attemptCount?: number;
     hubStatus?: string | null;
+    hubStatusReason?: string | null;
+    hubRoutesJson?: string | null;
+    hubAttempt?: number | null;
   } = {},
 ) {
   const event = buildEvent(`mail:${randomUUID()}`);
@@ -72,99 +74,17 @@ function insertOutbox(
       updatedAt: nowIso,
       deliveredAt: null,
       hubStatus: options.hubStatus ?? null,
-      hubStatusReason: null,
-      hubRoutesJson: null,
-      hubUpdatedAt: null,
-      hubAttempt: null,
+      hubStatusReason: options.hubStatusReason ?? null,
+      hubRoutesJson: options.hubRoutesJson ?? null,
+      hubUpdatedAt: options.hubStatus ? nowIso : null,
+      hubAttempt: options.hubAttempt ?? null,
     })
     .run();
   return { id, event };
 }
 
-function callbackFor(
-  event: { eventId: string; idempotencyKey: string },
-  overrides: Partial<{
-    attempt: number;
-    status: 'dispatched' | 'partial' | 'suppressed' | 'deduplicated' | 'unrouted' | 'failed';
-    reason: string;
-    routes: MailHubRouteSummary[];
-  }> = {},
-) {
-  return {
-    schemaVersion: 1 as const,
-    eventId: event.eventId,
-    idempotencyKey: event.idempotencyKey,
-    attempt: overrides.attempt ?? 0,
-    status: overrides.status ?? 'dispatched',
-    ...(overrides.reason ? { reason: overrides.reason } : {}),
-    routes: overrides.routes ?? [],
-    processedAt: new Date(NOW_MS).toISOString(),
-  };
-}
-
-describe('hub status callbacks', () => {
-  it('applies a terminal status and keeps it when an older generation arrives late', () => {
-    const runtime = createTestRuntime({ now: () => NOW_MS });
-    runtimes.push(runtime);
-    const { id, event } = insertOutbox(runtime.db, { status: 'delivered', dispatchAttempt: 1 });
-    expect(applyHubStatus(runtime.db, callbackFor(event, { attempt: 0 }), NOW_MS)).toBe('stale');
-
-    expect(applyHubStatus(runtime.db, callbackFor(event, { attempt: 1 }), NOW_MS)).toBe('applied');
-    let row = runtime.db.db.select().from(pushOutbox).where(eq(pushOutbox.id, id)).get();
-    expect(row).toMatchObject({ hubStatus: 'dispatched', hubAttempt: 1 });
-
-    // A callback for the superseded generation must not overwrite the newer attempt.
-    expect(
-      applyHubStatus(runtime.db, callbackFor(event, { attempt: 0, status: 'failed' }), NOW_MS),
-    ).toBe('stale');
-    row = runtime.db.db.select().from(pushOutbox).where(eq(pushOutbox.id, id)).get();
-    expect(row).toMatchObject({ hubStatus: 'dispatched', hubAttempt: 1 });
-  });
-
-  it('treats a replayed callback as a duplicate instead of a second change', () => {
-    const runtime = createTestRuntime({ now: () => NOW_MS });
-    runtimes.push(runtime);
-    const { id, event } = insertOutbox(runtime.db, { status: 'delivered' });
-
-    const callback = callbackFor(event, { status: 'partial', reason: 'one route failed' });
-    expect(applyHubStatus(runtime.db, callback, NOW_MS)).toBe('applied');
-    expect(applyHubStatus(runtime.db, callback, NOW_MS + 1000)).toBe('duplicate');
-    const row = runtime.db.db.select().from(pushOutbox).where(eq(pushOutbox.id, id)).get();
-    expect(row).toMatchObject({
-      hubStatus: 'partial',
-      hubStatusReason: 'one route failed',
-      hubUpdatedAt: new Date(NOW_MS).toISOString(),
-    });
-  });
-
-  it('answers unknown for a purged row', () => {
-    const runtime = createTestRuntime({ now: () => NOW_MS });
-    runtimes.push(runtime);
-
-    expect(
-      applyHubStatus(runtime.db, callbackFor({ eventId: 'gone', idempotencyKey: 'gone' }), NOW_MS),
-    ).toBe('unknown');
-  });
-
-  it('answers unknown when the idempotency key does not match the stored row', () => {
-    const runtime = createTestRuntime({ now: () => NOW_MS });
-    runtimes.push(runtime);
-    const { id, event } = insertOutbox(runtime.db, { status: 'delivered', dispatchAttempt: 0 });
-
-    expect(
-      applyHubStatus(
-        runtime.db,
-        callbackFor({ eventId: event.eventId, idempotencyKey: 'other-key' }),
-        NOW_MS,
-      ),
-    ).toBe('unknown');
-    const row = runtime.db.db.select().from(pushOutbox).where(eq(pushOutbox.id, id)).get();
-    expect(row).toMatchObject({ hubStatus: null, hubAttempt: null });
-  });
-});
-
 describe('outbox retry eligibility', () => {
-  it('separates a queued immediate retry from a settled replay', () => {
+  it('separates a queued immediate retry from a settled replay (including legacy rows)', () => {
     const runtime = createTestRuntime({ now: () => NOW_MS });
     runtimes.push(runtime);
 
@@ -234,17 +154,17 @@ describe('outbox retry eligibility', () => {
     expect(pendingPhase(rows.get(failed.id)!)).toBeNull();
   });
 
-  it('bumps the generation on replay so a late callback from the old attempt is ignored', async () => {
+  it('bumps the generation and clears hub outcome on replay', async () => {
     // The Hub stays unreachable so the replay row stays pending instead of racing into a send.
     const deliverToHub: DeliverToHub = () => Promise.reject(new Error('ECONNREFUSED'));
     const runtime = createTestRuntime({ now: () => NOW_MS, deliverToHub });
     runtimes.push(runtime);
-    const { id, event } = insertOutbox(runtime.db, { status: 'delivered', hubStatus: 'failed' });
-    applyHubStatus(
-      runtime.db,
-      callbackFor(event, { status: 'failed', reason: 'gateway down' }),
-      NOW_MS,
-    );
+    const { id } = insertOutbox(runtime.db, {
+      status: 'delivered',
+      hubStatus: 'failed',
+      hubStatusReason: 'gateway down',
+      hubAttempt: 0,
+    });
 
     const outcome = runtime.outbox.retryJob(id);
     expect(outcome.ok).toBe(true);
@@ -256,12 +176,8 @@ describe('outbox retry eligibility', () => {
       hubStatus: null,
       hubStatusReason: null,
       hubRoutesJson: null,
+      hubAttempt: null,
     });
-
-    // The stale callback for generation 0 can no longer land on the replayed row.
-    expect(applyHubStatus(runtime.db, callbackFor(event, { status: 'failed' }), NOW_MS)).toBe(
-      'stale',
-    );
   });
 
   it('pulls a queued row forward without touching its generation or idempotency key', async () => {
@@ -346,22 +262,16 @@ describe('outbox retry eligibility', () => {
 });
 
 describe('outbox hub acknowledgement', () => {
-  it('sends the reserved generation and applies a direct hubOutcome immediately', async () => {
-    const deliveries: Array<{ headers: Record<string, string>; generation: number }> = [];
+  it('sends the dispatch generation and applies a direct hubOutcome atomically', async () => {
+    const generations: number[] = [];
     const deliverToHub: DeliverToHub = (input) => {
-      deliveries.push({ headers: input.headers, generation: input.generation });
+      generations.push(input.generation);
       return Promise.resolve({
-        status: 202,
-        body: {
-          ok: true,
-          eventId: 'evt-1',
-          idempotencyKey: 'mail:1',
-          status: 'accepted',
-          hubOutcome: {
-            status: 'dispatched',
-            routes: [{ channelAlias: 'alerts', status: 'dispatched', acceptedCount: 1 }],
-            processedAt: new Date(NOW_MS).toISOString(),
-          },
+        ok: true,
+        hubOutcome: {
+          status: 'dispatched',
+          routes: [{ channelAlias: 'alerts', status: 'dispatched', acceptedCount: 1 }],
+          processedAt: new Date(NOW_MS).toISOString(),
         },
       });
     };
@@ -371,95 +281,66 @@ describe('outbox hub acknowledgement', () => {
 
     await runtime.outbox.processOnce();
 
-    expect(deliveries).toHaveLength(1);
-    expect(deliveries[0]?.generation).toBe(3);
-    expect(deliveries[0]?.headers['x-mg-dispatch-generation']).toBe('3');
+    expect(generations).toEqual([3]);
     const row = runtime.db.db.select().from(pushOutbox).where(eq(pushOutbox.id, id)).get();
     expect(row).toMatchObject({
       status: 'delivered',
       hubStatus: 'dispatched',
       hubAttempt: 3,
+      lastStatusCode: null,
     });
   });
 
-  it('records a legacy acknowledgement when the Hub omits hubOutcome', async () => {
-    const deliverToHub: DeliverToHub = () =>
-      Promise.resolve({
-        status: 202,
-        body: {
-          ok: true,
-          eventId: 'evt-1',
-          idempotencyKey: 'mail:1',
-          status: 'accepted',
-        },
-      });
+  it('clears stale hubStatus when deliverToHub omits hubOutcome instead of leaving prior values', async () => {
+    const deliverToHub: DeliverToHub = () => Promise.resolve({ ok: true });
     const runtime = createTestRuntime({ now: () => NOW_MS, deliverToHub });
     runtimes.push(runtime);
-    const { id } = insertOutbox(runtime.db, { status: 'pending' });
+    const { id } = insertOutbox(runtime.db, {
+      status: 'pending',
+      hubStatus: 'legacy',
+      hubStatusReason: 'old_reason',
+      hubAttempt: 0,
+    });
 
     await runtime.outbox.processOnce();
 
     const row = runtime.db.db.select().from(pushOutbox).where(eq(pushOutbox.id, id)).get();
-    expect(row).toMatchObject({ status: 'delivered', hubStatus: 'legacy' });
+    expect(row).toMatchObject({
+      status: 'delivered',
+      hubStatus: null,
+      hubStatusReason: null,
+      hubAttempt: null,
+      lastStatusCode: null,
+    });
   });
 
-  it('exposes replay eligibility and the Hub outcome through the admin outbox API', async () => {
-    const runtime = createTestRuntime({ now: () => NOW_MS });
+  it('clears a previous hub outcome when a retry fails', async () => {
+    const deliverToHub: DeliverToHub = () =>
+      Promise.resolve({ ok: false, retryable: true, error: 'temporary hub error' });
+    const runtime = createTestRuntime({ now: () => NOW_MS, deliverToHub });
     runtimes.push(runtime);
-    const app = createTestApp(runtime);
-    const { id, event } = insertOutbox(runtime.db, { status: 'delivered', dispatchAttempt: 2 });
-    applyHubStatus(
-      runtime.db,
-      callbackFor(event, {
-        attempt: 2,
-        status: 'partial',
-        reason: '1 of 2 routes queued; 1 failed',
-        routes: [{ channelAlias: 'alerts', status: 'failed', acceptedCount: 0, reason: 'boom' }],
-      }),
-      NOW_MS,
-    );
-
-    const cookie = await loginAsAdmin(app);
-
-    const list = await app.request('/api/outbox', { headers: { cookie } });
-    expect(list.status).toBe(200);
-    const payload = (await list.json()) as {
-      entries: Array<Record<string, unknown>>;
-    };
-    expect(payload.entries[0]).toMatchObject({
-      id,
-      status: 'delivered',
-      hubStatus: 'partial',
-      hubStatusReason: '1 of 2 routes queued; 1 failed',
-      hubAttempt: 2,
-      retryable: true,
-      retryMode: 'replay',
-      pendingPhase: null,
-      purgeable: true,
-    });
-    expect(payload.entries[0]?.hubRoutes).toEqual([
-      { channelAlias: 'alerts', status: 'failed', acceptedCount: 0, reason: 'boom' },
-    ]);
-
-    const retry = await app.request(`/api/outbox/${id}/retry`, {
-      method: 'POST',
-      headers: { cookie },
-    });
-    expect(retry.status).toBe(200);
-    const retried = (await retry.json()) as { mode: string; entry: Record<string, unknown> };
-    expect(retried.mode).toBe('replay');
-    expect(retried.entry).toMatchObject({
+    const { id } = insertOutbox(runtime.db, {
       status: 'pending',
-      dispatchAttempt: 3,
+      hubStatus: 'partial',
+      hubStatusReason: 'old',
+      hubAttempt: 0,
+    });
+
+    await runtime.outbox.processOnce();
+
+    const row = runtime.db.db.select().from(pushOutbox).where(eq(pushOutbox.id, id)).get();
+    expect(row).toMatchObject({
+      status: 'pending',
       hubStatus: null,
-      retryMode: 'immediate',
-      pendingPhase: 'first',
+      hubStatusReason: null,
+      hubAttempt: null,
+      lastError: 'temporary hub error',
     });
   });
 });
 
 describe('outbox operator actions over HTTP', () => {
-  it('retries a queued row immediately, refuses the in-flight row and deletes only settled rows', async () => {
+  it('replays settled rows, pulls queued rows forward, refuses in-flight rows, and purges safely', async () => {
     // The Hub stays unreachable so a pulled-forward row cannot race into a delivery.
     const deliverToHub: DeliverToHub = () => Promise.reject(new Error('ECONNREFUSED'));
     const runtime = createTestRuntime({ now: () => NOW_MS, deliverToHub });
@@ -467,6 +348,16 @@ describe('outbox operator actions over HTTP', () => {
     const app = createTestApp(runtime);
     const cookie = await loginAsAdmin(app);
 
+    const partial = insertOutbox(runtime.db, {
+      status: 'delivered',
+      dispatchAttempt: 2,
+      hubStatus: 'partial',
+      hubStatusReason: '1 of 2 routes queued; 1 failed',
+      hubRoutesJson: JSON.stringify([
+        { channelAlias: 'alerts', status: 'failed', acceptedCount: 0, reason: 'boom' },
+      ]),
+      hubAttempt: 2,
+    });
     const queued = insertOutbox(runtime.db, { status: 'pending', attemptCount: 4 });
     const inflight = insertOutbox(runtime.db, { status: 'processing' });
     const failed = insertOutbox(runtime.db, { status: 'failed' });
@@ -476,22 +367,19 @@ describe('outbox operator actions over HTTP', () => {
       .where(eq(pushOutbox.id, queued.id))
       .run();
 
-    const list = await app.request('/api/outbox', { headers: { cookie } });
-    const listed = (await list.json()) as { entries: Array<Record<string, unknown>> };
-    const byId = new Map(listed.entries.map((entry) => [entry.id as string, entry]));
-    expect(byId.get(queued.id)).toMatchObject({
-      status: 'pending',
-      retryable: true,
-      retryMode: 'immediate',
-      pendingPhase: 'retry',
-      maxAttemptCount: runtime.outbox.maxAttemptCount,
-      purgeable: true,
+    const replayedRes = await app.request(`/api/outbox/${partial.id}/retry`, {
+      method: 'POST',
+      headers: { cookie },
     });
-    expect(byId.get(inflight.id)).toMatchObject({
-      retryable: false,
-      retryMode: null,
-      pendingPhase: null,
-      purgeable: false,
+    expect(replayedRes.status).toBe(200);
+    const replayed = (await replayedRes.json()) as { mode: string; entry: Record<string, unknown> };
+    expect(replayed.mode).toBe('replay');
+    expect(replayed.entry).toMatchObject({
+      status: 'pending',
+      dispatchAttempt: 3,
+      hubStatus: null,
+      retryMode: 'immediate',
+      pendingPhase: 'first',
     });
 
     const pulled = await app.request(`/api/outbox/${queued.id}/retry`, {
@@ -549,77 +437,8 @@ describe('outbox operator actions over HTTP', () => {
     expect(purged.ids.sort()).toEqual([queued.id, failed.id].sort());
     expect(purged.skippedIds).toEqual([inflight.id]);
 
-    const after = await app.request('/api/outbox', { headers: { cookie } });
-    const remaining = (await after.json()) as { entries: Array<{ id: string }> };
-    expect(remaining.entries.map((entry) => entry.id)).toEqual([inflight.id]);
-  });
-});
-
-describe('outbox list pagination', () => {
-  it('returns bounded pages with stable ordering and filtered totals', async () => {
-    const runtime = createTestRuntime({ now: () => NOW_MS });
-    runtimes.push(runtime);
-    const app = createTestApp(runtime);
-    const cookie = await loginAsAdmin(app);
-
-    const pendingA = insertOutbox(runtime.db, { status: 'pending' });
-    const pendingB = insertOutbox(runtime.db, { status: 'pending' });
-    const delivered = insertOutbox(runtime.db, { status: 'delivered' });
-
-    const firstRes = await app.request('/api/outbox?limit=2&offset=0', {
-      headers: { cookie },
-    });
-    expect(firstRes.status).toBe(200);
-    const first = (await firstRes.json()) as {
-      entries: Array<{ id: string }>;
-      total: number;
-      limit: number;
-      offset: number;
-    };
-    expect(first.total).toBe(3);
-    expect(first.limit).toBe(2);
-    expect(first.offset).toBe(0);
-    expect(first.entries).toHaveLength(2);
-
-    const secondRes = await app.request('/api/outbox?limit=2&offset=2', {
-      headers: { cookie },
-    });
-    const second = (await secondRes.json()) as {
-      entries: Array<{ id: string }>;
-      total: number;
-      offset: number;
-    };
-    expect(second.total).toBe(3);
-    expect(second.offset).toBe(2);
-    expect(second.entries).toHaveLength(1);
-    expect(second.entries[0]?.id).not.toBe(first.entries[0]?.id);
-    expect(second.entries[0]?.id).not.toBe(first.entries[1]?.id);
-
-    const filteredRes = await app.request('/api/outbox?status=pending&limit=1&offset=1', {
-      headers: { cookie },
-    });
-    const filtered = (await filteredRes.json()) as {
-      entries: Array<{ id: string; status: string }>;
-      total: number;
-      offset: number;
-    };
-    expect(filtered.total).toBe(2);
-    expect(filtered.offset).toBe(1);
-    expect(filtered.entries).toHaveLength(1);
-    expect(filtered.entries[0]?.status).toBe('pending');
-    const filteredId = filtered.entries[0]?.id;
-    expect(filteredId === pendingA.id || filteredId === pendingB.id).toBe(true);
-
-    const beyondRes = await app.request('/api/outbox?limit=2&offset=10', {
-      headers: { cookie },
-    });
-    const beyond = (await beyondRes.json()) as { entries: unknown[]; total: number };
-    expect(beyond.entries).toHaveLength(0);
-    expect(beyond.total).toBe(3);
-    expect(delivered.id).not.toBe(filtered.entries[0]?.id);
-
-    const boundedRes = await app.request('/api/outbox?offset=-1', { headers: { cookie } });
-    expect(boundedRes.status).toBe(400);
+    const removedList = await app.request('/api/outbox', { headers: { cookie } });
+    expect(removedList.status).toBe(404);
   });
 });
 

@@ -40,13 +40,9 @@ describe('routing admin API', () => {
     const runtime = createTestRuntime({
       now: () => NOW_MS,
       gateway: createFakeChatGatewayPort({
-        listChannels: () => {
-          gatewayCalls += 1;
-          return Promise.resolve({ channels: [], fetchedAt: null, stale: false });
-        },
         dispatch: () => {
           gatewayCalls += 1;
-          return Promise.reject(new Error('unexpected gateway call'));
+          throw new Error('unexpected gateway call');
         },
       }),
     });

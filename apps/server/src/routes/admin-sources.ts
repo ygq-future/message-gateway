@@ -14,9 +14,9 @@ import {
 } from '../sources/repository';
 
 export function registerAdminSourceRoutes(app: Hono, runtime: WebhookHubRuntime): void {
-  app.get('/api/discovery/mailboxes', async (c) => {
+  app.get('/api/discovery/mailboxes', (c) => {
     const force = ['1', 'true', 'yes'].includes((c.req.query('refresh') ?? '').toLowerCase());
-    const discovery = await runtime.mailSources.listMailboxes({ force });
+    const discovery = runtime.mailSources.listMailboxes({ force });
     return c.json({ ok: true, ...discovery });
   });
 

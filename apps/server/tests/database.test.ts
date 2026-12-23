@@ -4,7 +4,6 @@ import os from 'node:os';
 import path from 'node:path';
 import type { RuntimeSecrets } from '@mg/shared';
 import {
-  MAIL_COLLECTOR_SYSTEM_SETTINGS_TABLE,
   getStoredGlobalMailProxyUrl,
   openMailCollectorDatabase,
   setGlobalMailProxyUrl,
@@ -19,7 +18,7 @@ import {
   setGuardSettings,
   webhookHubSystemSettings as hubSystemSettings,
 } from '../src/hub-app';
-import { UNIFIED_DATABASE_FILENAME, prepareDatabase } from '../src/database';
+import { UNIFIED_DATABASE_FILENAME, openAppDatabase, prepareDatabase } from '../src/database';
 
 const ENCRYPT_KEY = 'k'.repeat(64);
 
@@ -51,6 +50,26 @@ function createSecrets(dataDir: string): RuntimeSecrets {
 }
 
 describe('unified database preparation', () => {
+  it('shares a single SQLite connection across hub, mail, and chat schema views', () => {
+    const dataDir = createDataDir();
+    const dbPath = path.join(dataDir, UNIFIED_DATABASE_FILENAME);
+    const appDb = openAppDatabase(dbPath);
+    try {
+      expect(appDb.mailDb.client).toBe(appDb.hubDb.client);
+      expect(appDb.chatDb.client).toBe(appDb.hubDb.client);
+      setGlobalMailProxyUrl(appDb.mailDb, 'http://127.0.0.1:7891');
+      updateGatewaySettings(appDb.chatDb, { httpTimeoutMs: 12000 });
+      setGuardSettings(appDb.hubDb, { enabled: true, threshold: 0.6, idleMs: 15000 }, Date.now());
+      // Closing borrowed views must not close the underlying connection.
+      appDb.mailDb.close();
+      appDb.chatDb.close();
+      expect(getStoredGlobalMailProxyUrl(appDb.mailDb)).toBe('http://127.0.0.1:7891');
+      expect(readGatewaySettings(appDb.chatDb).httpTimeoutMs).toBe(12000);
+    } finally {
+      appDb.close();
+    }
+  });
+
   it('initializes all active tables from the single baseline migration ledger', () => {
     const dataDir = createDataDir();
     const secrets = createSecrets(dataDir);
@@ -82,7 +101,7 @@ describe('unified database preparation', () => {
         .query<{ name: string }, []>("SELECT name FROM sqlite_master WHERE type = 'table'")
         .all()
         .map((row) => row.name);
-      expect(tables).toContain(MAIL_COLLECTOR_SYSTEM_SETTINGS_TABLE);
+      expect(tables).toContain('mail_collector_system_settings');
       expect(tables).toContain(WEBHOOK_HUB_SYSTEM_SETTINGS_TABLE);
       expect(tables).toContain('chat_gateway_system_settings');
       expect(tables).toContain(DATABASE_MIGRATIONS_TABLE);

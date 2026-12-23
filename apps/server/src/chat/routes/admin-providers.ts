@@ -59,14 +59,14 @@ const updateProviderAccountSchema = z.object({
 
 export function registerAdminProviderRoutes(app: Hono, runtime: ChatGatewayRuntime): void {
   // Type-level abstraction catalog: each registered type supports unlimited accounts.
-  app.get('/api/provider-types', (c) => {
+  app.get('/provider-types', (c) => {
     return c.json({
       ok: true,
       providerTypes: runtime.providers.listMetadata(),
     });
   });
 
-  app.get('/api/providers', (c) => {
+  app.get('/providers', (c) => {
     const providerTypeParam = c.req.query('providerType');
     const enabledParam = c.req.query('enabled');
 
@@ -122,7 +122,7 @@ export function registerAdminProviderRoutes(app: Hono, runtime: ChatGatewayRunti
     });
   });
 
-  app.get('/api/providers/:id', (c) => {
+  app.get('/providers/:id', (c) => {
     const id = c.req.param('id');
     const row = runtime.db.db
       .select()
@@ -150,7 +150,7 @@ export function registerAdminProviderRoutes(app: Hono, runtime: ChatGatewayRunti
     });
   });
 
-  app.post('/api/providers', async (c) => {
+  app.post('/providers', async (c) => {
     const rawBody = await readJsonBody(c);
     if (rawBody === undefined) {
       return c.json({ ok: false, error: 'Invalid JSON request body' }, 400);
@@ -254,7 +254,7 @@ export function registerAdminProviderRoutes(app: Hono, runtime: ChatGatewayRunti
     );
   });
 
-  app.patch('/api/providers/:id', async (c) => {
+  app.patch('/providers/:id', async (c) => {
     const id = c.req.param('id');
     const existing = runtime.db.db
       .select()
@@ -454,7 +454,7 @@ export function registerAdminProviderRoutes(app: Hono, runtime: ChatGatewayRunti
     });
   });
 
-  app.delete('/api/providers/:id', (c) => {
+  app.delete('/providers/:id', (c) => {
     const id = c.req.param('id');
     const existing = runtime.db.db
       .select()

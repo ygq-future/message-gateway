@@ -119,9 +119,9 @@ describe('runtime proxy wiring', () => {
       );
     };
     const gateway = createFakeChatGatewayPort({
-      listChannels: () => {
+      lookupDeliveries: () => {
         gatewayCalls += 1;
-        return Promise.resolve({ channels: [], fetchedAt: 1, stale: false });
+        return { ok: true, deliveries: [] };
       },
     });
     const runtime = createWebhookHubRuntime({
@@ -136,7 +136,7 @@ describe('runtime proxy wiring', () => {
 
       await runtime.outboundFetch('https://ai.example/v1/models');
       await runtime.outboundFetch('http://127.0.0.1:11434/v1/models');
-      await runtime.gateway.listChannels({ force: true });
+      runtime.gateway.lookupDeliveries({ eventIds: ['evt-1'] });
 
       expect(calls).toHaveLength(2);
       expect(calls[0]?.proxy).toBe(PROXY);

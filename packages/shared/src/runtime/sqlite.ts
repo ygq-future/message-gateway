@@ -299,3 +299,22 @@ export function openSqliteDatabase<TSchema extends Record<string, unknown> = Rec
     throw err;
   }
 }
+
+/**
+ * Wraps an already-open SQLite connection with a module-specific Drizzle schema view.
+ * The returned handle borrows `client` and leaves connection closing to the owner.
+ */
+export function createSqliteSchemaView<TSchema extends Record<string, unknown>>(
+  owner: Pick<SqliteDatabaseHandle<Record<string, unknown>>, 'path' | 'client' | 'pragmas'>,
+  schema: TSchema,
+): SqliteDatabaseHandle<TSchema> {
+  return {
+    path: owner.path,
+    client: owner.client,
+    db: drizzle(owner.client, { schema }),
+    pragmas: owner.pragmas,
+    close() {
+      // Borrowed view: the owner closes the shared SQLite connection.
+    },
+  };
+}

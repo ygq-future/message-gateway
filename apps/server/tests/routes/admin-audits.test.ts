@@ -80,16 +80,15 @@ const aiFetchImpl: FetchLike = (input) => {
 
 function dispatchGateway(): ChatGatewayPort {
   return createFakeChatGatewayPort({
-    dispatch: (request) =>
-      Promise.resolve({
-        ok: true,
-        dispatchId: request.dispatchId,
-        channelAlias: request.channelAlias,
-        acceptedCount: 1,
-        deduplicatedCount: 0,
-        deliveries: [],
-      }),
-    lookupDeliveries: () => Promise.resolve({ ok: true, deliveries: [] }),
+    dispatch: (request) => ({
+      ok: true,
+      dispatchId: request.dispatchId,
+      channelAlias: request.channelAlias,
+      acceptedCount: 1,
+      deduplicatedCount: 0,
+      deliveries: [],
+    }),
+    lookupDeliveries: () => ({ ok: true, deliveries: [] }),
   });
 }
 
@@ -432,7 +431,7 @@ describe('audit admin API', () => {
       mailSources: createFakeMailSourcePort({
         listMailboxes: () => {
           mailboxListCalls += 1;
-          return Promise.resolve({
+          return {
             sourceKey: 'mail-collector',
             fetchedAt: NOW_MS,
             mailboxes: [
@@ -465,7 +464,7 @@ describe('audit admin API', () => {
                 updatedAt: '2026-12-11T00:00:00.000Z',
               },
             ],
-          });
+          };
         },
       }),
     });
@@ -686,18 +685,17 @@ describe('audit admin API', () => {
     let gatewayJobStatus: 'pending' | 'dead_letter' | 'delivered' = 'pending';
     const retriedIds: string[] = [];
     const gateway = createFakeChatGatewayPort({
-      dispatch: (request) =>
-        Promise.resolve({
-          ok: true,
-          dispatchId: request.dispatchId,
-          channelAlias: request.channelAlias,
-          acceptedCount: 1,
-          deduplicatedCount: 0,
-          deliveries: [],
-        }),
+      dispatch: (request) => ({
+        ok: true,
+        dispatchId: request.dispatchId,
+        channelAlias: request.channelAlias,
+        acceptedCount: 1,
+        deduplicatedCount: 0,
+        deliveries: [],
+      }),
       lookupDeliveries: ({ dispatchIds = [], eventIds = [] }) => {
         const ids = dispatchIds.length > 0 ? dispatchIds : eventIds;
-        return Promise.resolve({
+        return {
           ok: true,
           deliveries: ids.map((dispatchId, idx) => ({
             id: `deliv-${idx + 1}`,
@@ -721,17 +719,17 @@ describe('audit admin API', () => {
             updatedAt: '2026-12-16T00:00:01.000Z',
             deliveredAt: gatewayJobStatus === 'delivered' ? '2026-12-16T00:00:01.000Z' : null,
           })),
-        });
+        };
       },
       retryDelivery: (deliveryId) => {
         if (deliveryId === 'deliv-1') {
           retriedIds.push(deliveryId);
-          return Promise.resolve({
+          return {
             status: 200,
             data: { ok: true, delivery: { id: 'deliv-1', status: 'pending' } },
-          });
+          };
         }
-        return Promise.resolve({ status: 404, data: { ok: false, error: 'not found' } });
+        return { status: 404, data: { ok: false, error: 'not found' } };
       },
     });
 

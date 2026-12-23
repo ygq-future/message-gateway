@@ -46,14 +46,14 @@ export const historyQuerySchema = messageDeliveryQuerySchema
   })
   .refine(({ from, to }) => from === undefined || to === undefined || from <= to);
 
-export async function readHistoryAudits(
+export function readHistoryAudits(
   runtime: WebhookHubRuntime,
   ids: string[],
   targets: (eventId: string) => OutcomeTarget[],
   channel?: string,
 ) {
   const rows = readAuditPageByIds(runtime.db, ids);
-  const previews = await projectAuditRows(runtime, rows);
+  const previews = projectAuditRows(runtime, rows);
   return new Map(
     previews.map(({ item, routing }) => [
       item.id,
@@ -78,7 +78,7 @@ export async function readHistoryAudits(
   );
 }
 
-async function projectAuditRows(
+function projectAuditRows(
   runtime: WebhookHubRuntime,
   rows: Array<EventAuditListItem & { routing: AuditRoutingStage }>,
 ) {
@@ -87,7 +87,7 @@ async function projectAuditRows(
   );
   const references = findAuditReferencesByEventIds(runtime.db, originals);
   const directory = originals.length
-    ? await loadAuditMailboxDirectory(runtime)
+    ? loadAuditMailboxDirectory(runtime)
     : new Map<string, AuditMailboxDirectoryEntry>();
   return rows.map((row) => {
     const { routing, ...item } = applyAuditDedupDisplay(row, references, directory);
@@ -98,12 +98,12 @@ async function projectAuditRows(
 const OUTCOME_SCAN_CAP = 500;
 const GATEWAY_LOOKUP_BATCH_SIZE = 100;
 
-async function loadAuditMailboxDirectory(
+function loadAuditMailboxDirectory(
   runtime: WebhookHubRuntime,
-): Promise<Map<string, AuditMailboxDirectoryEntry>> {
+): Map<string, AuditMailboxDirectoryEntry> {
   const directory = new Map<string, AuditMailboxDirectoryEntry>();
   try {
-    const discovery = await runtime.mailSources.listMailboxes();
+    const discovery = runtime.mailSources.listMailboxes();
     for (const mailbox of discovery.mailboxes) {
       directory.set(mailbox.id, { name: mailbox.name, address: mailbox.emailAddress });
     }
@@ -115,10 +115,10 @@ async function loadAuditMailboxDirectory(
   return directory;
 }
 
-async function batchLookupDeliveries(
+function batchLookupDeliveries(
   runtime: WebhookHubRuntime,
   rows: ReadonlyArray<{ status: string; eventId: string; routing: AuditRoutingStage }>,
-): Promise<GatewayDeliveryLookupOutcome> {
+): GatewayDeliveryLookupOutcome {
   const dispatchIds = new Set<string>();
   const legacyEventIds = new Set<string>();
   for (const row of rows) {
@@ -141,7 +141,7 @@ async function batchLookupDeliveries(
     const batchDispatchIds = allDispatchIds.slice(i, i + GATEWAY_LOOKUP_BATCH_SIZE);
     const batchEventIds = i === 0 ? allEventIds.slice(0, GATEWAY_LOOKUP_BATCH_SIZE) : [];
     if (batchDispatchIds.length === 0 && batchEventIds.length === 0) break;
-    const result = await runtime.gateway.lookupDeliveries({
+    const result = runtime.gateway.lookupDeliveries({
       dispatchIds: batchDispatchIds,
       eventIds: batchEventIds,
     });
@@ -152,7 +152,7 @@ async function batchLookupDeliveries(
 }
 
 export function registerAdminAuditRoutes(app: Hono, runtime: WebhookHubRuntime): void {
-  app.get('/api/audits', async (c) => {
+  app.get('/api/audits', (c) => {
     const parsed = auditQuerySchema.safeParse(c.req.query());
     if (!parsed.success) {
       return c.json(
@@ -169,20 +169,14 @@ export function registerAdminAuditRoutes(app: Hono, runtime: WebhookHubRuntime):
       queryWindow,
     );
 
-    const [gwLookup, previews] = await Promise.all([
-      batchLookupDeliveries(runtime, rawItems),
-      projectAuditRows(runtime, rawItems),
-    ]);
+    const gwLookup = batchLookupDeliveries(runtime, rawItems);
+    const previews = projectAuditRows(runtime, rawItems);
     const enriched = previews.map(({ routing, item }) => {
       return {
         ...item,
         deliveryOutcome: deriveMessageOutcome(item.status, routing, gwLookup, item.eventId),
       };
     });
-
-    const gatewayState = gwLookup.ok
-      ? { online: true as const }
-      : { online: false as const, error: gwLookup.error };
 
     if (outcome) {
       const filtered = enriched.filter((item) => item.deliveryOutcome.outcome === outcome);
@@ -192,14 +186,21 @@ export function registerAdminAuditRoutes(app: Hono, runtime: WebhookHubRuntime):
         total: filtered.length,
         limit,
         offset,
-        gatewayState,
+        gatewayState: { online: true as const },
       });
     }
 
-    return c.json({ ok: true, items: enriched, total: rawTotal, limit, offset, gatewayState });
+    return c.json({
+      ok: true,
+      items: enriched,
+      total: rawTotal,
+      limit,
+      offset,
+      gatewayState: { online: true as const },
+    });
   });
 
-  app.get('/api/audits/:id', async (c) => {
+  app.get('/api/audits/:id', (c) => {
     const audit = findEventAudit(runtime.db, c.req.param('id'));
     if (!audit) return c.json({ ok: false, error: 'Audit record not found' }, 404);
 
@@ -208,20 +209,16 @@ export function registerAdminAuditRoutes(app: Hono, runtime: WebhookHubRuntime):
     const references = dedupMatch
       ? findAuditReferencesByEventIds(runtime.db, [dedupMatch.firstEventId])
       : new Map();
-    const [gwLookup, mailboxes]: [
-      GatewayDeliveryLookupOutcome,
-      Map<string, AuditMailboxDirectoryEntry>,
-    ] = await Promise.all([
+    const gwLookup: GatewayDeliveryLookupOutcome =
       audit.status === 'dispatched'
         ? runtime.gateway.lookupDeliveries({
             dispatchIds,
             eventIds: [audit.eventId],
           })
-        : Promise.resolve<GatewayDeliveryLookupOutcome>({ ok: true, deliveries: [] }),
-      dedupMatch
-        ? loadAuditMailboxDirectory(runtime)
-        : Promise.resolve(new Map<string, AuditMailboxDirectoryEntry>()),
-    ]);
+        : { ok: true, deliveries: [] };
+    const mailboxes = dedupMatch
+      ? loadAuditMailboxDirectory(runtime)
+      : new Map<string, AuditMailboxDirectoryEntry>();
     const displayAudit = applyAuditDedupDisplay(audit, references, mailboxes);
 
     const deliveryOutcome = deriveMessageOutcome(
@@ -236,9 +233,6 @@ export function registerAdminAuditRoutes(app: Hono, runtime: WebhookHubRuntime):
           dispatchSet.size > 0 ? dispatchSet.has(item.dispatchId) : item.eventId === audit.eventId,
         )
       : [];
-    const gatewayState = gwLookup.ok
-      ? { online: true as const }
-      : { online: false as const, error: gwLookup.error };
 
     const { providerOutput: _providerOutput, ...ai } = displayAudit.ai;
     return c.json({
@@ -246,17 +240,17 @@ export function registerAdminAuditRoutes(app: Hono, runtime: WebhookHubRuntime):
       audit: { ...displayAudit, ai },
       deliveryOutcome,
       deliveries,
-      gatewayState,
+      gatewayState: { online: true as const },
     });
   });
 
-  app.post('/api/audits/:id/deliveries/:deliveryId/retry', async (c) => {
+  app.post('/api/audits/:id/deliveries/:deliveryId/retry', (c) => {
     const audit = findEventAudit(runtime.db, c.req.param('id'));
     if (!audit) return c.json({ ok: false, error: 'Audit record not found' }, 404);
 
     const deliveryId = c.req.param('deliveryId');
     const dispatchIds = extractDispatchIds(audit.routing);
-    const lookup = await runtime.gateway.lookupDeliveries({
+    const lookup = runtime.gateway.lookupDeliveries({
       dispatchIds,
       eventIds: [audit.eventId],
     });
@@ -274,7 +268,7 @@ export function registerAdminAuditRoutes(app: Hono, runtime: WebhookHubRuntime):
       return c.json({ ok: false, error: 'Delivery record does not belong to this message' }, 404);
     }
 
-    const res = await runtime.gateway.retryDelivery(deliveryId);
+    const res = runtime.gateway.retryDelivery(deliveryId);
     return c.json(res.data, res.status as 200);
   });
 }
