@@ -32,6 +32,7 @@ import {
 } from './pages/settings-tabs';
 import { SourcesPage } from './pages/SourcesPage';
 import { getConsoleBasePath, stripConsoleBasePath, withConsoleBasePath } from './shared/base-path';
+import { errorMessage } from './shared/error-message';
 
 const HUB_SECTIONS = [
   'sources',
@@ -165,7 +166,7 @@ function HubConsole() {
         mode: authStatus?.mode ?? 'local',
       });
     } catch (err) {
-      setAuthError(err instanceof Error ? err.message : String(err));
+      setAuthError(errorMessage(err));
     } finally {
       authInFlightRef.current = false;
       setAuthSubmitting(false);
@@ -197,7 +198,7 @@ function HubConsole() {
         mfaRequired: false,
       });
     } catch (err) {
-      setAuthError(err instanceof Error ? err.message : String(err));
+      setAuthError(errorMessage(err));
     } finally {
       authInFlightRef.current = false;
       setAuthSubmitting(false);
@@ -220,7 +221,7 @@ function HubConsole() {
         mfaEnabled: true,
       });
     } catch (err) {
-      setAuthError(err instanceof Error ? err.message : String(err));
+      setAuthError(errorMessage(err));
     } finally {
       authInFlightRef.current = false;
       setAuthSubmitting(false);

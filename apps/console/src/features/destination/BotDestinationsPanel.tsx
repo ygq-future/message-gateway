@@ -7,6 +7,8 @@ import { Badge, Button, ConfirmDialog, EmptyState, Switch, cn, useI18n, useToast
 import { Bot, Link2, Pencil, Send, Settings2, ShieldCheck, Trash2 } from 'lucide-react';
 import { DiagnosticBanner } from '../chat/DiagnosticBanner';
 import { TARGET_TYPE_KEYS } from '../routing/model';
+import { errorMessage } from '../../shared/error-message';
+import { useConfirmAction } from '../../shared/use-confirm-action';
 
 export interface BotDestinationsPanelProps {
   providers: ProviderAccount[];
@@ -54,8 +56,22 @@ export function BotDestinationsPanel({
   const [verifyingId, setVerifyingId] = useState<string | null>(null);
   const [busyProviderId, setBusyProviderId] = useState<string | null>(null);
   const [lastDiagnostic, setLastDiagnostic] = useState<PushErrorDiagnostic | null>(null);
-  const [deletingAccount, setDeletingAccount] = useState<ProviderAccount | null>(null);
-  const [deleting, setDeleting] = useState(false);
+  const deleteAccountConfirm = useConfirmAction<ProviderAccount>({
+    closeOnError: true,
+    onConfirm: async (account) => {
+      await api.chat.deleteProvider(account.id);
+      await onRefresh();
+      toast.notify({ tone: 'success', title: t('gateway.providers.deletedToast') });
+    },
+    onError: (err) => {
+      const msg = errorMessage(err);
+      toast.notify({ tone: 'error', title: t('gateway.error.requestFailed', { message: msg }) });
+      return msg;
+    },
+  });
+  const deletingAccount = deleteAccountConfirm.target;
+  const deleting = deleteAccountConfirm.busy;
+  const setDeletingAccount = deleteAccountConfirm.request;
 
   const handleToggleProvider = async (acc: ProviderAccount, enabled: boolean) => {
     setBusyProviderId(acc.id);
@@ -66,7 +82,7 @@ export function BotDestinationsPanel({
       toast.notify({
         tone: 'error',
         title: t('gateway.error.requestFailed', {
-          message: err instanceof Error ? err.message : String(err),
+          message: errorMessage(err),
         }),
       });
     } finally {
@@ -102,31 +118,11 @@ export function BotDestinationsPanel({
       toast.notify({
         tone: 'error',
         title: t('gateway.error.requestFailed', {
-          message: err instanceof Error ? err.message : String(err),
+          message: errorMessage(err),
         }),
       });
     } finally {
       setVerifyingId(null);
-    }
-  };
-
-  const handleConfirmDeleteAccount = async () => {
-    if (!deletingAccount) return;
-    setDeleting(true);
-    try {
-      await api.chat.deleteProvider(deletingAccount.id);
-      setDeletingAccount(null);
-      await onRefresh();
-      toast.notify({ tone: 'success', title: t('gateway.providers.deletedToast') });
-    } catch (err) {
-      toast.notify({
-        tone: 'error',
-        title: t('gateway.error.requestFailed', {
-          message: err instanceof Error ? err.message : String(err),
-        }),
-      });
-    } finally {
-      setDeleting(false);
     }
   };
 
@@ -410,7 +406,7 @@ export function BotDestinationsPanel({
       <ConfirmDialog
         open={Boolean(deletingAccount)}
         onOpenChange={(open) => {
-          if (!open) setDeletingAccount(null);
+          if (!open) deleteAccountConfirm.cancel();
         }}
         title={t('gateway.providers.deleteAccount')}
         description={t('gateway.providers.deleteAccountConfirm', {
@@ -418,7 +414,7 @@ export function BotDestinationsPanel({
         })}
         variant="danger"
         loading={deleting}
-        onConfirm={handleConfirmDeleteAccount}
+        onConfirm={() => void deleteAccountConfirm.confirm()}
       />
     </div>
   );

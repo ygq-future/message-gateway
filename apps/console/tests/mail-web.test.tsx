@@ -4,7 +4,7 @@ import { MAIL_ACCOUNT_DEFAULTS } from '@mg/shared/defaults';
 import { describe, expect, it } from 'bun:test';
 import { createTranslator, drawerDraftsEqual, MgUiProvider } from '@mg/ui';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { MonitoringBadge } from '../src/features/mail/AccountDrawer';
+import { MonitoringBadge } from '../src/features/mail/AccountDrawerSections';
 import { planAccountFormInit } from '../src/shared/mail-presentation';
 import { LogsPage } from '../src/features/mail/LogsPage';
 import {

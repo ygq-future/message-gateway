@@ -1,43 +1,46 @@
-import type { ProviderAccount } from '@mg/shared/contracts';
-import { api } from '../api';
-import { useDestinationColumns } from '../features/routing/destination-columns';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { ChannelAliasSummary, PushProviderType } from '@mg/shared/contracts';
+import type { ChannelAliasSummary, ProviderAccount, PushProviderType } from '@mg/shared/contracts';
 import {
   Badge,
   Button,
-  Select,
   ConfirmDialog,
   FormDrawer,
   FormField,
   Input,
   PageHeader,
   ResponsiveTable,
+  Select,
   Tabs,
   useDrawerForm,
   useI18n,
   useToast,
 } from '@mg/ui';
 import { Plus, RefreshCw, Users } from 'lucide-react';
+import { useCallback, useMemo, useRef, useState } from 'react';
+import { api } from '../api';
 import { ProviderAccountDrawer } from '../features/chat/ProviderAccountDrawer';
 import { BotDestinationsPanel } from '../features/destination/BotDestinationsPanel';
 import { DestinationQuickWizard } from '../features/destination/DestinationQuickWizard';
+import { useDestinationColumns } from '../features/routing/destination-columns';
 import { buildDestinationOptions } from '../features/routing/selection';
+import { errorMessage } from '../shared/error-message';
+import { useAsyncResource } from '../shared/use-async-resource';
+import { useConfirmAction } from '../shared/use-confirm-action';
 
 const RENAME_FORM_ID = 'destination-rename-form';
 const GROUP_FORM_ID = 'destination-group-form';
+
+interface DestinationsSnapshot {
+  items: ChannelAliasSummary[];
+  providers: ProviderAccount[];
+  globalProxyUrl: string | null;
+  listError: string | null;
+}
 
 export function DestinationsPage() {
   const { t } = useI18n();
   const toast = useToast();
 
   const [activeTab, setActiveTab] = useState('locations');
-  const [items, setItems] = useState<ChannelAliasSummary[]>([]);
-  const [providers, setProviders] = useState<ProviderAccount[]>([]);
-  const [globalProxyUrl, setGlobalProxyUrl] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-
   const [wizardOpen, setWizardOpen] = useState(false);
   const [wizardProviderId, setWizardProviderId] = useState<string | undefined>(undefined);
   const [providerDrawerOpen, setProviderDrawerOpen] = useState(false);
@@ -45,8 +48,6 @@ export function DestinationsPage() {
   const [editingProvider, setEditingProvider] = useState<ProviderAccount | null>(null);
   const [testingId, setTestingId] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
-  const [deleting, setDeleting] = useState<ChannelAliasSummary | null>(null);
-  const [deleteBusy, setDeleteBusy] = useState(false);
 
   const [renameTarget, setRenameTarget] = useState<ChannelAliasSummary | null>(null);
   const [renameValue, setRenameValue] = useState('');
@@ -60,48 +61,44 @@ export function DestinationsPage() {
     members: [],
   });
 
-  const loadAll = useCallback(async () => {
-    try {
-      const [destRes, providerRes, settingsRes] = await Promise.all([
-        api.chat.listDestinations(),
-        api.chat.listProviders(),
-        api.chat.getSettings(),
-      ]);
-      setItems(destRes.destinations ?? []);
-      setError(!destRes.ok && destRes.error ? destRes.error : null);
-      setProviders(providerRes.accounts ?? []);
-      setGlobalProxyUrl(settingsRes.settings.defaultProxyUrl);
-    } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    let active = true;
-    void Promise.all([
+  const resource = useAsyncResource<DestinationsSnapshot>(async () => {
+    const [destRes, providerRes, settingsRes] = await Promise.all([
       api.chat.listDestinations(),
       api.chat.listProviders(),
       api.chat.getSettings(),
-    ])
-      .then(([destRes, providerRes, settingsRes]) => {
-        if (!active) return;
-        setItems(destRes.destinations ?? []);
-        setError(!destRes.ok && destRes.error ? destRes.error : null);
-        setProviders(providerRes.accounts ?? []);
-        setGlobalProxyUrl(settingsRes.settings.defaultProxyUrl);
-      })
-      .catch((err: unknown) => {
-        if (active) setError(err instanceof Error ? err.message : String(err));
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-    return () => {
-      active = false;
+    ]);
+    return {
+      items: destRes.destinations ?? [],
+      providers: providerRes.accounts ?? [],
+      globalProxyUrl: settingsRes.settings.defaultProxyUrl,
+      listError: !destRes.ok && destRes.error ? destRes.error : null,
     };
-  }, []);
+  });
+
+  const reloadResource = resource.reload;
+  const loadAll = useCallback(async () => {
+    await reloadResource();
+  }, [reloadResource]);
+
+  const items = resource.data?.items ?? [];
+  const providers = resource.data?.providers ?? [];
+  const globalProxyUrl = resource.data?.globalProxyUrl ?? null;
+  const loading = resource.loading;
+  const error = resource.error ?? resource.data?.listError ?? null;
+
+  const deleteConfirm = useConfirmAction<ChannelAliasSummary>({
+    onConfirm: async (target) => {
+      if (!target.id) return;
+      await api.chat.deleteDestination(target.id);
+      await loadAll();
+      toast.notify({ tone: 'success', title: t('hub.ai.deletedToast') });
+    },
+    onError: (err) => {
+      const msg = errorMessage(err);
+      toast.notify({ tone: 'error', title: msg });
+      return msg;
+    },
+  });
 
   const destinations = items.filter((item) => item.kind !== 'group');
   const groups = items.filter((item) => item.kind === 'group');
@@ -128,7 +125,7 @@ export function DestinationsPage() {
       await loadAll();
     },
     onError: (err) => {
-      toast.notify({ tone: 'error', title: err instanceof Error ? err.message : String(err) });
+      toast.notify({ tone: 'error', title: errorMessage(err) });
       return null;
     },
   });
@@ -174,7 +171,7 @@ export function DestinationsPage() {
       await loadAll();
     },
     onError: (err) => {
-      toast.notify({ tone: 'error', title: err instanceof Error ? err.message : String(err) });
+      toast.notify({ tone: 'error', title: errorMessage(err) });
       return null;
     },
   });
@@ -204,9 +201,7 @@ export function DestinationsPage() {
     } catch (err) {
       toast.notify({
         tone: 'error',
-        title: t('hub.dest.testFailed', {
-          error: err instanceof Error ? err.message : String(err),
-        }),
+        title: t('hub.dest.testFailed', { error: errorMessage(err) }),
       });
     } finally {
       setTestingId(null);
@@ -225,25 +220,10 @@ export function DestinationsPage() {
       await fn(dest.id, { enabled });
       await loadAll();
     } catch (err) {
-      toast.notify({ tone: 'error', title: err instanceof Error ? err.message : String(err) });
+      toast.notify({ tone: 'error', title: errorMessage(err) });
     } finally {
       toggleInFlightRef.current.delete(dest.id);
       setBusyId(null);
-    }
-  };
-
-  const confirmDelete = async () => {
-    if (!deleting?.id) return;
-    setDeleteBusy(true);
-    try {
-      await api.chat.deleteDestination(deleting.id);
-      setDeleting(null);
-      await loadAll();
-      toast.notify({ tone: 'success', title: t('hub.ai.deletedToast') });
-    } catch (err) {
-      toast.notify({ tone: 'error', title: err instanceof Error ? err.message : String(err) });
-    } finally {
-      setDeleteBusy(false);
     }
   };
 
@@ -282,7 +262,7 @@ export function DestinationsPage() {
     openGroupEditor,
     setRenameTarget,
     setRenameValue,
-    setDeleting,
+    setDeleting: deleteConfirm.request,
   });
 
   return (
@@ -391,7 +371,7 @@ export function DestinationsPage() {
                   setRenameTarget(dest);
                   setRenameValue(dest.displayName);
                 }}
-                onDeleteDest={setDeleting}
+                onDeleteDest={deleteConfirm.request}
               />
             ),
           },
@@ -515,15 +495,15 @@ export function DestinationsPage() {
       </FormDrawer>
 
       <ConfirmDialog
-        open={deleting !== null}
+        open={deleteConfirm.target !== null}
         onOpenChange={(open) => {
-          if (!open) setDeleting(null);
+          if (!open) deleteConfirm.cancel();
         }}
         title={t('hub.dest.action.delete')}
-        description={t('hub.dest.deleteConfirm', { name: deleting?.displayName ?? '' })}
+        description={t('hub.dest.deleteConfirm', { name: deleteConfirm.target?.displayName ?? '' })}
         variant="danger"
-        loading={deleteBusy}
-        onConfirm={confirmDelete}
+        loading={deleteConfirm.busy}
+        onConfirm={() => void deleteConfirm.confirm()}
       />
     </div>
   );

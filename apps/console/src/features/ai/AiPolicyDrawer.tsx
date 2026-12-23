@@ -29,6 +29,7 @@ import {
 } from './ai-policy-model';
 import { AiDisabledNotice } from './ai-readiness';
 import { useAiReadiness } from './ai-readiness-context';
+import { errorMessage } from '../../shared/error-message';
 
 const POLICY_DRAFT_KEY = 'hub:ai-policy';
 const POLICY_FORM_ID = 'ai-policy-form';
@@ -111,7 +112,7 @@ export function AiPolicyDrawer({
     },
     onError: (err) =>
       t('hub.ai.policy.saveFailed', {
-        message: err instanceof Error ? err.message : String(err),
+        message: errorMessage(err),
       }),
   });
   const saving = form.submitting;

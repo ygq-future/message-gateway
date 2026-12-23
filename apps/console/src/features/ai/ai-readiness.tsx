@@ -1,6 +1,7 @@
 import type { AiReadinessState } from '@mg/shared/contracts';
 import { api } from '../../api';
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useRef, useState, type ReactNode } from 'react';
+import { useAsyncResource } from '../../shared/use-async-resource';
 import { Button, sectionPath, useI18n } from '@mg/ui';
 import { navigateAppPath } from '../../shared/navigation';
 import {
@@ -41,26 +42,26 @@ export function AiReadinessProvider({
     }
   }, [authenticated]);
 
-  useEffect(() => {
-    if (!authenticated || initialReadiness) return;
-    let active = true;
-    const id = ++request.current;
-    void api.ai
-      .getReadiness()
-      .then((res) => {
-        if (!active || id !== request.current) return;
-        setReadiness(res.readiness);
+  useAsyncResource(
+    async () => {
+      const id = ++request.current;
+      const res = await api.ai.getReadiness();
+      return { id, readiness: res.readiness };
+    },
+    {
+      enabled: authenticated && !initialReadiness,
+      onSuccess: ({ id, readiness: next }) => {
+        if (id !== request.current) return;
+        setReadiness(next);
         setStatus('loaded');
-      })
-      .catch(() => {
-        if (!active || id !== request.current) return;
+      },
+      onError: () => {
         setReadiness(null);
         setStatus('error');
-      });
-    return () => {
-      active = false;
-    };
-  }, [authenticated, initialReadiness]);
+        return '';
+      },
+    },
+  );
 
   const ready = status === 'loaded' && readiness?.ready === true;
   const canEnableMaster = status === 'loaded' && readiness?.canEnableMaster === true;

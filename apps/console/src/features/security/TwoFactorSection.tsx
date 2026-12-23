@@ -1,6 +1,6 @@
 import type { TwoFactorSetupResponse, TwoFactorStatus } from '@mg/shared/contracts';
 import { api } from '../../api';
-import { useEffect, useRef, useState, type SubmitEvent } from 'react';
+import { useRef, useState, type SubmitEvent } from 'react';
 import {
   Badge,
   Button,
@@ -13,6 +13,8 @@ import {
 } from '@mg/ui';
 import { Copy, LogOut, ShieldCheck } from 'lucide-react';
 import { IngressQr } from '../network/IngressQr';
+import { errorMessage } from '../../shared/error-message';
+import { useAsyncResource } from '../../shared/use-async-resource';
 
 type PanelMode = 'idle' | 'setup' | 'disable' | 'regen';
 
@@ -30,20 +32,7 @@ export function TwoFactorSection({ onSignedOutAll }: { onSignedOutAll?: () => vo
   const [error, setError] = useState<string | null>(null);
   const [logoutAllOpen, setLogoutAllOpen] = useState(false);
 
-  useEffect(() => {
-    let active = true;
-    api.auth
-      .getTwoFactorStatus()
-      .then((res) => {
-        if (active) setStatus(res);
-      })
-      .catch(() => {
-        // Keep section quiet on initial load failure; user can retry via action.
-      });
-    return () => {
-      active = false;
-    };
-  }, []);
+  useAsyncResource(() => api.auth.getTwoFactorStatus(), { onSuccess: setStatus });
 
   const resetForm = () => {
     setMode('idle');
@@ -64,7 +53,7 @@ export function TwoFactorSection({ onSignedOutAll }: { onSignedOutAll?: () => vo
       setSetupData(res);
       setCode('');
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(errorMessage(err));
     } finally {
       inFlightRef.current = false;
       setSubmitting(false);
@@ -89,7 +78,7 @@ export function TwoFactorSection({ onSignedOutAll }: { onSignedOutAll?: () => vo
       resetForm();
       toast.notify({ tone: 'success', title: t('hub.settings.twoFactor.enabledToast') });
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(errorMessage(err));
     } finally {
       inFlightRef.current = false;
       setSubmitting(false);
@@ -109,7 +98,7 @@ export function TwoFactorSection({ onSignedOutAll }: { onSignedOutAll?: () => vo
       resetForm();
       toast.notify({ tone: 'success', title: t('hub.settings.twoFactor.disabledToast') });
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(errorMessage(err));
     } finally {
       inFlightRef.current = false;
       setSubmitting(false);
@@ -131,7 +120,7 @@ export function TwoFactorSection({ onSignedOutAll }: { onSignedOutAll?: () => vo
       resetForm();
       toast.notify({ tone: 'success', title: t('hub.settings.twoFactor.regenToast') });
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(errorMessage(err));
     } finally {
       inFlightRef.current = false;
       setSubmitting(false);
@@ -151,7 +140,7 @@ export function TwoFactorSection({ onSignedOutAll }: { onSignedOutAll?: () => vo
       toast.notify({ tone: 'success', title: t('hub.settings.logoutAllDone') });
       onSignedOutAll?.();
     } catch (err) {
-      toast.notify({ tone: 'error', title: err instanceof Error ? err.message : String(err) });
+      toast.notify({ tone: 'error', title: errorMessage(err) });
     }
   };
 

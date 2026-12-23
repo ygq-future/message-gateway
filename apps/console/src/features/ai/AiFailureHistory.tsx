@@ -15,6 +15,9 @@ import {
   type AiFailureDetailView,
   type AiFailureHistoryViewProps,
 } from './ai-failure-history-list';
+import { errorMessage } from '../../shared/error-message';
+import { useAsyncResource } from '../../shared/use-async-resource';
+import { useConfirmAction } from '../../shared/use-confirm-action';
 
 const PAGE_SIZE = DEFAULT_PAGE_SIZE;
 
@@ -48,15 +51,10 @@ export function AiFailureHistoryPanel() {
   const [status, setStatus] = useState<AiFailureStatus | 'all'>('all');
   const [kind, setKind] = useState<AiFailureKind | 'all'>('all');
   const [period, setPeriod] = useState({ hours: '0', from: 0 });
-  const [loadedKey, setLoadedKey] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
   const [settings, setSettings] = useState<AiFailureSettingsResponse | null>(null);
   const [settingsBusy, setSettingsBusy] = useState(false);
   const settingsInFlightRef = useRef(false);
   const [detail, setDetail] = useState<AiFailureDetailView | null>(null);
-  const [deleting, setDeleting] = useState(false);
-  const [pendingDelete, setPendingDelete] = useState<PendingDelete | null>(null);
-  const [reloadToken, setReloadToken] = useState(0);
 
   const filter = useMemo<Omit<AiFailureQuery, 'limit' | 'offset'>>(
     () => ({
@@ -68,24 +66,14 @@ export function AiFailureHistoryPanel() {
     [appliedQuery, period.from, status, kind],
   );
 
-  useEffect(() => {
-    let active = true;
-    api.ai
-      .getFailureSettings()
-      .then((response) => {
-        if (active) setSettings(response);
-      })
-      .catch((err: unknown) => {
-        if (active)
-          toast.notify({
-            tone: 'error',
-            title: t('hub.ai.failures.loadFailed', { message: String(err) }),
-          });
-      });
-    return () => {
-      active = false;
-    };
-  }, [t, toast]);
+  useAsyncResource(() => api.ai.getFailureSettings(), {
+    onSuccess: setSettings,
+    onError: (err) => {
+      const msg = errorMessage(err);
+      toast.notify({ tone: 'error', title: t('hub.ai.failures.loadFailed', { message: msg }) });
+      return msg;
+    },
+  });
 
   // Free-text search trails the input so typing never fires one request per keystroke.
   useEffect(() => {
@@ -93,36 +81,23 @@ export function AiFailureHistoryPanel() {
     return () => window.clearTimeout(timer);
   }, [query]);
 
-  const requestKey = `${JSON.stringify(filter)}\u0000${offset}\u0000${reloadToken}`;
-  const loading = loadedKey !== requestKey;
-
-  useEffect(() => {
-    let active = true;
-    api.ai
-      .listFailures({ ...filter, limit: PAGE_SIZE, offset })
-      .then((response) => {
-        if (!active) return;
+  const requestKey = `${JSON.stringify(filter)}\u0000${offset}`;
+  const listResource = useAsyncResource(
+    () => api.ai.listFailures({ ...filter, limit: PAGE_SIZE, offset }),
+    {
+      key: requestKey,
+      onSuccess: (response) => {
         setItems(response.items);
         setTotal(response.total);
         setDetail(null);
-        setError(null);
-      })
-      .catch((err: unknown) => {
-        if (active) {
-          setError(
-            t('hub.ai.failures.loadFailed', {
-              message: err instanceof Error ? err.message : String(err),
-            }),
-          );
-        }
-      })
-      .finally(() => {
-        if (active) setLoadedKey(requestKey);
-      });
-    return () => {
-      active = false;
-    };
-  }, [requestKey, filter, offset, t]);
+      },
+      onError: (err) => t('hub.ai.failures.loadFailed', { message: errorMessage(err) }),
+    },
+  );
+  const loading = listResource.loading;
+  const error = listResource.error;
+  const reloadFailures = listResource.reload;
+  const reloadList = useCallback(() => void reloadFailures(), [reloadFailures]);
 
   const openDetail = useCallback(
     async (item: AiFailureListItem) => {
@@ -135,7 +110,7 @@ export function AiFailureHistoryPanel() {
           id: item.id,
           loading: false,
           error: t('hub.ai.failures.detailFailed', {
-            message: err instanceof Error ? err.message : String(err),
+            message: errorMessage(err),
           }),
         });
       }
@@ -153,12 +128,12 @@ export function AiFailureHistoryPanel() {
         const response = await api.ai.updateFailureSettings(days);
         setSettings(response);
         toast.notify({ tone: 'success', title: t('hub.ai.failures.retentionSaved') });
-        setReloadToken((value) => value + 1);
+        reloadList();
       } catch (err) {
         toast.notify({
           tone: 'error',
           title: t('hub.ai.failures.retentionFailed', {
-            message: err instanceof Error ? err.message : String(err),
+            message: errorMessage(err),
           }),
         });
       } finally {
@@ -166,21 +141,20 @@ export function AiFailureHistoryPanel() {
         setSettingsBusy(false);
       }
     },
-    [settings, t, toast],
+    [settings, t, toast, reloadList],
   );
 
-  const runDelete = useCallback(async () => {
-    if (!pendingDelete) return;
-    setDeleting(true);
-    try {
-      if (pendingDelete.kind === 'disable') {
+  const deleteConfirm = useConfirmAction<PendingDelete>({
+    closeOnError: true,
+    onConfirm: async (target) => {
+      if (target.kind === 'disable') {
         await handleRetentionChange(0);
         setOffset(0);
         return;
       }
       const response =
-        pendingDelete.kind === 'one'
-          ? await api.ai.deleteFailure(pendingDelete.item.id)
+        target.kind === 'one'
+          ? await api.ai.deleteFailure(target.item.id)
           : await api.ai.clearFailures();
       setDetail(null);
       setOffset(0);
@@ -188,19 +162,17 @@ export function AiFailureHistoryPanel() {
         tone: 'success',
         title: t('hub.ai.failures.deletedToast', { count: response.deleted }),
       });
-      setReloadToken((value) => value + 1);
-    } catch (err) {
-      toast.notify({
-        tone: 'error',
-        title: t('hub.ai.failures.loadFailed', {
-          message: err instanceof Error ? err.message : String(err),
-        }),
-      });
-    } finally {
-      setDeleting(false);
-      setPendingDelete(null);
-    }
-  }, [pendingDelete, t, toast, handleRetentionChange]);
+      reloadList();
+    },
+    onError: (err) => {
+      const msg = errorMessage(err);
+      toast.notify({ tone: 'error', title: t('hub.ai.failures.loadFailed', { message: msg }) });
+      return msg;
+    },
+  });
+  const pendingDelete = deleteConfirm.target;
+  const deleting = deleteConfirm.busy;
+  const setPendingDelete = deleteConfirm.request;
 
   const deleteDescription = (() => {
     if (!pendingDelete) return '';
@@ -258,7 +230,7 @@ export function AiFailureHistoryPanel() {
             variant="outline"
             leadingIcon={<RefreshCw className="size-3.5" />}
             loading={loading}
-            onClick={() => setReloadToken((value) => value + 1)}
+            onClick={reloadList}
           >
             {t('common.action.refresh')}
           </Button>
@@ -376,7 +348,7 @@ export function AiFailureHistoryPanel() {
       <ConfirmDialog
         open={pendingDelete !== null}
         onOpenChange={(open) => {
-          if (!open) setPendingDelete(null);
+          if (!open) deleteConfirm.cancel();
         }}
         title={
           pendingDelete?.kind === 'clear'
@@ -388,7 +360,7 @@ export function AiFailureHistoryPanel() {
         description={deleteDescription}
         variant="danger"
         loading={deleting}
-        onConfirm={runDelete}
+        onConfirm={() => void deleteConfirm.confirm()}
       />
     </div>
   );

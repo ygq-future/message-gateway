@@ -1,6 +1,9 @@
 import type { InternalMailbox, MailDedupSettingsResponse } from '@mg/shared/contracts';
 import { api } from '../../api';
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useId, useMemo, useState } from 'react';
+import { errorMessage } from '../../shared/error-message';
+import { useAsyncResource } from '../../shared/use-async-resource';
+import { useConfirmAction } from '../../shared/use-confirm-action';
 import {
   Badge,
   Button,
@@ -84,10 +87,6 @@ function settingsFromDraft(draft: DedupDraft): MailDedupConfig {
   };
 }
 
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
-
 export function MailDedupSettings() {
   const { t } = useI18n();
   const toast = useToast();
@@ -96,11 +95,6 @@ export function MailDedupSettings() {
   const [draft, setDraft] = useState<DedupDraft | null>(null);
   const [mailboxes, setMailboxes] = useState<InternalMailbox[]>([]);
   const [mailboxDiscoveryFailed, setMailboxDiscoveryFailed] = useState(false);
-  const [loading, setLoading] = useState(true);
-  const [clearing, setClearing] = useState(false);
-  const [confirmClearOpen, setConfirmClearOpen] = useState(false);
-  const [reloadKey, setReloadKey] = useState(0);
-  const clearInFlightRef = useRef(false);
 
   const dirty =
     draft !== null && data !== null && !drawerDraftsEqual(settingsFromDraft(draft), data.settings);
@@ -126,11 +120,16 @@ export function MailDedupSettings() {
   const error = saveForm.error;
   const setError = saveForm.setError;
 
-  useEffect(() => {
-    let active = true;
-    void Promise.allSettled([api.settings.getMailDedup(), api.routing.listMailboxes()]).then(
-      ([settingsResult, mailboxResult]) => {
-        if (!active) return;
+  const dedupResource = useAsyncResource(
+    async () => {
+      const [settingsResult, mailboxResult] = await Promise.allSettled([
+        api.settings.getMailDedup(),
+        api.routing.listMailboxes(),
+      ]);
+      return { settingsResult, mailboxResult };
+    },
+    {
+      onSuccess: ({ settingsResult, mailboxResult }) => {
         if (settingsResult.status === 'fulfilled') {
           setData(settingsResult.value);
           setDraft(draftFromSettings(settingsResult.value.settings));
@@ -147,13 +146,11 @@ export function MailDedupSettings() {
           setMailboxes([]);
           setMailboxDiscoveryFailed(true);
         }
-        setLoading(false);
       },
-    );
-    return () => {
-      active = false;
-    };
-  }, [t, reloadKey, setError]);
+    },
+  );
+
+  const loading = dedupResource.loading;
 
   const mailboxIds = useMemo(() => new Set(mailboxes.map((mailbox) => mailbox.id)), [mailboxes]);
 
@@ -237,25 +234,22 @@ export function MailDedupSettings() {
     await saveForm.submit();
   };
 
-  const clearRecords = async () => {
-    if (clearInFlightRef.current || saveForm.isInFlight()) return;
-    clearInFlightRef.current = true;
-    setError(null);
-    setClearing(true);
-    try {
+  const clearConfirm = useConfirmAction<true>({
+    closeOnError: true,
+    onConfirm: async () => {
+      setError(null);
       const response = await api.settings.clearMailDedupRecords();
       setData(response);
       if (!dirty) setDraft(draftFromSettings(response.settings));
-      setConfirmClearOpen(false);
       toast.notify({ tone: 'success', title: t('hub.settings.dedup.cleared') });
-    } catch (err) {
-      setConfirmClearOpen(false);
-      setError(errorMessage(err));
-    } finally {
-      clearInFlightRef.current = false;
-      setClearing(false);
-    }
-  };
+    },
+    onError: (err) => {
+      const msg = errorMessage(err);
+      setError(msg);
+      return msg;
+    },
+  });
+  const clearing = clearConfirm.busy;
 
   if (loading) {
     return (
@@ -281,8 +275,7 @@ export function MailDedupSettings() {
             size="sm"
             variant="outline"
             onClick={() => {
-              setLoading(true);
-              setReloadKey((key) => key + 1);
+              void dedupResource.reload();
             }}
           >
             {t('hub.settings.dedup.retry')}
@@ -591,21 +584,26 @@ export function MailDedupSettings() {
           variant="outline"
           leadingIcon={<Trash2 className="size-3.5" />}
           disabled={saving || clearing}
-          onClick={() => setConfirmClearOpen(true)}
+          onClick={() => clearConfirm.request(true)}
         >
           {t('hub.settings.dedup.clear')}
         </Button>
       </div>
 
       <ConfirmDialog
-        open={confirmClearOpen}
-        onOpenChange={setConfirmClearOpen}
+        open={clearConfirm.target !== null}
+        onOpenChange={(open) => {
+          if (!open) clearConfirm.cancel();
+        }}
         title={t('hub.settings.dedup.clearTitle')}
         description={t('hub.settings.dedup.clearDesc')}
         confirmLabel={t('hub.settings.dedup.clear')}
         variant="danger"
-        loading={clearing}
-        onConfirm={clearRecords}
+        loading={clearing || saving}
+        onConfirm={() => {
+          if (saveForm.isInFlight()) return;
+          void clearConfirm.confirm();
+        }}
       />
     </section>
   );

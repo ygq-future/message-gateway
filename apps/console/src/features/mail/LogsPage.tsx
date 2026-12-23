@@ -16,6 +16,8 @@ import { useServerEvent, useServerReconnect } from '../../api/events-context';
 import { localizedImapError, pollStatusTone } from '../../shared/mail-presentation';
 import { Pager } from '../../shared/Pager';
 import { normalizeListOffset } from '../../shared/presentation';
+import { errorMessage } from '../../shared/error-message';
+import { useAsyncResource } from '../../shared/use-async-resource';
 
 const ALL = '__all__';
 
@@ -31,14 +33,10 @@ export function LogsPage({ embedded = false }: { embedded?: boolean } = {}) {
   const [accounts, setAccounts] = useState<MailAccount[]>([]);
   const [pollLogs, setPollLogs] = useState<PollLogEntry[]>([]);
   const [pollTotal, setPollTotal] = useState(0);
-  const [pollLoading, setPollLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-
   const [accountFilter, setAccountFilter] = useState(ALL);
   const [pollStatusFilter, setPollStatusFilter] = useState(ALL);
   const [pollOffset, setPollOffset] = useState(0);
   const [pollRefreshToken, setPollRefreshToken] = useState(0);
-  const [accountError, setAccountError] = useState<string | null>(null);
   const logRefreshTimer = useRef<number | null>(null);
 
   useEffect(() => {
@@ -58,66 +56,37 @@ export function LogsPage({ embedded = false }: { embedded?: boolean } = {}) {
   useServerEvent('mail.logs', scheduleLogRefresh);
   useServerReconnect(scheduleLogRefresh);
 
-  useEffect(() => {
-    let active = true;
-    api.mail
-      .listAccounts()
-      .then((response) => {
-        if (!active) return;
-        setAccounts(response.accounts);
-        setAccountError(null);
-      })
-      .catch((err: unknown) => {
-        if (!active) return;
-        setAccountError(
-          t('collector.logs.loadFailed', {
-            message: err instanceof Error ? err.message : String(err),
-          }),
-        );
-      });
-    return () => {
-      active = false;
-    };
-  }, [pollRefreshToken, t]);
+  const accountsResource = useAsyncResource(() => api.mail.listAccounts(), {
+    key: pollRefreshToken,
+    onSuccess: (response) => setAccounts(response.accounts),
+    onError: (err) => t('collector.logs.loadFailed', { message: errorMessage(err) }),
+  });
+  const accountError = accountsResource.error;
 
-  useEffect(() => {
-    let active = true;
-    let clamped = false;
-    api.mail
-      .listPollLogs({
+  const logsResource = useAsyncResource(
+    () =>
+      api.mail.listPollLogs({
         accountId: accountFilter === ALL ? undefined : accountFilter,
         status: pollStatusFilter === ALL ? undefined : pollStatusFilter,
         limit: PAGE_SIZE,
         offset: pollOffset,
-      })
-      .then((response) => {
-        if (!active) return;
-        setError(null);
+      }),
+    {
+      key: `${accountFilter}|${pollStatusFilter}|${pollOffset}|${pollRefreshToken}`,
+      onSuccess: (response) => {
         setPollTotal(response.total);
         const normalized = normalizeListOffset(pollOffset, response.total, PAGE_SIZE);
         if (normalized !== pollOffset) {
-          clamped = true;
-          setPollLoading(true);
           setPollOffset(normalized);
           return;
         }
         setPollLogs(response.logs);
-      })
-      .catch((err: unknown) => {
-        if (!active) return;
-        setError(
-          t('collector.logs.loadFailed', {
-            message: err instanceof Error ? err.message : String(err),
-          }),
-        );
-      })
-      .finally(() => {
-        if (active && !clamped) setPollLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, [accountFilter, pollStatusFilter, pollOffset, pollRefreshToken, t]);
+      },
+      onError: (err) => t('collector.logs.loadFailed', { message: errorMessage(err) }),
+    },
+  );
+  const pollLoading = logsResource.loading;
+  const error = logsResource.error;
 
   const accountNames = new Map(accounts.map((account) => [account.id, account.name]));
 
@@ -247,7 +216,6 @@ export function LogsPage({ embedded = false }: { embedded?: boolean } = {}) {
             ...accounts.map((account) => ({ value: account.id, label: account.name })),
           ]}
           onValueChange={(value) => {
-            setPollLoading(true);
             setPollOffset(0);
             setAccountFilter(value);
           }}
@@ -264,7 +232,6 @@ export function LogsPage({ embedded = false }: { embedded?: boolean } = {}) {
             })),
           ]}
           onValueChange={(value) => {
-            setPollLoading(true);
             setPollOffset(0);
             setPollStatusFilter(value);
           }}
@@ -276,7 +243,6 @@ export function LogsPage({ embedded = false }: { embedded?: boolean } = {}) {
           variant="outline"
           leadingIcon={<RefreshCw className="size-3.5" />}
           onClick={() => {
-            setPollLoading(true);
             setPollRefreshToken((value) => value + 1);
           }}
         >
@@ -299,7 +265,6 @@ export function LogsPage({ embedded = false }: { embedded?: boolean } = {}) {
         pageSize={PAGE_SIZE}
         loading={pollLoading}
         onOffsetChange={(next) => {
-          setPollLoading(true);
           setPollOffset(next);
         }}
       />

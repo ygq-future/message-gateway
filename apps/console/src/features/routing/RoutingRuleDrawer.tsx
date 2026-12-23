@@ -1,4 +1,4 @@
-import type { AuditListItem, RoutingRule, SourceType } from '@mg/shared/contracts';
+import type { RoutingRule, SourceType } from '@mg/shared/contracts';
 import { api, HubApiError } from '../../api';
 import { DESTINATION_DRAFT_KEY } from '../destination/DestinationQuickWizard';
 import { useEffect, useMemo, useRef, useState, type SubmitEvent } from 'react';
@@ -36,6 +36,8 @@ import {
   validateRoutingDraft,
   type RoutingDraft,
 } from './model';
+import { errorMessage } from '../../shared/error-message';
+import { useAsyncResource } from '../../shared/use-async-resource';
 
 const PREVIEW_AUDIT_LIMIT = DEFAULT_PAGE_SIZE;
 const ROUTING_FORM_ID = 'routing-rule-form';
@@ -99,13 +101,6 @@ export function RoutingRuleDrawer({
   const [versionConflictRule, setVersionConflictRule] = useState<RoutingRule | null>(null);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [allSourcesExplicit, setAllSourcesExplicit] = useState(false);
-  // Audit options load lazily per open drawer; `loadedKey` derives the loading state so the
-  // effect never sets state synchronously.
-  const [auditsState, setAuditsState] = useState<{
-    key: string;
-    items: AuditListItem[];
-    error: string | null;
-  }>({ key: '', items: [], error: null });
   const [previewAuditId, setPreviewAuditId] = useState('');
   const previewRevision = useRef(0);
   const [previewing, setPreviewing] = useState(false);
@@ -179,7 +174,7 @@ export function RoutingRuleDrawer({
         setVersionConflictRule(latest);
         return null;
       }
-      return err instanceof Error ? err.message : String(err);
+      return errorMessage(err);
     },
   });
   const saving = form.submitting;
@@ -190,32 +185,14 @@ export function RoutingRuleDrawer({
     }
   }, [open]);
 
-  useEffect(() => {
-    if (!open) return;
-    let active = true;
-    api.audits
-      .list({ limit: PREVIEW_AUDIT_LIMIT })
-      .then((response) => {
-        if (active) setAuditsState({ key: draftKey, items: response.items, error: null });
-      })
-      .catch((err: unknown) => {
-        if (!active) return;
-        setAuditsState({
-          key: draftKey,
-          items: [],
-          error: t('hub.routing.preview.loadFailed', {
-            message: err instanceof Error ? err.message : String(err),
-          }),
-        });
-      });
-    return () => {
-      active = false;
-    };
-  }, [open, draftKey, t]);
-
-  const audits = auditsState.items;
-  const auditsLoading = open && auditsState.key !== draftKey;
-  const auditsError = auditsState.key === draftKey ? auditsState.error : null;
+  const auditsResource = useAsyncResource(() => api.audits.list({ limit: PREVIEW_AUDIT_LIMIT }), {
+    enabled: open,
+    key: draftKey,
+    onError: (err) => t('hub.routing.preview.loadFailed', { message: errorMessage(err) }),
+  });
+  const audits = auditsResource.data?.items ?? [];
+  const auditsLoading = auditsResource.loading;
+  const auditsError = auditsResource.error;
 
   function invalidatePreview() {
     previewRevision.current++;
@@ -274,7 +251,7 @@ export function RoutingRuleDrawer({
       toast.notify({
         tone: 'error',
         title: t('hub.routing.preview.failed', {
-          message: err instanceof Error ? err.message : String(err),
+          message: errorMessage(err),
         }),
       });
     } finally {

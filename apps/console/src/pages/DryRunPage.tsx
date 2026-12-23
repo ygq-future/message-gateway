@@ -1,4 +1,4 @@
-import type { AdminSource, AiMode, DryRunResult, SourceAdapterType } from '@mg/shared/contracts';
+import type { AiMode, DryRunResult, SourceAdapterType } from '@mg/shared/contracts';
 import { api } from '../api';
 import { DEFAULT_DRY_RUN_AI_MODE } from '@mg/shared/contracts';
 import { useEffect, useRef, useState } from 'react';
@@ -20,6 +20,8 @@ import { AiDisabledNotice } from '../features/ai/ai-readiness';
 import { useAiReadiness } from '../features/ai/ai-readiness-context';
 import { withConsoleBasePath } from '../shared/base-path';
 import { StageTimeline } from './DryRunTimeline';
+import { errorMessage } from '../shared/error-message';
+import { useAsyncResource } from '../shared/use-async-resource';
 
 const SAMPLES: Partial<Record<SourceAdapterType, string>> = {
   android_income_sms_gateway_webhook: JSON.stringify(
@@ -57,10 +59,6 @@ export interface DryRunPageProps {
 export function DryRunPage({ seed }: DryRunPageProps) {
   const { t } = useI18n();
   const { ready: aiReady } = useAiReadiness();
-  const [sources, setSources] = useState<AdminSource[]>([]);
-  const [sourcesLoading, setSourcesLoading] = useState(true);
-  const [sourceError, setSourceError] = useState<string>();
-  const [loadAttempt, retrySources] = useState(0);
   const [sourceKey, setSourceKey] = useState(seed?.sourceKey ?? '');
   const [payload, setPayload] = useState('');
   const [aiMode, setAiMode] = useState<AiMode>(aiReady ? DEFAULT_DRY_RUN_AI_MODE : 'skip');
@@ -75,50 +73,36 @@ export function DryRunPage({ seed }: DryRunPageProps) {
     aiModeRef.current = effectiveAiMode;
   }, [effectiveAiMode]);
 
-  useEffect(() => {
-    let active = true;
-    api.sources
-      .list()
-      .then((response) => {
-        if (!active) return;
-        setSources(response.sources);
-        setSourceKey((prev) => prev || (response.sources[0]?.key ?? ''));
-      })
-      .catch((err: unknown) => {
-        if (active) setSourceError(err instanceof Error ? err.message : String(err));
-      })
-      .finally(() => {
-        if (active) setSourcesLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, [loadAttempt]);
+  const sourcesResource = useAsyncResource(() => api.sources.list(), {
+    onSuccess: (response) => setSourceKey((prev) => prev || (response.sources[0]?.key ?? '')),
+  });
+  const sources = sourcesResource.data?.sources ?? [];
+  const sourcesLoading = sourcesResource.loading;
+  const sourceError = sourcesResource.error ?? undefined;
+  const retrySources = () => void sourcesResource.reload();
 
-  useEffect(() => {
-    if (!seed) return;
-    let active = true;
-    api.dryRun
-      .run({ sourceKey: seed.sourceKey, auditId: seed.auditId, aiMode: aiModeRef.current })
-      .then((response) => {
-        if (active) setResult(response);
-      })
-      .catch((err: unknown) => {
-        if (active) {
-          setError(
-            t('hub.dryRun.error.runFailed', {
-              message: err instanceof Error ? err.message : String(err),
-            }),
-          );
-        }
-      })
-      .finally(() => {
-        if (active) setRunning(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, [seed, t]);
+  useAsyncResource(
+    () =>
+      api.dryRun.run({
+        sourceKey: seed?.sourceKey ?? '',
+        auditId: seed?.auditId ?? '',
+        aiMode: aiModeRef.current,
+      }),
+    {
+      enabled: Boolean(seed),
+      key: seed ? `${seed.sourceKey}|${seed.auditId}` : null,
+      onSuccess: (response) => {
+        setResult(response);
+        setRunning(false);
+      },
+      onError: (err) => {
+        const msg = t('hub.dryRun.error.runFailed', { message: errorMessage(err) });
+        setError(msg);
+        setRunning(false);
+        return msg;
+      },
+    },
+  );
 
   const execute = async () => {
     if (!sourceKey) {
@@ -142,7 +126,7 @@ export function DryRunPage({ seed }: DryRunPageProps) {
     } catch (err) {
       setError(
         t('hub.dryRun.error.runFailed', {
-          message: err instanceof Error ? err.message : String(err),
+          message: errorMessage(err),
         }),
       );
     } finally {
@@ -217,11 +201,7 @@ export function DryRunPage({ seed }: DryRunPageProps) {
                     value={sourceKey || null}
                     options={sourceOptions}
                     loadError={importedAuditId ? undefined : sourceError}
-                    onRetry={() => {
-                      setSourcesLoading(true);
-                      setSourceError(undefined);
-                      retrySources((n) => n + 1);
-                    }}
+                    onRetry={retrySources}
                     emptyText={t('hub.sources.emptyTitle')}
                     emptyAction={{
                       label: t('hub.sources.title'),

@@ -9,12 +9,9 @@ import type {
   MailProviderPreset,
 } from '@mg/shared/contracts';
 import { api, formatTimestamp } from '../api';
-import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  Badge,
   Button,
-  ConfirmDialog,
-  DrawerPresence,
   ListItem,
   ListPresence,
   PageHeader,
@@ -32,23 +29,16 @@ import {
   SourceRuleContext,
   linkedRulesForSource,
   makeSourceRef,
-  type LinkedSourceRule,
   type SourceRuleLinkContext,
 } from '../features/source/rules';
 import { useServerEvent, useServerReconnect } from '../api/events-context';
-import {
-  auditMessageDisplay,
-  auditOutcome,
-  auditSourceDetail,
-  auditStatusBadge,
-  publicHookUrl,
-} from '../shared/presentation';
-import { AccountDrawer } from '../features/mail/AccountDrawer';
-import { IngressQrDialog } from '../features/network/IngressQr';
-import { SourceDrawer } from '../features/source/SourceDrawer';
+import { MonitoringBadge } from '../features/mail/AccountDrawerSections';
 import { useIngressBaseUrl } from '../features/network/model';
 import { WebhookSubtitle } from '../features/source/AdapterSection';
-import { MonitoringBadge } from '../features/mail/AccountDrawer';
+import { RecentMessagesSection } from '../features/source/RecentMessagesSection';
+import { SourcesDialogs } from '../features/source/SourcesDialogs';
+import { errorMessage } from '../shared/error-message';
+import { useConfirmAction } from '../shared/use-confirm-action';
 
 const RECENT_COLLAPSED_STORAGE_KEY = 'mg-sources-recent-collapsed';
 
@@ -111,10 +101,6 @@ export function SourcesPage({
   } | null>(null);
   const [resetting, setResetting] = useState(false);
   const [resettingAccount, setResettingAccount] = useState<MailAccount | null>(null);
-  const [deletingMailbox, setDeletingMailbox] = useState<MailAccount | null>(null);
-  const [mailboxDeleteBusy, setMailboxDeleteBusy] = useState(false);
-  const [deleting, setDeleting] = useState<AdminSource | null>(null);
-  const [deleteBusy, setDeleteBusy] = useState(false);
   const [qrSource, setQrSource] = useState<AdminSource | null>(null);
   useIngressBaseUrl();
 
@@ -168,8 +154,7 @@ export function SourcesPage({
         }
       })
       .catch((err: unknown) => {
-        if (id === mailRequest.current)
-          setMailboxError(err instanceof Error ? err.message : String(err));
+        if (id === mailRequest.current) setMailboxError(errorMessage(err));
       })
       .finally(() => {
         if (id === mailRequest.current) setMailboxLoading(false);
@@ -190,7 +175,7 @@ export function SourcesPage({
             }
           })
           .catch((err: unknown) => {
-            if (active) setError(err instanceof Error ? err.message : String(err));
+            if (active) setError(errorMessage(err));
           }),
         loadRulesAndPaused(),
       ]).finally(() => {
@@ -236,35 +221,31 @@ export function SourcesPage({
     void loadRulesAndPaused();
   });
 
-  const handleDeleteMailbox = async () => {
-    if (!deletingMailbox) return;
-    setMailboxDeleteBusy(true);
-    try {
-      await api.mail.deleteAccount(deletingMailbox.id);
-      setDeletingMailbox(null);
+  const deleteMailboxConfirm = useConfirmAction<MailAccount>({
+    onConfirm: async (target) => {
+      await api.mail.deleteAccount(target.id);
       void refreshMailboxes().then(loadRulesAndPaused);
       toast.notify({ tone: 'success', title: t('hub.sources.deletedToast') });
-    } catch (err) {
-      toast.notify({ tone: 'error', title: err instanceof Error ? err.message : String(err) });
-    } finally {
-      setMailboxDeleteBusy(false);
-    }
-  };
+    },
+    onError: (err) => {
+      const msg = errorMessage(err);
+      toast.notify({ tone: 'error', title: msg });
+      return msg;
+    },
+  });
 
-  const handleDelete = async () => {
-    if (!deleting) return;
-    setDeleteBusy(true);
-    try {
-      await api.sources.delete(deleting.id);
-      setSources((prev) => prev.filter((row) => row.id !== deleting.id));
+  const deleteSourceConfirm = useConfirmAction<AdminSource>({
+    onConfirm: async (target) => {
+      await api.sources.delete(target.id);
+      setSources((prev) => prev.filter((row) => row.id !== target.id));
       toast.notify({ tone: 'success', title: t('hub.sources.deletedToast') });
-      setDeleting(null);
-    } catch (err) {
-      toast.notify({ tone: 'error', title: err instanceof Error ? err.message : String(err) });
-    } finally {
-      setDeleteBusy(false);
-    }
-  };
+    },
+    onError: (err) => {
+      const msg = errorMessage(err);
+      toast.notify({ tone: 'error', title: msg });
+      return msg;
+    },
+  });
 
   const mailAvailable = !mailboxError;
   const rows = [
@@ -297,7 +278,7 @@ export function SourcesPage({
       toast.notify({
         tone: 'error',
         title: t('hub.sources.rules.failed', {
-          message: err instanceof Error ? err.message : String(err),
+          message: errorMessage(err),
         }),
       });
       await loadRulesAndPaused();
@@ -322,7 +303,7 @@ export function SourcesPage({
       .catch((err: unknown) =>
         toast.notify({
           tone: 'error',
-          title: err instanceof Error ? err.message : String(err),
+          title: errorMessage(err),
         }),
       );
   };
@@ -369,7 +350,7 @@ export function SourcesPage({
       toast.notify({
         tone: 'error',
         title: t('collector.accounts.resetCursorsFailed', {
-          message: err instanceof Error ? err.message : String(err),
+          message: errorMessage(err),
         }),
       });
     } finally {
@@ -387,7 +368,7 @@ export function SourcesPage({
       });
       void loadRulesAndPaused();
     } catch (err) {
-      toast.notify({ tone: 'error', title: err instanceof Error ? err.message : String(err) });
+      toast.notify({ tone: 'error', title: errorMessage(err) });
     } finally {
       setResumingRef(null);
     }
@@ -667,327 +648,32 @@ export function SourcesPage({
           }}
           onRequestDeleteSource={(source) => {
             setDrawerOpen(false);
-            setDeleting(source);
+            deleteSourceConfirm.request(source);
           }}
           mailboxDrawer={mailboxDrawer}
           mailAvailable={mailAvailable}
           onCloseMailboxDrawer={() => setMailboxDrawer(null)}
           onRequestDeleteMailbox={(account) => {
             setMailboxDrawer(null);
-            setDeletingMailbox(account);
+            deleteMailboxConfirm.request(account);
           }}
           onMailboxSaved={() => refreshMailboxes().then(loadRulesAndPaused)}
           resettingAccount={resettingAccount}
           resetting={resetting}
           onCancelReset={() => setResettingAccount(null)}
           onConfirmReset={() => void handleResetCursors()}
-          deletingMailbox={deletingMailbox}
-          mailboxDeleteBusy={mailboxDeleteBusy}
-          onCancelDeleteMailbox={() => setDeletingMailbox(null)}
-          onConfirmDeleteMailbox={() => void handleDeleteMailbox()}
+          deletingMailbox={deleteMailboxConfirm.target}
+          mailboxDeleteBusy={deleteMailboxConfirm.busy}
+          onCancelDeleteMailbox={deleteMailboxConfirm.cancel}
+          onConfirmDeleteMailbox={() => void deleteMailboxConfirm.confirm()}
           qrSource={qrSource}
           onCloseQr={() => setQrSource(null)}
-          deleting={deleting}
-          deleteBusy={deleteBusy}
-          onCancelDelete={() => setDeleting(null)}
-          onConfirmDelete={() => void handleDelete()}
+          deleting={deleteSourceConfirm.target}
+          deleteBusy={deleteSourceConfirm.busy}
+          onCancelDelete={deleteSourceConfirm.cancel}
+          onConfirmDelete={() => void deleteSourceConfirm.confirm()}
         />
       </div>
     </SourceRuleContext>
-  );
-}
-
-export function RecentMessageRow({ message, source }: { message: AuditListItem; source: string }) {
-  const { t, locale } = useI18n();
-  const outcome = auditOutcome(message);
-  const statusView = auditStatusBadge(message.status, outcome, t, message.fastPathMatched);
-  const display = auditMessageDisplay(message);
-  const sender = display.sender
-    ? display.senderIsReference
-      ? t('hub.audits.dedup.referenceSenderValue', { sender: display.sender })
-      : display.sender
-    : '';
-  const subject = display.subject
-    ? display.subjectIsReference
-      ? t('hub.audits.dedup.referenceSubjectValue', { subject: display.subject })
-      : display.subject
-    : t('hub.audits.noSubject');
-  return (
-    <div className="flex min-w-0 items-center gap-3 border-t border-border/70 py-2.5 text-xs">
-      <time
-        className="hidden shrink-0 text-fg-muted tabular-nums sm:block"
-        dateTime={message.receivedAt}
-      >
-        {formatTimestamp(message.receivedAt, locale)}
-      </time>
-      <span className="w-1/4 truncate text-fg-muted" title={source}>
-        {source}
-      </span>
-      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <span className="truncate">{subject}</span>
-        {sender && (
-          <span title={sender} className="truncate text-[11px] text-fg-muted">
-            {sender}
-          </span>
-        )}
-        {display.referenceMissing ? (
-          <span className="truncate text-[11px] text-fg-muted">
-            {t('hub.audits.dedup.referenceUnavailable')}
-          </span>
-        ) : null}
-      </span>
-      <Badge tone={statusView.tone}>{statusView.label}</Badge>
-    </div>
-  );
-}
-
-export interface RecentMessagesSectionProps {
-  recent: AuditListItem[];
-  sources: AdminSource[];
-  summaryError: boolean;
-  collapsed?: boolean;
-  onToggleCollapsed?: () => void;
-  onViewAll?: () => void;
-}
-
-export function RecentMessagesSection({
-  recent,
-  sources,
-  summaryError,
-  collapsed = false,
-  onToggleCollapsed,
-  onViewAll,
-}: RecentMessagesSectionProps) {
-  const { t } = useI18n();
-  const panelId = useId();
-  const toggleLabel = collapsed ? t('hub.home.expandRecent') : t('hub.home.collapseRecent');
-
-  return (
-    <section className="mg-enter min-w-0 shrink-0">
-      <div
-        className={
-          collapsed ? 'flex items-center justify-between' : 'mb-1 flex items-center justify-between'
-        }
-      >
-        <h2 className="min-w-0 text-sm font-semibold">
-          <button
-            type="button"
-            aria-expanded={!collapsed}
-            aria-controls={panelId}
-            title={toggleLabel}
-            onClick={onToggleCollapsed}
-            className="group -ml-1 flex min-h-7 cursor-pointer items-center gap-1.5 rounded-md px-1 text-left text-sm font-semibold text-fg transition-colors hover:bg-subtle focus-visible:outline-2 focus-visible:outline-accent"
-          >
-            <ChevronDown
-              className="size-3.5 shrink-0 text-fg-muted transition-transform duration-150 group-aria-expanded:rotate-180"
-              aria-hidden="true"
-            />
-            <span className="truncate">{t('hub.home.recent')}</span>
-            {recent.length > 0 ? (
-              <span className="font-mono text-[11px] font-normal text-fg-muted tabular-nums">
-                {recent.length}
-              </span>
-            ) : null}
-          </button>
-        </h2>
-        <Button size="sm" variant="ghost" className="text-accent" onClick={onViewAll}>
-          {t('hub.home.all')}
-        </Button>
-      </div>
-      <div id={panelId} className="mg-disclosure" inert={collapsed}>
-        <div>
-          {summaryError ? (
-            <p role="alert" className="text-xs text-warning">
-              {t('common.form.unavailable')}
-            </p>
-          ) : null}
-          <ListPresence>
-            {recent.map((message) => {
-              const source =
-                auditSourceDetail(message) ||
-                sources.find((s) => s.key === message.sourceKey)?.name ||
-                message.sourceKey;
-              return (
-                <ListItem as="div" key={message.id}>
-                  <RecentMessageRow message={message} source={source} />
-                </ListItem>
-              );
-            })}
-          </ListPresence>
-        </div>
-      </div>
-    </section>
-  );
-}
-
-interface SourcesDialogsProps {
-  drawerOpen: boolean;
-  editing: AdminSource | null;
-  rules: RoutingRule[];
-  linkContext: SourceRuleLinkContext;
-  linkedByRef: Map<string, LinkedSourceRule[]>;
-  onDrawerOpenChange: (open: boolean) => void;
-  onSourceSaved: (saved: AdminSource) => void;
-  onRequestDeleteSource: (source: AdminSource) => void;
-  mailboxDrawer: {
-    account: MailAccount | null;
-    presets: MailProviderPreset[];
-    proxy: string | null;
-  } | null;
-  mailAvailable: boolean;
-  onCloseMailboxDrawer: () => void;
-  onRequestDeleteMailbox: (account: MailAccount) => void;
-  onMailboxSaved: () => Promise<void>;
-  resettingAccount: MailAccount | null;
-  resetting: boolean;
-  onCancelReset: () => void;
-  onConfirmReset: () => void;
-  deletingMailbox: MailAccount | null;
-  mailboxDeleteBusy: boolean;
-  onCancelDeleteMailbox: () => void;
-  onConfirmDeleteMailbox: () => void;
-  qrSource: AdminSource | null;
-  onCloseQr: () => void;
-  deleting: AdminSource | null;
-  deleteBusy: boolean;
-  onCancelDelete: () => void;
-  onConfirmDelete: () => void;
-}
-
-function SourcesDialogs(props: SourcesDialogsProps) {
-  const { t } = useI18n();
-  const {
-    drawerOpen,
-    editing,
-    rules,
-    linkContext,
-    linkedByRef,
-    onDrawerOpenChange,
-    onSourceSaved,
-    onRequestDeleteSource,
-    mailboxDrawer,
-    mailAvailable,
-    onCloseMailboxDrawer,
-    onRequestDeleteMailbox,
-    onMailboxSaved,
-    resettingAccount,
-    resetting,
-    onCancelReset,
-    onConfirmReset,
-    deletingMailbox,
-    mailboxDeleteBusy,
-    onCancelDeleteMailbox,
-    onConfirmDeleteMailbox,
-    qrSource,
-    onCloseQr,
-    deleting,
-    deleteBusy,
-    onCancelDelete,
-    onConfirmDelete,
-  } = props;
-
-  return (
-    <>
-      <DrawerPresence>
-        {drawerOpen ? (
-          <SourceDrawer
-            key={editing?.id ?? 'new'}
-            open={drawerOpen}
-            source={editing}
-            rules={rules}
-            linkContext={linkContext}
-            onOpenChange={onDrawerOpenChange}
-            onDelete={editing ? () => onRequestDeleteSource(editing) : undefined}
-            onSaved={onSourceSaved}
-          />
-        ) : null}
-      </DrawerPresence>
-
-      <DrawerPresence>
-        {mailboxDrawer && (
-          <AccountDrawer
-            open
-            editingAccount={mailboxDrawer.account}
-            presets={mailboxDrawer.presets}
-            globalProxyUrl={mailboxDrawer.proxy}
-            rulesSection={
-              mailboxDrawer.account ? (
-                <SourceRuleLinks
-                  sourceRef={makeSourceRef('mailbox', mailboxDrawer.account.id)}
-                  linkedRules={
-                    linkedByRef.get(makeSourceRef('mailbox', mailboxDrawer.account.id)) ?? []
-                  }
-                />
-              ) : undefined
-            }
-            onDelete={
-              mailboxDrawer.account && mailAvailable
-                ? () => {
-                    if (mailboxDrawer.account) onRequestDeleteMailbox(mailboxDrawer.account);
-                  }
-                : undefined
-            }
-            onOpenChange={(open) => {
-              if (!open) onCloseMailboxDrawer();
-            }}
-            onSaved={onMailboxSaved}
-          />
-        )}
-      </DrawerPresence>
-
-      <ConfirmDialog
-        open={resettingAccount !== null}
-        onOpenChange={(open) => {
-          if (!open) onCancelReset();
-        }}
-        title={t('collector.accounts.resetCursorsTitle')}
-        description={
-          resettingAccount?.firstSyncPolicy === 'latest_n'
-            ? t('collector.accounts.resetCursorsLatest', {
-                name: resettingAccount.name,
-                count: resettingAccount.latestN,
-              })
-            : t('collector.accounts.resetCursorsDesc', { name: resettingAccount?.name ?? '' })
-        }
-        confirmLabel={t('collector.accounts.resetCursors')}
-        loading={resetting}
-        onConfirm={onConfirmReset}
-      />
-
-      <ConfirmDialog
-        open={deletingMailbox !== null}
-        onOpenChange={(open) => {
-          if (!open) onCancelDeleteMailbox();
-        }}
-        title={t('common.action.delete')}
-        description={t('hub.sources.mailbox.deleteConfirm', {
-          name: deletingMailbox?.name ?? '',
-        })}
-        variant="danger"
-        loading={mailboxDeleteBusy}
-        onConfirm={onConfirmDeleteMailbox}
-      />
-
-      <IngressQrDialog
-        open={qrSource !== null}
-        onOpenChange={(open) => {
-          if (!open) onCloseQr();
-        }}
-        url={qrSource ? publicHookUrl(qrSource.key) : ''}
-        title={t('hub.network.qrTitle')}
-      />
-
-      <ConfirmDialog
-        open={deleting !== null}
-        onOpenChange={(open) => {
-          if (!open) onCancelDelete();
-        }}
-        title={t('common.action.delete')}
-        description={t('hub.sources.deleteConfirm', { name: deleting?.name ?? '' })}
-        variant="danger"
-        loading={deleteBusy}
-        onConfirm={onConfirmDelete}
-      />
-    </>
   );
 }

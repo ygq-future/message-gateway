@@ -6,6 +6,7 @@ import type {
 } from '@mg/shared/contracts';
 import { api, deliveryChannelNames, isRedrivableDelivery } from '../../api';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useAsyncResource } from '../../shared/use-async-resource';
 import {
   AnimatedNotice,
   Badge,
@@ -31,6 +32,7 @@ import {
 } from './message-list-model';
 import { MessageFilterBar } from './MessageFilterBar';
 import { MessageDeliveryList } from './MessageDeliveryList';
+import { errorMessage } from '../../shared/error-message';
 
 type ErrorTitleKey =
   | 'gateway.error.loadFailed'
@@ -94,26 +96,20 @@ export function MessageHistory({ onImportAudit }: MessageHistoryProps) {
     (key: ErrorTitleKey, err: unknown) => {
       toast.notify({
         tone: 'error',
-        title: t(key, { message: err instanceof Error ? err.message : String(err) }),
+        title: t(key, { message: errorMessage(err) }),
       });
     },
     [t, toast],
   );
 
-  useEffect(() => {
-    let active = true;
-    api.chat
-      .listChannels()
-      .then((res) => {
-        if (active) setChannels(res.channels);
-      })
-      .catch((err: unknown) => {
-        if (active) notifyError('gateway.error.loadFailed', err);
-      });
-    return () => {
-      active = false;
-    };
-  }, [refreshToken, notifyError]);
+  useAsyncResource(() => api.chat.listChannels(), {
+    key: refreshToken,
+    onSuccess: (res) => setChannels(res.channels),
+    onError: (err) => {
+      notifyError('gateway.error.loadFailed', err);
+      return errorMessage(err);
+    },
+  });
 
   useEffect(() => {
     let active = true;
@@ -162,7 +158,7 @@ export function MessageHistory({ onImportAudit }: MessageHistoryProps) {
         if (!active || isSilent) return;
         setError(
           t('gateway.error.loadFailed', {
-            message: err instanceof Error ? err.message : String(err),
+            message: errorMessage(err),
           }),
         );
       })

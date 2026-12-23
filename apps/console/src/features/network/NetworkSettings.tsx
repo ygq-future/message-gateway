@@ -1,6 +1,6 @@
 import type { HubNetworkState, NetworkMode, NetworkUpdateInput } from '@mg/shared/contracts';
 import { api } from '../../api';
-import { useCallback, useEffect, useMemo, useState, type SubmitEvent } from 'react';
+import { useCallback, useMemo, useState, type SubmitEvent } from 'react';
 import {
   Badge,
   Button,
@@ -35,13 +35,14 @@ import {
   previewIngressUrls,
   type NetworkDraft,
 } from './model';
+import { errorMessage } from '../../shared/error-message';
+import { useAsyncResource } from '../../shared/use-async-resource';
 
 export function NetworkSettings() {
   const { t } = useI18n();
   const toast = useToast();
   const [state, setState] = useState<HubNetworkState | null>(null);
   const [draft, setDraft] = useState<NetworkDraft | null>(null);
-  const [loading, setLoading] = useState(true);
   const [qrUrl, setQrUrl] = useState<string | null>(null);
 
   const dirty = useMemo(
@@ -89,37 +90,17 @@ export function NetworkSettings() {
     },
     onError: (err) =>
       t('hub.network.saveFailed', {
-        message: err instanceof Error ? err.message : String(err),
+        message: errorMessage(err),
       }),
   });
   const saving = saveForm.submitting;
-  const error = saveForm.error;
   const setError = saveForm.setError;
-
-  useEffect(() => {
-    let active = true;
-    api.network
-      .get()
-      .then((response) => {
-        if (active) applyState(response.network);
-      })
-      .catch((err: unknown) => {
-        if (active) {
-          setError(
-            t('hub.network.loadFailed', {
-              message: err instanceof Error ? err.message : String(err),
-            }),
-          );
-        }
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-    // The i18n translator identity changes with locale; reloading keeps error text localized.
-  }, [t, applyState, setError]);
+  const networkResource = useAsyncResource(() => api.network.get(), {
+    onSuccess: (response) => applyState(response.network),
+    onError: (err) => t('hub.network.loadFailed', { message: errorMessage(err) }),
+  });
+  const loading = networkResource.loading;
+  const error = saveForm.error ?? networkResource.error;
 
   const refreshInterfaces = async () => {
     setError(null);
@@ -129,7 +110,7 @@ export function NetworkSettings() {
     } catch (err) {
       setError(
         t('hub.network.loadFailed', {
-          message: err instanceof Error ? err.message : String(err),
+          message: errorMessage(err),
         }),
       );
     }

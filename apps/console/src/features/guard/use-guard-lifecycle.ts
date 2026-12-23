@@ -19,10 +19,7 @@ import {
   type GuardDraft,
 } from './guard-model';
 import { copyText } from '../../shared/presentation';
-
-function errorMessage(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
-}
+import { errorMessage } from '../../shared/error-message';
 
 export interface GuardLifecycle {
   status: GuardStatus | null;

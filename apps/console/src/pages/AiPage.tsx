@@ -1,11 +1,6 @@
-import type {
-  AiPolicy,
-  AiProviderAdmin,
-  AiProviderTestResult,
-  AiReadinessState,
-} from '@mg/shared/contracts';
+import type { AiPolicy, AiProviderAdmin, AiProviderTestResult } from '@mg/shared/contracts';
 import { api, formatTimestamp } from '../api';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import {
   DrawerPresence,
   Badge,
@@ -22,14 +17,18 @@ import {
   type TableColumn,
 } from '@mg/ui';
 import { PROXY_UNAVAILABLE_CODE } from '@mg/shared/contracts';
-import { Bot, FlaskConical, Pencil, Plus, RefreshCw, Settings2, Trash2 } from 'lucide-react';
+import { FlaskConical, Pencil, Plus, RefreshCw, Settings2, Trash2 } from 'lucide-react';
 import { useAiReadiness } from '../features/ai/ai-readiness-context';
 import { providerStatsView } from '../shared/presentation';
 import { AiProviderDrawer } from '../features/ai/AiProviderDrawer';
 import { AiPolicyDrawer } from '../features/ai/AiPolicyDrawer';
 import { AiFailureHistoryPanel } from '../features/ai/AiFailureHistory';
+import { AiAffectedRulesBanner, AiMasterSwitchCard } from '../features/ai/AiOverviewCards';
 import { SystemOnePanel } from '../features/ai/SystemOnePanel';
 import type { TranslateFn } from '@mg/ui';
+import { errorMessage } from '../shared/error-message';
+import { useAsyncResource } from '../shared/use-async-resource';
+import { useConfirmAction } from '../shared/use-confirm-action';
 
 const EXPECTED_JSON = `{
   "shouldNotify": true,
@@ -71,8 +70,6 @@ export function AiPage() {
   const [activeTab, setActiveTab] = useState<string>('nodes');
   const [providers, setProviders] = useState<AiProviderAdmin[]>([]);
   const [masterEnabled, setMasterEnabled] = useState(false);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
   const [switching, setSwitching] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [testingId, setTestingId] = useState<string | null>(null);
@@ -86,55 +83,48 @@ export function AiPage() {
   const [policyOpen, setPolicyOpen] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [editing, setEditing] = useState<AiProviderAdmin | null>(null);
-  const [deleting, setDeleting] = useState<AiProviderAdmin | null>(null);
-  const [deleteBusy, setDeleteBusy] = useState(false);
 
-  const loadProviders = () => {
-    setLoading(true);
-    setError(null);
-    void Promise.all([api.ai.listProviders(), api.ai.getSettings(), api.ai.getPolicy()])
-      .then(([list, settings, policyResponse]) => {
-        setProviders(list.providers);
-        setMasterEnabled(settings.enabled);
-        setPolicy(policyResponse.policy);
-        setPolicyDefaults(policyResponse.defaults);
-      })
-      .catch((err: unknown) =>
-        setError(
-          t('hub.ai.loadFailed', {
-            message: err instanceof Error ? err.message : String(err),
-          }),
-        ),
-      )
-      .finally(() => setLoading(false));
-  };
+  const aiResource = useAsyncResource(
+    async () => {
+      const [list, settings, policyResponse] = await Promise.all([
+        api.ai.listProviders(),
+        api.ai.getSettings(),
+        api.ai.getPolicy(),
+      ]);
+      return { list, settings, policyResponse };
+    },
+    {
+      onSuccess: (snapshot) => {
+        setProviders(snapshot.list.providers);
+        setMasterEnabled(snapshot.settings.enabled);
+        setPolicy(snapshot.policyResponse.policy);
+        setPolicyDefaults(snapshot.policyResponse.defaults);
+      },
+      onError: (err) => t('hub.ai.loadFailed', { message: errorMessage(err) }),
+    },
+  );
 
-  useEffect(() => {
-    let active = true;
-    Promise.all([api.ai.listProviders(), api.ai.getSettings(), api.ai.getPolicy()])
-      .then(([list, settings, policyResponse]) => {
-        if (!active) return;
-        setProviders(list.providers);
-        setMasterEnabled(settings.enabled);
-        setPolicy(policyResponse.policy);
-        setPolicyDefaults(policyResponse.defaults);
-      })
-      .catch((err: unknown) => {
-        if (active) {
-          setError(
-            t('hub.ai.loadFailed', {
-              message: err instanceof Error ? err.message : String(err),
-            }),
-          );
-        }
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, [t]);
+  const reloadResource = aiResource.reload;
+  const loadProviders = useCallback(() => {
+    void reloadResource();
+  }, [reloadResource]);
+  const loading = aiResource.loading;
+  const error = aiResource.error;
+
+  const deleteConfirm = useConfirmAction<AiProviderAdmin>({
+    onConfirm: async (target) => {
+      await api.ai.deleteProvider(target.id);
+      setProviders((prev) => prev.filter((row) => row.id !== target.id));
+      await refreshReadiness();
+      toast.notify({ tone: 'success', title: t('hub.ai.deletedToast') });
+    },
+    onError: (err) => {
+      const msg = errorMessage(err);
+      toast.notify({ tone: 'error', title: msg });
+      return msg;
+    },
+  });
+  const setDeleting = deleteConfirm.request;
 
   const masterInFlightRef = useRef(false);
   const providerBusyRef = useRef(new Set<string>());
@@ -149,7 +139,7 @@ export function AiPage() {
       await refreshReadiness();
       toast.notify({ tone: 'success', title: t('hub.ai.masterUpdated') });
     } catch (err) {
-      toast.notify({ tone: 'error', title: err instanceof Error ? err.message : String(err) });
+      toast.notify({ tone: 'error', title: errorMessage(err) });
     } finally {
       masterInFlightRef.current = false;
       setSwitching(false);
@@ -166,7 +156,7 @@ export function AiPage() {
       await refreshReadiness();
       toast.notify({ tone: 'success', title: t('hub.ai.savedToast') });
     } catch (err) {
-      toast.notify({ tone: 'error', title: err instanceof Error ? err.message : String(err) });
+      toast.notify({ tone: 'error', title: errorMessage(err) });
     } finally {
       providerBusyRef.current.delete(provider.id);
       setBusyId(null);
@@ -196,7 +186,7 @@ export function AiPage() {
           : t('hub.ai.testFailed', { message: failureMessage }),
       });
     } catch (err) {
-      toast.notify({ tone: 'error', title: err instanceof Error ? err.message : String(err) });
+      toast.notify({ tone: 'error', title: errorMessage(err) });
     } finally {
       setTestingId(null);
     }
@@ -213,25 +203,9 @@ export function AiPage() {
         title: t('hub.ai.testAllDone', { tested: response.results.length }),
       });
     } catch (err) {
-      toast.notify({ tone: 'error', title: err instanceof Error ? err.message : String(err) });
+      toast.notify({ tone: 'error', title: errorMessage(err) });
     } finally {
       setTestingAll(false);
-    }
-  };
-
-  const handleDelete = async () => {
-    if (!deleting) return;
-    setDeleteBusy(true);
-    try {
-      await api.ai.deleteProvider(deleting.id);
-      setProviders((prev) => prev.filter((row) => row.id !== deleting.id));
-      await refreshReadiness();
-      toast.notify({ tone: 'success', title: t('hub.ai.deletedToast') });
-      setDeleting(null);
-    } catch (err) {
-      toast.notify({ tone: 'error', title: err instanceof Error ? err.message : String(err) });
-    } finally {
-      setDeleteBusy(false);
     }
   };
 
@@ -622,99 +596,16 @@ export function AiPage() {
       ) : null}
 
       <ConfirmDialog
-        open={deleting !== null}
+        open={deleteConfirm.target !== null}
         onOpenChange={(open) => {
-          if (!open) setDeleting(null);
+          if (!open) deleteConfirm.cancel();
         }}
         title={t('common.action.delete')}
-        description={t('hub.ai.deleteConfirm', { name: deleting?.name ?? '' })}
+        description={t('hub.ai.deleteConfirm', { name: deleteConfirm.target?.name ?? '' })}
         variant="danger"
-        loading={deleteBusy}
-        onConfirm={handleDelete}
+        loading={deleteConfirm.busy}
+        onConfirm={() => void deleteConfirm.confirm()}
       />
     </div>
-  );
-}
-
-function AiAffectedRulesBanner({
-  readiness,
-  providers,
-  testingAll,
-  onTestAll,
-}: {
-  readiness: AiReadinessState;
-  providers: AiProviderAdmin[];
-  testingAll: boolean;
-  onTestAll: () => void;
-}) {
-  const { t } = useI18n();
-  return (
-    <section
-      role="status"
-      className="flex flex-col gap-1.5 rounded-lg border border-warning/40 bg-warning-soft/45 p-3.5 text-xs"
-    >
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="font-semibold text-fg">
-          {t('hub.ai.affectedRulesTitle', { count: readiness.affectedRuleCount })}
-        </span>
-        <Button
-          size="sm"
-          variant="outline"
-          loading={testingAll}
-          disabled={providers.every((p) => !p.enabled)}
-          onClick={onTestAll}
-        >
-          {t('hub.ai.testAll')}
-        </Button>
-      </div>
-      <p className="text-[11px] text-fg-muted">{t('hub.ai.affectedRulesDesc')}</p>
-      <div className="flex flex-wrap gap-1.5 pt-0.5">
-        {readiness.affectedRules.map((rule) => (
-          <Badge key={rule.id} tone="warning">
-            {rule.name}
-          </Badge>
-        ))}
-      </div>
-    </section>
-  );
-}
-
-function AiMasterSwitchCard({
-  masterEnabled,
-  canEnableMaster,
-  switching,
-  onToggle,
-}: {
-  masterEnabled: boolean;
-  canEnableMaster: boolean;
-  switching: boolean;
-  onToggle: (checked: boolean) => void;
-}) {
-  const { t } = useI18n();
-  return (
-    <section className="grid shrink-0 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1.5 rounded-lg border border-border bg-surface p-3.5">
-      <span className="inline-flex size-9 shrink-0 items-center justify-center rounded-md border border-border bg-subtle text-fg-muted sm:row-span-2">
-        <Bot className="size-4" aria-hidden="true" />
-      </span>
-      <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-        <h2 className="text-sm font-semibold text-fg">{t('hub.ai.masterTitle')}</h2>
-        <Badge tone={masterEnabled ? 'success' : 'neutral'} dot>
-          {masterEnabled ? t('hub.overview.aiSwitchOn') : t('hub.overview.aiSwitchOff')}
-        </Badge>
-      </div>
-      <div className="shrink-0 sm:row-span-2 sm:self-center">
-        <Switch
-          checked={masterEnabled}
-          disabled={switching || (!masterEnabled && !canEnableMaster)}
-          onCheckedChange={onToggle}
-          aria-label={t('hub.overview.aiMasterSwitch')}
-        />
-      </div>
-      <p className="col-span-full text-xs text-fg-muted sm:col-span-1 sm:col-start-2">
-        {!masterEnabled && !canEnableMaster
-          ? t('hub.ai.masterBlockedHint')
-          : t('hub.ai.masterHint')}
-      </p>
-    </section>
   );
 }

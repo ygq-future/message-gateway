@@ -5,7 +5,7 @@ import {
   AI_RESPONSE_LANGUAGE_PRESETS,
   PROXY_UNAVAILABLE_CODE,
 } from '@mg/shared/contracts';
-import { useEffect, useMemo, useRef, useState, type SubmitEvent } from 'react';
+import { useMemo, useRef, useState, type SubmitEvent } from 'react';
 import {
   Button,
   FormDrawer,
@@ -31,6 +31,8 @@ import {
   type ProviderDraft,
 } from './ai-provider-model';
 import { ProxyFields } from '../../shared/ProxyFields';
+import { errorMessage } from '../../shared/error-message';
+import { useAsyncResource } from '../../shared/use-async-resource';
 
 const PROVIDER_FORM_ID = 'ai-provider-form';
 
@@ -108,21 +110,15 @@ export function AiProviderDrawer({ open, provider, onOpenChange, onSaved }: AiPr
   const saving = form.submitting;
   const setError = form.setError;
 
-  useEffect(() => {
-    if (!open) return;
-    let active = true;
-    api.settings
-      .get()
-      .then((settings) => {
-        if (active) setGlobalProxyUrl(settings.defaultProxyUrl);
-      })
-      .catch((err: unknown) => {
-        if (active) setError(err instanceof Error ? err.message : String(err));
-      });
-    return () => {
-      active = false;
-    };
-  }, [open, setError]);
+  useAsyncResource(() => api.settings.get(), {
+    enabled: open,
+    onSuccess: (settings) => setGlobalProxyUrl(settings.defaultProxyUrl),
+    onError: (err) => {
+      const msg = errorMessage(err);
+      setError(msg);
+      return msg;
+    },
+  });
 
   const patch = (next: Partial<ProviderDraft>) => setDraft((prev) => ({ ...prev, ...next }));
   const canFetchModels = canFetchProviderModels(draft, provider);
@@ -157,7 +153,7 @@ export function AiProviderDrawer({ open, provider, onOpenChange, onSaved }: AiPr
     } catch (err) {
       setModelsError(
         t('hub.ai.fetchModelsFailed', {
-          message: err instanceof Error ? err.message : String(err),
+          message: errorMessage(err),
         }),
       );
     } finally {

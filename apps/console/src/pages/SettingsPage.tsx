@@ -1,35 +1,29 @@
-import type { HubSettings, GatewaySettings } from '@mg/shared/contracts';
-import { api, formatTimestamp } from '../api';
-import { useEffect, useRef, useState, type SubmitEvent } from 'react';
-import { MIN_ADMIN_PASSWORD_LENGTH } from '@mg/shared/defaults';
+import type { GatewaySettings, HubSettings, ProxyHealthSnapshot } from '@mg/shared/contracts';
+import { DEFAULT_MESSAGE_RETENTION_DAYS, MESSAGE_RETENTION_OPTIONS } from '@mg/shared/contracts';
 import {
-  DEFAULT_MESSAGE_RETENTION_DAYS,
-  MESSAGE_RETENTION_OPTIONS,
-  type BackupProxyTestResponse,
-  type ProxyHealthSnapshot,
-} from '@mg/shared/contracts';
-import {
-  Badge,
   Button,
-  FormField,
-  Input,
   LocaleToggle,
   PageHeader,
   RadioGroup,
-  SecretInput,
   Skeleton,
   Tabs,
   ThemeToggle,
-  useFormSubmission,
   useI18n,
   useToast,
 } from '@mg/ui';
-import { Activity, FlaskConical, KeyRound, Network, Palette, ShieldCheck } from 'lucide-react';
+import { FlaskConical, Palette, ShieldCheck } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { api } from '../api';
 import { useServerEvent } from '../api/events-context';
-import { MailDedupSettings } from '../features/source/MailDedupSettings';
-import { NetworkSettings } from '../features/network/NetworkSettings';
 import { BackupSettings } from '../features/backup/BackupSettings';
+import { NetworkSettings } from '../features/network/NetworkSettings';
 import { TwoFactorSection } from '../features/security/TwoFactorSection';
+import { GatewaySettingsSection } from '../features/settings/GatewaySettingsSection';
+import { GlobalProxySection } from '../features/settings/GlobalProxySection';
+import { PasswordSection } from '../features/settings/PasswordSection';
+import { MailDedupSettings } from '../features/source/MailDedupSettings';
+import { errorMessage } from '../shared/error-message';
+import { useAsyncResource } from '../shared/use-async-resource';
 import { RedactionPage } from './RedactionPage';
 import { isSettingsTab, writeCachedSettingsTab, type SettingsTab } from './settings-tabs';
 
@@ -44,7 +38,7 @@ export function SettingsPage({
   onOpenDryRun?: () => void;
   onSignedOutAll?: () => void;
 } = {}) {
-  const { t, locale } = useI18n();
+  const { t } = useI18n();
   const toast = useToast();
   const [uncontrolledTab, setUncontrolledTab] = useState<SettingsTab>('privacy');
   const activeTab = controlledTab ?? uncontrolledTab;
@@ -54,193 +48,33 @@ export function SettingsPage({
     if (onTabChange) onTabChange(value);
     else setUncontrolledTab(value);
   };
-  const [loading, setLoading] = useState(true);
-  const [settings, setSettings] = useState<HubSettings | null>(null);
-  const [proxyUrl, setProxyUrl] = useState('');
-  const [testingProxy, setTestingProxy] = useState(false);
-  const [proxyProbe, setProxyProbe] = useState<BackupProxyTestResponse | null>(null);
-  const [proxyStatus, setProxyStatus] = useState<ProxyHealthSnapshot | null>(null);
-  const [chatSettings, setChatSettings] = useState<GatewaySettings | null>(null);
-  const [chatQqLimit, setChatQqLimit] = useState('1000');
-  const [chatQqWarning, setChatQqWarning] = useState('800');
-  const [chatHttpTimeout, setChatHttpTimeout] = useState('15000');
+
   const [retentionSaving, setRetentionSaving] = useState(false);
   const retentionInFlightRef = useRef(false);
-  const [currentPassword, setCurrentPassword] = useState('');
-  const [newPassword, setNewPassword] = useState('');
-  const [confirmPassword, setConfirmPassword] = useState('');
 
-  const proxyDirty =
-    settings !== null && (proxyUrl.trim() || null) !== (settings.defaultProxyUrl ?? null);
-  const chatDirty =
-    chatSettings !== null &&
-    (chatQqLimit.trim() !== String(chatSettings.qqDailyQuotaLimit) ||
-      chatQqWarning.trim() !== String(chatSettings.qqDailyQuotaWarningThreshold) ||
-      chatHttpTimeout.trim() !== String(chatSettings.httpTimeoutMs));
-
-  const proxyForm = useFormSubmission<[], void>({
-    isDirty: proxyDirty,
-    allowCleanSubmit: false,
-    onSubmit: async () => {
-      const trimmed = proxyUrl.trim() || null;
-      if (trimmed) {
-        const check = await api.network.testProxy(trimmed);
-        setProxyProbe(check);
-        if (!check.ok) {
-          proxyForm.setError(t('hub.settings.proxySaveWarn', { error: check.error ?? '' }));
-          return;
-        }
-      } else {
-        setProxyProbe(null);
-      }
-      const response = await api.settings.update({ defaultProxyUrl: trimmed });
-      setSettings(response);
-      setProxyUrl(response.defaultProxyUrl ?? '');
-      toast.notify({ tone: 'success', title: t('hub.settings.proxySaved') });
-      const snap = await api.network.getProxyStatus().catch(() => null);
-      if (snap) setProxyStatus(snap);
-    },
+  const hubResource = useAsyncResource<HubSettings>(() => api.settings.get());
+  const proxyStatusResource = useAsyncResource<ProxyHealthSnapshot | null>(() =>
+    api.network.getProxyStatus().catch(() => null),
+  );
+  const chatResource = useAsyncResource<GatewaySettings>(async () => {
+    const res = await api.chat.getSettings();
+    return res.settings;
   });
-
-  const chatForm = useFormSubmission<[], void>({
-    isDirty: chatDirty,
-    allowCleanSubmit: false,
-    onSubmit: async () => {
-      const limit = Number(chatQqLimit.trim());
-      const warning = Number(chatQqWarning.trim());
-      const timeout = Number(chatHttpTimeout.trim());
-      if (!Number.isInteger(limit) || !Number.isInteger(warning) || !Number.isInteger(timeout)) {
-        chatForm.setError(t('gateway.settings.invalidNumber'));
-        return;
-      }
-      if (warning > limit) {
-        chatForm.setError(t('gateway.settings.thresholdError'));
-        return;
-      }
-      const res = await api.chat.updateSettings({
-        qqDailyQuotaLimit: limit,
-        qqDailyQuotaWarningThreshold: warning,
-        httpTimeoutMs: timeout,
-      });
-      setChatSettings(res.settings);
-      setChatQqLimit(String(res.settings.qqDailyQuotaLimit));
-      setChatQqWarning(String(res.settings.qqDailyQuotaWarningThreshold));
-      setChatHttpTimeout(String(res.settings.httpTimeoutMs));
-      toast.notify({ tone: 'success', title: t('gateway.settings.savedToast') });
-    },
-  });
-
-  const passwordForm = useFormSubmission<[], void>({
-    allowCleanSubmit: true,
-    onSubmit: async () => {
-      if (newPassword.length < MIN_ADMIN_PASSWORD_LENGTH) {
-        passwordForm.setError(
-          t('common.auth.passwordTooShort', { minLength: MIN_ADMIN_PASSWORD_LENGTH }),
-        );
-        return;
-      }
-      if (newPassword !== confirmPassword) {
-        passwordForm.setError(t('common.auth.passwordMismatch'));
-        return;
-      }
-      await api.auth.changePassword(currentPassword, newPassword);
-      setCurrentPassword('');
-      setNewPassword('');
-      setConfirmPassword('');
-      toast.notify({ tone: 'success', title: t('hub.settings.passwordChanged') });
-    },
-  });
-
-  const setProxyError = proxyForm.setError;
-  const setChatError = chatForm.setError;
-  const savingProxy = proxyForm.submitting;
-  const proxyError = proxyForm.error;
-  const chatSaving = chatForm.submitting;
-  const chatError = chatForm.error;
-  const changingPassword = passwordForm.submitting;
-  const passwordError = passwordForm.error;
 
   useEffect(() => {
-    let active = true;
-    api.settings
-      .get()
-      .then((response) => {
-        if (!active) return;
-        setSettings(response);
-        setProxyUrl(response.defaultProxyUrl ?? '');
-      })
-      .catch((err: unknown) => {
-        if (active) {
-          toast.notify({
-            tone: 'error',
-            title: t('hub.settings.loadFailed', {
-              message: err instanceof Error ? err.message : String(err),
-            }),
-          });
-        }
-      })
-      .finally(() => {
-        if (active) setLoading(false);
+    if (hubResource.error) {
+      toast.notify({
+        tone: 'error',
+        title: t('hub.settings.loadFailed', { message: hubResource.error }),
       });
-    api.network
-      .getProxyStatus()
-      .then((snap) => {
-        if (active) setProxyStatus(snap);
-      })
-      .catch(() => {
-        // Non-fatal: status badge stays unknown until next probe.
-      });
-    api.chat
-      .getSettings()
-      .then((res) => {
-        if (!active) return;
-        setChatSettings(res.settings);
-        setChatQqLimit(String(res.settings.qqDailyQuotaLimit));
-        setChatQqWarning(String(res.settings.qqDailyQuotaWarningThreshold));
-        setChatHttpTimeout(String(res.settings.httpTimeoutMs));
-      })
-      .catch((err: unknown) => {
-        if (active) setChatError(err instanceof Error ? err.message : String(err));
-      });
-    return () => {
-      active = false;
-    };
-  }, [t, toast, setChatError]);
+    }
+  }, [hubResource.error, t, toast]);
 
   useServerEvent('proxy.status', (event) => {
-    setProxyStatus(event.snapshot);
+    proxyStatusResource.setData(event.snapshot);
   });
 
-  const testGlobalProxy = async () => {
-    const trimmed = proxyUrl.trim();
-    if (!trimmed) return;
-    setProxyError(null);
-    setTestingProxy(true);
-    try {
-      const result = await api.network.testProxy(trimmed);
-      setProxyProbe(result);
-    } catch (err) {
-      setProxyProbe({
-        ok: false,
-        proxyUrl: trimmed,
-        reachable: false,
-        latencyMs: 0,
-        error: err instanceof Error ? err.message : String(err),
-      });
-    } finally {
-      setTestingProxy(false);
-    }
-  };
-
-  const saveProxy = (event: SubmitEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    void proxyForm.submit();
-  };
-
-  const saveChatSettings = (event: SubmitEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    void chatForm.submit();
-  };
+  const settings = hubResource.data ?? null;
 
   const changeRetention = async (
     update: Pick<Parameters<typeof api.settings.update>[0], 'messageRetentionDays'>,
@@ -251,22 +85,17 @@ export function SettingsPage({
     setRetentionSaving(true);
     try {
       const response = await api.settings.update(update);
-      setSettings(response);
+      hubResource.setData(response);
       toast.notify({ tone: 'success', title: t('hub.settings.retentionSaved') });
     } catch (err) {
-      toast.notify({ tone: 'error', title: err instanceof Error ? err.message : String(err) });
+      toast.notify({ tone: 'error', title: errorMessage(err) });
     } finally {
       retentionInFlightRef.current = false;
       setRetentionSaving(false);
     }
   };
 
-  const changePassword = (event: SubmitEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    void passwordForm.submit();
-  };
-
-  if (loading) {
+  if (hubResource.loading) {
     return (
       <div className="flex max-w-3xl flex-col gap-4">
         <PageHeader title={t('hub.settings.title')} />
@@ -342,192 +171,17 @@ export function SettingsPage({
             content: (
               <div className="flex flex-col gap-4">
                 <NetworkSettings />
-
-                <section className="flex flex-col gap-3 rounded-lg border border-border bg-surface p-4">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      <Network className="size-4 text-fg-muted" aria-hidden="true" />
-                      <h2 className="text-sm font-semibold text-fg">
-                        {t('hub.settings.proxyTitle')}
-                      </h2>
-                    </div>
-                    {(() => {
-                      const activeUrl = settings?.defaultProxyUrl;
-                      if (!activeUrl) {
-                        return <Badge tone="neutral">{t('hub.settings.proxyDirect')}</Badge>;
-                      }
-                      const entry = proxyStatus?.entries.find((e) => e.proxyUrl === activeUrl);
-                      if (!entry || entry.state === 'unknown') {
-                        return <Badge tone="neutral">{t('hub.settings.proxyUnknown')}</Badge>;
-                      }
-                      return (
-                        <Badge tone={entry.state === 'healthy' ? 'success' : 'danger'} dot>
-                          {entry.state === 'healthy'
-                            ? t('hub.settings.proxyHealthy', { latencyMs: entry.latencyMs })
-                            : t('hub.settings.proxyUnhealthy', { error: entry.error ?? '' })}
-                        </Badge>
-                      );
-                    })()}
-                  </div>
-                  <p className="text-xs text-fg-muted">{t('hub.settings.proxyDesc')}</p>
-                  <form
-                    className="flex flex-col gap-3"
-                    onSubmit={(event) => {
-                      void saveProxy(event);
-                    }}
-                  >
-                    <FormField
-                      label={t('hub.settings.proxyUrl')}
-                      hint={t('hub.settings.proxyHint')}
-                    >
-                      {({ id, describedBy }) => (
-                        <div className="flex items-center gap-2">
-                          <Input
-                            id={id}
-                            type="url"
-                            aria-describedby={describedBy}
-                            value={proxyUrl}
-                            onChange={(event) => {
-                              setProxyUrl(event.target.value);
-                              setProxyProbe(null);
-                            }}
-                            placeholder={t('hub.settings.proxyUrlPlaceholder')}
-                            autoCorrect="off"
-                            autoCapitalize="none"
-                            spellCheck={false}
-                            className="min-w-0 flex-1 font-mono"
-                          />
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="outline"
-                            loading={testingProxy}
-                            disabled={!proxyUrl.trim() || savingProxy}
-                            leadingIcon={<Activity className="size-3.5" />}
-                            onClick={() => void testGlobalProxy()}
-                          >
-                            {t('hub.settings.proxyTest')}
-                          </Button>
-                        </div>
-                      )}
-                    </FormField>
-                    {proxyProbe ? (
-                      <p
-                        role="status"
-                        className={proxyProbe.ok ? 'text-xs text-success' : 'text-xs text-danger'}
-                      >
-                        {proxyProbe.ok
-                          ? t('hub.settings.proxyHealthy', { latencyMs: proxyProbe.latencyMs })
-                          : t('hub.settings.proxyUnhealthy', { error: proxyProbe.error ?? '' })}
-                      </p>
-                    ) : null}
-                    {proxyStatus?.checkedAt ? (
-                      <p className="text-[11px] text-fg-muted">
-                        {t('hub.settings.proxyLastChecked', {
-                          time: formatTimestamp(proxyStatus.checkedAt, locale),
-                        })}
-                      </p>
-                    ) : null}
-                    {proxyStatus?.lastAlert ? (
-                      <p className="text-[11px] text-fg-muted">
-                        {t(
-                          proxyStatus.lastAlert.usedDirectFallback
-                            ? 'hub.settings.proxyLastAlertDirect'
-                            : 'hub.settings.proxyLastAlert',
-                          {
-                            title: proxyStatus.lastAlert.title,
-                            ok: proxyStatus.lastAlert.deliveredCount,
-                            fail: proxyStatus.lastAlert.failedCount,
-                          },
-                        )}
-                      </p>
-                    ) : null}
-                    {proxyError ? (
-                      <p role="alert" className="text-xs text-danger">
-                        {proxyError}
-                      </p>
-                    ) : null}
-                    <div>
-                      <Button
-                        type="submit"
-                        size="sm"
-                        loading={savingProxy}
-                        disabled={!proxyForm.canSubmit}
-                      >
-                        {t('hub.settings.proxySave')}
-                      </Button>
-                    </div>
-                  </form>
-                </section>
-
-                <section className="flex flex-col gap-3 rounded-lg border border-border bg-surface p-4">
-                  <div className="flex items-center gap-2">
-                    <Network className="size-4 text-fg-muted" aria-hidden="true" />
-                    <h2 className="text-sm font-semibold text-fg">
-                      {t('gateway.settings.networkSection')}
-                    </h2>
-                  </div>
-                  <form
-                    className="flex flex-col gap-3"
-                    onSubmit={(event) => {
-                      void saveChatSettings(event);
-                    }}
-                  >
-                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                      <FormField label={t('gateway.settings.field.qqDailyLimit')} required>
-                        {({ id }) => (
-                          <Input
-                            id={id}
-                            type="numeric"
-                            mono
-                            value={chatQqLimit}
-                            onChange={(event) => setChatQqLimit(event.target.value)}
-                            disabled={!chatSettings}
-                          />
-                        )}
-                      </FormField>
-                      <FormField label={t('gateway.settings.field.qqWarningThreshold')} required>
-                        {({ id }) => (
-                          <Input
-                            id={id}
-                            type="numeric"
-                            mono
-                            value={chatQqWarning}
-                            onChange={(event) => setChatQqWarning(event.target.value)}
-                            disabled={!chatSettings}
-                          />
-                        )}
-                      </FormField>
-                      <FormField label={t('gateway.settings.field.httpTimeoutMs')} required>
-                        {({ id }) => (
-                          <Input
-                            id={id}
-                            type="numeric"
-                            mono
-                            value={chatHttpTimeout}
-                            onChange={(event) => setChatHttpTimeout(event.target.value)}
-                            disabled={!chatSettings}
-                          />
-                        )}
-                      </FormField>
-                    </div>
-                    {chatError ? (
-                      <p role="alert" className="text-xs text-danger">
-                        {chatError}
-                      </p>
-                    ) : null}
-                    <div>
-                      <Button
-                        type="submit"
-                        size="sm"
-                        loading={chatSaving}
-                        disabled={!chatSettings || !chatForm.canSubmit}
-                      >
-                        {t('common.action.save')}
-                      </Button>
-                    </div>
-                  </form>
-                </section>
+                <GlobalProxySection
+                  settings={settings}
+                  proxyStatus={proxyStatusResource.data ?? null}
+                  onSettingsChange={hubResource.setData}
+                  onProxyStatusChange={proxyStatusResource.setData}
+                />
+                <GatewaySettingsSection
+                  settings={chatResource.data ?? null}
+                  initialError={chatResource.error}
+                  onSettingsChange={chatResource.setData}
+                />
               </div>
             ),
           },
@@ -536,69 +190,7 @@ export function SettingsPage({
             label: t('hub.settings.tab.account'),
             content: (
               <div className="flex flex-col gap-4">
-                <section className="flex flex-col gap-3 rounded-lg border border-border bg-surface p-4">
-                  <div className="flex items-center gap-2">
-                    <KeyRound className="size-4 text-fg-muted" aria-hidden="true" />
-                    <h2 className="text-sm font-semibold text-fg">
-                      {t('hub.settings.securityTitle')}
-                    </h2>
-                  </div>
-                  <p className="text-xs text-fg-muted">{t('hub.settings.securityDesc')}</p>
-                  <form
-                    className="flex flex-col gap-3"
-                    onSubmit={(event) => {
-                      void changePassword(event);
-                    }}
-                  >
-                    <FormField label={t('hub.settings.currentPassword')} required>
-                      {({ id }) => (
-                        <SecretInput
-                          id={id}
-                          allowPasswordManager
-                          autoComplete="current-password"
-                          value={currentPassword}
-                          onChange={(event) => setCurrentPassword(event.target.value)}
-                        />
-                      )}
-                    </FormField>
-                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                      <FormField label={t('hub.settings.newPassword')} required>
-                        {({ id }) => (
-                          <SecretInput
-                            id={id}
-                            allowPasswordManager
-                            autoComplete="new-password"
-                            value={newPassword}
-                            minLength={MIN_ADMIN_PASSWORD_LENGTH}
-                            onChange={(event) => setNewPassword(event.target.value)}
-                          />
-                        )}
-                      </FormField>
-                      <FormField label={t('hub.settings.confirmPassword')} required>
-                        {({ id }) => (
-                          <SecretInput
-                            id={id}
-                            allowPasswordManager
-                            autoComplete="new-password"
-                            value={confirmPassword}
-                            onChange={(event) => setConfirmPassword(event.target.value)}
-                          />
-                        )}
-                      </FormField>
-                    </div>
-                    {passwordError ? (
-                      <p role="alert" className="text-xs text-danger">
-                        {passwordError}
-                      </p>
-                    ) : null}
-                    <div>
-                      <Button type="submit" size="sm" loading={changingPassword}>
-                        {t('hub.settings.changePassword')}
-                      </Button>
-                    </div>
-                  </form>
-                </section>
-
+                <PasswordSection />
                 <TwoFactorSection onSignedOutAll={onSignedOutAll} />
               </div>
             ),

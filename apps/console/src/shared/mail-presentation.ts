@@ -16,6 +16,7 @@ import { drawerDraftsEqual } from '@mg/ui';
 import type { TranslateFn, TranslationKey } from '@mg/ui';
 import { MAIL_ACCOUNT_DEFAULTS, MAIL_ACCOUNT_LIMITS } from '@mg/shared/defaults';
 import { normalizeHttpProxyUrl } from '@mg/shared/proxy';
+import { errorMessage } from './error-message';
 
 export interface AccountFormState {
   name: string;
@@ -312,7 +313,7 @@ export function imapFailureText(t: TranslateFn, err: unknown): string {
   const code = err instanceof HubApiError ? err.code : undefined;
   const key = code ? IMAP_FAILURE_KEYS[code] : undefined;
   if (key) return t(key);
-  return err instanceof Error ? err.message : String(err);
+  return errorMessage(err);
 }
 
 export function localizedImapError(

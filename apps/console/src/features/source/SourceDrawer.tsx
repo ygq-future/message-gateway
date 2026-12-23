@@ -34,6 +34,7 @@ import {
   shoutrrrUrl,
   type SourceDraft,
 } from './model';
+import { errorMessage } from '../../shared/error-message';
 
 const SOURCE_FORM_ID = 'source-drawer-form';
 
@@ -298,7 +299,7 @@ export function SourceDrawer({
         const issue = err.issues[0];
         return issue ? `${err.message}: ${issue.path} ${issue.message}` : err.message;
       }
-      return err instanceof Error ? err.message : String(err);
+      return errorMessage(err);
     },
   });
   const saving = form.submitting;

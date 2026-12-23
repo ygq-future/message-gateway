@@ -23,7 +23,11 @@ import { RedactionPage } from '../src/pages/RedactionPage';
 import { RoutingPage } from '../src/pages/RoutingPage';
 import { SettingsPage } from '../src/pages/SettingsPage';
 import { downloadPercent, formatBytes } from '../src/features/guard/guard-model';
-import { RecentMessageRow, RecentMessagesSection, SourcesPage } from '../src/pages/SourcesPage';
+import {
+  RecentMessageRow,
+  RecentMessagesSection,
+} from '../src/features/source/RecentMessagesSection';
+import { SourcesPage } from '../src/pages/SourcesPage';
 import {
   aiTokenTotal,
   auditMessageDisplay,

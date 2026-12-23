@@ -13,6 +13,7 @@ import {
 } from '../features/routing/selection';
 import { RuleCard } from '../features/routing/RuleCard';
 import { useEffect, useRef, useState } from 'react';
+import { useAsyncResource } from '../shared/use-async-resource';
 import {
   DrawerPresence,
   AutoHeight,
@@ -33,6 +34,8 @@ import { AiDisabledNotice } from '../features/ai/ai-readiness';
 import { useAiReadiness } from '../features/ai/ai-readiness-context';
 import { RoutingRuleDrawer } from '../features/routing/RoutingRuleDrawer';
 import { channelSyncNotice, countUpgradableRules } from '../features/routing/model';
+import { errorMessage } from '../shared/error-message';
+import { useConfirmAction } from '../shared/use-confirm-action';
 
 const PUSH_LOCALE_OPTIONS: ReadonlyArray<{ value: RoutingPushLocale; label: string }> = [
   { value: 'zh-CN', label: '简体中文' },
@@ -73,11 +76,9 @@ export function RoutingPage() {
   const [sources, setSources] = useState<AdminSource[]>([]);
   const [stale, setStale] = useState(false);
   const [syncError, setSyncError] = useState<string | undefined>(undefined);
-  const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [upgrading, setUpgrading] = useState(false);
   const [pushLocale, setPushLocale] = useState<RoutingPushLocale>('zh-CN');
-  const [error, setError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [drawer, setDrawer] = useState<RoutingDeepLink | { kind: 'new' } | null>(
     readRoutingDeepLink,
@@ -85,39 +86,36 @@ export function RoutingPage() {
   const editing =
     drawer?.kind === 'rule' ? (rules.find((rule) => rule.id === drawer.ruleId) ?? null) : null;
   const prefillSourceRef = drawer?.kind === 'source' ? drawer.sourceRef : null;
-  const drawerOpen = drawer !== null && !loading && (drawer.kind !== 'rule' || editing !== null);
-  const [deleting, setDeleting] = useState<RoutingRule | null>(null);
-  const [deleteBusy, setDeleteBusy] = useState(false);
+  const deleteConfirm = useConfirmAction<RoutingRule>({
+    onConfirm: async (target) => {
+      await api.routing.deleteRule(target.id);
+      setRules((prev) => prev.filter((row) => row.id !== target.id));
+      toast.notify({ tone: 'success', title: t('hub.routing.deletedToast') });
+    },
+    onError: (err) => {
+      const msg = errorMessage(err);
+      toast.notify({ tone: 'error', title: msg });
+      return msg;
+    },
+  });
+  const setDeleting = deleteConfirm.request;
   const [upgradeConfirm, setUpgradeConfirm] = useState(false);
-  useEffect(() => {
-    let active = true;
-    loadRoutingPage(false)
-      .then(({ list, sync, mailboxDiscovery, sourceList, pushCopy }) => {
-        if (!active) return;
-        setRules(list.rules);
-        setChannels(sync.destinations);
-        setStale(sync.stale);
-        setSyncError(sync.stale ? sync.error : undefined);
-        setMailboxes(mailboxDiscovery.mailboxes);
-        setSources(sourceList.sources);
-        setPushLocale(pushCopy.pushLocale);
-      })
-      .catch((err: unknown) => {
-        if (active) {
-          setError(
-            t('hub.routing.loadFailed', {
-              message: err instanceof Error ? err.message : String(err),
-            }),
-          );
-        }
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, [t]);
+  const routingResource = useAsyncResource(() => loadRoutingPage(false), {
+    onSuccess: ({ list, sync, mailboxDiscovery, sourceList, pushCopy }) => {
+      setRules(list.rules);
+      setChannels(sync.destinations);
+      setStale(sync.stale);
+      setSyncError(sync.stale ? sync.error : undefined);
+      setMailboxes(mailboxDiscovery.mailboxes);
+      setSources(sourceList.sources);
+      setPushLocale(pushCopy.pushLocale);
+    },
+    onError: (err) => t('hub.routing.loadFailed', { message: errorMessage(err) }),
+  });
+  const loading = routingResource.loading;
+  const error = routingResource.error;
+  const setError = routingResource.setError;
+  const drawerOpen = drawer !== null && !loading && (drawer.kind !== 'rule' || editing !== null);
 
   function closeDrawer() {
     clearRoutingDeepLinkFromUrl();
@@ -156,7 +154,7 @@ export function RoutingPage() {
         toast.notify({ tone: 'success', title: t('hub.routing.refreshed') });
       }
     } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
+      const message = errorMessage(err);
       setError(
         t('hub.routing.loadFailed', {
           message,
@@ -184,7 +182,7 @@ export function RoutingPage() {
       setRules((prev) => prev.map((row) => (row.id === rule.id ? response.rule : row)));
       toast.notify({ tone: 'success', title: t('hub.routing.toggleToast') });
     } catch (err) {
-      toast.notify({ tone: 'error', title: err instanceof Error ? err.message : String(err) });
+      toast.notify({ tone: 'error', title: errorMessage(err) });
     } finally {
       ruleBusyRef.current.delete(rule.id);
       setBusyId(null);
@@ -212,26 +210,11 @@ export function RoutingPage() {
       toast.notify({
         tone: 'error',
         title: t('hub.routing.reorderFailed', {
-          message: err instanceof Error ? err.message : String(err),
+          message: errorMessage(err),
         }),
       });
     } finally {
       moveInFlightRef.current = false;
-    }
-  };
-
-  const handleDelete = async () => {
-    if (!deleting) return;
-    setDeleteBusy(true);
-    try {
-      await api.routing.deleteRule(deleting.id);
-      setRules((prev) => prev.filter((row) => row.id !== deleting.id));
-      toast.notify({ tone: 'success', title: t('hub.routing.deletedToast') });
-      setDeleting(null);
-    } catch (err) {
-      toast.notify({ tone: 'error', title: err instanceof Error ? err.message : String(err) });
-    } finally {
-      setDeleteBusy(false);
     }
   };
 
@@ -252,7 +235,7 @@ export function RoutingPage() {
       toast.notify({
         tone: 'error',
         title: t('hub.routing.upgradeDefaultsFailed', {
-          message: err instanceof Error ? err.message : String(err),
+          message: errorMessage(err),
         }),
       });
     } finally {
@@ -274,7 +257,7 @@ export function RoutingPage() {
       toast.notify({
         tone: 'error',
         title: t('hub.routing.pushLocale.failed', {
-          message: err instanceof Error ? err.message : String(err),
+          message: errorMessage(err),
         }),
       });
     } finally {
@@ -485,15 +468,15 @@ export function RoutingPage() {
       </DrawerPresence>
 
       <ConfirmDialog
-        open={deleting !== null}
+        open={deleteConfirm.target !== null}
         onOpenChange={(open) => {
-          if (!open) setDeleting(null);
+          if (!open) deleteConfirm.cancel();
         }}
         title={t('common.action.delete')}
-        description={t('hub.routing.deleteConfirm', { name: deleting?.name ?? '' })}
+        description={t('hub.routing.deleteConfirm', { name: deleteConfirm.target?.name ?? '' })}
         variant="danger"
-        loading={deleteBusy}
-        onConfirm={handleDelete}
+        loading={deleteConfirm.busy}
+        onConfirm={() => void deleteConfirm.confirm()}
       />
 
       <ConfirmDialog

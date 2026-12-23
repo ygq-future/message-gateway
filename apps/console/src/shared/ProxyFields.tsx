@@ -1,11 +1,12 @@
 import { api } from '../api';
-import { useEffect, useState } from 'react';
 import type { ProxyMode } from '@mg/shared';
-import type { BackupProxyTestResponse, ProxyStatusEntry } from '@mg/shared/contracts';
+import type { ProxyStatusEntry } from '@mg/shared/contracts';
 import { redactProxyCredentials } from '@mg/shared/proxy';
 import { Badge, Button, FormField, Input, RadioGroup, useI18n } from '@mg/ui';
 import { Activity } from 'lucide-react';
 import { useServerEvent } from '../api/events-context';
+import { useAsyncResource } from './use-async-resource';
+import { useProxyProbe } from './use-proxy-probe';
 
 interface ProxyFieldsProps {
   mode: ProxyMode;
@@ -26,31 +27,20 @@ export function ProxyFields({
 }: ProxyFieldsProps) {
   const { t } = useI18n();
   const label = t('gateway.providers.field.proxyMode');
-  const [testing, setTesting] = useState(false);
-  const [testResult, setTestResult] = useState<{
-    testedUrl: string;
-    result: BackupProxyTestResponse;
-  } | null>(null);
-  const [globalEntry, setGlobalEntry] = useState<ProxyStatusEntry | null>(null);
+  const proxyProbe = useProxyProbe();
 
   const redactedGlobalUrl = globalUrl ? redactProxyCredentials(globalUrl) : null;
 
-  useEffect(() => {
-    if (mode !== 'inherit' || !redactedGlobalUrl) return;
-    let active = true;
-    api.network
-      .getProxyStatus()
-      .then((snap) => {
-        if (!active) return;
-        setGlobalEntry(snap.entries.find((e) => e.proxyUrl === redactedGlobalUrl) ?? null);
-      })
-      .catch(() => {
-        if (active) setGlobalEntry(null);
-      });
-    return () => {
-      active = false;
-    };
-  }, [mode, redactedGlobalUrl]);
+  const { data: globalEntry, setData: setGlobalEntry } = useAsyncResource<ProxyStatusEntry | null>(
+    async () => {
+      const snap = await api.network.getProxyStatus();
+      return snap.entries.find((e) => e.proxyUrl === redactedGlobalUrl) ?? null;
+    },
+    {
+      enabled: mode === 'inherit' && Boolean(redactedGlobalUrl),
+      key: redactedGlobalUrl,
+    },
+  );
 
   useServerEvent('proxy.status', (event) => {
     if (mode !== 'inherit' || !redactedGlobalUrl) return;
@@ -62,30 +52,7 @@ export function ProxyFields({
       ? globalEntry
       : null;
 
-  const runTest = async () => {
-    const trimmed = url.trim();
-    if (!trimmed) return;
-    setTesting(true);
-    try {
-      const result = await api.network.testProxy(trimmed);
-      setTestResult({ testedUrl: trimmed, result });
-    } catch (err) {
-      setTestResult({
-        testedUrl: trimmed,
-        result: {
-          ok: false,
-          proxyUrl: trimmed,
-          reachable: false,
-          latencyMs: 0,
-          error: err instanceof Error ? err.message : String(err),
-        },
-      });
-    } finally {
-      setTesting(false);
-    }
-  };
-
-  const activeResult = testResult?.testedUrl === url.trim() ? testResult.result : null;
+  const activeResult = proxyProbe.resultFor(url);
 
   return (
     <div className="flex flex-col gap-2">
@@ -143,10 +110,10 @@ export function ProxyFields({
                   type="button"
                   size="sm"
                   variant="outline"
-                  loading={testing}
+                  loading={proxyProbe.testing}
                   disabled={!url.trim()}
                   leadingIcon={<Activity className="size-3.5" />}
-                  onClick={() => void runTest()}
+                  onClick={() => void proxyProbe.probe(url)}
                 >
                   {t('gateway.providers.action.testProxy')}
                 </Button>

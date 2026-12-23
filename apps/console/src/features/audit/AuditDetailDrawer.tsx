@@ -4,21 +4,15 @@ import { useEffect, useRef, useState } from 'react';
 import { Button, ConfirmDialog, Drawer, useI18n, useToast } from '@mg/ui';
 import { useServerEvent, useServerReconnect } from '../../api/events-context';
 import { AuditDetailContent } from './AuditDetailSections';
-import {
-  messageDetailTitle,
-  type AuditDetailResponse,
-  type DetailTarget,
-} from './audit-detail-model';
+import { messageDetailTitle, type DetailTarget } from './audit-detail-model';
+import { errorMessage } from '../../shared/error-message';
+import { useAsyncResource } from '../../shared/use-async-resource';
 export interface AuditDetailDrawerProps {
   group: MessageDeliveryGroup;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onImport: (auditId: string) => void;
   onRefresh: () => void;
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 export function AuditDetailDrawer({
@@ -31,10 +25,6 @@ export function AuditDetailDrawer({
   const { t } = useI18n();
   const toast = useToast();
   const auditId = group.audit?.id ?? null;
-
-  const [detail, setDetail] = useState<AuditDetailResponse | null>(null);
-  const [loadingAudit, setLoadingAudit] = useState(Boolean(auditId));
-  const [error, setError] = useState<string | null>(null);
   const [revealOriginal, setRevealOriginal] = useState(false);
   const [retryingId, setRetryingId] = useState<string | null>(null);
   const [mailBusy, setMailBusy] = useState<'retry' | 'purge' | null>(null);
@@ -61,26 +51,14 @@ export function AuditDetailDrawer({
   useServerEvent('outbox.changed', scheduleDetailRefresh, Boolean(open && auditId));
   useServerReconnect(scheduleDetailRefresh, Boolean(open && auditId));
 
-  useEffect(() => {
-    if (!auditId) return;
-    let active = true;
-    void api.audits
-      .get(auditId)
-      .then((response) => {
-        if (!active) return;
-        setDetail(response);
-        setError(null);
-      })
-      .catch((err: unknown) => {
-        if (active) setError(t('hub.audits.detailLoadFailed', { message: errorMessage(err) }));
-      })
-      .finally(() => {
-        if (active) setLoadingAudit(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, [auditId, revision, t]);
+  const detailResource = useAsyncResource(() => api.audits.get(auditId ?? ''), {
+    enabled: Boolean(auditId),
+    key: `${auditId ?? ''}|${revision}`,
+    onError: (err) => t('hub.audits.detailLoadFailed', { message: errorMessage(err) }),
+  });
+  const detail = detailResource.data ?? null;
+  const loadingAudit = detailResource.loading;
+  const error = detailResource.error;
 
   const handleRetryTarget = async (target: DetailTarget) => {
     if (!isRedrivableDelivery(target.status)) return;

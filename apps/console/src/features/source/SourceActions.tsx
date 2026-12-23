@@ -5,6 +5,7 @@ import { Button, useFormSubmission, useI18n, useToast } from '@mg/ui';
 import { Copy, Power, PowerOff, QrCode, RefreshCw, RotateCcw } from 'lucide-react';
 import { copyText, publicHookUrl } from '../../shared/presentation';
 import type { ActionMenuItem } from './action-menu-model';
+import { errorMessage } from '../../shared/error-message';
 
 type SourceItem = { mail: MailAccount; hook: null } | { mail: null; hook: AdminSource };
 export function SourceActions({
@@ -33,7 +34,7 @@ export function SourceActions({
       toast.notify({ tone: 'success', title: t('hub.sources.mailbox.pollBtn') });
     },
     onError: (err) => {
-      toast.notify({ tone: 'error', title: err instanceof Error ? err.message : String(err) });
+      toast.notify({ tone: 'error', title: errorMessage(err) });
       return null;
     },
   });
@@ -47,7 +48,7 @@ export function SourceActions({
       toast.notify({ tone: 'success', title: t('hub.sources.toggleToast') });
     },
     onError: (err) => {
-      toast.notify({ tone: 'error', title: err instanceof Error ? err.message : String(err) });
+      toast.notify({ tone: 'error', title: errorMessage(err) });
       return null;
     },
   });

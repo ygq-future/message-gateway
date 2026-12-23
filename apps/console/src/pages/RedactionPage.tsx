@@ -20,7 +20,10 @@ import { Plus, RefreshCw } from 'lucide-react';
 import { ListPresence, ListItem } from '@mg/ui';
 import { placeholderSegments } from '../shared/presentation';
 import { RedactionRuleDrawer } from '../features/redaction/RedactionRuleDrawer';
-import { GuardCard } from '../features/guard/GuardCard';
+import { GuardCard } from '../features/guard/GuardCardView';
+import { errorMessage } from '../shared/error-message';
+import { useAsyncResource } from '../shared/use-async-resource';
+import { useConfirmAction } from '../shared/use-confirm-action';
 
 const CATEGORIES: ReadonlyArray<RedactionCategory> = ['gitleaks', 'cn_privacy', 'custom'];
 
@@ -28,13 +31,9 @@ export function RedactionPage({ embedded = false }: { embedded?: boolean } = {})
   const { t } = useI18n();
   const toast = useToast();
   const [rules, setRules] = useState<RedactionRule[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [editing, setEditing] = useState<RedactionRule | null>(null);
-  const [deleting, setDeleting] = useState<RedactionRule | null>(null);
-  const [deleteBusy, setDeleteBusy] = useState(false);
 
   const [sample, setSample] = useState('');
   const [testing, setTesting] = useState(false);
@@ -43,29 +42,12 @@ export function RedactionPage({ embedded = false }: { embedded?: boolean } = {})
   const [testError, setTestError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<string>('gitleaks');
 
-  useEffect(() => {
-    let active = true;
-    api.redaction
-      .listRules()
-      .then((response) => {
-        if (active) setRules(response.rules);
-      })
-      .catch((err: unknown) => {
-        if (active) {
-          setError(
-            t('hub.redaction.loadFailed', {
-              message: err instanceof Error ? err.message : String(err),
-            }),
-          );
-        }
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, [t]);
+  const rulesResource = useAsyncResource(() => api.redaction.listRules(), {
+    onSuccess: (response) => setRules(response.rules),
+    onError: (err) => t('hub.redaction.loadFailed', { message: errorMessage(err) }),
+  });
+  const loading = rulesResource.loading;
+  const error = rulesResource.error;
 
   useEffect(() => {
     if (sample.trim().length === 0) return;
@@ -85,7 +67,7 @@ export function RedactionPage({ embedded = false }: { embedded?: boolean } = {})
           if (active) {
             setTestError(
               t('hub.redaction.tester.error', {
-                message: err instanceof Error ? err.message : String(err),
+                message: errorMessage(err),
               }),
             );
           }
@@ -111,7 +93,7 @@ export function RedactionPage({ embedded = false }: { embedded?: boolean } = {})
       setRules((prev) => prev.map((row) => (row.id === rule.id ? response.rule : row)));
       toast.notify({ tone: 'success', title: t('hub.redaction.toggleToast') });
     } catch (err) {
-      toast.notify({ tone: 'error', title: err instanceof Error ? err.message : String(err) });
+      toast.notify({ tone: 'error', title: errorMessage(err) });
     } finally {
       ruleBusyRef.current.delete(rule.id);
       setBusyId(null);
@@ -127,12 +109,18 @@ export function RedactionPage({ embedded = false }: { embedded?: boolean } = {})
       setRules((prev) => prev.filter((row) => row.id !== rule.id));
       toast.notify({ tone: 'success', title: t('hub.redaction.deletedToast') });
     } catch (err) {
-      toast.notify({ tone: 'error', title: err instanceof Error ? err.message : String(err) });
+      toast.notify({ tone: 'error', title: errorMessage(err) });
     } finally {
       ruleBusyRef.current.delete(rule.id);
       setBusyId(null);
     }
   };
+
+  const deleteConfirm = useConfirmAction<RedactionRule>({
+    closeOnError: true,
+    onConfirm: (rule) => deleteRule(rule),
+  });
+  const setDeleting = deleteConfirm.request;
 
   const groupTitle: Record<RedactionCategory, string> = {
     gitleaks: t('hub.redaction.group.gitleaks'),
@@ -239,21 +227,7 @@ export function RedactionPage({ embedded = false }: { embedded?: boolean } = {})
     );
   };
 
-  const refreshRules = () => {
-    setLoading(true);
-    setError(null);
-    void api.redaction
-      .listRules()
-      .then((response) => setRules(response.rules))
-      .catch((err: unknown) =>
-        setError(
-          t('hub.redaction.loadFailed', {
-            message: err instanceof Error ? err.message : String(err),
-          }),
-        ),
-      )
-      .finally(() => setLoading(false));
-  };
+  const refreshRules = () => void rulesResource.reload();
 
   return (
     <div className="flex flex-col gap-4">
@@ -407,21 +381,15 @@ export function RedactionPage({ embedded = false }: { embedded?: boolean } = {})
       </DrawerPresence>
 
       <ConfirmDialog
-        open={deleting !== null}
+        open={deleteConfirm.target !== null}
         onOpenChange={(open) => {
-          if (!open) setDeleting(null);
+          if (!open) deleteConfirm.cancel();
         }}
         title={t('common.action.delete')}
-        description={t('hub.redaction.deleteConfirm', { name: deleting?.name ?? '' })}
+        description={t('hub.redaction.deleteConfirm', { name: deleteConfirm.target?.name ?? '' })}
         variant="danger"
-        loading={deleteBusy}
-        onConfirm={async () => {
-          if (!deleting) return;
-          setDeleteBusy(true);
-          await deleteRule(deleting);
-          setDeleteBusy(false);
-          setDeleting(null);
-        }}
+        loading={deleteConfirm.busy}
+        onConfirm={() => void deleteConfirm.confirm()}
       />
     </div>
   );

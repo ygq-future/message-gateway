@@ -4,10 +4,7 @@ import { Badge, Button, FormField, Textarea, useI18n } from '@mg/ui';
 import { GUARD_TEST_LIMIT } from '@mg/shared/contracts';
 import type { GuardTestResult } from '@mg/shared/contracts';
 import { INITIAL_GUARD_TEST_STATE, guardTestReducer } from './guard-model';
-
-function errorMessage(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
-}
+import { errorMessage } from '../../shared/error-message';
 
 export interface GuardTestPanelViewProps {
   value: string;
