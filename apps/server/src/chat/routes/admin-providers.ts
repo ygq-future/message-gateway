@@ -13,6 +13,7 @@ import {
 import { and, asc, eq, sql } from 'drizzle-orm';
 import type { Hono } from 'hono';
 import { z } from 'zod';
+import { PROXY_UNAVAILABLE_CODE } from '@mg/shared/contracts';
 import { PAYLOAD_LIMITS, RECORD_DEFAULTS } from '../defaults';
 import { channelBindings, providerAccounts } from '../db';
 import {
@@ -201,6 +202,20 @@ export function registerAdminProviderRoutes(app: Hono, runtime: ChatGatewayRunti
         400,
       );
     }
+    if (proxy.proxyMode === 'custom' && proxy.proxyUrl && runtime.checkCustomProxy) {
+      const check = await runtime.checkCustomProxy(proxy.proxyUrl);
+      if (!check.ok) {
+        return c.json(
+          {
+            ok: false,
+            code: PROXY_UNAVAILABLE_CODE,
+            error: `自定义代理不可用，无法添加：${check.error}`,
+            proxyError: check.error,
+          },
+          400,
+        );
+      }
+    }
 
     const id = randomUUID();
     const nowIso = new Date(runtime.now()).toISOString();
@@ -336,6 +351,29 @@ export function registerAdminProviderRoutes(app: Hono, runtime: ChatGatewayRunti
         { ok: false, error: proxy.error, issues: [{ path: 'proxyUrl', message: proxy.error }] },
         400,
       );
+    }
+    const touchesProxy = patch.proxyMode !== undefined || patch.proxyUrl !== undefined;
+    const enabling = patch.enabled === true;
+    const disablingOnly = patch.enabled === false && !touchesProxy && existing.enabled;
+    if (
+      !disablingOnly &&
+      (touchesProxy || enabling) &&
+      proxy.proxyMode === 'custom' &&
+      proxy.proxyUrl &&
+      runtime.checkCustomProxy
+    ) {
+      const check = await runtime.checkCustomProxy(proxy.proxyUrl);
+      if (!check.ok) {
+        return c.json(
+          {
+            ok: false,
+            code: PROXY_UNAVAILABLE_CODE,
+            error: `自定义代理不可用，无法保存：${check.error}`,
+            proxyError: check.error,
+          },
+          400,
+        );
+      }
     }
     const nowIso = new Date(runtime.now()).toISOString();
 

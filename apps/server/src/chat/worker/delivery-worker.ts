@@ -33,6 +33,13 @@ export interface DeliveryWorkerOptions {
   onWorkerError?: (err: unknown) => void;
   logger?: ServiceLogger;
   onDeliveryChange?: (ids: string[]) => void;
+  onDeadLetter?: (info: {
+    jobId: string;
+    channelAlias: string;
+    providerType: string;
+    errorCode: string;
+    error: string;
+  }) => void;
 }
 
 export interface RedriveFilter {
@@ -82,6 +89,7 @@ export class DeliveryWorker {
   private readonly onWorkerError: (err: unknown) => void;
   private readonly logger: ServiceLogger;
   private readonly onDeliveryChange: ((ids: string[]) => void) | undefined;
+  private readonly onDeadLetter: DeliveryWorkerOptions['onDeadLetter'];
   private timer: ReturnType<typeof setInterval> | null = null;
   private drainPromise: Promise<number> | null = null;
   private pendingKick = false;
@@ -99,6 +107,7 @@ export class DeliveryWorker {
     this.backoffScheduleMs = options.backoffScheduleMs ?? DELIVERY_DEFAULTS.backoffScheduleMs;
     this.logger = options.logger ?? createSilentLogger('chat-gateway');
     this.onDeliveryChange = options.onDeliveryChange;
+    this.onDeadLetter = options.onDeadLetter;
     this.onWorkerError =
       options.onWorkerError ??
       ((err) => {
@@ -546,6 +555,13 @@ export class DeliveryWorker {
         attempt: nextAttemptCount,
         code: deliveryError.code,
         error: deliveryError.message,
+      });
+      this.onDeadLetter?.({
+        jobId: job.id,
+        channelAlias: job.channelAlias,
+        providerType: job.providerType,
+        errorCode: deliveryError.code,
+        error: deliveryError.message.slice(0, DELIVERY_DEFAULTS.lastErrorMaxChars),
       });
       return;
     }

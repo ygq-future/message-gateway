@@ -4,7 +4,7 @@ import { Dialog as BaseDialog } from '@base-ui/react/dialog';
 import { Drawer as BaseDrawer } from '@base-ui/react/drawer';
 import { Popover as BasePopover } from '@base-ui/react/popover';
 import { Tooltip as BaseTooltip } from '@base-ui/react/tooltip';
-import { X } from 'lucide-react';
+import { AlertCircle, X } from 'lucide-react';
 import { AnimatePresence, usePresence } from 'motion/react';
 import { cn } from '../cn';
 import { useI18n } from '../i18n';
@@ -92,6 +92,8 @@ export interface DrawerProps {
   side?: DrawerSide;
   children: ReactNode;
   footer?: ReactNode;
+  /** Always-visible error banner pinned in the sticky footer area above action buttons. */
+  footerError?: string | null;
   /** Blocks every close attempt while a save is in flight. */
   saving?: boolean;
   className?: string;
@@ -127,6 +129,7 @@ export function Drawer({
   side = 'responsive',
   children,
   footer,
+  footerError,
   saving = false,
   className,
 }: DrawerProps) {
@@ -222,9 +225,22 @@ export function Drawer({
             <BaseDrawer.Content className="min-h-0 flex-1 scrollbar-gutter-stable overflow-y-auto overscroll-contain px-4 py-4">
               {children}
             </BaseDrawer.Content>
-            {footer ? (
-              <div className="mg-sticky-actions sticky bottom-0 z-10 flex w-full shrink-0 flex-wrap items-center justify-end gap-2 border-t border-border bg-surface px-4 pt-3 [&>button]:min-w-0 [&>button]:flex-1 sm:[&>button]:flex-none">
-                {footer}
+            {footer || footerError ? (
+              <div className="mg-sticky-actions sticky bottom-0 z-10 flex w-full shrink-0 flex-col gap-2 border-t border-border bg-surface px-4 pt-3">
+                {footerError ? (
+                  <p
+                    role="alert"
+                    className="flex items-start gap-2 rounded-md border border-danger/35 bg-danger-soft/70 px-2.5 py-2 text-xs leading-snug text-danger"
+                  >
+                    <AlertCircle className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+                    <span className="min-w-0 wrap-break-word">{footerError}</span>
+                  </p>
+                ) : null}
+                {footer ? (
+                  <div className="flex w-full flex-wrap items-center justify-end gap-2 [&>button]:min-w-0 [&>button]:flex-1 sm:[&>button]:flex-none">
+                    {footer}
+                  </div>
+                ) : null}
               </div>
             ) : null}
           </BaseDrawer.Popup>

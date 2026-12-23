@@ -135,6 +135,7 @@ import {
 import { createOutboundFetch } from './outbound-proxy';
 import { createHubAuthSecurity, type HubAuthSecurity } from './auth-security';
 import { ServerEventBus } from './events';
+import type { ProxyHealthMonitor } from './proxy-monitor';
 
 /**
  * Runtime seam for the optional AstrLink Guard lifecycle. `GuardManager` satisfies this
@@ -261,6 +262,8 @@ export interface WebhookHubRuntime {
   readonly trustedProxyIps: readonly string[];
   readonly webhookMaxBodyBytes: number;
   readonly events: ServerEventBus;
+  /** Optional lightweight proxy health monitor (attached in composed server runtime). */
+  proxyMonitor?: ProxyHealthMonitor;
   /** In-process internal-mail ingestion used by the mail collector outbox. */
   ingestMailEvent(input: InternalMailIngestInput): Promise<InternalMailIngestResult>;
   emitEvent(event: CanonicalEvent, context: WebhookHubEventContext): Promise<void>;

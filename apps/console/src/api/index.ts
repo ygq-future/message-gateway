@@ -8,11 +8,13 @@ import type {
 } from '@mg/shared/contracts';
 import type { AiPolicy } from '@mg/shared/contracts';
 import type {
+  BackupProxyTestResponse,
   GuardInstallation,
   GuardRemoteProbeResult,
   GuardSettings,
   GuardStatus,
   GuardTestResult,
+  ProxyHealthSnapshot,
   SystemOneProbeRequest,
   SystemOneProbeResult,
   SystemOneSettingsInput,
@@ -494,6 +496,13 @@ export const hubApi = {
     requestJson<{ ok: true; network: HubNetworkState }>('/api/network', {
       method: 'PUT',
       body: JSON.stringify(payload),
+    }),
+  getProxyStatus: () =>
+    requestJson<ProxyHealthSnapshot & { ok: true }>('/api/network/proxy/status'),
+  testProxy: (proxyUrl?: string | null) =>
+    requestJson<BackupProxyTestResponse>('/api/network/proxy/test', {
+      method: 'POST',
+      body: JSON.stringify({ proxyUrl: proxyUrl ?? null }),
     }),
 
   // AstrLink Guard

@@ -301,6 +301,7 @@ export function AccountDrawer({
       description={
         editingAccount ? editingAccount.emailAddress : t('collector.accounts.form.presetHint')
       }
+      footerError={formError}
       footer={
         <>
           {editingAccount && onDelete ? (
@@ -514,12 +515,6 @@ export function AccountDrawer({
         </div>
 
         {rulesSection}
-
-        {formError ? (
-          <p role="alert" className="text-xs text-danger">
-            {formError}
-          </p>
-        ) : null}
       </form>
     </Drawer>
   );

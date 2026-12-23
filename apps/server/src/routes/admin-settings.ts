@@ -7,6 +7,7 @@ import {
   readJsonBody,
   redactProxyCredentials,
 } from '@mg/shared';
+import { PROXY_UNAVAILABLE_CODE } from '@mg/shared/contracts';
 import { mailDedupSummary, saveMailDedup, clearMailDedup } from '../ingress/mail-dedup';
 import {
   getDefaultProxyUrl,
@@ -89,6 +90,23 @@ export function registerAdminSettingsRoutes(
         const previous = getDefaultProxyUrl(runtime.db, runtime.secrets.encryptKey);
         const nextCandidate =
           preserveRedactedProxyUrl(parsed.data.defaultProxyUrl, previous) ?? null;
+        if (nextCandidate && runtime.proxyMonitor) {
+          const check = await runtime.proxyMonitor.checkUrl(nextCandidate, {
+            immediateFailure: true,
+            suppressAlerts: true,
+          });
+          if (!check.ok) {
+            return c.json(
+              {
+                ok: false,
+                code: PROXY_UNAVAILABLE_CODE,
+                error: `代理不可用，无法保存：${check.error ?? '连接失败'}`,
+                proxyError: check.error,
+              },
+              400,
+            );
+          }
+        }
         const saved = setDefaultProxyUrl(
           runtime.db,
           nextCandidate,

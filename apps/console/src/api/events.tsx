@@ -14,6 +14,7 @@ const SERVER_EVENT_TYPES: readonly ServerEventType[] = [
   'outbox.changed',
   'guard.status',
   'binding.session',
+  'proxy.status',
 ];
 
 /**

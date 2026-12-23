@@ -1,7 +1,13 @@
 import { useEffect, useState, type SubmitEvent } from 'react';
 import { MIN_ADMIN_PASSWORD_LENGTH } from '@mg/shared/defaults';
-import { DEFAULT_MESSAGE_RETENTION_DAYS, MESSAGE_RETENTION_OPTIONS } from '@mg/shared/contracts';
 import {
+  DEFAULT_MESSAGE_RETENTION_DAYS,
+  MESSAGE_RETENTION_OPTIONS,
+  type BackupProxyTestResponse,
+  type ProxyHealthSnapshot,
+} from '@mg/shared/contracts';
+import {
+  Badge,
   Button,
   FormField,
   Input,
@@ -15,9 +21,10 @@ import {
   useI18n,
   useToast,
 } from '@mg/ui';
-import { FlaskConical, KeyRound, Network, Palette, ShieldCheck } from 'lucide-react';
-import { hubApi, type HubSettings } from '../api';
+import { Activity, FlaskConical, KeyRound, Network, Palette, ShieldCheck } from 'lucide-react';
+import { formatTimestamp, hubApi, type HubSettings } from '../api';
 import { gatewayApi, type GatewaySettings } from '../api/chat';
+import { useServerEvent } from '../api/events-context';
 import { MailDedupSettings } from '../features/source/MailDedupSettings';
 import { NetworkSettings } from '../features/network/NetworkSettings';
 import { BackupSettings } from '../features/backup/BackupSettings';
@@ -36,7 +43,7 @@ export function SettingsPage({
   onOpenDryRun?: () => void;
   onSignedOutAll?: () => void;
 } = {}) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const toast = useToast();
   const [uncontrolledTab, setUncontrolledTab] = useState<SettingsTab>('privacy');
   const activeTab = controlledTab ?? uncontrolledTab;
@@ -50,7 +57,10 @@ export function SettingsPage({
   const [settings, setSettings] = useState<HubSettings | null>(null);
   const [proxyUrl, setProxyUrl] = useState('');
   const [savingProxy, setSavingProxy] = useState(false);
+  const [testingProxy, setTestingProxy] = useState(false);
   const [proxyError, setProxyError] = useState<string | null>(null);
+  const [proxyProbe, setProxyProbe] = useState<BackupProxyTestResponse | null>(null);
+  const [proxyStatus, setProxyStatus] = useState<ProxyHealthSnapshot | null>(null);
   const [chatSettings, setChatSettings] = useState<GatewaySettings | null>(null);
   const [chatQqLimit, setChatQqLimit] = useState('1000');
   const [chatQqWarning, setChatQqWarning] = useState('800');
@@ -86,6 +96,14 @@ export function SettingsPage({
       .finally(() => {
         if (active) setLoading(false);
       });
+    hubApi
+      .getProxyStatus()
+      .then((snap) => {
+        if (active) setProxyStatus(snap);
+      })
+      .catch(() => {
+        // Non-fatal: status badge stays unknown until next probe.
+      });
     gatewayApi
       .getSettings()
       .then((res) => {
@@ -103,17 +121,55 @@ export function SettingsPage({
     };
   }, [t, toast]);
 
+  useServerEvent('proxy.status', (event) => {
+    setProxyStatus(event.snapshot);
+  });
+
+  const testGlobalProxy = async () => {
+    const trimmed = proxyUrl.trim();
+    if (!trimmed) return;
+    setProxyError(null);
+    setTestingProxy(true);
+    try {
+      const result = await hubApi.testProxy(trimmed);
+      setProxyProbe(result);
+    } catch (err) {
+      setProxyProbe({
+        ok: false,
+        proxyUrl: trimmed,
+        reachable: false,
+        latencyMs: 0,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setTestingProxy(false);
+    }
+  };
+
   const saveProxy = async (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault();
     setProxyError(null);
     setSavingProxy(true);
+    const trimmed = proxyUrl.trim() || null;
     try {
+      if (trimmed) {
+        const check = await hubApi.testProxy(trimmed);
+        setProxyProbe(check);
+        if (!check.ok) {
+          setProxyError(t('hub.settings.proxySaveWarn', { error: check.error ?? '' }));
+          return;
+        }
+      } else {
+        setProxyProbe(null);
+      }
       const response = await hubApi.updateSettings({
-        defaultProxyUrl: proxyUrl.trim() || null,
+        defaultProxyUrl: trimmed,
       });
       setSettings(response);
       setProxyUrl(response.defaultProxyUrl ?? '');
       toast.notify({ tone: 'success', title: t('hub.settings.proxySaved') });
+      const snap = await hubApi.getProxyStatus().catch(() => null);
+      if (snap) setProxyStatus(snap);
     } catch (err) {
       setProxyError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -273,11 +329,30 @@ export function SettingsPage({
                 <NetworkSettings />
 
                 <section className="flex flex-col gap-3 rounded-lg border border-border bg-surface p-4">
-                  <div className="flex items-center gap-2">
-                    <Network className="size-4 text-fg-muted" aria-hidden="true" />
-                    <h2 className="text-sm font-semibold text-fg">
-                      {t('hub.settings.proxyTitle')}
-                    </h2>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <Network className="size-4 text-fg-muted" aria-hidden="true" />
+                      <h2 className="text-sm font-semibold text-fg">
+                        {t('hub.settings.proxyTitle')}
+                      </h2>
+                    </div>
+                    {(() => {
+                      const activeUrl = settings?.defaultProxyUrl;
+                      if (!activeUrl) {
+                        return <Badge tone="neutral">{t('hub.settings.proxyDirect')}</Badge>;
+                      }
+                      const entry = proxyStatus?.entries.find((e) => e.proxyUrl === activeUrl);
+                      if (!entry || entry.state === 'unknown') {
+                        return <Badge tone="neutral">{t('hub.settings.proxyUnknown')}</Badge>;
+                      }
+                      return (
+                        <Badge tone={entry.state === 'healthy' ? 'success' : 'danger'} dot>
+                          {entry.state === 'healthy'
+                            ? t('hub.settings.proxyHealthy', { latencyMs: entry.latencyMs })
+                            : t('hub.settings.proxyUnhealthy', { error: entry.error ?? '' })}
+                        </Badge>
+                      );
+                    })()}
                   </div>
                   <p className="text-xs text-fg-muted">{t('hub.settings.proxyDesc')}</p>
                   <form
@@ -291,20 +366,67 @@ export function SettingsPage({
                       hint={t('hub.settings.proxyHint')}
                     >
                       {({ id, describedBy }) => (
-                        <Input
-                          id={id}
-                          type="url"
-                          aria-describedby={describedBy}
-                          value={proxyUrl}
-                          onChange={(event) => setProxyUrl(event.target.value)}
-                          placeholder={t('hub.settings.proxyUrlPlaceholder')}
-                          autoCorrect="off"
-                          autoCapitalize="none"
-                          spellCheck={false}
-                          className="font-mono"
-                        />
+                        <div className="flex items-center gap-2">
+                          <Input
+                            id={id}
+                            type="url"
+                            aria-describedby={describedBy}
+                            value={proxyUrl}
+                            onChange={(event) => {
+                              setProxyUrl(event.target.value);
+                              setProxyProbe(null);
+                            }}
+                            placeholder={t('hub.settings.proxyUrlPlaceholder')}
+                            autoCorrect="off"
+                            autoCapitalize="none"
+                            spellCheck={false}
+                            className="min-w-0 flex-1 font-mono"
+                          />
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            loading={testingProxy}
+                            disabled={!proxyUrl.trim() || savingProxy}
+                            leadingIcon={<Activity className="size-3.5" />}
+                            onClick={() => void testGlobalProxy()}
+                          >
+                            {t('hub.settings.proxyTest')}
+                          </Button>
+                        </div>
                       )}
                     </FormField>
+                    {proxyProbe ? (
+                      <p
+                        role="status"
+                        className={proxyProbe.ok ? 'text-xs text-success' : 'text-xs text-danger'}
+                      >
+                        {proxyProbe.ok
+                          ? t('hub.settings.proxyHealthy', { latencyMs: proxyProbe.latencyMs })
+                          : t('hub.settings.proxyUnhealthy', { error: proxyProbe.error ?? '' })}
+                      </p>
+                    ) : null}
+                    {proxyStatus?.checkedAt ? (
+                      <p className="text-[11px] text-fg-muted">
+                        {t('hub.settings.proxyLastChecked', {
+                          time: formatTimestamp(proxyStatus.checkedAt, locale),
+                        })}
+                      </p>
+                    ) : null}
+                    {proxyStatus?.lastAlert ? (
+                      <p className="text-[11px] text-fg-muted">
+                        {t(
+                          proxyStatus.lastAlert.usedDirectFallback
+                            ? 'hub.settings.proxyLastAlertDirect'
+                            : 'hub.settings.proxyLastAlert',
+                          {
+                            title: proxyStatus.lastAlert.title,
+                            ok: proxyStatus.lastAlert.deliveredCount,
+                            fail: proxyStatus.lastAlert.failedCount,
+                          },
+                        )}
+                      </p>
+                    ) : null}
                     {proxyError ? (
                       <p role="alert" className="text-xs text-danger">
                         {proxyError}

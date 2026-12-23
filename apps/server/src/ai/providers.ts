@@ -132,7 +132,7 @@ function providerAad(id: string): string {
   return `webhook-hub:ai-provider:${id}`;
 }
 
-function providerProxyAad(id: string): string {
+export function providerProxyAad(id: string): string {
   return `webhook-hub:ai-provider-proxy:${id}`;
 }
 

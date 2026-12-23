@@ -119,7 +119,9 @@ export interface AiProviderTestResult {
   ok: boolean;
   status: AiProbeStatus;
   latencyMs: number;
+  code?: string;
   error?: string;
+  proxyError?: string;
 }
 
 export type { AiFailureDetail, AiFailureItem, AiFailureKind, AiFailureStatus };
@@ -148,8 +150,10 @@ export interface AiModelListResult {
   ok: boolean;
   models: string[];
   latencyMs?: number;
+  code?: string;
   status?: string;
   error?: string;
+  proxyError?: string;
 }
 
 export type { AiPolicy };

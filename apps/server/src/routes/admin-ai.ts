@@ -5,6 +5,7 @@ import {
   DEFAULT_PAGE_SIZE,
   MAX_PAGE_OFFSET,
   MAX_PAGE_SIZE,
+  PROXY_UNAVAILABLE_CODE,
 } from '@mg/shared/contracts';
 import type { Hono } from 'hono';
 import { z } from 'zod';
@@ -20,9 +21,10 @@ import {
   setAiFailureRetentionDays,
 } from '../audit/ai-failures';
 import { probeAiModels, probeAiProvider } from '../ai/probe';
-import { formatZodIssues, readJsonBody } from '@mg/shared';
+import { formatZodIssues, preserveRedactedProxyUrl, readJsonBody } from '@mg/shared';
 import { proxyModeSchema, proxyUrlFieldSchema, resolveCreateProxy } from '@mg/shared/proxy';
 import { createAiProviderFetch } from '../outbound-proxy';
+import { checkEffectiveProxy, PROXY_UNAVAILABLE_MESSAGE } from '../proxy-monitor';
 import { getDefaultProxyUrl, SettingValidationError } from '../settings';
 import {
   BASE_URL_RE,
@@ -207,6 +209,26 @@ export function registerAdminAiRoutes(app: Hono, runtime: WebhookHubRuntime): vo
       return c.json({ ok: false, error: proxy.error }, 400);
     }
 
+    if (runtime.proxyMonitor) {
+      const proxyCheck = await checkEffectiveProxy({
+        proxyMode: proxy.proxyMode,
+        customProxyUrl: proxy.proxyUrl,
+        globalProxyUrl: getDefaultProxyUrl(runtime.db, runtime.secrets.encryptKey),
+        monitor: runtime.proxyMonitor,
+      });
+      if (!proxyCheck.ok) {
+        return c.json({
+          ok: false,
+          models: [],
+          code: PROXY_UNAVAILABLE_CODE,
+          status: 'request_error' as const,
+          latencyMs: proxyCheck.latencyMs,
+          error: PROXY_UNAVAILABLE_MESSAGE,
+          proxyError: proxyCheck.error,
+        });
+      }
+    }
+
     const result = await probeAiModels({
       baseUrl,
       ...(apiKey ? { apiKey } : {}),
@@ -232,6 +254,23 @@ export function registerAdminAiRoutes(app: Hono, runtime: WebhookHubRuntime): vo
         { ok: false, error: 'Invalid AI provider payload', issues: formatZodIssues(parsed.error) },
         400,
       );
+    }
+    if (runtime.proxyMonitor && parsed.data.proxyMode === 'custom' && parsed.data.proxyUrl) {
+      const check = await runtime.proxyMonitor.checkUrl(parsed.data.proxyUrl, {
+        immediateFailure: true,
+        suppressAlerts: true,
+      });
+      if (!check.ok) {
+        return c.json(
+          {
+            ok: false,
+            code: PROXY_UNAVAILABLE_CODE,
+            error: `自定义代理不可用，无法添加：${check.error ?? '连接失败'}`,
+            proxyError: check.error,
+          },
+          400,
+        );
+      }
     }
     try {
       const provider = createAiProvider(
@@ -267,6 +306,36 @@ export function registerAdminAiRoutes(app: Hono, runtime: WebhookHubRuntime): vo
       );
     }
 
+    const existingProvider = loadAiProviderConfig(runtime.db, id, runtime.secrets.encryptKey);
+    const touchesProxy = parsed.data.proxyMode !== undefined || parsed.data.proxyUrl !== undefined;
+    const enabling = parsed.data.enabled === true;
+    if (runtime.proxyMonitor && existingProvider && (touchesProxy || enabling)) {
+      const targetMode = parsed.data.proxyMode ?? existingProvider.proxyMode ?? 'inherit';
+      const targetUrl =
+        parsed.data.proxyUrl !== undefined
+          ? preserveRedactedProxyUrl(parsed.data.proxyUrl, existingProvider.proxyUrl)
+          : existingProvider.proxyUrl;
+      if (targetMode === 'custom' && targetUrl) {
+        const proxyCheck = await checkEffectiveProxy({
+          proxyMode: 'custom',
+          customProxyUrl: targetUrl,
+          globalProxyUrl: null,
+          monitor: runtime.proxyMonitor,
+          maxAgeMs: 0,
+        });
+        if (!proxyCheck.ok) {
+          return c.json(
+            {
+              ok: false,
+              code: PROXY_UNAVAILABLE_CODE,
+              error: `自定义代理不可用，无法保存：${proxyCheck.error}`,
+              proxyError: proxyCheck.error,
+            },
+            400,
+          );
+        }
+      }
+    }
     try {
       const updated = updateAiProvider(
         runtime.db,
@@ -297,6 +366,56 @@ export function registerAdminAiRoutes(app: Hono, runtime: WebhookHubRuntime): vo
     if (!provider) return c.json({ ok: false, error: 'AI provider not found' }, 404);
     const probeToken = beginAiProviderProbe(runtime.db, id);
     if (!probeToken) return c.json({ ok: false, error: 'AI provider not found' }, 404);
+
+    if (runtime.proxyMonitor) {
+      const proxyCheck = await checkEffectiveProxy({
+        proxyMode: provider.proxyMode,
+        customProxyUrl: provider.proxyUrl,
+        globalProxyUrl: getDefaultProxyUrl(runtime.db, runtime.secrets.encryptKey),
+        monitor: runtime.proxyMonitor,
+      });
+      if (!proxyCheck.ok) {
+        const errorText = `${PROXY_UNAVAILABLE_MESSAGE} (${proxyCheck.error})`;
+        try {
+          recordAiFailure(runtime.db, {
+            kind: 'probe',
+            status: 'request_error',
+            provider: { id: provider.id, name: provider.name, model: provider.model },
+            latencyMs: proxyCheck.latencyMs,
+            error: errorText,
+            systemPrompt: '',
+            userMessage: 'proxy-health-precheck',
+            providerApiKey: provider.apiKey,
+            encryptKey: runtime.secrets.encryptKey,
+            nowMs: runtime.now(),
+          });
+        } catch (err) {
+          runtime.logger.warn('ai', 'Unable to store AI proxy precheck failure', {
+            providerId: provider.id,
+            code: err instanceof Error ? err.name : 'storage error',
+          });
+        }
+        const recorded = recordAiProviderProbeResult(runtime.db, id, {
+          probeSeq: probeToken.probeSeq,
+          configVersion: probeToken.configVersion,
+          status: 'request_error',
+          error: errorText,
+          latencyMs: proxyCheck.latencyMs,
+          testedAtMs: runtime.now(),
+        });
+        return c.json({
+          ok: false,
+          code: PROXY_UNAVAILABLE_CODE,
+          status: 'request_error' as const,
+          latencyMs: proxyCheck.latencyMs,
+          error: PROXY_UNAVAILABLE_MESSAGE,
+          proxyError: proxyCheck.error,
+          stale: !recorded.applied,
+          provider: findAiProviderById(runtime.db, id, runtime.secrets.encryptKey),
+          readiness: getAiReadiness(runtime.db),
+        });
+      }
+    }
 
     const result = await probeAiProvider(provider, {
       fetchImpl: createAiProviderFetch({
@@ -375,6 +494,35 @@ export function registerAdminAiRoutes(app: Hono, runtime: WebhookHubRuntime): vo
       const provider = loadAiProviderConfig(runtime.db, id, runtime.secrets.encryptKey);
       const probeToken = provider ? beginAiProviderProbe(runtime.db, id) : undefined;
       if (!provider || !probeToken) continue;
+      const proxyCheck = await checkEffectiveProxy({
+        proxyMode: provider.proxyMode,
+        customProxyUrl: provider.proxyUrl,
+        globalProxyUrl: getDefaultProxyUrl(runtime.db, runtime.secrets.encryptKey),
+        monitor: runtime.proxyMonitor,
+      });
+      if (!proxyCheck.ok) {
+        const errorText = `${PROXY_UNAVAILABLE_MESSAGE} (${proxyCheck.error})`;
+        const recorded = recordAiProviderProbeResult(runtime.db, id, {
+          probeSeq: probeToken.probeSeq,
+          configVersion: probeToken.configVersion,
+          status: 'request_error',
+          error: errorText,
+          latencyMs: proxyCheck.latencyMs,
+          testedAtMs: runtime.now(),
+        });
+        results.push({
+          id,
+          name: provider.name,
+          ok: false,
+          code: PROXY_UNAVAILABLE_CODE,
+          status: 'request_error' as const,
+          latencyMs: proxyCheck.latencyMs,
+          error: PROXY_UNAVAILABLE_MESSAGE,
+          proxyError: proxyCheck.error,
+          stale: !recorded.applied,
+        });
+        continue;
+      }
       const result = await probeAiProvider(provider, {
         fetchImpl: createAiProviderFetch({
           fetchImpl: runtime.fetchImpl,

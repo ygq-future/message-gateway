@@ -2,6 +2,7 @@ import { useContext } from 'react';
 import { Badge, Select, sectionPath, useI18n } from '@mg/ui';
 import { Plus, Pencil } from 'lucide-react';
 import { withConsoleBasePath } from '../../shared/base-path';
+import { handleInAppLinkClick } from '../../shared/navigation';
 import { useAiReadiness } from '../ai/ai-readiness-context';
 import { parseRoutingSourceRef } from '../routing/selection';
 import {
@@ -37,9 +38,8 @@ export function SourceRuleLinks({
       </div>
     );
   }
-  const newHref = withConsoleBasePath(
-    `${sectionPath('routing')}?sourceRef=${encodeURIComponent(sourceRef)}`,
-  );
+  const newAppPath = `${sectionPath('routing')}?sourceRef=${encodeURIComponent(sourceRef)}`;
+  const newHref = withConsoleBasePath(newAppPath);
   const source = parseRoutingSourceRef(sourceRef);
   const selected = linkedRules.map(({ rule }) => rule.id);
   const resolvedAdapterType =
@@ -98,6 +98,12 @@ export function SourceRuleLinks({
             href={withConsoleBasePath(
               `${sectionPath('routing')}?ruleId=${encodeURIComponent(rule.id)}`,
             )}
+            onClick={(event) =>
+              handleInAppLinkClick(
+                event,
+                `${sectionPath('routing')}?ruleId=${encodeURIComponent(rule.id)}`,
+              )
+            }
             title={rule.name}
             aria-label={t('common.action.edit') + ' · ' + rule.name}
             className="inline-flex min-w-0 items-center gap-1 rounded px-1 py-1 text-xs text-accent hover:bg-subtle focus-visible:outline-accent"
@@ -116,6 +122,7 @@ export function SourceRuleLinks({
       {!linkedRules.length && (
         <a
           href={newHref}
+          onClick={(event) => handleInAppLinkClick(event, newAppPath)}
           className="inline-flex w-fit items-center gap-1 text-xs text-accent hover:underline focus-visible:outline-accent"
         >
           <Plus className="size-3" aria-hidden="true" />

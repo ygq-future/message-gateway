@@ -1,6 +1,7 @@
 import { formatZodIssues, preserveRedactedProxyUrl, readJsonBody } from '@mg/shared';
 import {
   isLocalSystemOneUrl,
+  PROXY_UNAVAILABLE_CODE,
   systemOneProbeRequestSchema,
   systemOneSettingsInputSchema,
   systemOneTestRequestSchema,
@@ -9,6 +10,7 @@ import { resolveCreateProxy } from '@mg/shared/proxy';
 import type { Hono } from 'hono';
 import { classifyEventWithSystemOne, probeSystemOneEndpoint } from '../ai/systemone';
 import { createAiProviderFetch } from '../outbound-proxy';
+import { checkEffectiveProxy, PROXY_UNAVAILABLE_MESSAGE } from '../proxy-monitor';
 import type { WebhookHubRuntime } from '../runtime';
 import { triageLocalEvent } from '../routing/otp-detection';
 import {
@@ -48,6 +50,26 @@ export function registerAdminSystemOneRoutes(app: Hono, runtime: WebhookHubRunti
         },
         400,
       );
+    }
+    if (runtime.proxyMonitor && parsed.data.proxyMode === 'custom' && parsed.data.proxyUrl) {
+      const stored = getSystemOneConfig(runtime.db, runtime.secrets.encryptKey);
+      const nextUrl =
+        preserveRedactedProxyUrl(parsed.data.proxyUrl, stored.proxyUrl) ?? parsed.data.proxyUrl;
+      const check = await runtime.proxyMonitor.checkUrl(nextUrl, {
+        immediateFailure: true,
+        suppressAlerts: true,
+      });
+      if (!check.ok) {
+        return c.json(
+          {
+            ok: false,
+            code: PROXY_UNAVAILABLE_CODE,
+            error: `自定义代理不可用，无法保存：${check.error ?? '连接失败'}`,
+            proxyError: check.error,
+          },
+          400,
+        );
+      }
     }
     try {
       const updated = setSystemOneConfig(
@@ -117,6 +139,44 @@ export function registerAdminSystemOneRoutes(app: Hono, runtime: WebhookHubRunti
     const probeToken = matchesStoredConnection
       ? beginSystemOneProbe(runtime.db, runtime.now())
       : null;
+
+    if (runtime.proxyMonitor) {
+      const proxyCheck = await checkEffectiveProxy({
+        proxyMode: proxy.proxyMode,
+        customProxyUrl: proxy.proxyUrl,
+        globalProxyUrl: getDefaultProxyUrl(runtime.db, runtime.secrets.encryptKey),
+        monitor: runtime.proxyMonitor,
+      });
+      if (!proxyCheck.ok) {
+        let persisted = false;
+        let stale = false;
+        const errorText = `${PROXY_UNAVAILABLE_MESSAGE} (${proxyCheck.error})`;
+        if (probeToken) {
+          const recorded = recordSystemOneProbeResult(runtime.db, {
+            probeSeq: probeToken.probeSeq,
+            configVersion: probeToken.configVersion,
+            ok: false,
+            error: errorText,
+            latencyMs: proxyCheck.latencyMs,
+            testedAtMs: runtime.now(),
+          });
+          persisted = recorded.applied;
+          stale = !recorded.applied;
+        }
+        const refreshed = getSystemOneConfig(runtime.db, runtime.secrets.encryptKey);
+        return c.json({
+          ok: true,
+          available: false,
+          code: PROXY_UNAVAILABLE_CODE,
+          latencyMs: proxyCheck.latencyMs,
+          error: PROXY_UNAVAILABLE_MESSAGE,
+          proxyError: proxyCheck.error,
+          persisted,
+          stale,
+          settings: toSystemOneSettingsView(refreshed),
+        });
+      }
+    }
 
     const providerFetch = createAiProviderFetch({
       fetchImpl: runtime.fetchImpl,

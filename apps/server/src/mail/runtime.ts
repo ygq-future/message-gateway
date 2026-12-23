@@ -48,6 +48,8 @@ export interface CreateMailCollectorRuntimeOptions {
   onMonitoringChange?: (monitoring: Record<string, MailMonitoring>) => void;
   /** Emitted whenever a poll log entry is persisted. */
   onPollLog?: (accountId: string) => void;
+  /** Optional proxy connectivity check invoked before saving custom proxies. */
+  checkCustomProxy?: (rawUrl: string) => Promise<{ ok: true } | { ok: false; error: string }>;
   /** Emitted whenever push outbox job statuses transition. */
   onOutboxChange?: (ids: string[]) => void;
 }
@@ -61,6 +63,9 @@ export interface MailCollectorRuntime {
   readonly poller: MailPoller;
   readonly outbox: PushOutboxWorker;
   readonly scheduler: MailPollScheduler;
+  readonly checkCustomProxy?: (
+    rawUrl: string,
+  ) => Promise<{ ok: true } | { ok: false; error: string }>;
   startWorkers(): void;
   close(): Promise<void>;
 }
@@ -142,6 +147,7 @@ export function createMailCollectorRuntime(
     poller,
     outbox,
     scheduler,
+    ...(options?.checkCustomProxy ? { checkCustomProxy: options.checkCustomProxy } : {}),
     startWorkers,
     async close(): Promise<void> {
       if (closed) return;

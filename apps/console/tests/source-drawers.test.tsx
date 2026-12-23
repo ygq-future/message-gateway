@@ -241,6 +241,7 @@ describe('Personal source setup', () => {
         </MgUiProvider>,
       );
       expect(editHtml).toContain('href="/console/routing?ruleId=rule%2F1"');
+      expect(editHtml).not.toContain('target="_blank"');
 
       const newHtml = renderToStaticMarkup(
         <MgUiProvider defaultLocale="zh-CN" defaultTheme="light">
@@ -248,6 +249,7 @@ describe('Personal source setup', () => {
         </MgUiProvider>,
       );
       expect(newHtml).toContain('href="/console/routing?sourceRef=mailbox%3Ambx-1"');
+      expect(newHtml).not.toContain('target="_blank"');
     } finally {
       if (prevDocument === undefined) {
         Reflect.deleteProperty(globalThis, 'document');

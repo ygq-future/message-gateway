@@ -61,6 +61,16 @@ export interface CreateChatGatewayRuntimeOptions {
   logger?: ServiceLogger;
   /** Emitted whenever delivery job statuses transition (claim, redrive, delivered, retry, dead_letter). */
   onDeliveryChange?: (ids: string[]) => void;
+  /** Emitted whenever a delivery job exhausts retries or hits a permanent error (`dead_letter`). */
+  onDeadLetter?: (info: {
+    jobId: string;
+    channelAlias: string;
+    providerType: string;
+    errorCode: string;
+    error: string;
+  }) => void;
+  /** Optional proxy connectivity check invoked before saving custom proxies. */
+  checkCustomProxy?: (rawUrl: string) => Promise<{ ok: true } | { ok: false; error: string }>;
   /** Emitted whenever a temporary binding session transitions state. */
   onBindingSessionChange?: (session: PublicBindingSession) => void;
 }
@@ -74,6 +84,9 @@ export interface ChatGatewayRuntime {
   readonly logger: ServiceLogger;
   readonly now: () => number;
   readonly autoKickWorker: boolean;
+  readonly checkCustomProxy?: (
+    rawUrl: string,
+  ) => Promise<{ ok: true } | { ok: false; error: string }>;
   close(): Promise<void>;
 }
 
@@ -118,6 +131,7 @@ export function createChatGatewayRuntime(
     backoffScheduleMs: options?.workerBackoffScheduleMs,
     logger,
     ...(options?.onDeliveryChange ? { onDeliveryChange: options.onDeliveryChange } : {}),
+    ...(options?.onDeadLetter ? { onDeadLetter: options.onDeadLetter } : {}),
   });
 
   if (options?.startWorker) {
@@ -134,6 +148,7 @@ export function createChatGatewayRuntime(
     logger,
     now,
     autoKickWorker: options?.autoKickWorker ?? true,
+    ...(options?.checkCustomProxy ? { checkCustomProxy: options.checkCustomProxy } : {}),
     async close(): Promise<void> {
       if (closed) return;
       closed = true;

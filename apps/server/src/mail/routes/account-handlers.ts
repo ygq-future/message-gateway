@@ -10,6 +10,7 @@ import {
 import { and, eq } from 'drizzle-orm';
 import type { Context } from 'hono';
 import { z } from 'zod';
+import { PROXY_UNAVAILABLE_CODE } from '@mg/shared/contracts';
 import { MAIL_ACCOUNT_DEFAULTS, MAIL_ACCOUNT_LIMITS } from '@mg/shared/defaults';
 import {
   createMailAccountSchema,
@@ -126,6 +127,20 @@ export async function handleCreateAccount(c: Context, runtime: MailCollectorRunt
       400,
     );
   }
+  if (input.proxyMode === 'custom' && input.proxyUrl && runtime.checkCustomProxy) {
+    const check = await runtime.checkCustomProxy(input.proxyUrl);
+    if (!check.ok) {
+      return c.json(
+        {
+          ok: false,
+          code: PROXY_UNAVAILABLE_CODE,
+          error: `自定义代理不可用，无法添加：${check.error}`,
+          proxyError: check.error,
+        },
+        400,
+      );
+    }
+  }
 
   const id = randomUUID();
   const nowIso = new Date(runtime.now()).toISOString();
@@ -212,6 +227,29 @@ export async function handleUpdateAccount(c: Context, runtime: MailCollectorRunt
     },
   );
   if (!proxy.ok) return c.json({ ok: false, error: proxy.error }, 400);
+  const touchesProxy = patch.proxyMode !== undefined || patch.proxyUrl !== undefined;
+  const enabling = patch.enabled === true;
+  const disablingOnly = patch.enabled === false && !touchesProxy && existing.enabled;
+  if (
+    !disablingOnly &&
+    (touchesProxy || enabling) &&
+    proxy.proxyMode === 'custom' &&
+    proxy.proxyUrl &&
+    runtime.checkCustomProxy
+  ) {
+    const check = await runtime.checkCustomProxy(proxy.proxyUrl);
+    if (!check.ok) {
+      return c.json(
+        {
+          ok: false,
+          code: PROXY_UNAVAILABLE_CODE,
+          error: `自定义代理不可用，无法保存：${check.error}`,
+          proxyError: check.error,
+        },
+        400,
+      );
+    }
+  }
   const nextProviderPreset = patch.providerPreset ?? existing.providerPreset;
   const normalizedPassword =
     incomingPassword === undefined

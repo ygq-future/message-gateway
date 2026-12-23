@@ -1,4 +1,8 @@
-import { AI_RESPONSE_LANGUAGE_PRESETS, AI_LIMITS } from '@mg/shared/contracts';
+import {
+  AI_LIMITS,
+  AI_RESPONSE_LANGUAGE_PRESETS,
+  PROXY_UNAVAILABLE_CODE,
+} from '@mg/shared/contracts';
 import { useEffect, useMemo, useRef, useState, type SubmitEvent } from 'react';
 import {
   Button,
@@ -116,11 +120,11 @@ export function AiProviderDrawer({ open, provider, onOpenChange, onSaved }: AiPr
         proxyUrl: draft.proxyMode === 'custom' ? draft.proxyUrl.trim() : null,
       });
       if (!result.ok) {
-        setModelsError(
-          t('hub.ai.fetchModelsFailed', {
-            message: result.error ?? result.status ?? '',
-          }),
-        );
+        const message =
+          result.code === PROXY_UNAVAILABLE_CODE
+            ? t('hub.ai.proxyUnavailable')
+            : (result.error ?? result.status ?? '');
+        setModelsError(t('hub.ai.fetchModelsFailed', { message }));
         return;
       }
       setModels(result.models);

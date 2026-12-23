@@ -6,6 +6,7 @@ import {
   REQUIRED_PRODUCTION_SECRET_ENV_VARS,
   attachRequestRemoteIp,
   createServiceLogger,
+  decryptStoredProxyUrl,
   loadRuntimeSecrets,
   normalizeBasePath,
   pushDispatchResponseSchema,
@@ -13,6 +14,8 @@ import {
   type RuntimePathOptions,
 } from '@mg/shared';
 import { DEFAULT_LISTEN_HOST, DEFAULT_PORTS } from '@mg/shared/defaults';
+import { eq } from 'drizzle-orm';
+import { providerProxyAad } from './ai/providers';
 import {
   createChatGatewayApp,
   createChatGatewayRuntime,
@@ -21,12 +24,20 @@ import {
   lookupGatewayDeliveries,
   type ChatGatewayRuntime,
 } from './chat';
+import { providerAccounts } from './chat/db';
+import { providerAccountProxyAad } from './chat/providers/types';
+import { aiProviders } from './db/schema';
 import {
   createMailCollectorApp,
   createMailCollectorRuntime,
   listMailboxSummaries,
   type MailCollectorRuntime,
 } from './mail';
+import { mailAccountProxyAad } from './mail/accounts';
+import { mailAccounts } from './mail/db';
+import { ProxyHealthMonitor, type MonitoredProxyRef } from './proxy-monitor';
+import { getDefaultProxyUrl, getSystemOneConfig } from './settings';
+import { SystemAlertNotifier } from './system-alerts';
 import {
   createWebhookHubAdminApp,
   createWebhookHubPublicApp,
@@ -155,6 +166,7 @@ interface ComposedRuntimes {
   runtime: WebhookHubRuntime;
   mailRuntime: MailCollectorRuntime;
   chatRuntime: ChatGatewayRuntime;
+  proxyMonitor: ProxyHealthMonitor;
   publicApp: ReturnType<typeof createWebhookHubPublicApp>;
   adminApp: ReturnType<typeof createWebhookHubAdminApp>;
 }
@@ -176,14 +188,36 @@ function composeRuntimes(options: {
   const { secrets, dbPath } = options;
   const logger = createServiceLogger({ service: 'message-gateway' });
   const events = new ServerEventBus();
+  const alertsRef: { current?: SystemAlertNotifier } = {};
+  const proxyMonitorRef: { current?: ProxyHealthMonitor } = {};
+  const previousMailModes = new Map<string, string>();
+  const checkCustomProxy = async (rawUrl: string) => {
+    if (!proxyMonitorRef.current) return { ok: true as const };
+    const result = await proxyMonitorRef.current.checkUrl(rawUrl, {
+      immediateFailure: true,
+      suppressAlerts: true,
+    });
+    if (result.ok) return { ok: true as const };
+    return { ok: false as const, error: result.error ?? 'Proxy unavailable' };
+  };
+
   const chatRuntime = createChatGatewayRuntime({
     logger,
     ...(options.providerFetch ? { fetch: options.providerFetch } : {}),
     dbPath,
     secrets,
     startWorker: false,
+    checkCustomProxy,
     onDeliveryChange: (ids) => {
       events.emit({ type: 'delivery.changed', ids });
+    },
+    onDeadLetter: (info) => {
+      void alertsRef.current?.notify({
+        key: `delivery_dead_letter:${info.channelAlias}:${info.errorCode}`,
+        kind: 'delivery_dead_letter',
+        title: `消息投递失败（${info.channelAlias}）`,
+        content: `渠道 **${info.channelAlias}**（${info.providerType}）投递进入死信队列。\n\n- 错误码：\`${info.errorCode}\`\n- 详情：${info.error}`,
+      });
     },
     onBindingSessionChange: (session) => {
       events.emit({
@@ -200,8 +234,30 @@ function composeRuntimes(options: {
     dbPath,
     secrets,
     startWorkers: false,
+    checkCustomProxy,
     onMonitoringChange: (monitoring) => {
       events.emit({ type: 'mail.monitoring', monitoring });
+      for (const [accountId, snap] of Object.entries(monitoring)) {
+        const prevMode = previousMailModes.get(accountId);
+        previousMailModes.set(accountId, snap.mode);
+        if (snap.mode === 'error' && prevMode !== 'error') {
+          const mailbox = mailRuntime.db.db
+            .select({ name: mailAccounts.name, email: mailAccounts.emailAddress })
+            .from(mailAccounts)
+            .where(eq(mailAccounts.id, accountId))
+            .get();
+          const label = mailbox ? `${mailbox.name} (${mailbox.email})` : accountId;
+          void alertsRef.current?.notify({
+            key: `mail_error:${accountId}`,
+            kind: 'mail_error',
+            title: '邮箱采集异常',
+            content: `邮箱账号 **${label}** 进入异常状态，请检查网络、代理或授权凭证。`,
+            preferDirect: false,
+          });
+        } else if (snap.mode === 'idle' && prevMode === 'error') {
+          alertsRef.current?.clearCooldown(`mail_error:${accountId}`);
+        }
+      }
     },
     onPollLog: (accountId) => {
       events.emit({ type: 'mail.logs', accountId });
@@ -232,12 +288,131 @@ function composeRuntimes(options: {
     mailSources: createInProcessMailSourcePort(mailRuntime),
   });
 
+  const alerts = new SystemAlertNotifier({
+    chatRuntime,
+    logger,
+    getProxyState: (url) => proxyMonitorRef.current?.getState(url) ?? 'unknown',
+  });
+  alertsRef.current = alerts;
+
+  const collectMonitoredProxies = (): MonitoredProxyRef[] => {
+    const refs: MonitoredProxyRef[] = [];
+    const globalProxy = getDefaultProxyUrl(runtime.db, secrets.encryptKey);
+    if (globalProxy) refs.push({ url: globalProxy, source: 'global' });
+
+    const sysOne = getSystemOneConfig(runtime.db, secrets.encryptKey);
+    if (sysOne.enabled && sysOne.proxyMode === 'custom' && sysOne.proxyUrl) {
+      refs.push({ url: sysOne.proxyUrl, source: 'systemone' });
+    }
+
+    const aiRows = runtime.db.db
+      .select({
+        id: aiProviders.id,
+        name: aiProviders.name,
+        enabled: aiProviders.enabled,
+        proxyMode: aiProviders.proxyMode,
+        proxyUrl: aiProviders.proxyUrl,
+      })
+      .from(aiProviders)
+      .where(eq(aiProviders.enabled, true))
+      .all();
+    for (const row of aiRows) {
+      if (row.proxyMode !== 'custom' || !row.proxyUrl) continue;
+      const plain = decryptStoredProxyUrl(
+        row.proxyUrl,
+        secrets.encryptKey,
+        providerProxyAad(row.id),
+      );
+      if (plain) refs.push({ url: plain, source: `ai:${row.name}` });
+    }
+
+    const mailRows = mailRuntime.db.db
+      .select({
+        id: mailAccounts.id,
+        name: mailAccounts.name,
+        enabled: mailAccounts.enabled,
+        proxyMode: mailAccounts.proxyMode,
+        proxyUrl: mailAccounts.proxyUrl,
+      })
+      .from(mailAccounts)
+      .where(eq(mailAccounts.enabled, true))
+      .all();
+    for (const row of mailRows) {
+      if (row.proxyMode !== 'custom' || !row.proxyUrl) continue;
+      const plain = decryptStoredProxyUrl(
+        row.proxyUrl,
+        secrets.encryptKey,
+        mailAccountProxyAad(row.id),
+      );
+      if (plain) refs.push({ url: plain, source: `mail:${row.name}` });
+    }
+
+    const chatRows = chatRuntime.db.db
+      .select({
+        id: providerAccounts.id,
+        name: providerAccounts.name,
+        enabled: providerAccounts.enabled,
+        proxyMode: providerAccounts.proxyMode,
+        proxyUrl: providerAccounts.proxyUrl,
+      })
+      .from(providerAccounts)
+      .where(eq(providerAccounts.enabled, true))
+      .all();
+    for (const row of chatRows) {
+      if (row.proxyMode !== 'custom' || !row.proxyUrl) continue;
+      const plain = decryptStoredProxyUrl(
+        row.proxyUrl,
+        secrets.encryptKey,
+        providerAccountProxyAad(row.id),
+      );
+      if (plain) refs.push({ url: plain, source: `chat:${row.name}` });
+    }
+    return refs;
+  };
+
+  const proxyMonitor = new ProxyHealthMonitor({
+    listMonitoredProxies: collectMonitoredProxies,
+    getGlobalProxyUrl: () => getDefaultProxyUrl(runtime.db, secrets.encryptKey),
+    getLastAlert: () => alerts.getLastAlert(),
+    logger,
+    onSnapshotChange: (snapshot) => {
+      events.emit({ type: 'proxy.status', snapshot });
+    },
+    onTransition: (event) => {
+      const targetList = event.sources.join(', ');
+      if (event.kind === 'proxy_down') {
+        void alerts.notify({
+          key: `proxy_down:${event.redactedUrl}`,
+          kind: 'proxy_down',
+          title: '代理不可用告警',
+          content: `检测到代理 **\`${event.redactedUrl}\`** 连续探测失败，已影响：${targetList || '未知模块'}。\n\n- 原因：${event.error ?? '探测失败'}\n- 系统已优先通过直连渠道（或直连绕过代理）发送此告警，请及时检查代理或切换直连。`,
+          preferDirect: true,
+        });
+      } else {
+        void alerts.notify({
+          key: `proxy_recovered:${event.redactedUrl}`,
+          clearCooldownKey: `proxy_down:${event.redactedUrl}`,
+          bypassCooldown: true,
+          kind: 'proxy_recovered',
+          title: '代理已恢复可用',
+          content: `代理 **\`${event.redactedUrl}\`** 已恢复连通（延迟 ${event.latencyMs} ms），相关模块：${targetList || '未知模块'}。`,
+          preferDirect: false,
+        });
+      }
+    },
+  });
+  proxyMonitorRef.current = proxyMonitor;
+  runtime.proxyMonitor = proxyMonitor;
+
   const envCookieSecure = /^(1|true|yes)$/i.test((Bun.env.COOKIE_SECURE ?? '').trim());
   const cookieSecure = options.cookieSecure ?? envCookieSecure;
   const adminApp = createWebhookHubAdminApp(runtime, {
     listMessageDeliveries: async (query) =>
       Response.json(await listMessageDeliveries(runtime, mailRuntime, chatRuntime, query)),
-    onProxyChanged: () => mailRuntime.scheduler.refresh(),
+    onProxyChanged: () => {
+      mailRuntime.scheduler.refresh();
+      void proxyMonitor.refresh();
+    },
     ...(options.distRoot ? { distRoot: options.distRoot } : {}),
     ...(options.adminBasePath ? { basePath: options.adminBasePath } : {}),
     cookieSecure,
@@ -251,9 +426,10 @@ function composeRuntimes(options: {
   if (!options.disableWorkers) {
     mailRuntime.startWorkers();
     chatRuntime.worker.start();
+    proxyMonitor.start();
   }
 
-  return { runtime, mailRuntime, chatRuntime, publicApp, adminApp };
+  return { runtime, mailRuntime, chatRuntime, proxyMonitor, publicApp, adminApp };
 }
 
 function resolveEndpoints(options: StartApplicationOptions): {
@@ -432,6 +608,7 @@ async function startComposed(
 }
 
 async function stopComposed(composed: ComposedRuntimes): Promise<void> {
+  composed.proxyMonitor.stop();
   await composed.mailRuntime.close();
   composed.runtime.close();
   await composed.chatRuntime.close();

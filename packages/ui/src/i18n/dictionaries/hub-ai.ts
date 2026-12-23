@@ -58,6 +58,7 @@ export const hubAiZhCn = {
   'ai.testing': '测试中…',
   'ai.testOk': '连通正常（{latencyMs}ms）',
   'ai.testFailed': '连通失败：{message}',
+  'ai.proxyUnavailable': '请先配置可用代理或使用直连',
   'ai.testDiagnosticTitle': '连通性与 JSON 输出诊断',
   'ai.testDiagnosticHint': '节点需返回单个 JSON 对象，字段如下；缺失字段会按默认值收敛。',
   'ai.schemaTitle': '期望的 JSON 输出',
@@ -298,6 +299,7 @@ export const hubAiEnUs = {
   'ai.testing': 'Testing…',
   'ai.testOk': 'Connected ({latencyMs}ms)',
   'ai.testFailed': 'Connection failed: {message}',
+  'ai.proxyUnavailable': 'Configure a working proxy or switch to direct connection first',
   'ai.testDiagnosticTitle': 'Connectivity & JSON output diagnostic',
   'ai.testDiagnosticHint':
     'The node must return a single JSON object with the fields below; missing fields fall back to defaults.',

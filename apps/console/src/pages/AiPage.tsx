@@ -14,6 +14,7 @@ import {
   useToast,
   type TableColumn,
 } from '@mg/ui';
+import { PROXY_UNAVAILABLE_CODE } from '@mg/shared/contracts';
 import { Bot, FlaskConical, Pencil, Plus, RefreshCw, Settings2, Trash2 } from 'lucide-react';
 import {
   formatTimestamp,
@@ -176,11 +177,15 @@ export function AiPage() {
       }
       await refreshReadiness();
       setDiagnostic({ provider: result.provider ?? provider, result });
+      const failureMessage =
+        result.code === PROXY_UNAVAILABLE_CODE
+          ? t('hub.ai.proxyUnavailable')
+          : (result.error ?? result.status);
       toast.notify({
         tone: result.ok ? 'success' : 'error',
         title: result.ok
           ? t('hub.ai.testOk', { latencyMs: result.latencyMs })
-          : t('hub.ai.testFailed', { message: result.error ?? result.status }),
+          : t('hub.ai.testFailed', { message: failureMessage }),
       });
     } catch (err) {
       toast.notify({ tone: 'error', title: err instanceof Error ? err.message : String(err) });

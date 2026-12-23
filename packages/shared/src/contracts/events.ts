@@ -1,4 +1,5 @@
 import type { GuardStatus } from './guard';
+import type { ProxyHealthSnapshot } from './proxy-health';
 
 export const SERVER_EVENTS_PATH = '/api/events';
 export const SERVER_EVENT_HEARTBEAT_MS = 15_000;
@@ -13,6 +14,7 @@ export type ServerEvent =
   | { type: 'delivery.changed'; ids: string[] }
   | { type: 'outbox.changed'; ids: string[] }
   | { type: 'guard.status'; status: GuardStatus }
-  | { type: 'binding.session'; sessionId: string; status: string };
+  | { type: 'binding.session'; sessionId: string; status: string }
+  | { type: 'proxy.status'; snapshot: ProxyHealthSnapshot };
 
 export type ServerEventType = ServerEvent['type'];
