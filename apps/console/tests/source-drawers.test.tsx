@@ -1,4 +1,4 @@
-import type { RoutingRule, SourceAdapter } from '@mg/shared/contracts';
+import type { AdminSource, RoutingRule, SourceAdapter } from '@mg/shared/contracts';
 import { describe, expect, it } from 'bun:test';
 import { MgUiProvider } from '@mg/ui';
 import type { ReactNode } from 'react';
@@ -9,6 +9,7 @@ import { WebhookSettings } from '../src/features/source/WebhookSettings';
 import {
   createSourceDraft,
   generateSourceKey,
+  keyFromSourceName,
   sourceAuthInfo,
   shoutrrrUrl,
   sourceKeyIsValid,
@@ -18,6 +19,7 @@ import {
   SourceRuleContext,
   linkedRulesForSource,
   makeSourceRef,
+  remapRulesForRenamedSource,
   toggleRuleSource,
 } from '../src/features/source/rules';
 import { SourceRuleLinks } from '../src/features/source/SourceRuleLinks';
@@ -60,6 +62,33 @@ describe('Personal source setup', () => {
       'Authorization: Bearer test-credential',
     );
     expect(sourceAuthInfo({ type: 'none' }, null)).toBeNull();
+  });
+
+  it('derives memorable keys from display names by replacing spaces and special chars with hyphens', () => {
+    expect(keyFromSourceName('Beszel')).toBe('beszel');
+    expect(keyFromSourceName('  My Beszel / Prod_01.net!  ')).toBe('my-beszel-prod-01-net');
+    expect(keyFromSourceName('Beszel', ['beszel'])).toBe('beszel-2');
+    expect(keyFromSourceName('服务器监控', [], 'deadbeef')).toBe('hook-deadbeef');
+    expect(sourceKeyIsValid(keyFromSourceName('CPU & Disk Alert'))).toBe(true);
+  });
+
+  it('keeps linked rules matched immediately after a webhook source key is renamed', () => {
+    const rules: RoutingRule[] = [
+      {
+        ...baseRule,
+        id: 'own',
+        name: 'Beszel rule',
+        conditions: { sourceKeys: ['test-f877df95'] },
+      },
+      { ...baseRule, id: 'other', name: 'Other rule', conditions: { sourceKeys: ['other'] } },
+    ];
+    const remapped = remapRulesForRenamedSource(rules, 'test-f877df95', 'beszel');
+    const linked = linkedRulesForSource(
+      remapped,
+      makeSourceRef('webhook', 'beszel'),
+      new Map([['beszel', 'generic_json']]),
+    );
+    expect(linked.map((item) => item.rule.id)).toEqual(['own']);
   });
 
   it('links every associated rule, including disabled, shared and all-sources rules', () => {
@@ -268,14 +297,20 @@ function renderZh(node: ReactNode) {
   );
 }
 
-function renderWebhookSettings(draft: SourceDraft) {
+function renderWebhookSettings(
+  draft: SourceDraft,
+  source: AdminSource | null = null,
+  openAdvanced = false,
+) {
   return renderZh(
     <WebhookSettings
       draft={draft}
       patch={() => {}}
-      source={null}
+      source={source}
       hookUrl="https://hooks.example.test/demo"
+      openAdvanced={openAdvanced}
       setKeyTouched={() => {}}
+      followNameKey={() => {}}
       regenerateKey={() => {}}
       setQrOpen={() => {}}
     />,
@@ -320,9 +355,71 @@ describe('Source drawer configuration layout', () => {
     expect(shoutrrrUrl('https://notify.example/base/hooks/monitor', 'key')).toBe(
       'generic://notify.example/base/hooks/monitor?template=json&@Authorization=Bearer%20key',
     );
-    const html = renderWebhookSettings({ ...createSourceDraft(), adapterType: 'shoutrrr' });
-    expect(html).toContain('Beszel');
-    expect(html).not.toContain('source-mapping-content');
+    const createHtml = renderWebhookSettings({ ...createSourceDraft(), adapterType: 'shoutrrr' });
+    expect(createHtml).toContain('role="note"');
+    expect(createHtml).toContain('generic://');
+    expect(createHtml).toContain('Beszel');
+    expect(createHtml).not.toContain('公网接入地址');
+    expect(createHtml).not.toContain('source-mapping-content');
+
+    const existingShoutrrr = {
+      id: 'src-shoutrrr',
+      key: 'beszel',
+      name: 'Beszel',
+      enabled: true,
+      mode: 'pipeline',
+      auth: { type: 'bearer' },
+      hasAuthSecret: true,
+      trustedInternal: false,
+      adapter: { type: 'generic_json', mapping: { titlePath: 'title', contentPath: 'message' } },
+      rateLimit: { limit: 120, windowSeconds: 60 },
+      dedupWindowSeconds: 300,
+      dedupHeaderName: null,
+      reply: { status: 200, headers: {}, body: { ok: true }, bodyType: 'json' },
+      createdAt: '2026-12-15T00:00:00.000Z',
+      updatedAt: '2026-12-15T00:00:00.000Z',
+    } satisfies AdminSource;
+    const editHtml = renderWebhookSettings(
+      { ...createSourceDraft(), adapterType: 'shoutrrr' },
+      existingShoutrrr,
+    );
+    expect(editHtml).toContain('role="note"');
+    expect(editHtml).toContain('仅在保存时显示一次');
+    expect(editHtml).toContain('更换密钥（或修改 Key）并保存');
+    expect(editHtml).toContain('原 Shoutrrr 地址立即失效');
+    expect(editHtml).toContain('自动轮换密钥');
+    expect(editHtml).toContain('跟随名称');
+    expect(editHtml).not.toMatch(/<input[^>]*id="source-key"[^>]*disabled/);
+    expect(editHtml).not.toMatch(/<details[^>]*\bopen[ =>]/);
+    expect(editHtml).not.toContain('公网接入地址');
+
+    const editAdvancedHtml = renderWebhookSettings(
+      { ...createSourceDraft(), adapterType: 'shoutrrr' },
+      existingShoutrrr,
+      true,
+    );
+    expect(editAdvancedHtml).toMatch(/<details[^>]*\bopen(?:=""|\s|>)/);
+
+    const convertHtml = renderWebhookSettings(
+      { ...createSourceDraft(), adapterType: 'shoutrrr' },
+      {
+        ...existingShoutrrr,
+        adapter: { type: 'generic_json', mapping: { contentPath: 'text' } },
+      },
+    );
+    expect(convertHtml).toContain('切换为 Shoutrrr');
+    expect(convertHtml).toContain('更换密钥并保存');
+
+    const convertNoSecretHtml = renderWebhookSettings(
+      { ...createSourceDraft(), adapterType: 'shoutrrr' },
+      {
+        ...existingShoutrrr,
+        auth: { type: 'none' },
+        hasAuthSecret: false,
+        adapter: { type: 'generic_text' },
+      },
+    );
+    expect(convertNoSecretHtml).toContain('保存后显示一次');
   });
 
   it('places the enabled switch beside the name input outside advanced settings', () => {

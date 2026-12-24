@@ -137,3 +137,25 @@ export function toggleRuleSource(
   else delete conditions.sourceMatch;
   return conditions;
 }
+
+/** Keeps in-memory routing rules aligned with a renamed webhook source key before the refresh completes. */
+export function remapRulesForRenamedSource(
+  rules: readonly RoutingRule[],
+  previousKey: string,
+  nextKey: string,
+): RoutingRule[] {
+  if (!previousKey || previousKey === nextKey) return [...rules];
+  return rules.map((rule) => {
+    const keys = rule.conditions.sourceKeys;
+    if (!keys?.includes(previousKey)) return rule;
+    return {
+      ...rule,
+      conditions: {
+        ...rule.conditions,
+        sourceKeys: Array.from(
+          new Set(keys.map((item) => (item === previousKey ? nextKey : item))),
+        ),
+      },
+    };
+  });
+}

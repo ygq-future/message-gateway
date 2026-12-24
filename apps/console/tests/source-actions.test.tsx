@@ -26,6 +26,7 @@ function renderActions({
           row={row}
           mailAvailable={mailAvailable}
           onQr={() => {}}
+          onOpenShoutrrr={() => {}}
           onUpdate={() => {}}
           onPoll={async () => {}}
           onReset={() => {}}
@@ -125,6 +126,8 @@ describe('Source actions', () => {
       key: 'repo',
       name: 'Repo alerts',
       enabled: true,
+      auth: { type: 'bearer' },
+      adapter: { type: 'generic_json', mapping: { contentPath: 'text' } },
     } as unknown as AdminSource;
     const html = renderActions({ row: { mail: null, hook } });
 
@@ -149,6 +152,26 @@ describe('Source actions', () => {
     );
   });
 
+  it('shows a guided Shoutrrr URL action instead of copy URL and QR for Shoutrrr sources', () => {
+    const hook = {
+      id: 'src-shoutrrr',
+      key: 'beszel',
+      name: 'Beszel',
+      enabled: true,
+      auth: { type: 'bearer' },
+      adapter: { type: 'generic_json', mapping: { titlePath: 'title', contentPath: 'message' } },
+    } as unknown as AdminSource;
+    const html = renderActions({ row: { mail: null, hook } });
+
+    expect(html.match(/<button\b/g)).toHaveLength(2);
+    expect(ariaLabelCount(html, 'Copy URL')).toBe(0);
+    expect(ariaLabelCount(html, 'QR code')).toBe(0);
+    const shoutrrrButton = buttonMarkup(html, 'Get Shoutrrr URL');
+    expect(shoutrrrButton).toContain('Advanced settings');
+    expect(shoutrrrButton).toContain('>Get Shoutrrr URL</span>');
+    expectResponsiveActionButton(html, 'Disable source');
+  });
+
   it('keeps the top add-source menu available', () => {
     const html = renderToStaticMarkup(
       <MgUiProvider defaultLocale="en-US" defaultTheme="light">
@@ -166,6 +189,8 @@ describe('Source actions', () => {
       key: 'paused',
       name: 'Paused source',
       enabled: false,
+      auth: { type: 'bearer' },
+      adapter: { type: 'generic_text' },
     } as unknown as AdminSource;
     const html = renderActions({ row: { mail: null, hook } });
 

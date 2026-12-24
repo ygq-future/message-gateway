@@ -65,7 +65,13 @@ export function AuditTechnicalDetails({
   const eventId = group.eventId || audit?.eventId || group.audit?.eventId || '';
   const auditId = audit?.id || group.audit?.id || '';
   const sourceKey = group.sourceKey || audit?.sourceKey || group.audit?.sourceKey || '';
-  if (!audit && !eventId && !sourceKey && !group.mail) return null;
+  const sourceName =
+    audit?.sourceName?.trim() || group.audit?.sourceName?.trim() || group.sourceName?.trim() || '';
+  const sourceDisplay =
+    sourceName && sourceKey && sourceName !== sourceKey
+      ? `${sourceName} (${sourceKey})`
+      : sourceName || sourceKey;
+  if (!audit && !eventId && !sourceDisplay && !group.mail) return null;
   const headers = audit?.ingress.headers ?? {};
   const hasHeaders = Object.keys(headers).length > 0;
 
@@ -80,8 +86,8 @@ export function AuditTechnicalDetails({
           {auditId ? (
             <DetailField label={t('hub.audits.detail.auditId')}>{auditId}</DetailField>
           ) : null}
-          {sourceKey ? (
-            <DetailField label={t('hub.audits.detail.sourceKey')}>{sourceKey}</DetailField>
+          {sourceDisplay ? (
+            <DetailField label={t('hub.audits.detail.sourceKey')}>{sourceDisplay}</DetailField>
           ) : null}
           {group.mail ? (
             <DetailField label={t('hub.audits.detail.mailId')}>{group.mail.id}</DetailField>

@@ -12,10 +12,18 @@ export const hubSourcesZhCn = {
   'sources.internal.lastPolled': '最近采集：{time}',
   'sources.col.actions': '操作',
   'sources.action.copyUrl': '复制地址',
+  'sources.action.shoutrrrUrl': '获取专用地址',
+  'sources.action.shoutrrrUrlHint':
+    'Shoutrrr 地址内含一次性密钥；点击打开编辑并展开高级设置，更换密钥或修改 Key 后保存即可获取新地址',
   'sources.field.name': '名称',
   'sources.field.namePlaceholder': '例如：Android 短信转发',
   'sources.field.key': 'Key',
   'sources.field.keyPlaceholder': '例如：android-sms',
+  'sources.field.followName': '跟随名称',
+  'sources.field.keyEditHint':
+    '作为公网接入路径末尾标识；修改后原接入地址将立即失效，关联的路由规则会自动同步。',
+  'sources.field.keyEditHintShoutrrr':
+    '作为公网接入路径末尾标识；修改后原 Shoutrrr 地址立即失效，保存时将自动轮换密钥并生成新专用地址，关联的路由规则会自动同步。',
   'sources.field.enabled': '启用此接入源',
   'sources.field.mode': '处理模式',
   'sources.type.email': '邮件',
@@ -113,10 +121,18 @@ export const hubSourcesEnUs = {
   'sources.internal.lastPolled': 'Last polled: {time}',
   'sources.col.actions': 'Actions',
   'sources.action.copyUrl': 'Copy URL',
+  'sources.action.shoutrrrUrl': 'Get Shoutrrr URL',
+  'sources.action.shoutrrrUrlHint':
+    'Shoutrrr URLs contain a one-time secret; click to open Edit with Advanced settings expanded to rotate the secret or change the key',
   'sources.field.name': 'Name',
   'sources.field.namePlaceholder': 'e.g. Android SMS forwarder',
   'sources.field.key': 'Key',
   'sources.field.keyPlaceholder': 'e.g. android-sms',
+  'sources.field.followName': 'Follow name',
+  'sources.field.keyEditHint':
+    'Used at the end of the public webhook URL. Changing it invalidates the previous URL; linked routing rules update automatically.',
+  'sources.field.keyEditHintShoutrrr':
+    'Used at the end of the webhook path. Changing it invalidates the previous Shoutrrr URL, rotates the secret on save to issue a new URL, and updates linked routing rules automatically.',
   'sources.field.enabled': 'Enable this source',
   'sources.field.mode': 'Processing mode',
   'sources.type.email': 'Email',

@@ -558,4 +558,86 @@ describe('unified message detail drawer', () => {
     expect(same).not.toContain('收件人');
     expect(same).toContain('inbox@example.com');
   });
+
+  it('adapts webhook message detail to show source name, hide unknown sender and render masked body', () => {
+    const hookAudit: AuditRecord = {
+      ...AUDIT_RECORD,
+      origin: 'hook',
+      sourceType: 'webhook',
+      sourceKey: 'test-f877df95',
+      sourceName: 'Beszel',
+      subject: 'Test Alert',
+      senderName: null,
+      senderAddress: null,
+      recipientName: null,
+      recipientAddress: null,
+      sourceMailbox: null,
+      sourceMailboxAddress: null,
+      sourceFolder: null,
+      ingress: {
+        ...AUDIT_RECORD.ingress,
+        origin: 'hook',
+        sourceKey: 'test-f877df95',
+      },
+      normalized: {
+        event: {
+          ...EVENT,
+          sourceType: 'webhook',
+          sourceKey: 'test-f877df95',
+          sender: {},
+          title: 'Test Alert',
+          content: 'Verify 482913 now',
+        },
+      },
+    };
+    const hookGroup = makeGroup({
+      sourceKey: 'test-f877df95',
+      sourceName: 'Beszel',
+      audit: {
+        ...AUDIT_LIST_ITEM,
+        origin: 'hook',
+        sourceType: 'webhook',
+        sourceKey: 'test-f877df95',
+        sourceName: 'Beszel',
+        subject: 'Test Alert',
+        senderName: null,
+        senderAddress: null,
+        recipientName: null,
+        recipientAddress: null,
+        sourceMailbox: null,
+        sourceMailboxAddress: null,
+        sourceFolder: null,
+      },
+      result: 'delivered',
+      bucket: 'delivered',
+    });
+
+    const maskedHtml = render(
+      <AuditDetailContent {...contentProps({ group: hookGroup, audit: hookAudit })} />,
+    );
+    expect(maskedHtml).toContain('Beszel');
+    expect(maskedHtml).toContain('(test-f877df95)');
+    expect(maskedHtml).not.toContain('未知发件人');
+    expect(maskedHtml).not.toContain('>发件人<');
+    expect(maskedHtml).toContain('Verify {{OTP_abc123}} now');
+    expect(maskedHtml).not.toContain('482913');
+
+    const revealedHtml = render(
+      <AuditDetailContent
+        {...contentProps({ group: hookGroup, audit: hookAudit, revealOriginal: true })}
+      />,
+    );
+    expect(revealedHtml).toContain('Verify 482913 now');
+
+    const withSenderHtml = render(
+      <AuditEnvelopeSection
+        audit={{ ...hookAudit, senderName: '95588' }}
+        compact
+        hideHeading
+        hideSubject
+      />,
+    );
+    expect(withSenderHtml).toContain('发件人');
+    expect(withSenderHtml).toContain('95588');
+  });
 });

@@ -38,6 +38,8 @@ export interface AuditListItem {
   id: string;
   eventId: string;
   sourceKey: string;
+  /** Human-readable webhook source name resolved from `sources`, when available. */
+  sourceName?: string | null;
   sourceType: string | null;
   origin: 'hook' | 'internal';
   status: AuditStatus;

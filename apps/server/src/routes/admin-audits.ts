@@ -20,6 +20,7 @@ import {
 } from '../audit/store';
 import { AUDIT_STATUSES, type AuditRoutingStage, type EventAuditListItem } from '../audit/types';
 import type { WebhookHubRuntime } from '../runtime';
+import { listSourceNames } from '../sources/repository';
 
 const auditQuerySchema = z.object({
   sourceKey: z.string().trim().min(1).max(128).optional(),
@@ -85,9 +86,16 @@ function projectAuditRows(
   const directory = originals.length
     ? loadAuditMailboxDirectory(runtime)
     : new Map<string, AuditMailboxDirectoryEntry>();
+  const hasHooks = rows.some((row) => row.origin === 'hook');
+  const sourceNames = hasHooks ? listSourceNames(runtime.db) : null;
   return rows.map((row) => {
     const { routing, ...item } = applyAuditDedupDisplay(row, references, directory);
-    return { routing, item };
+    const sourceName =
+      item.origin === 'hook' ? (sourceNames?.byKey.get(item.sourceKey) ?? null) : null;
+    return {
+      routing,
+      item: sourceName !== null ? { ...item, sourceName } : item,
+    };
   });
 }
 
@@ -230,10 +238,20 @@ export function registerAdminAuditRoutes(app: Hono, runtime: WebhookHubRuntime):
         )
       : [];
 
+    const sourceNames = displayAudit.origin === 'hook' ? listSourceNames(runtime.db) : null;
+    const sourceName =
+      displayAudit.origin === 'hook'
+        ? (sourceNames?.byKey.get(displayAudit.sourceKey) ??
+          (displayAudit.ingress.sourceId
+            ? sourceNames?.byId.get(displayAudit.ingress.sourceId)
+            : undefined) ??
+          null)
+        : null;
+
     const { providerOutput: _providerOutput, ...ai } = displayAudit.ai;
     return c.json({
       ok: true,
-      audit: { ...displayAudit, ai },
+      audit: { ...displayAudit, ...(sourceName !== null ? { sourceName } : {}), ai },
       deliveryOutcome,
       deliveries,
       gatewayState: { online: true as const },

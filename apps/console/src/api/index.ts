@@ -141,7 +141,7 @@ export const api = {
         method: 'POST',
         body: JSON.stringify(payload),
       }),
-    update: (id: string, payload: Omit<Partial<SourceInput>, 'key'>) =>
+    update: (id: string, payload: Partial<SourceInput>) =>
       requestJson<{ ok: true; source: AdminSource }>(`/api/sources/${encodeURIComponent(id)}`, {
         method: 'PATCH',
         body: JSON.stringify(payload),

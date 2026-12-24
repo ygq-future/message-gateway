@@ -801,4 +801,54 @@ describe('audit admin API', () => {
       runtime.close();
     }
   });
+
+  it('resolves webhook sourceName in audit list and detail endpoints', async () => {
+    const runtime = createTestRuntime({ now: () => NOW_MS });
+    try {
+      const source = seedSource(runtime, {
+        key: 'beszel-hook',
+        name: 'Beszel Monitor',
+        auth: { type: 'bearer' },
+        authSecret: 'test-secret',
+        adapter: { type: 'generic_text' },
+      });
+      const event = canonicalEventSchema.parse({
+        schemaVersion: 1,
+        eventId: 'evt-beszel',
+        idempotencyKey: 'idem-beszel',
+        sourceType: 'webhook',
+        sourceKey: source.key,
+        occurredAt: '2026-12-11T01:00:00.000Z',
+        receivedAt: '2026-12-11T01:00:01.000Z',
+        sender: {},
+        title: 'Test Alert',
+        content: 'CPU above 90%',
+        tags: [],
+        metadata: {},
+      });
+      await runtime.emitEvent(event, {
+        origin: 'hook',
+        sourceKey: source.key,
+        sourceId: source.id,
+        receivedAt: event.receivedAt,
+        rawBody: Buffer.from(JSON.stringify({ title: 'Test Alert', message: 'CPU above 90%' })),
+        contentType: 'application/json',
+      });
+      const app = createTestAdminApp(runtime);
+
+      const listPayload = (await (
+        await app.request('/api/audits', { headers: headers() })
+      ).json()) as { items: Array<{ id: string; sourceKey: string; sourceName?: string | null }> };
+      expect(listPayload.items[0]?.sourceKey).toBe('beszel-hook');
+      expect(listPayload.items[0]?.sourceName).toBe('Beszel Monitor');
+
+      const detailPayload = (await (
+        await app.request(`/api/audits/${listPayload.items[0]!.id}`, { headers: headers() })
+      ).json()) as { audit: { sourceKey: string; sourceName?: string | null } };
+      expect(detailPayload.audit.sourceKey).toBe('beszel-hook');
+      expect(detailPayload.audit.sourceName).toBe('Beszel Monitor');
+    } finally {
+      runtime.close();
+    }
+  });
 });

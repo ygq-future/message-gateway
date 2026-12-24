@@ -289,15 +289,33 @@ export function sourceKeyIsValid(key: string): boolean {
   return SOURCE_KEY_PATTERN.test(key.trim());
 }
 
-function slugifySourceKey(name: string): string {
+function slugifySourceKey(name: string, maxLength = 48): string {
   return name
     .normalize('NFKD')
     .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase()
-    .replace(/[^a-z0-9._-]+/g, '-')
-    .replace(/^[-._]+|[-._]+$/g, '')
-    .slice(0, 48)
-    .replace(/[-._]+$/g, '');
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, maxLength)
+    .replace(/-+$/g, '');
+}
+
+/** Derives a memorable key directly from the display name, replacing spaces and special chars with `-`. */
+export function keyFromSourceName(
+  name: string,
+  existingKeys: Iterable<string> = [],
+  fallbackSuffix?: string,
+): string {
+  const taken = new Set(existingKeys);
+  const slug = slugifySourceKey(name, 64);
+  if (!slug) return generateSourceKey(name, taken, fallbackSuffix);
+  if (!taken.has(slug)) return slug;
+  for (let n = 2; n < 100; n += 1) {
+    const suffix = `-${n}`;
+    const candidate = `${slug.slice(0, 64 - suffix.length).replace(/-+$/g, '')}${suffix}`;
+    if (!taken.has(candidate)) return candidate;
+  }
+  return generateSourceKey(name, taken, fallbackSuffix);
 }
 
 /** Legal, collision-free source key derived from the display name. */

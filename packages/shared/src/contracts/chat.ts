@@ -156,6 +156,7 @@ export interface MessageDeliveryGroup {
   audit: AuditListItem | null;
   receivedAt: string;
   sourceKey: string;
+  sourceName?: string | null;
   jobStatus: string | null;
   result: MessageDeliveryResult;
   bucket: MessageDeliveryBucket;

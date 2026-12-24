@@ -1,7 +1,7 @@
 import type { AdminSource, RoutingRule, SourceInput } from '@mg/shared/contracts';
 import { api, HubApiError } from '../../api';
 import { DESTINATION_DRAFT_KEY } from '../destination/DestinationQuickWizard';
-import { useMemo, useRef, useState, type SubmitEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type SubmitEvent } from 'react';
 import {
   Button,
   CodeBlock,
@@ -29,6 +29,7 @@ import {
   draftFromSource,
   sourceKeyIsValid,
   generateSourceKey,
+  keyFromSourceName,
   createSourceDraft,
   sourceAuthInfo,
   shoutrrrUrl,
@@ -41,9 +42,11 @@ const SOURCE_FORM_ID = 'source-drawer-form';
 export interface SourceDrawerProps {
   open: boolean;
   source: AdminSource | null;
+  openAdvanced?: boolean;
   rules?: ReadonlyArray<RoutingRule>;
   linkContext?: SourceRuleLinkContext;
   onOpenChange: (open: boolean) => void;
+  onSourceCommitted?: (source: AdminSource, previousKey?: string) => void;
   onSaved: (source: AdminSource) => void;
   onDelete?: () => void;
 }
@@ -143,9 +146,11 @@ function ShoutrrrAddress({ url }: { url: string }) {
 export function SourceDrawer({
   open,
   source,
+  openAdvanced = false,
   rules = [],
   linkContext = new Map(),
   onOpenChange,
+  onSourceCommitted,
   onSaved,
   onDelete,
 }: SourceDrawerProps) {
@@ -220,15 +225,13 @@ export function SourceDrawer({
         return;
       }
       let key = draft.key.trim();
-      if (!source) {
-        if (!key || existingKeysRef.current.has(key)) {
-          key = generateSourceKey(draft.name, existingKeysRef.current);
-          patch({ key });
-        }
-        if (!sourceKeyIsValid(key)) {
-          fail(t('hub.sources.error.keyInvalid'), 'source-key');
-          return;
-        }
+      if (!source && (!key || existingKeysRef.current.has(key))) {
+        key = generateSourceKey(draft.name, existingKeysRef.current);
+        patch({ key });
+      }
+      if (!sourceKeyIsValid(key)) {
+        fail(t('hub.sources.error.keyInvalid'), 'source-key');
+        return;
       }
       const numericFields = [
         { id: 'source-rate-limit', value: Number(draft.rateLimit) },
@@ -260,11 +263,21 @@ export function SourceDrawer({
       }
 
       const isCreate = !savedSource;
+      const previousKey = savedSource?.key;
       let currentSource: AdminSource | null = savedSource;
       let secret = draft.secret.trim();
       if (currentSource) {
-        const payload = buildSourcePayload({ ...draft, key: currentSource.key }, replyBody);
-        const { key: _key, ...patchBody } = payload;
+        const keyChanged = key !== currentSource.key;
+        if (
+          draft.authType !== 'none' &&
+          !secret &&
+          (!currentSource.hasAuthSecret || (draft.adapterType === 'shoutrrr' && keyChanged))
+        ) {
+          secret = (await api.sources.generateSecret()).secret;
+        }
+        const payload = buildSourcePayload({ ...draft, key, secret }, replyBody);
+        const { key: nextKey, ...rest } = payload;
+        const patchBody = nextKey !== currentSource.key ? { ...rest, key: nextKey } : rest;
         const updated = await api.sources.update(currentSource.id, patchBody);
         currentSource = updated.source;
       } else {
@@ -289,8 +302,10 @@ export function SourceDrawer({
       setDraft(normalizedDraft);
       form.markSaved(normalizedDraft);
       if (isCreate || (draft.adapterType === 'shoutrrr' && secret)) {
+        onSourceCommitted?.(currentSource, previousKey);
         setCreated({ source: currentSource, secret: secret || null });
       } else {
+        onSourceCommitted?.(currentSource, previousKey);
         onSaved(currentSource);
       }
     },
@@ -304,6 +319,14 @@ export function SourceDrawer({
   });
   const saving = form.submitting;
 
+  useEffect(() => {
+    if (!open || !openAdvanced) return;
+    const timer = globalThis.setTimeout(() => {
+      focusDrawerField(formRef.current, 'source-secret');
+    }, 0);
+    return () => globalThis.clearTimeout(timer);
+  }, [open, openAdvanced]);
+
   const patch = (next: Partial<SourceDraft>) => setDraft((prev) => ({ ...prev, ...next }));
   const handleNameChange = (value: string) => {
     setDraft((prev) => ({
@@ -311,6 +334,14 @@ export function SourceDrawer({
       name: value,
       ...(source || keyTouched ? {} : { key: generateSourceKey(value, existingKeysRef.current) }),
     }));
+  };
+
+  const followNameKey = () => {
+    const taken = new Set(linkContext.keys());
+    for (const existing of existingKeysRef.current) taken.add(existing);
+    if (source) taken.delete(source.key);
+    setKeyTouched(true);
+    patch({ key: keyFromSourceName(draft.name, taken) });
   };
 
   const regenerateKey = () => {
@@ -428,7 +459,9 @@ export function SourceDrawer({
             patch={patch}
             source={source}
             hookUrl={hookUrl}
+            openAdvanced={openAdvanced}
             setKeyTouched={setKeyTouched}
+            followNameKey={followNameKey}
             regenerateKey={regenerateKey}
             setQrOpen={setQrOpen}
           />

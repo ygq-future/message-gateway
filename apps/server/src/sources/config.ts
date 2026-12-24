@@ -105,6 +105,7 @@ export const createSourceSchema = sourceDefinitionObjectSchema
 export type CreateSourceInput = z.infer<typeof createSourceSchema>;
 
 export const updateSourceSchema = z.object({
+  key: sourceDefinitionObjectSchema.shape.key.optional(),
   name: z.string().trim().min(1).max(120).optional(),
   enabled: z.boolean().optional(),
   mode: sourceModeSchema.optional(),

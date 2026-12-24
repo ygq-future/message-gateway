@@ -1,8 +1,17 @@
 import { randomUUID } from 'node:crypto';
 import { decryptSecret, encryptSecret } from '@mg/shared';
-import { asc, eq } from 'drizzle-orm';
+import { and, asc, eq } from 'drizzle-orm';
 import type { WebhookHubDbHandle } from '../db';
-import { sources, type SourceInsert } from '../db/schema';
+import { aiFailures } from '../db/ai-failures-schema';
+import {
+  dedupKeys,
+  eventAudits,
+  routingRules,
+  sourceNotificationStates,
+  sources,
+  type SourceInsert,
+} from '../db/schema';
+import { makeSourceRef } from '../routing/source-binding';
 import {
   rowToSourceConfig,
   sourceAdapterConfigStorage,
@@ -63,6 +72,22 @@ function serializeSourceValues(input: {
 
 export function listSources(handle: WebhookHubDbHandle): SourceConfig[] {
   return handle.db.select().from(sources).orderBy(asc(sources.key)).all().map(rowToSourceConfig);
+}
+
+export function listSourceNames(handle: WebhookHubDbHandle): {
+  byKey: Map<string, string>;
+  byId: Map<string, string>;
+} {
+  const byKey = new Map<string, string>();
+  const byId = new Map<string, string>();
+  for (const row of handle.db
+    .select({ id: sources.id, key: sources.key, name: sources.name })
+    .from(sources)
+    .all()) {
+    byKey.set(row.key, row.name);
+    byId.set(row.id, row.name);
+  }
+  return { byKey, byId };
 }
 
 export function findSourceById(handle: WebhookHubDbHandle, id: string): SourceConfig | undefined {
@@ -127,7 +152,7 @@ export function updateSource(
   if (!existing) return undefined;
 
   const merged = sourceDefinitionSchema.parse({
-    key: existing.key,
+    key: patch.key ?? existing.key,
     name: patch.name ?? existing.name,
     enabled: patch.enabled ?? existing.enabled,
     mode: patch.mode ?? existing.mode,
@@ -161,9 +186,11 @@ export function updateSource(
     throw new SourceValidationError('authSecret is required for authenticated sources');
   }
 
+  const keyChanged = existing.key !== merged.key;
   const prevSerialized = serializeSourceValues(existing);
   const nextSerialized = serializeSourceValues({ ...merged, secretEnc });
   if (
+    !keyChanged &&
     prevSerialized.name === nextSerialized.name &&
     prevSerialized.enabled === nextSerialized.enabled &&
     prevSerialized.mode === nextSerialized.mode &&
@@ -181,16 +208,105 @@ export function updateSource(
     return existing;
   }
 
-  handle.db
-    .update(sources)
-    .set({
-      ...nextSerialized,
-      updatedAt: new Date(nowMs).toISOString(),
-    })
-    .where(eq(sources.id, id))
-    .run();
+  const nowIso = new Date(nowMs).toISOString();
+  try {
+    handle.client.transaction(() => {
+      handle.db
+        .update(sources)
+        .set({
+          key: merged.key,
+          ...nextSerialized,
+          updatedAt: nowIso,
+        })
+        .where(eq(sources.id, id))
+        .run();
+
+      if (keyChanged) {
+        cascadeSourceKeyRename(handle, existing.key, merged.key, nowIso);
+      }
+    })();
+  } catch (err) {
+    if (err instanceof Error && err.message.includes('UNIQUE constraint failed')) {
+      throw new SourceConflictError(`Source key "${merged.key}" already exists`);
+    }
+    throw err;
+  }
 
   return findSourceById(handle, id);
+}
+
+function cascadeSourceKeyRename(
+  handle: WebhookHubDbHandle,
+  oldKey: string,
+  newKey: string,
+  nowIso: string,
+): void {
+  for (const rule of handle.db
+    .select({
+      id: routingRules.id,
+      conditionsJson: routingRules.conditionsJson,
+      version: routingRules.version,
+    })
+    .from(routingRules)
+    .all()) {
+    let parsed: Record<string, unknown>;
+    try {
+      parsed = JSON.parse(rule.conditionsJson) as Record<string, unknown>;
+    } catch {
+      continue;
+    }
+    if (!Array.isArray(parsed.sourceKeys) || !parsed.sourceKeys.includes(oldKey)) continue;
+    const nextSourceKeys = Array.from(
+      new Set(parsed.sourceKeys.map((entry: unknown) => (entry === oldKey ? newKey : entry))),
+    );
+    handle.db
+      .update(routingRules)
+      .set({
+        conditionsJson: JSON.stringify({ ...parsed, sourceKeys: nextSourceKeys }),
+        version: rule.version + 1,
+        updatedAt: nowIso,
+      })
+      .where(eq(routingRules.id, rule.id))
+      .run();
+  }
+
+  const oldRef = makeSourceRef('webhook', oldKey);
+  const newRef = makeSourceRef('webhook', newKey);
+  const pausedRow = handle.db
+    .select({ sourceRef: sourceNotificationStates.sourceRef })
+    .from(sourceNotificationStates)
+    .where(eq(sourceNotificationStates.sourceRef, oldRef))
+    .get();
+  if (pausedRow) {
+    handle.db
+      .delete(sourceNotificationStates)
+      .where(eq(sourceNotificationStates.sourceRef, newRef))
+      .run();
+    handle.db
+      .update(sourceNotificationStates)
+      .set({ sourceRef: newRef, updatedAt: nowIso })
+      .where(eq(sourceNotificationStates.sourceRef, oldRef))
+      .run();
+  }
+
+  handle.db.delete(dedupKeys).where(eq(dedupKeys.sourceKey, newKey)).run();
+  handle.db
+    .update(dedupKeys)
+    .set({ sourceKey: newKey })
+    .where(eq(dedupKeys.sourceKey, oldKey))
+    .run();
+
+  handle.db
+    .update(eventAudits)
+    .set({ sourceKey: newKey })
+    .where(and(eq(eventAudits.origin, 'hook'), eq(eventAudits.sourceKey, oldKey)))
+    .run();
+
+  handle.db
+    .update(aiFailures)
+    .set({ sourceKey: newKey })
+    .where(eq(aiFailures.sourceKey, oldKey))
+    .run();
 }
 
 export function deleteSource(handle: WebhookHubDbHandle, id: string): boolean {

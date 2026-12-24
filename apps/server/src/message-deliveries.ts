@@ -39,6 +39,7 @@ WITH args AS (
   SELECT keys.k, keys.eventId, a.id AS auditId, m.id AS mailId,
     coalesce(a.received_at,m.created_at,d.started) AS receivedAt,
     coalesce(a.source_key,m.source_key,'') AS sourceKey,
+    s.name AS sourceName,
     m.hub_status_reason AS reason,
     a.status AS auditStatus, a.origin='internal' AND a.source_type='email' AS internalMail,
     CASE WHEN a.status='deduplicated' THEN a.stage_routing_json ->> '$.dedup.firstEventId' END AS original,
@@ -65,11 +66,13 @@ WITH args AS (
   LEFT JOIN audit_ids ai ON ai.event_id=keys.eventId AND ai.rank=1
   LEFT JOIN event_audits a ON a.id=ai.id
   LEFT JOIN push_outbox m ON m.event_id=keys.eventId
+  LEFT JOIN sources s ON s.key=coalesce(a.source_key,m.source_key,'')
   LEFT JOIN delivery d ON d.k=keys.k
   WHERE (channel IS NULL OR d.n>0) AND (targetFilter IS NULL OR d.matches)
     AND (source IS NULL OR sourceKey=source) AND (mailFilter IS NULL OR m.status=mailFilter)
     AND (auditFilter IS NULL OR a.status=auditFilter) AND (aiFilter IS NULL OR a.ai_status=aiFilter)
     AND (term IS NULL OR d.found OR instr(lower(keys.eventId),term)>0 OR instr(lower(sourceKey),term)>0
+      OR instr(lower(coalesce(s.name,'')),term)>0
       OR instr(lower(a.stage_normalized_json ->> '$.event.title'),term)>0
       OR instr(lower(a.stage_normalized_json ->> '$.event.sender'),term)>0
       OR instr(lower(a.stage_normalized_json ->> '$.event.content'),term)>0
@@ -102,7 +105,7 @@ WITH args AS (
 ), page AS (
   SELECT k,receivedAt FROM roots WHERE matches ORDER BY receivedAt DESC,k DESC LIMIT ?2 OFFSET ?3
 )
-SELECT totals.*, f.k, f.root, f.eventId, f.auditId, f.mailId, f.receivedAt, f.sourceKey, f.reason,
+SELECT totals.*, f.k, f.root, f.eventId, f.auditId, f.mailId, f.receivedAt, f.sourceKey, f.sourceName, f.reason,
   f.bucket,f.result,t.id AS jobId
 FROM totals LEFT JOIN page p ON true LEFT JOIN folded f ON f.root=p.k LEFT JOIN targets t ON t.k=f.k
 ORDER BY p.receivedAt DESC,p.k DESC,f.k=f.root DESC,f.receivedAt DESC,f.k DESC
@@ -118,6 +121,7 @@ interface HistoryRow {
   jobId: string | null;
   receivedAt: string;
   sourceKey: string;
+  sourceName: string | null;
   result: string;
   reason: string | null;
   bucket: Bucket;
@@ -185,22 +189,29 @@ export function listMessageDeliveries(
     eventId,
     receivedAt,
     sourceKey,
+    sourceName,
     result,
     reason,
     bucket,
     mailId,
     auditId,
-  }: HistoryRow) => ({
-    key: k,
-    eventId,
-    receivedAt,
-    sourceKey,
-    result: !auditId && result === 'suppressed' ? auditStatusForSuppressionReason(reason) : result,
-    bucket,
-    audit: auditId ? (audits.get(auditId) ?? null) : null,
-    mail: mailId ? (entries.get(mailId) ?? null) : null,
-    deliveries: byEvent.get(k) ?? [],
-  });
+  }: HistoryRow) => {
+    const audit = auditId ? (audits.get(auditId) ?? null) : null;
+    const resolvedSourceName = audit?.sourceName ?? sourceName ?? null;
+    return {
+      key: k,
+      eventId,
+      receivedAt,
+      sourceKey,
+      ...(resolvedSourceName ? { sourceName: resolvedSourceName } : {}),
+      result:
+        !auditId && result === 'suppressed' ? auditStatusForSuppressionReason(reason) : result,
+      bucket,
+      audit,
+      mail: mailId ? (entries.get(mailId) ?? null) : null,
+      deliveries: byEvent.get(k) ?? [],
+    };
+  };
   const items = Array.from(page.values(), (root) => ({
     ...project(root),
     duplicates: (children.get(root.k) ?? []).map((row) => ({ ...project(row), duplicates: [] })),

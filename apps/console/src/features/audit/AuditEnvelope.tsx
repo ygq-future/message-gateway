@@ -110,7 +110,12 @@ export function AuditDedupSummary({
   );
 }
 
-export type AuditEnvelopeView = AuditMessageDisplayInput & { status: string };
+export type AuditEnvelopeView = AuditMessageDisplayInput & {
+  status: string;
+  origin?: 'hook' | 'internal';
+  sourceKey?: string;
+  sourceName?: string | null;
+};
 
 export function AuditEnvelopeSection({
   audit,
@@ -125,6 +130,7 @@ export function AuditEnvelopeSection({
 }) {
   const { t } = useI18n();
   const display = auditMessageDisplay(audit);
+  const isHook = audit.origin === 'hook';
   const subject = display.subject
     ? display.subjectIsReference
       ? t('hub.audits.dedup.referenceSubjectValue', { subject: display.subject })
@@ -134,7 +140,15 @@ export function AuditEnvelopeSection({
     ? display.senderIsReference
       ? t('hub.audits.dedup.referenceSenderValue', { sender: display.sender })
       : display.sender
-    : t('hub.audits.unknownSender');
+    : isHook
+      ? ''
+      : t('hub.audits.unknownSender');
+  const sourceName = isHook ? (audit.sourceName?.trim() ?? '') : '';
+  const sourceKey = isHook ? (audit.sourceKey?.trim() ?? '') : '';
+  const sourceTitle =
+    sourceName && sourceKey && sourceName !== sourceKey
+      ? `${sourceName} (${sourceKey})`
+      : sourceName || sourceKey;
   const mailbox = auditSourceDetail({ ...audit, sourceFolder: null });
   const address = audit.recipientAddress?.trim().toLowerCase();
   const sameMailbox =
@@ -143,6 +157,10 @@ export function AuditEnvelopeSection({
       (value) => value?.trim().toLowerCase() === address,
     );
   const recipient = sameMailbox ? '' : display.recipient;
+  const hasRows = Boolean(
+    !hideSubject || sourceTitle || sender || recipient || mailbox || audit.sourceFolder,
+  );
+  if (!hasRows && !display.referenceMissing) return null;
   return (
     <section
       className={
@@ -160,42 +178,69 @@ export function AuditEnvelopeSection({
           {t('hub.audits.detail.envelopeTitle')}
         </h3>
       )}
-      <dl className="grid grid-cols-2 gap-x-3 gap-y-1 text-xs">
-        {hideSubject ? null : (
-          <>
-            <dt className="text-fg-muted">{t('hub.audits.detail.subject')}</dt>
-            <dd className="min-w-0 truncate text-right text-fg" title={subject}>
-              {subject}
-            </dd>
-          </>
-        )}
-        <dt className="text-fg-muted">{t('hub.audits.detail.sender')}</dt>
-        <dd className="min-w-0 truncate text-right text-fg" title={sender}>
-          {sender}
-        </dd>
-        {recipient && (
-          <>
-            <dt className="text-fg-muted">{t('hub.audits.detail.recipient')}</dt>
-            <dd className="min-w-0 truncate text-right text-fg" title={recipient}>
-              {recipient}
-            </dd>
-          </>
-        )}
-        {mailbox && (
-          <>
-            <dt className="text-fg-muted">{t('hub.audits.detail.mailbox')}</dt>
-            <dd className="min-w-0 truncate text-right text-fg" title={mailbox}>
-              {mailbox}
-            </dd>
-          </>
-        )}
-        {audit.sourceFolder && (
-          <>
-            <dt className="text-fg-muted">{t('hub.audits.detail.folder')}</dt>
-            <dd className="min-w-0 truncate text-right font-mono text-fg">{audit.sourceFolder}</dd>
-          </>
-        )}
-      </dl>
+      {hasRows ? (
+        <dl className="grid grid-cols-2 gap-x-3 gap-y-1 text-xs">
+          {hideSubject ? null : (
+            <>
+              <dt className="text-fg-muted">{t('hub.audits.detail.subject')}</dt>
+              <dd className="min-w-0 truncate text-right text-fg" title={subject}>
+                {subject}
+              </dd>
+            </>
+          )}
+          {sourceTitle ? (
+            <>
+              <dt className="text-fg-muted">{t('hub.audits.detail.sourceKey')}</dt>
+              <dd className="min-w-0 truncate text-right text-fg" title={sourceTitle}>
+                {sourceName ? (
+                  <>
+                    <span>{sourceName}</span>
+                    {sourceKey && sourceKey !== sourceName ? (
+                      <span className="ml-1 font-mono text-[11px] text-fg-muted">
+                        ({sourceKey})
+                      </span>
+                    ) : null}
+                  </>
+                ) : (
+                  <span className="font-mono">{sourceKey}</span>
+                )}
+              </dd>
+            </>
+          ) : null}
+          {sender ? (
+            <>
+              <dt className="text-fg-muted">{t('hub.audits.detail.sender')}</dt>
+              <dd className="min-w-0 truncate text-right text-fg" title={sender}>
+                {sender}
+              </dd>
+            </>
+          ) : null}
+          {recipient && (
+            <>
+              <dt className="text-fg-muted">{t('hub.audits.detail.recipient')}</dt>
+              <dd className="min-w-0 truncate text-right text-fg" title={recipient}>
+                {recipient}
+              </dd>
+            </>
+          )}
+          {mailbox && (
+            <>
+              <dt className="text-fg-muted">{t('hub.audits.detail.mailbox')}</dt>
+              <dd className="min-w-0 truncate text-right text-fg" title={mailbox}>
+                {mailbox}
+              </dd>
+            </>
+          )}
+          {audit.sourceFolder && (
+            <>
+              <dt className="text-fg-muted">{t('hub.audits.detail.folder')}</dt>
+              <dd className="min-w-0 truncate text-right font-mono text-fg">
+                {audit.sourceFolder}
+              </dd>
+            </>
+          )}
+        </dl>
+      ) : null}
       {display.referenceMissing ? (
         <p className="text-[11px] text-fg-muted">{t('hub.audits.dedup.referenceUnavailable')}</p>
       ) : null}

@@ -135,20 +135,44 @@ export function MessageCell({ group }: { group: MessageDeliveryGroup }) {
   );
 }
 
-function recipientDisplay(group: MessageDeliveryGroup): { label: string; title: string } {
+function recipientDisplay(group: MessageDeliveryGroup): {
+  label: string;
+  title: string;
+  mono: boolean;
+} {
   if (group.audit) {
     const audit = group.audit;
     const recipient = audit.recipientAddress?.trim() || audit.recipientName?.trim() || '';
-    if (recipient) return { label: recipient, title: auditRecipientLabel(audit) || recipient };
+    if (recipient) {
+      return { label: recipient, title: auditRecipientLabel(audit) || recipient, mono: true };
+    }
     const mailbox = audit.dedupMailbox
       ? auditDedupMailboxLabel(audit.dedupMailbox)
       : audit.sourceMailboxAddress?.trim() || audit.sourceMailbox?.trim() || '';
-    if (mailbox) return { label: mailbox, title: mailbox };
-    const fallback = audit.sourceKey || group.sourceKey || '—';
-    return { label: fallback, title: fallback };
+    if (mailbox) return { label: mailbox, title: mailbox, mono: true };
+    const sourceKey = audit.sourceKey || group.sourceKey || '';
+    const sourceName = audit.sourceName?.trim() || group.sourceName?.trim() || '';
+    if (sourceName) {
+      return {
+        label: sourceName,
+        title: sourceKey && sourceKey !== sourceName ? `${sourceName} (${sourceKey})` : sourceName,
+        mono: false,
+      };
+    }
+    const fallback = sourceKey || '—';
+    return { label: fallback, title: fallback, mono: true };
   }
+  const sourceName = group.sourceName?.trim() || '';
   const fallback = group.sourceKey || group.mail?.sourceKey || '—';
-  return { label: fallback, title: fallback };
+  if (sourceName) {
+    return {
+      label: sourceName,
+      title:
+        fallback !== '—' && fallback !== sourceName ? `${sourceName} (${fallback})` : sourceName,
+      mono: false,
+    };
+  }
+  return { label: fallback, title: fallback, mono: true };
 }
 
 export function TimeCell({ group }: { group: MessageDeliveryGroup }) {
@@ -165,9 +189,16 @@ export function TimeCell({ group }: { group: MessageDeliveryGroup }) {
 }
 
 export function RecipientCell({ group }: { group: MessageDeliveryGroup }) {
-  const { label, title } = recipientDisplay(group);
+  const { label, title, mono } = recipientDisplay(group);
   return (
-    <span className="block truncate font-mono text-xs text-fg-muted" title={title}>
+    <span
+      className={
+        mono
+          ? 'block truncate font-mono text-xs text-fg-muted'
+          : 'block truncate text-xs text-fg-muted'
+      }
+      title={title}
+    >
       {label}
     </span>
   );

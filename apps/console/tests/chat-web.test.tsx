@@ -375,6 +375,53 @@ describe('Chat Gateway Slice 04 Web UI contracts', () => {
     expect(html).not.toContain('正常');
     expect(html).not.toContain('选择邮件');
     expect(html).not.toContain('选择目标');
+
+    const webhookHtml = renderToStaticMarkup(
+      <MgUiProvider defaultLocale="zh-CN" defaultTheme="light">
+        <MessageDeliveryList
+          items={[
+            makeGroup({
+              key: 'evt-hook',
+              sourceKey: 'test-f877df95',
+              sourceName: 'Beszel',
+              audit: makeAudit({
+                id: 'audit-hook',
+                eventId: 'evt-hook',
+                origin: 'hook',
+                sourceType: 'webhook',
+                sourceKey: 'test-f877df95',
+                sourceName: 'Beszel',
+                subject: 'Test Alert',
+                senderName: null,
+                senderAddress: null,
+                recipientName: null,
+                recipientAddress: null,
+                sourceMailbox: null,
+                sourceMailboxAddress: null,
+                sourceFolder: null,
+              }),
+              result: 'delivered',
+              bucket: 'delivered',
+            }),
+          ]}
+          loading={false}
+          expandedKeys={new Set()}
+          batchMode={false}
+          selectedMailIds={new Set()}
+          selectedTargetIds={new Set()}
+          channelName={(job) => job.channelAlias}
+          onToggleExpand={noop}
+          onToggleMail={noop}
+          onToggleTarget={noop}
+          onOpenDetail={noop}
+          onRetryGroup={noop}
+          onRedriveTarget={noop}
+        />
+      </MgUiProvider>,
+    );
+    expect(webhookHtml).toContain('来源 / 收件人');
+    expect(webhookHtml).toContain('>Beszel</span>');
+    expect(webhookHtml).toContain('title="Beszel (test-f877df95)"');
   });
 
   it('expands linked duplicates and limits failed-target selection to batch mode', () => {

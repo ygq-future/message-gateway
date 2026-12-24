@@ -4,6 +4,7 @@ export type ActionMenuIcon = ComponentType<SVGProps<SVGSVGElement>>;
 export interface ActionMenuItem {
   id: string;
   label: string;
+  title?: string;
   icon?: ActionMenuIcon;
   onSelect: () => void;
   disabled?: boolean;

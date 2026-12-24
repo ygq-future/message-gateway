@@ -2,9 +2,10 @@ import type { AdminSource, MailAccount } from '@mg/shared/contracts';
 import { api } from '../../api';
 import { useCallback } from 'react';
 import { Button, useFormSubmission, useI18n, useToast } from '@mg/ui';
-import { Copy, Power, PowerOff, QrCode, RefreshCw, RotateCcw } from 'lucide-react';
+import { Copy, KeyRound, Power, PowerOff, QrCode, RefreshCw, RotateCcw } from 'lucide-react';
 import { copyText, publicHookUrl } from '../../shared/presentation';
 import type { ActionMenuItem } from './action-menu-model';
+import { sourceFormat } from './model';
 import { errorMessage } from '../../shared/error-message';
 
 type SourceItem = { mail: MailAccount; hook: null } | { mail: null; hook: AdminSource };
@@ -12,6 +13,7 @@ export function SourceActions({
   row,
   mailAvailable,
   onQr,
+  onOpenShoutrrr,
   onUpdate,
   onPoll,
   onReset,
@@ -19,6 +21,7 @@ export function SourceActions({
   row: SourceItem;
   mailAvailable: boolean;
   onQr: (source: AdminSource) => void;
+  onOpenShoutrrr: (source: AdminSource) => void;
   onUpdate: (source: AdminSource) => void;
   onPoll: () => Promise<void>;
   onReset: (mail: MailAccount) => void;
@@ -67,6 +70,8 @@ export function SourceActions({
     [toggleAction],
   );
 
+  const isShoutrrr = hook !== null && sourceFormat(hook) === 'shoutrrr';
+
   const actions: ActionMenuItem[] = mail
     ? [
         {
@@ -85,25 +90,37 @@ export function SourceActions({
         },
       ]
     : [
-        {
-          id: 'copy-url',
-          label: t('hub.sources.action.copyUrl'),
-          icon: Copy,
-          onSelect: () => {
-            void copyText(publicHookUrl(hook.key)).then((copied) =>
-              toast.notify({
-                tone: copied ? 'success' : 'error',
-                title: copied ? t('hub.sources.urlCopied') : t('hub.network.copyFailed'),
-              }),
-            );
-          },
-        },
-        {
-          id: 'qr',
-          label: t('hub.network.qr'),
-          icon: QrCode,
-          onSelect: () => onQr(hook),
-        },
+        ...(isShoutrrr
+          ? [
+              {
+                id: 'shoutrrr-url',
+                label: t('hub.sources.action.shoutrrrUrl'),
+                title: t('hub.sources.action.shoutrrrUrlHint'),
+                icon: KeyRound,
+                onSelect: () => onOpenShoutrrr(hook),
+              },
+            ]
+          : [
+              {
+                id: 'copy-url',
+                label: t('hub.sources.action.copyUrl'),
+                icon: Copy,
+                onSelect: () => {
+                  void copyText(publicHookUrl(hook.key)).then((copied) =>
+                    toast.notify({
+                      tone: copied ? 'success' : 'error',
+                      title: copied ? t('hub.sources.urlCopied') : t('hub.network.copyFailed'),
+                    }),
+                  );
+                },
+              },
+              {
+                id: 'qr',
+                label: t('hub.network.qr'),
+                icon: QrCode,
+                onSelect: () => onQr(hook),
+              },
+            ]),
         {
           id: 'toggle',
           label: hook.enabled ? t('hub.home.disable') : t('hub.home.enable'),
@@ -124,7 +141,7 @@ export function SourceActions({
             className="px-2"
             variant="ghost"
             aria-label={entry.label}
-            title={entry.label}
+            title={entry.title ?? entry.label}
             disabled={entry.disabled}
             onClick={entry.onSelect}
             leadingIcon={Icon ? <Icon className="size-3.5" aria-hidden="true" /> : undefined}

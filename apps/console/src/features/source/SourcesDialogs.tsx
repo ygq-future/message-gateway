@@ -15,10 +15,12 @@ import { makeSourceRef, type LinkedSourceRule, type SourceRuleLinkContext } from
 export interface SourcesDialogsProps {
   drawerOpen: boolean;
   editing: AdminSource | null;
+  openAdvanced?: boolean;
   rules: RoutingRule[];
   linkContext: SourceRuleLinkContext;
   linkedByRef: Map<string, LinkedSourceRule[]>;
   onDrawerOpenChange: (open: boolean) => void;
+  onSourceCommitted?: (saved: AdminSource, previousKey?: string) => void;
   onSourceSaved: (saved: AdminSource) => void;
   onRequestDeleteSource: (source: AdminSource) => void;
   mailboxDrawer: {
@@ -51,10 +53,12 @@ export function SourcesDialogs(props: SourcesDialogsProps) {
   const {
     drawerOpen,
     editing,
+    openAdvanced = false,
     rules,
     linkContext,
     linkedByRef,
     onDrawerOpenChange,
+    onSourceCommitted,
     onSourceSaved,
     onRequestDeleteSource,
     mailboxDrawer,
@@ -83,12 +87,14 @@ export function SourcesDialogs(props: SourcesDialogsProps) {
       <DrawerPresence>
         {drawerOpen ? (
           <SourceDrawer
-            key={editing?.id ?? 'new'}
+            key={`${editing?.id ?? 'new'}:${openAdvanced ? 'advanced' : 'default'}`}
             open={drawerOpen}
             source={editing}
+            openAdvanced={openAdvanced}
             rules={rules}
             linkContext={linkContext}
             onOpenChange={onDrawerOpenChange}
+            onSourceCommitted={onSourceCommitted}
             onDelete={editing ? () => onRequestDeleteSource(editing) : undefined}
             onSaved={onSourceSaved}
           />

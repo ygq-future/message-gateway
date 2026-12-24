@@ -30,6 +30,7 @@ import {
   SourceRuleContext,
   linkedRulesForSource,
   makeSourceRef,
+  remapRulesForRenamedSource,
   type SourceRuleLinkContext,
 } from '../features/source/rules';
 import { useServerEvent, useServerReconnect } from '../api/events-context';
@@ -97,6 +98,7 @@ export function SourcesPage({
   }, []);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [editing, setEditing] = useState<AdminSource | null>(null);
+  const [editingAdvanced, setEditingAdvanced] = useState(false);
   const [mailboxDrawer, setMailboxDrawer] = useState<{
     account: MailAccount | null;
     presets: MailProviderPreset[];
@@ -315,11 +317,26 @@ export function SourcesPage({
         }),
       );
   };
+  const syncSavedSource = useCallback(
+    (saved: AdminSource, previousKey?: string) => {
+      setSources((prev) => {
+        const index = prev.findIndex((row) => row.id === saved.id);
+        if (index === -1) return [...prev, saved];
+        return prev.map((row) => (row.id === saved.id ? saved : row));
+      });
+      if (previousKey && previousKey !== saved.key) {
+        setRules((prev) => remapRulesForRenamedSource(prev, previousKey, saved.key));
+      }
+      void loadRulesAndPaused();
+    },
+    [loadRulesAndPaused],
+  );
   const addMailbox = () => {
     openMailboxDrawer(null);
   };
   const addWebhook = () => {
     setEditing(null);
+    setEditingAdvanced(false);
     setDrawerOpen(true);
   };
   const addActions = (
@@ -521,6 +538,7 @@ export function SourcesPage({
                       openMailboxDrawer(mail);
                     } else {
                       setEditing(hook);
+                      setEditingAdvanced(false);
                       setDrawerOpen(true);
                     }
                   };
@@ -592,6 +610,11 @@ export function SourcesPage({
                           mailAvailable={mailAvailable}
                           onReset={resetCursorsConfirm.request}
                           onQr={setQrSource}
+                          onOpenShoutrrr={(target) => {
+                            setEditing(target);
+                            setEditingAdvanced(true);
+                            setDrawerOpen(true);
+                          }}
                           onUpdate={(saved) =>
                             setSources((prev) => prev.map((s) => (s.id === saved.id ? saved : s)))
                           }
@@ -618,21 +641,22 @@ export function SourcesPage({
         <SourcesDialogs
           drawerOpen={drawerOpen}
           editing={editing}
+          openAdvanced={editingAdvanced}
           rules={rules}
           linkContext={linkContext}
           linkedByRef={linkedByRef}
-          onDrawerOpenChange={setDrawerOpen}
-          onSourceSaved={(saved) => {
-            setSources((prev) => {
-              const index = prev.findIndex((row) => row.id === saved.id);
-              if (index === -1) return [...prev, saved];
-              return prev.map((row) => (row.id === saved.id ? saved : row));
-            });
-            void loadRulesAndPaused();
+          onDrawerOpenChange={(open) => {
+            setDrawerOpen(open);
+            if (!open) setEditingAdvanced(false);
+          }}
+          onSourceCommitted={syncSavedSource}
+          onSourceSaved={() => {
             setDrawerOpen(false);
+            setEditingAdvanced(false);
           }}
           onRequestDeleteSource={(source) => {
             setDrawerOpen(false);
+            setEditingAdvanced(false);
             deleteSourceConfirm.request(source);
           }}
           mailboxDrawer={mailboxDrawer}

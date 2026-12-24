@@ -1,16 +1,19 @@
+import { useState } from 'react';
 import type { AdminSource } from '@mg/shared/contracts';
 import { Button, CodeBlock, FormField, Input, Select, Textarea, useI18n } from '@mg/ui';
-import { ChevronDown, QrCode } from 'lucide-react';
+import { ChevronDown, Info, QrCode } from 'lucide-react';
 import { AdapterSection } from './AdapterSection';
 import { AuthSection } from './AuthSection';
-import type { SourceDraft } from './model';
+import { sourceFormat, type SourceDraft } from './model';
 
 export function WebhookSettings({
   draft,
   patch,
   source,
   hookUrl,
+  openAdvanced = false,
   setKeyTouched,
+  followNameKey,
   regenerateKey,
   setQrOpen,
 }: {
@@ -18,11 +21,14 @@ export function WebhookSettings({
   patch: (data: Partial<SourceDraft>) => void;
   source: AdminSource | null;
   hookUrl: string;
+  openAdvanced?: boolean;
   setKeyTouched: (value: boolean) => void;
+  followNameKey: () => void;
   regenerateKey: () => void;
   setQrOpen: (open: boolean) => void;
 }) {
   const { t } = useI18n();
+  const [advancedOpen, setAdvancedOpen] = useState(openAdvanced);
   const patchHmac = (data: Partial<SourceDraft['hmac']>) =>
     patch({ hmac: { ...draft.hmac, ...data } });
   const patchMapping = (data: Partial<SourceDraft['mapping']>) =>
@@ -94,9 +100,21 @@ export function WebhookSettings({
         ) : null}
 
         {draft.adapterType === 'shoutrrr' ? (
-          <p className="text-xs text-fg-muted">
-            {t(source ? 'hub.sources.shoutrrr.edit' : 'hub.sources.shoutrrr.create')}
-          </p>
+          <div
+            role="note"
+            className="flex items-start gap-2 rounded-md border border-info/30 bg-info-soft/50 px-3 py-2 text-xs text-fg"
+          >
+            <Info className="mt-0.5 size-3.5 shrink-0 text-info" aria-hidden="true" />
+            <p className="leading-relaxed">
+              {t(
+                !source || !source.hasAuthSecret
+                  ? 'hub.sources.shoutrrr.create'
+                  : sourceFormat(source) === 'shoutrrr'
+                    ? 'hub.sources.shoutrrr.edit'
+                    : 'hub.sources.shoutrrr.convert',
+              )}
+            </p>
+          </div>
         ) : (
           <div className="flex flex-wrap items-center gap-2">
             <CodeBlock
@@ -118,7 +136,11 @@ export function WebhookSettings({
         )}
       </section>
 
-      <details className="group/advanced rounded-lg border border-border bg-subtle/40">
+      <details
+        open={advancedOpen || undefined}
+        onToggle={(event) => setAdvancedOpen(event.currentTarget.open)}
+        className="group/advanced rounded-lg border border-border bg-subtle/40"
+      >
         <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-3 py-2 text-xs font-medium text-fg select-none [&::-webkit-details-marker]:hidden">
           <span className="min-w-0">
             <span>{t('hub.sources.advanced')}</span>
@@ -134,24 +156,48 @@ export function WebhookSettings({
             <FormField
               label={t('hub.sources.field.key')}
               htmlFor="source-key"
-              hint={source ? undefined : t('hub.sources.field.keyAuto')}
-              required={!source}
+              hint={
+                source
+                  ? t(
+                      draft.adapterType === 'shoutrrr'
+                        ? 'hub.sources.field.keyEditHintShoutrrr'
+                        : 'hub.sources.field.keyEditHint',
+                    )
+                  : t('hub.sources.field.keyAuto')
+              }
+              required
             >
               {({ id }) => (
                 <div className="flex items-center gap-2">
                   <Input
                     id={id}
                     value={draft.key}
-                    disabled={Boolean(source)}
                     mono
+                    className="min-w-0 flex-1"
                     onChange={(event) => {
                       setKeyTouched(true);
                       patch({ key: event.target.value });
                     }}
                     placeholder={t('hub.sources.field.keyPlaceholder')}
                   />
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="shrink-0"
+                    disabled={!draft.name.trim()}
+                    onClick={followNameKey}
+                  >
+                    {t('hub.sources.field.followName')}
+                  </Button>
                   {!source ? (
-                    <Button type="button" size="sm" variant="outline" onClick={regenerateKey}>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      className="shrink-0"
+                      onClick={regenerateKey}
+                    >
                       {t('hub.sources.field.regenerateKey')}
                     </Button>
                   ) : null}

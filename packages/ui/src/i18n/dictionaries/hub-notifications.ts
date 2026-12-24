@@ -15,10 +15,14 @@ export const hubNotificationsZhCn = {
   'sources.created.title': '接入源已创建',
   'sources.created.hint': '复制地址与认证信息到发送端即可开始接收；密钥仅显示一次。',
   'sources.created.url': '接入地址',
-  'sources.shoutrrr.create': '保存后复制 Shoutrrr URL，粘贴到 Beszel 等应用的通知设置中。',
+  'sources.shoutrrr.create':
+    'Shoutrrr 仅支持专用 generic:// 地址（内含一次性密钥）。保存后显示一次，请及时复制到 Beszel 等应用的通知设置中。',
   'sources.shoutrrr.edit':
-    '如需重新生成 Shoutrrr URL，请在高级设置中更换密钥并保存。原地址将失效。',
-  'sources.shoutrrr.hint': '地址包含密钥，仅在本次保存后显示。请复制到 Beszel 等应用的通知设置中。',
+    'Shoutrrr 专用 generic:// 地址内含一次性密钥，仅在保存时显示一次。如需重新获取，请在下方高级设置中更换密钥（或修改 Key）并保存，原地址将失效。',
+  'sources.shoutrrr.convert':
+    '切换为 Shoutrrr 后需使用专用 generic:// 地址。请在下方高级设置中更换密钥并保存以生成新地址，原密钥将失效。',
+  'sources.shoutrrr.hint':
+    '此专用 generic:// 地址包含密钥，仅在本次保存后显示。关闭后无法从列表复制，如需重新获取请编辑并在高级设置中更换密钥。',
   'sources.shoutrrr.copyFailed': '复制失败，请显示地址后手动复制。',
   'sources.created.auth': '认证信息',
   'sources.created.noAuth': '无需认证（仅内网可信来源）',
@@ -298,11 +302,13 @@ export const hubNotificationsEnUs = {
     'Copy the URL and auth details to your sender; the secret is shown only once.',
   'sources.created.url': 'Endpoint URL',
   'sources.shoutrrr.create':
-    'Save to get a Shoutrrr URL for Beszel or another notification sender.',
+    'Shoutrrr uses a dedicated generic:// URL with an embedded one-time secret. Save to reveal it once and copy it into Beszel or another sender.',
   'sources.shoutrrr.edit':
-    'To get a fresh Shoutrrr URL, rotate the secret in advanced settings and save. The previous URL will stop working.',
+    'The dedicated generic:// Shoutrrr URL contains a one-time secret and is shown only once on save. To get a new URL, rotate the secret (or change the key) in Advanced settings and save; the previous URL will stop working.',
+  'sources.shoutrrr.convert':
+    'Switching to Shoutrrr requires a dedicated generic:// URL. Rotate the secret in Advanced settings and save to generate a new URL; the previous secret will stop working.',
   'sources.shoutrrr.hint':
-    'This URL contains a secret and is shown only once. Copy it into the notification settings of Beszel or another sender.',
+    'This dedicated generic:// URL contains a secret and is shown only once. It cannot be copied from the list later; rotate the secret in Advanced settings to generate a new one.',
   'sources.shoutrrr.copyFailed': 'Copy failed. Reveal the URL and copy it manually.',
   'sources.created.auth': 'Authentication',
   'sources.created.noAuth': 'No authentication (trusted internal only)',

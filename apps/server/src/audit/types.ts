@@ -130,6 +130,7 @@ export interface EventAuditRecord {
   id: string;
   eventId: string;
   sourceKey: string;
+  sourceName?: string | null;
   sourceType: string | null;
   origin: 'hook' | 'internal';
   status: AuditStatus;
@@ -149,6 +150,7 @@ export interface EventAuditListItem {
   id: string;
   eventId: string;
   sourceKey: string;
+  sourceName?: string | null;
   sourceType: string | null;
   origin: 'hook' | 'internal';
   status: AuditStatus;

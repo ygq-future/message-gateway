@@ -35,7 +35,7 @@ import {
 import { MessageResultBadge } from '../chat/MessageDeliveryList';
 import { AuditDedupSummary, AuditEnvelopeSection, type AuditEnvelopeView } from './AuditEnvelope';
 import { AuditTechnicalDetails, DetailField, DetailFold } from './AuditTechnicalDetails';
-import { maskAiOutput } from './audit-masking';
+import { maskAiOutput, maskAuditEvent } from './audit-masking';
 import { PROVIDER_TYPE_KEYS, URGENCY_KEYS, categoryLabel } from '../routing/model';
 
 const AI_STATUS_TONE: Record<AiPipelineStatus, BadgeTone> = {
@@ -512,10 +512,28 @@ export function AuditDetailContent({
   const { t, locale } = useI18n();
   const sourceKey =
     group.sourceKey || audit?.sourceKey || group.audit?.sourceKey || group.mail?.sourceKey || '';
+  const sourceName =
+    audit?.sourceName?.trim() || group.audit?.sourceName?.trim() || group.sourceName?.trim() || '';
+  const sourceLabel = sourceName || sourceKey;
+  const sourceBadgeTitle =
+    sourceName && sourceKey && sourceName !== sourceKey
+      ? `${sourceName} (${sourceKey})`
+      : undefined;
   const receivedAt = group.receivedAt || audit?.receivedAt || group.mail?.occurredAt || '';
-  const envelopeAudit: AuditEnvelopeView | null = audit;
+  const envelopeAudit: AuditEnvelopeView | null = audit
+    ? { ...audit, sourceName: sourceName || audit.sourceName }
+    : null;
+  const webhookContent =
+    audit?.origin === 'hook'
+      ? (revealOriginal
+          ? audit.normalized.event
+          : maskAuditEvent(audit.normalized.event, audit.redaction.hits)
+        ).content.trim()
+      : '';
   const mailSender = group.audit ? '' : (group.mail?.senderAddress?.trim() ?? '');
-  const showReceive = Boolean(group.mail || envelopeAudit || sourceKey || receivedAt || mailSender);
+  const showReceive = Boolean(
+    group.mail || envelopeAudit || sourceLabel || receivedAt || mailSender,
+  );
   const outcome = deliveryOutcome ?? group.audit?.deliveryOutcome ?? null;
   const reason = outcomeReasonText(outcome?.reason, t);
   const dedup = audit?.routing.dedup;
@@ -561,9 +579,9 @@ export function AuditDetailContent({
         <StageCard title={t('hub.audits.detail.stage.received')}>
           <div className="flex flex-wrap items-center gap-1.5 text-xs">
             <MessageResultBadge group={group} />
-            {sourceKey && !group.mail ? (
-              <Badge tone="accent" mono>
-                {sourceKey}
+            {sourceLabel && !group.mail ? (
+              <Badge tone="accent" mono={!sourceName} title={sourceBadgeTitle}>
+                {sourceLabel}
               </Badge>
             ) : null}
             {receivedAt ? (
@@ -581,6 +599,11 @@ export function AuditDetailContent({
                 {mailSender}
               </dd>
             </dl>
+          ) : null}
+          {webhookContent ? (
+            <div className="rounded-md border border-border/70 bg-canvas/40 px-2.5 py-2 text-xs wrap-break-word whitespace-pre-wrap text-fg">
+              {webhookContent}
+            </div>
           ) : null}
         </StageCard>
       ) : null}

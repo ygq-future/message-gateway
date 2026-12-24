@@ -79,6 +79,9 @@ export function registerAdminSourceRoutes(app: Hono, runtime: WebhookHubRuntime)
       if (!source) return c.json({ ok: false, error: 'Source not found' }, 404);
       return c.json({ ok: true, source: toAdminSource(source) });
     } catch (err) {
+      if (err instanceof SourceConflictError) {
+        return c.json({ ok: false, error: err.message }, 409);
+      }
       if (err instanceof SourceValidationError) {
         return c.json({ ok: false, error: err.message }, 400);
       }
