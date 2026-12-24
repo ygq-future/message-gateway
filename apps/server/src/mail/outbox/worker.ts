@@ -144,6 +144,13 @@ export class PushOutboxWorker {
     this.loop.kick();
   }
 
+  /** Notifies listeners and wakes the drain loop immediately after inserting fresh outbox rows. */
+  notifyEnqueued(ids: string[]): void {
+    if (ids.length === 0) return;
+    this.onOutboxChange?.(ids);
+    this.kick();
+  }
+
   async stop(): Promise<void> {
     await this.loop.stop();
   }

@@ -2,8 +2,9 @@ import type { MessageDeliveryGroup } from '@mg/shared/contracts';
 import { api, isRedrivableDelivery } from '../../api';
 import { useState } from 'react';
 import { Button, ConfirmDialog, Drawer, useFormSubmission, useI18n, useToast } from '@mg/ui';
+import { RotateCcw } from 'lucide-react';
 import { AuditDetailContent } from './AuditDetailSections';
-import { messageDetailTitle, type DetailTarget } from './audit-detail-model';
+import { messageDetailTitle, resolveImapReplayRef, type DetailTarget } from './audit-detail-model';
 import { errorMessage } from '../../shared/error-message';
 import { useAsyncResource } from '../../shared/use-async-resource';
 import { useConfirmAction } from '../../shared/use-confirm-action';
@@ -122,30 +123,73 @@ export function AuditDetailDrawer({
       ? 'retry'
       : null;
 
+  const imapRef = resolveImapReplayRef(group, detail?.audit ?? null);
+  const replayImapAction = useFormSubmission<[], void>({
+    allowCleanSubmit: true,
+    onSubmit: async () => {
+      if (!imapRef) return;
+      await api.mail.replayFromImap({
+        ...imapRef,
+        ...(group.eventId ? { sourceEventId: group.eventId } : {}),
+      });
+      toast.notify({
+        tone: 'success',
+        title: t('hub.audits.replayFromImapQueued'),
+      });
+      onRefresh();
+      onOpenChange(false);
+    },
+    onError: (err) => {
+      const message = t('hub.audits.replayFromImapFailed', { message: errorMessage(err) });
+      toast.notify({ tone: 'error', title: message });
+      return message;
+    },
+  });
+
   const canImport = Boolean(group.audit && group.audit.status !== 'deduplicated');
 
   return (
     <>
       <Drawer
         open={open}
+        saving={replayImapAction.submitting}
+        footerError={replayImapAction.error}
         onOpenChange={(next) => {
           if (!next) {
             setRevealOriginal(false);
+            replayImapAction.setError(null);
             purgeConfirm.cancel();
           }
           onOpenChange(next);
         }}
         title={messageDetailTitle(group, t)}
         footer={
-          canImport ? (
-            <Button
-              variant="primary"
-              onClick={() => {
-                if (group.audit) onImport(group.audit.id);
-              }}
-            >
-              {t('hub.audits.importToDryRun')}
-            </Button>
+          imapRef || canImport ? (
+            <>
+              {imapRef ? (
+                <Button
+                  variant="outline"
+                  loading={replayImapAction.submitting}
+                  leadingIcon={<RotateCcw className="size-3.5" aria-hidden="true" />}
+                  onClick={() => {
+                    void replayImapAction.submit();
+                  }}
+                >
+                  {t('hub.audits.replayFromImap')}
+                </Button>
+              ) : null}
+              {canImport ? (
+                <Button
+                  variant="primary"
+                  disabled={replayImapAction.submitting}
+                  onClick={() => {
+                    if (group.audit) onImport(group.audit.id);
+                  }}
+                >
+                  {t('hub.audits.importToDryRun')}
+                </Button>
+              ) : null}
+            </>
           ) : undefined
         }
       >

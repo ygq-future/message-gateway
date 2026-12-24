@@ -767,4 +767,91 @@ describe('mail-collector admin HTTP seams', () => {
     };
     expect(clearedBody.settings.proxyUrl).toBeNull();
   });
+
+  it('replays a single IMAP message via POST /api/replay and maps missing/mismatched errors', async () => {
+    const folders = new Map<string, FakeFolder>([
+      [
+        'INBOX',
+        {
+          uidValidity: 77,
+          messages: [mailSource(5, 'Order paid', 'Order #42 confirmed')],
+        },
+      ],
+    ]);
+    const notifiedOutboxIds: string[][] = [];
+    const runtime = createTestRuntime({
+      now: () => NOW_MS,
+      imapFactory: createFakeFactory(folders),
+      onOutboxChange: (ids) => notifiedOutboxIds.push(ids),
+    });
+    runtimes.push(runtime);
+    const app = createTestApp(runtime);
+    const cookie = await loginAsAdmin(app);
+
+    const createRes = await app.request('/api/accounts', {
+      method: 'POST',
+      headers: jsonHeaders(cookie),
+      body: JSON.stringify(accountPayload),
+    });
+    expect(createRes.status).toBe(201);
+    const { account } = (await createRes.json()) as { account: { id: string } };
+
+    const replayRes = await app.request('/api/replay', {
+      method: 'POST',
+      headers: jsonHeaders(cookie),
+      body: JSON.stringify({
+        accountId: account.id,
+        folder: 'INBOX',
+        uid: 5,
+        uidValidity: 77,
+        sourceEventId: 'evt-original-1',
+      }),
+    });
+    expect(replayRes.status).toBe(200);
+    const replayBody = (await replayRes.json()) as {
+      ok: true;
+      eventId: string;
+      entry: {
+        id: string;
+        eventId: string;
+        status: string;
+        title?: string;
+        imapRef?: { accountId: string; folder: string; uid: number; uidValidity?: number };
+      };
+    };
+    expect(replayBody.ok).toBe(true);
+    expect(replayBody.entry.eventId).toBe(replayBody.eventId);
+    expect(replayBody.entry.status).toBe('pending');
+    expect(replayBody.entry.title).toBe('Order paid');
+    expect(replayBody.entry.imapRef).toEqual({
+      accountId: account.id,
+      folder: 'INBOX',
+      uid: 5,
+      uidValidity: 77,
+    });
+    expect(notifiedOutboxIds).toContainEqual([replayBody.entry.id]);
+
+    const missingUid = await app.request('/api/replay', {
+      method: 'POST',
+      headers: jsonHeaders(cookie),
+      body: JSON.stringify({ accountId: account.id, folder: 'INBOX', uid: 999, uidValidity: 77 }),
+    });
+    expect(missingUid.status).toBe(404);
+    expect(await missingUid.json()).toMatchObject({ ok: false, code: 'message_not_found' });
+
+    const mismatch = await app.request('/api/replay', {
+      method: 'POST',
+      headers: jsonHeaders(cookie),
+      body: JSON.stringify({ accountId: account.id, folder: 'INBOX', uid: 5, uidValidity: 12 }),
+    });
+    expect(mismatch.status).toBe(409);
+    expect(await mismatch.json()).toMatchObject({ ok: false, code: 'uidvalidity_mismatch' });
+
+    const invalid = await app.request('/api/replay', {
+      method: 'POST',
+      headers: jsonHeaders(cookie),
+      body: JSON.stringify({ accountId: account.id, folder: 'INBOX', uid: 0 }),
+    });
+    expect(invalid.status).toBe(400);
+  });
 });

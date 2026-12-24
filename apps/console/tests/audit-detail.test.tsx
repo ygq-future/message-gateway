@@ -9,7 +9,7 @@ import type {
   MessageDeliveryGroup,
   OutboxEntry,
 } from '@mg/shared/contracts';
-import { formatTimestamp } from '../src/api';
+import { api, formatTimestamp } from '../src/api';
 import { describe, expect, it } from 'bun:test';
 import { MgUiProvider, createTranslator } from '@mg/ui';
 import type { ReactNode } from 'react';
@@ -22,6 +22,7 @@ import {
   buildDetailTargets,
   detailPayloads,
   messageDetailTitle,
+  resolveImapReplayRef,
 } from '../src/features/audit/audit-detail-model';
 import { AuditEnvelopeSection } from '../src/features/audit/AuditEnvelope';
 
@@ -639,5 +640,97 @@ describe('unified message detail drawer', () => {
     );
     expect(withSenderHtml).toContain('发件人');
     expect(withSenderHtml).toContain('95588');
+  });
+
+  it('resolves IMAP replay locators from outbox or audit metadata and posts to /api/mail/replay', async () => {
+    const fromMailGroup = makeGroup({
+      mail: {
+        id: 'mail-1',
+        eventId: 'evt-1',
+        idempotencyKey: 'idem-1',
+        sourceKey: 'mail-collector',
+        status: 'delivered',
+        attemptCount: 1,
+        maxAttemptCount: 3,
+        nextAttemptAt: 0,
+        lastError: null,
+        lastStatusCode: null,
+        createdAt: '2026-12-19T08:00:00.000Z',
+        updatedAt: '2026-12-19T08:00:01.000Z',
+        deliveredAt: '2026-12-19T08:00:01.000Z',
+        hubStatus: 'dispatched',
+        hubStatusReason: null,
+        hubUpdatedAt: '2026-12-19T08:00:01.000Z',
+        hubAttempt: 0,
+        retryable: false,
+        retryMode: null,
+        pendingPhase: null,
+        purgeable: true,
+        imapRef: { accountId: 'acct-1', folder: 'INBOX', uid: 18, uidValidity: 42 },
+      },
+    });
+    expect(resolveImapReplayRef(fromMailGroup, null)).toEqual({
+      accountId: 'acct-1',
+      folder: 'INBOX',
+      uid: 18,
+      uidValidity: 42,
+    });
+
+    const auditWithImap: AuditRecord = {
+      ...AUDIT_RECORD,
+      normalized: {
+        event: {
+          ...EVENT,
+          metadata: { accountId: 'acct-2', folder: 'Archive', uid: 9, uidValidity: 7 },
+        },
+      },
+    };
+    expect(resolveImapReplayRef(makeGroup({ mail: null }), auditWithImap)).toEqual({
+      accountId: 'acct-2',
+      folder: 'Archive',
+      uid: 9,
+      uidValidity: 7,
+    });
+
+    expect(resolveImapReplayRef(makeGroup({ mail: null }), AUDIT_RECORD)).toBeNull();
+
+    const originalFetch = globalThis.fetch;
+    let capturedUrl = '';
+    let capturedBody = '';
+    globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+      capturedUrl =
+        typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      capturedBody = typeof init?.body === 'string' ? init.body : '';
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({ ok: true, eventId: 'evt-replayed', entry: fromMailGroup.mail }),
+          {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          },
+        ),
+      );
+    }) as typeof fetch;
+    try {
+      const res = await api.mail.replayFromImap({
+        accountId: 'acct-1',
+        folder: 'INBOX',
+        uid: 18,
+        uidValidity: 42,
+        sourceEventId: 'evt-1',
+      });
+      expect(res.ok).toBe(true);
+      expect(res.eventId).toBe('evt-replayed');
+      expect(capturedUrl).toBe('/api/mail/replay');
+      expect(JSON.parse(capturedBody)).toEqual({
+        accountId: 'acct-1',
+        folder: 'INBOX',
+        uid: 18,
+        uidValidity: 42,
+        sourceEventId: 'evt-1',
+      });
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
   });
 });

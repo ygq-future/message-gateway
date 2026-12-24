@@ -1,10 +1,12 @@
-import type {
-  GatewayDeliveryStatusItem,
-  AuditRecord,
-  MessageDeliveryOutcomeSummary,
-  DeliveryJob,
-  DeliveryJobStatus,
-  MessageDeliveryGroup,
+import {
+  extractImapMessageRef,
+  type GatewayDeliveryStatusItem,
+  type AuditRecord,
+  type ImapMessageRef,
+  type MessageDeliveryOutcomeSummary,
+  type DeliveryJob,
+  type DeliveryJobStatus,
+  type MessageDeliveryGroup,
 } from '@mg/shared/contracts';
 import type { TranslateFn } from '@mg/ui';
 import { auditMessageDisplay } from '../../shared/presentation';
@@ -31,6 +33,15 @@ export function messageDetailTitle(group: MessageDeliveryGroup, t: TranslateFn):
     group.eventId ||
     t('gateway.deliveries.eventFallback');
   return subject;
+}
+
+/** Resolves the IMAP source locator from outbox metadata first, then the persisted audit record. */
+export function resolveImapReplayRef(
+  group: MessageDeliveryGroup,
+  audit: AuditRecord | null,
+): ImapMessageRef | null {
+  if (group.mail?.imapRef) return group.mail.imapRef;
+  return extractImapMessageRef(audit?.normalized.event.metadata) ?? null;
 }
 
 export interface DetailTarget {

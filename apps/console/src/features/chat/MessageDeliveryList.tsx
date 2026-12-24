@@ -24,8 +24,11 @@ import {
   retryableDeliveryJobs as retryableJobs,
 } from './message-list-model';
 
-export const GRID_COLS = 'md:grid-cols-[2.25rem_8.5rem_minmax(0,1fr)_12rem_7.25rem_10rem]';
-export const GRID_COLS_BATCH =
+export const GRID_COLS = 'md:grid-cols-[8.5rem_minmax(0,1fr)_12rem_7.25rem_10rem]';
+export const GRID_COLS_EXPANDABLE =
+  'md:grid-cols-[2.25rem_8.5rem_minmax(0,1fr)_12rem_7.25rem_10rem]';
+export const GRID_COLS_BATCH = 'md:grid-cols-[2.25rem_8.5rem_minmax(0,1fr)_12rem_7.25rem_10rem]';
+export const GRID_COLS_BATCH_EXPANDABLE =
   'md:grid-cols-[2.25rem_2.25rem_8.5rem_minmax(0,1fr)_12rem_7.25rem_10rem]';
 
 const AI_STATUS_TONE: Record<AiPipelineStatus, BadgeTone> = {
@@ -246,7 +249,7 @@ export function DuplicateRow({
 
       <div className="flex min-w-0 flex-1 flex-col gap-1.5 md:contents">
         <div role="cell" className="order-2 flex min-w-0 items-baseline gap-2 md:contents">
-          <div className="shrink-0 whitespace-nowrap md:order-1 md:px-3 md:py-1.5">
+          <div className="shrink-0 whitespace-nowrap md:order-1 md:py-1.5 md:pr-3 md:pl-1">
             <TimeCell group={child} />
           </div>
           <div className="min-w-0 flex-1 md:order-3 md:px-3 md:py-1.5">
@@ -406,7 +409,19 @@ export function MessageDeliveryList({
   onRedriveTarget,
 }: MessageDeliveryListProps) {
   const { t } = useI18n();
-  const gridCols = batchMode ? GRID_COLS_BATCH : GRID_COLS;
+  const hasExpandable = items.some(
+    (group) =>
+      (group.duplicates?.length ?? 0) > 0 || (batchMode && retryableJobs(group).length > 0),
+  );
+  const gridCols = batchMode
+    ? hasExpandable
+      ? GRID_COLS_BATCH_EXPANDABLE
+      : GRID_COLS_BATCH
+    : hasExpandable
+      ? GRID_COLS_EXPANDABLE
+      : GRID_COLS;
+  const timeHeaderPadding = hasExpandable ? 'py-2 pr-3 pl-1' : 'px-3 py-2';
+  const timeCellPadding = hasExpandable ? 'md:py-1.5 md:pr-3 md:pl-1' : 'md:px-3 md:py-1.5';
 
   const expandButton = (key: string, title: string, expanded: boolean) => {
     const label = expanded ? t('gateway.deliveries.collapse') : t('gateway.deliveries.expand');
@@ -492,10 +507,12 @@ export function MessageDeliveryList({
               <span className="sr-only">{t('gateway.deliveries.selectMail')}</span>
             </div>
           ) : null}
-          <div role="columnheader" className="px-1 py-2">
-            <span className="sr-only">{t('gateway.deliveries.col.expand')}</span>
-          </div>
-          <div role="columnheader" className="px-3 py-2">
+          {hasExpandable ? (
+            <div role="columnheader" className="px-0.5 py-2">
+              <span className="sr-only">{t('gateway.deliveries.col.expand')}</span>
+            </div>
+          ) : null}
+          <div role="columnheader" className={timeHeaderPadding}>
             {t('gateway.deliveries.col.time')}
           </div>
           <div role="columnheader" className="px-3 py-2">
@@ -541,23 +558,25 @@ export function MessageDeliveryList({
                   </div>
                 ) : null}
 
-                <div
-                  role="cell"
-                  className="order-3 hidden shrink-0 md:order-0 md:flex md:items-center md:justify-center md:px-1 md:py-1"
-                >
-                  {expandable ? (
-                    expandButton(group.key, title, expanded)
-                  ) : (
-                    <span className="inline-block size-8" aria-hidden="true" />
-                  )}
-                </div>
+                {hasExpandable ? (
+                  <div
+                    role="cell"
+                    className="order-3 hidden shrink-0 md:order-0 md:flex md:items-center md:justify-center md:px-0.5 md:py-1"
+                  >
+                    {expandable ? (
+                      expandButton(group.key, title, expanded)
+                    ) : (
+                      <span className="inline-block size-8" aria-hidden="true" />
+                    )}
+                  </div>
+                ) : null}
 
                 <div className="relative flex min-w-0 flex-1 flex-col gap-1.5 py-2.5 md:contents">
                   <div
                     role="cell"
                     className="order-2 flex min-w-0 items-baseline gap-2 md:contents"
                   >
-                    <div className="shrink-0 whitespace-nowrap md:order-0 md:px-3 md:py-1.5">
+                    <div className={`shrink-0 whitespace-nowrap md:order-0 ${timeCellPadding}`}>
                       <TimeCell group={group} />
                     </div>
                     <div className="min-w-0 flex-1 md:order-2 md:px-3 md:py-1.5">
@@ -617,7 +636,7 @@ export function MessageDeliveryList({
                               <div className="hidden md:block" aria-hidden="true" />
                             ) : null}
                             <TreeRail continues />
-                            <h4 className="text-[11px] font-medium text-fg-muted md:col-span-5 md:px-3 md:pt-2 md:pb-1">
+                            <h4 className="text-[11px] font-medium text-fg-muted md:col-span-5 md:pt-2 md:pr-3 md:pb-1 md:pl-1">
                               {t('gateway.deliveries.duplicates', { count: duplicates.length })}
                             </h4>
                           </div>
@@ -641,7 +660,7 @@ export function MessageDeliveryList({
                             <div className="hidden md:block" aria-hidden="true" />
                           ) : null}
                           <TreeRail continues={false} branch />
-                          <div className="min-w-0 md:col-span-5 md:border-t md:border-border/45 md:px-3 md:py-2.5">
+                          <div className="min-w-0 md:col-span-5 md:border-t md:border-border/45 md:py-2.5 md:pr-3 md:pl-1">
                             <FailedTargets
                               jobs={failed}
                               channelName={channelName}

@@ -1,5 +1,7 @@
 import type {
   CollectorSettings,
+  ImapReplayRequest,
+  ImapReplayResponse,
   MailAccount,
   MailAccountInput,
   MailAccountSnapshot,
@@ -89,6 +91,11 @@ export const mailApi = {
     ),
   purgeOutbox: (payload: { ids?: string[]; status?: OutboxStatus }) =>
     requestJson<PurgeResult>('/api/mail/outbox/purge', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  replayFromImap: (payload: ImapReplayRequest) =>
+    requestJson<ImapReplayResponse>('/api/mail/replay', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),

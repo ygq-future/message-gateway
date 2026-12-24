@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { renderToStaticMarkup } from 'react-dom/server';
 import * as UI from './index';
+import { measureRadioIndicator } from './components/forms';
 
 interface RouteRow {
   id: string;
@@ -178,5 +179,49 @@ describe('@mg/ui exports and SSR/accessibility contracts', () => {
     );
     expect(setupHtml).toContain('初始化管理员密码');
     expect(setupHtml).toMatch(/autocomplete="new-password"/i);
+  });
+
+  test('computes RadioGroup sliding indicator coordinates strictly relative to the group container', () => {
+    const group = {
+      clientLeft: 1,
+      clientTop: 1,
+      getBoundingClientRect: () => ({ left: 120, top: 480, width: 320, height: 38 }) as DOMRect,
+    } as unknown as HTMLElement;
+
+    const first = {
+      offsetParent: group,
+      offsetLeft: 2,
+      offsetTop: 2,
+      offsetWidth: 92,
+      offsetHeight: 32,
+    } as unknown as HTMLElement;
+
+    const third = {
+      offsetParent: group,
+      offsetLeft: 204,
+      offsetTop: 2,
+      offsetWidth: 104,
+      offsetHeight: 32,
+    } as unknown as HTMLElement;
+
+    const rect1 = measureRadioIndicator(group, first, false);
+    const rect3 = measureRadioIndicator(group, third, true);
+    expect(rect1).toEqual({ left: 2, top: 2, width: 92, height: 32, animate: false });
+    expect(rect3).toEqual({ left: 204, top: 2, width: 104, height: 32, animate: true });
+    // Switching from first to third keeps identical Y offset so the indicator glides horizontally.
+    expect(rect3.top).toBe(rect1.top);
+
+    // Fallback rect subtraction also cancels viewport scroll/container shifts.
+    const detachedThird = {
+      offsetParent: null,
+      getBoundingClientRect: () => ({ left: 325, top: 483, width: 104, height: 32 }) as DOMRect,
+    } as unknown as HTMLElement;
+    expect(measureRadioIndicator(group, detachedThird, true)).toEqual({
+      left: 204,
+      top: 2,
+      width: 104,
+      height: 32,
+      animate: true,
+    });
   });
 });

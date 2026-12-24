@@ -138,7 +138,9 @@ export function createMailDeduplicator(
       const settings = policy(db);
       const identity = identify(event, settings);
       delete event.metadata.bodyHashes;
-      if (identity) {
+      // Full IMAP replays deliberately bypass body deduplication so operators can re-run the
+      // complete pipeline inside the active dedup window without overwriting original claims.
+      if (identity && event.metadata.replay !== true) {
         const { key } = identity;
         let prior = active.get(key);
         while (prior) {

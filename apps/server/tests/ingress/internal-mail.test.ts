@@ -201,4 +201,80 @@ describe('ingestInternalMail direct in-process pipeline', () => {
       runtime.close();
     }
   });
+
+  it('bypasses mail body dedup and dispatches fresh push jobs for full IMAP replays without altering claims', async () => {
+    const dispatchedIds: string[] = [];
+    const gateway = createFakeChatGatewayPort({
+      dispatch: (req) => {
+        dispatchedIds.push(req.dispatchId);
+        return {
+          ok: true,
+          dispatchId: req.dispatchId,
+          channelAlias: req.channelAlias,
+          acceptedCount: 1,
+          deduplicatedCount: 0,
+          deliveries: [],
+        };
+      },
+    });
+    const runtime = createTestRuntime({ now: () => NOW_MS, gateway });
+    try {
+      createRoutingRule(
+        runtime.db,
+        routingRuleInputSchema.parse({
+          name: 'All Mail',
+          mode: 'direct',
+          targetChannelAliases: ['ops'],
+          conditions: { sourceKeys: ['mail-collector'] },
+        }),
+        NOW_MS,
+      );
+
+      const original = makeMailEvent();
+      const first = await runtime.ingestMailEvent({
+        rawBody: JSON.stringify(original),
+        generation: 0,
+      });
+      expect(first).toMatchObject({ ok: true, status: 'accepted' });
+
+      const replayedEvent = makeMailEvent({
+        eventId: 'evt-mail-replay-1',
+        idempotencyKey: `${original.idempotencyKey}:replay:run-1`,
+        metadata: {
+          ...original.metadata,
+          replay: true,
+          replayedFromEventId: original.eventId,
+        },
+      });
+      const replayed = await runtime.ingestMailEvent({
+        rawBody: JSON.stringify(replayedEvent),
+        generation: 0,
+      });
+      expect(replayed.ok).toBe(true);
+      if (replayed.ok) {
+        expect(replayed.status).toBe('accepted');
+        expect(replayed.hubOutcome?.status).toBe('dispatched');
+      }
+      expect(dispatchedIds).toHaveLength(2);
+      expect(dispatchedIds[1]).not.toBe(dispatchedIds[0]);
+
+      // Subsequent normal duplicate from another mailbox is still caught by the original claim.
+      const normalDup = await runtime.ingestMailEvent({
+        rawBody: JSON.stringify(
+          makeMailEvent({
+            eventId: 'evt-mail-dup-2',
+            idempotencyKey: 'mail:acct2:INBOX:1:2',
+            metadata: {
+              ...original.metadata,
+              accountId: 'acct-2',
+            },
+          }),
+        ),
+        generation: 0,
+      });
+      expect(normalDup).toMatchObject({ ok: true, status: 'deduplicated' });
+    } finally {
+      runtime.close();
+    }
+  });
 });

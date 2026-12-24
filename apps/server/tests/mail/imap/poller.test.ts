@@ -13,7 +13,12 @@ import {
   type MailCollectorDbHandle,
 } from '../../../src/mail/db';
 import { mailAccountSecretAad } from '../../../src/mail/imap/probe';
-import { MailPoller, prunePollLogs } from '../../../src/mail/imap/poller';
+import {
+  AccountNotFoundError,
+  MailPoller,
+  MailReplayError,
+  prunePollLogs,
+} from '../../../src/mail/imap/poller';
 import { truncateMailBody } from '../../../src/mail/imap/parser';
 import {
   ImapConnectionError,
@@ -839,5 +844,126 @@ describe('MailPoller UID cursor and outbox seam', () => {
       { filename: 'scan.pdf', contentType: 'application/pdf', size: 12_000_000 },
     ]);
     expect(events[1]?.metadata.parseError).toBeNull();
+  });
+
+  it('replays a single IMAP message from fetch and parse into a new outbox row without moving cursors', async () => {
+    const folders = new Map<string, FakeFolder>([
+      [
+        'INBOX',
+        {
+          uidValidity: 42,
+          messages: [mailSource(10, 'Initial subject', 'Initial body content')],
+        },
+      ],
+    ]);
+
+    const runtime = createTestRuntime({
+      now: () => NOW_MS,
+      imapFactory: createFakeFactory(folders),
+    });
+    runtimes.push(runtime);
+    const accountId = insertAccount(runtime.db, runtime.secrets.encryptKey, {
+      firstSyncPolicy: 'latest_n',
+      latestN: 5,
+    });
+    await runtime.poller.pollAccount(accountId);
+
+    const originalRow = runtime.db.db.select().from(pushOutbox).all()[0];
+    expect(originalRow).toBeDefined();
+    const originalEvent = canonicalEventSchema.parse(JSON.parse(originalRow!.payloadJson));
+    const cursorBefore = runtime.db.db
+      .select()
+      .from(mailboxCursors)
+      .where(eq(mailboxCursors.accountId, accountId))
+      .get();
+
+    // Update message content on the fake IMAP server to prove replay re-fetches and re-parses.
+    folders.get('INBOX')!.messages = [mailSource(10, 'Reparsed subject', 'Fresh body content')];
+
+    const replayed = await runtime.poller.replayMessage({
+      accountId,
+      folder: 'INBOX',
+      uid: 10,
+      uidValidity: 42,
+      sourceEventId: originalEvent.eventId,
+    });
+
+    expect(replayed.event.eventId).not.toBe(originalEvent.eventId);
+    expect(replayed.event.idempotencyKey).not.toBe(originalEvent.idempotencyKey);
+    expect(replayed.event.idempotencyKey).toContain(':replay:');
+    expect(replayed.event.title).toBe('Reparsed subject');
+    expect(replayed.event.content).toBe('Fresh body content');
+    expect(replayed.event.metadata.replay).toBe(true);
+    expect(replayed.event.metadata.replayedFromEventId).toBe(originalEvent.eventId);
+    expect(replayed.event.metadata.uid).toBe(10);
+    expect(replayed.event.metadata.uidValidity).toBe(42);
+    expect(replayed.job.id).not.toBe(originalRow!.id);
+    expect(replayed.job.status).toBe('pending');
+
+    const allRows = runtime.db.db.select().from(pushOutbox).all();
+    expect(allRows).toHaveLength(2);
+
+    const cursorAfter = runtime.db.db
+      .select()
+      .from(mailboxCursors)
+      .where(eq(mailboxCursors.accountId, accountId))
+      .get();
+    expect(cursorAfter).toEqual(cursorBefore);
+
+    const expectError = async (promise: Promise<unknown>): Promise<unknown> => {
+      try {
+        await promise;
+      } catch (err) {
+        return err;
+      }
+      throw new Error('Expected promise to reject');
+    };
+
+    const notFoundErr = await expectError(
+      runtime.poller.replayMessage({
+        accountId,
+        folder: 'INBOX',
+        uid: 999,
+        uidValidity: 42,
+      }),
+    );
+    expect(notFoundErr).toBeInstanceOf(MailReplayError);
+    expect((notFoundErr as MailReplayError).code).toBe('message_not_found');
+
+    const mismatchErr = await expectError(
+      runtime.poller.replayMessage({
+        accountId,
+        folder: 'INBOX',
+        uid: 10,
+        uidValidity: 99,
+      }),
+    );
+    expect(mismatchErr).toBeInstanceOf(MailReplayError);
+    expect((mismatchErr as MailReplayError).code).toBe('uidvalidity_mismatch');
+
+    const missingAccountErr = await expectError(
+      runtime.poller.replayMessage({
+        accountId: 'missing-account',
+        folder: 'INBOX',
+        uid: 10,
+      }),
+    );
+    expect(missingAccountErr).toBeInstanceOf(AccountNotFoundError);
+
+    runtime.db.db
+      .update(mailAccounts)
+      .set({ enabled: false })
+      .where(eq(mailAccounts.id, accountId))
+      .run();
+
+    // Disabling an account pauses polling only; manual single-message IMAP replay still runs.
+    const replayedWhileDisabled = await runtime.poller.replayMessage({
+      accountId,
+      folder: 'INBOX',
+      uid: 10,
+      uidValidity: 42,
+    });
+    expect(replayedWhileDisabled.event.title).toBe('Reparsed subject');
+    expect(replayedWhileDisabled.job.status).toBe('pending');
   });
 });

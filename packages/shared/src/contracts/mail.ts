@@ -16,6 +16,49 @@ export type OutboxHubStatus = (typeof OUTBOX_HUB_STATUSES)[number];
 export type OutboxRetryMode = 'immediate' | 'replay';
 export type OutboxPendingPhase = 'first' | 'retry';
 
+export interface ImapMessageRef {
+  accountId: string;
+  folder: string;
+  uid: number;
+  uidValidity?: number;
+}
+
+/** Extracts a valid IMAP replay locator from event metadata, or returns `undefined` if incomplete. */
+export function extractImapMessageRef(
+  metadata: Record<string, unknown> | null | undefined,
+): ImapMessageRef | undefined {
+  if (!metadata) return undefined;
+  const accountId = typeof metadata.accountId === 'string' ? metadata.accountId.trim() : '';
+  const folder = typeof metadata.folder === 'string' ? metadata.folder.trim() : '';
+  const uid =
+    typeof metadata.uid === 'number' && Number.isSafeInteger(metadata.uid) && metadata.uid > 0
+      ? metadata.uid
+      : null;
+  if (!accountId || !folder || uid === null) return undefined;
+  const uidValidity =
+    typeof metadata.uidValidity === 'number' &&
+    Number.isSafeInteger(metadata.uidValidity) &&
+    metadata.uidValidity >= 0
+      ? metadata.uidValidity
+      : undefined;
+  return {
+    accountId,
+    folder,
+    uid,
+    ...(uidValidity !== undefined ? { uidValidity } : {}),
+  };
+}
+
+export interface ImapReplayRequest extends ImapMessageRef {
+  sourceEventId?: string;
+}
+
+export interface ImapReplayResponse {
+  ok: true;
+  eventId: string;
+  entry: OutboxEntry;
+}
+
 export interface OutboxEntry {
   id: string;
   eventId: string;
@@ -41,6 +84,7 @@ export interface OutboxEntry {
   title?: string;
   senderAddress?: string;
   occurredAt?: string;
+  imapRef?: ImapMessageRef;
 }
 
 export type MailProviderPresetId = 'qq' | 'mail_163' | 'gmail' | 'icloud' | 'outlook' | 'custom';

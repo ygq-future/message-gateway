@@ -375,6 +375,10 @@ describe('Chat Gateway Slice 04 Web UI contracts', () => {
     expect(html).not.toContain('正常');
     expect(html).not.toContain('选择邮件');
     expect(html).not.toContain('选择目标');
+    // Without expandable rows, omit the leading expand column so the time column starts flush.
+    expect(html).toContain('md:grid-cols-[8.5rem_minmax(0,1fr)_12rem_7.25rem_10rem]');
+    expect(html).not.toContain('md:grid-cols-[2.25rem_8.5rem_minmax(0,1fr)_12rem_7.25rem_10rem]');
+    expect(html).not.toContain('>展开<');
 
     const webhookHtml = renderToStaticMarkup(
       <MgUiProvider defaultLocale="zh-CN" defaultTheme="light">

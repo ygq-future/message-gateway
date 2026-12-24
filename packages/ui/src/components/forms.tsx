@@ -1,6 +1,10 @@
 import {
   forwardRef,
+  useCallback,
+  useEffect,
   useId,
+  useLayoutEffect,
+  useRef,
   useState,
   type ButtonHTMLAttributes,
   type InputHTMLAttributes,
@@ -12,9 +16,10 @@ import { Radio as BaseRadio } from '@base-ui/react/radio';
 import { RadioGroup as BaseRadioGroup } from '@base-ui/react/radio-group';
 import { Switch as BaseSwitch } from '@base-ui/react/switch';
 import { Check, Eye, EyeOff, Loader2, Minus } from 'lucide-react';
-import { m } from 'motion/react';
 import { cn } from '../cn';
 import { useI18n } from '../i18n';
+
+const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
 
 export type ButtonVariant = 'primary' | 'secondary' | 'outline' | 'ghost' | 'danger';
 export type ButtonSize = 'sm' | 'md' | 'icon';
@@ -438,6 +443,39 @@ export interface RadioGroupProps<T extends string = string> {
   className?: string;
 }
 
+interface RadioIndicatorRect {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+  animate: boolean;
+}
+
+export function measureRadioIndicator(
+  group: HTMLElement,
+  active: HTMLElement,
+  animate: boolean,
+): RadioIndicatorRect {
+  if (active.offsetParent === group) {
+    return {
+      left: active.offsetLeft,
+      top: active.offsetTop,
+      width: active.offsetWidth,
+      height: active.offsetHeight,
+      animate,
+    };
+  }
+  const groupRect = group.getBoundingClientRect();
+  const activeRect = active.getBoundingClientRect();
+  return {
+    left: activeRect.left - groupRect.left - group.clientLeft,
+    top: activeRect.top - groupRect.top - group.clientTop,
+    width: activeRect.width,
+    height: activeRect.height,
+    animate,
+  };
+}
+
 export function RadioGroup<T extends string = string>({
   value,
   defaultValue,
@@ -448,39 +486,103 @@ export function RadioGroup<T extends string = string>({
   'aria-labelledby': ariaLabelledBy,
   className,
 }: RadioGroupProps<T>) {
-  const highlightId = useId();
+  const [internalValue, setInternalValue] = useState<T | undefined>(defaultValue);
+  const activeValue = value !== undefined ? value : internalValue;
+  const groupRef = useRef<HTMLDivElement>(null);
+  const itemRefs = useRef(new Map<string, HTMLElement>());
+  const lastValueRef = useRef<T | undefined>(activeValue);
+  const hasMeasuredRef = useRef(false);
+  const [indicator, setIndicator] = useState<RadioIndicatorRect | null>(null);
+
+  const syncIndicator = useCallback((targetValue: T | undefined, animate: boolean) => {
+    const group = groupRef.current;
+    if (!group) return;
+    const active =
+      (targetValue !== undefined ? itemRefs.current.get(targetValue) : undefined) ??
+      group.querySelector<HTMLElement>('[data-checked]');
+    if (!active) {
+      hasMeasuredRef.current = false;
+      setIndicator(null);
+      return;
+    }
+    const next = measureRadioIndicator(group, active, animate && hasMeasuredRef.current);
+    hasMeasuredRef.current = true;
+    setIndicator((prev) =>
+      prev &&
+      prev.left === next.left &&
+      prev.top === next.top &&
+      prev.width === next.width &&
+      prev.height === next.height
+        ? prev
+        : next,
+    );
+  }, []);
+
+  useIsomorphicLayoutEffect(() => {
+    const valueChanged = lastValueRef.current !== activeValue;
+    lastValueRef.current = activeValue;
+    syncIndicator(activeValue, valueChanged);
+  }, [activeValue, options, syncIndicator]);
+
+  useIsomorphicLayoutEffect(() => {
+    const group = groupRef.current;
+    if (!group || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(() => {
+      syncIndicator(lastValueRef.current, false);
+    });
+    observer.observe(group);
+    return () => observer.disconnect();
+  }, [syncIndicator]);
+
   return (
     <BaseRadioGroup<T>
+      ref={groupRef}
       value={value}
       defaultValue={defaultValue}
       name={name}
       aria-label={ariaLabel}
       aria-labelledby={ariaLabelledBy}
       onValueChange={(next) => {
+        if (value === undefined) setInternalValue(next);
         onValueChange?.(next);
       }}
       className={cn(
-        'inline-flex w-fit max-w-full shrink-0 flex-wrap items-center gap-1 self-start rounded-md border border-border bg-canvas/60 p-0.5 transition-colors duration-150 ease-out',
+        'relative isolate inline-flex w-fit max-w-full shrink-0 flex-wrap items-center gap-1 self-start rounded-md border border-border bg-canvas/60 p-0.5 transition-colors duration-150 ease-out',
         className,
       )}
     >
+      {indicator ? (
+        <span
+          aria-hidden="true"
+          data-radio-indicator=""
+          className={cn(
+            'pointer-events-none absolute top-0 left-0 rounded border border-border-strong bg-elevated shadow-xs',
+            indicator.animate &&
+              'motion-safe:transition-[transform,width,height] motion-safe:duration-190 motion-safe:ease-out',
+          )}
+          style={{
+            width: `${indicator.width}px`,
+            height: `${indicator.height}px`,
+            transform: `translate3d(${indicator.left}px, ${indicator.top}px, 0)`,
+          }}
+        />
+      ) : null}
       {options.map((option) => (
         <BaseRadio.Root
           key={option.value}
+          ref={(node) => {
+            if (node) itemRefs.current.set(option.value, node);
+            else itemRefs.current.delete(option.value);
+          }}
           value={option.value}
           disabled={option.disabled}
           className={cn(
-            'group relative inline-flex min-h-8 max-w-full min-w-0 cursor-pointer items-center gap-1.5 rounded px-2.5 text-left text-[13px] font-medium text-fg-muted transition-colors duration-150 ease-out hover:text-fg focus-visible:ring-2 focus-visible:ring-border-strong focus-visible:ring-offset-1 focus-visible:ring-offset-surface data-checked:text-fg data-disabled:cursor-not-allowed data-disabled:opacity-45 data-unchecked:hover:bg-subtle/70',
+            'group relative z-10 inline-flex min-h-8 max-w-full min-w-0 cursor-pointer items-center gap-1.5 rounded px-2.5 text-left text-[13px] font-medium text-fg-muted transition-colors duration-150 ease-out hover:text-fg focus-visible:ring-2 focus-visible:ring-border-strong focus-visible:ring-offset-1 focus-visible:ring-offset-surface data-checked:text-fg data-disabled:cursor-not-allowed data-disabled:opacity-45 data-unchecked:hover:bg-subtle/70',
+            !indicator &&
+              'data-checked:bg-elevated data-checked:shadow-xs data-checked:ring-1 data-checked:ring-border-strong data-checked:ring-inset',
             option.description && 'items-start py-1.5',
           )}
         >
-          <BaseRadio.Indicator aria-hidden="true" className="pointer-events-none absolute inset-0">
-            <m.span
-              layoutId={highlightId}
-              className="absolute inset-0 rounded border border-border-strong bg-elevated shadow-xs"
-              transition={{ duration: 0.19, ease: 'easeOut' }}
-            />
-          </BaseRadio.Indicator>
           <span
             aria-hidden="true"
             className={cn(

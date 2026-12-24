@@ -3,8 +3,11 @@ import { and, desc, eq, inArray, sql } from 'drizzle-orm';
 import type { Context, Hono } from 'hono';
 import { z } from 'zod';
 import { MAIL_CONSOLE_DEFAULTS } from '@mg/shared/defaults';
+import { extractImapMessageRef, type ImapMessageRef } from '@mg/shared/contracts';
 import { MAIL_CONSOLE_QUERY_LIMITS, MAIL_OUTBOX_LIMITS } from '../defaults';
 import { pollLogs, pushOutbox, type PushOutboxRow } from '../db';
+import { AccountNotFoundError, MailReplayError } from '../imap/poller';
+import { ImapConnectionError } from '../imap/types';
 import {
   isPurgeable,
   isRetryable,
@@ -41,20 +44,31 @@ const batchFilterSchema = z
     error: 'Select outbox entries or a status',
   });
 
+const imapReplaySchema = z.object({
+  accountId: z.string().trim().min(1),
+  folder: z.string().trim().min(1),
+  uid: z.number().int().positive(),
+  uidValidity: z.number().int().nonnegative().optional(),
+  sourceEventId: z.string().trim().min(1).optional(),
+});
+
 interface OutboxSummary {
   title?: string;
   senderAddress?: string;
   occurredAt?: string;
+  imapRef?: ImapMessageRef;
 }
 
 function summarizeOutboxPayload(raw: string): OutboxSummary {
   try {
     const parsed = canonicalEventSchema.safeParse(JSON.parse(raw));
     if (!parsed.success) return {};
+    const imapRef = extractImapMessageRef(parsed.data.metadata);
     return {
       title: parsed.data.title,
       ...(parsed.data.sender.address ? { senderAddress: parsed.data.sender.address } : {}),
       occurredAt: parsed.data.occurredAt,
+      ...(imapRef ? { imapRef } : {}),
     };
   } catch {
     return {};
@@ -185,5 +199,33 @@ export function registerAdminOperationRoutes(app: Hono, runtime: MailCollectorRu
       ...(parsed.data.status ? { status: parsed.data.status } : {}),
     });
     return c.json({ ok: true, ...result });
+  });
+
+  app.post('/replay', async (c) => {
+    const parsed = await parseJsonBody(c, imapReplaySchema, 'Invalid IMAP replay payload');
+    if (!parsed.ok) return parsed.response;
+    try {
+      const result = await runtime.poller.replayMessage(parsed.data);
+      runtime.outbox.notifyEnqueued([result.job.id]);
+      return c.json({
+        ok: true,
+        eventId: result.event.eventId,
+        entry: serializeOutboxRow(result.job, runtime.outbox.maxAttemptCount),
+      });
+    } catch (err) {
+      if (err instanceof AccountNotFoundError) {
+        return c.json({ ok: false, error: err.message, code: 'account_not_found' }, 404);
+      }
+      if (err instanceof MailReplayError) {
+        return c.json(
+          { ok: false, error: err.message, code: err.code },
+          err.code === 'message_not_found' ? 404 : 409,
+        );
+      }
+      if (err instanceof ImapConnectionError) {
+        return c.json({ ok: false, error: err.message, code: err.code }, 502);
+      }
+      throw err;
+    }
   });
 }

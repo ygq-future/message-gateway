@@ -11,7 +11,7 @@ export interface UiMotionProviderProps {
 }
 
 export function UiMotionProvider({ children }: UiMotionProviderProps) {
-  // domMax is required for shared layout / layoutId animations used in motion, shell, forms, and data-display.
+  // domMax is required for shared layout / layoutId animations used in motion and shell.
   return (
     <MotionConfig reducedMotion="user">
       <LazyMotion features={domMax} strict>
@@ -43,7 +43,7 @@ function ToastViewportList() {
 
   return (
     <BaseToast.Portal>
-      <BaseToast.Viewport className="fixed right-3 bottom-3 z-50 flex w-[min(360px,calc(100vw-1.5rem))] flex-col gap-2 outline-none sm:right-4 sm:bottom-4">
+      <BaseToast.Viewport className="fixed right-3 bottom-3 z-60 flex w-[min(360px,calc(100vw-1.5rem))] flex-col gap-2 outline-none sm:right-4 sm:bottom-4">
         {toasts.map((toast) => {
           const tone: ToastTone =
             toast.type === 'success' ||

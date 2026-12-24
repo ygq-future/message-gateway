@@ -18,6 +18,7 @@ import {
   pushOutbox,
   type MailAccountRow,
   type MailCollectorDbHandle,
+  type PushOutboxRow,
 } from '../db';
 import { TaskError, TaskWorker } from '@mg/shared/task-worker';
 import type { ParseRequest, ParsedMailSummary } from './parser';
@@ -59,6 +60,31 @@ export class AccountDisabledError extends Error {
     super(`Mail account "${accountId}" is disabled`);
     this.name = 'AccountDisabledError';
   }
+}
+
+export type MailReplayErrorCode = 'message_not_found' | 'uidvalidity_mismatch';
+
+export class MailReplayError extends Error {
+  readonly code: MailReplayErrorCode;
+
+  constructor(code: MailReplayErrorCode, message: string) {
+    super(message);
+    this.name = 'MailReplayError';
+    this.code = code;
+  }
+}
+
+export interface ReplayMailMessageInput {
+  accountId: string;
+  folder: string;
+  uid: number;
+  uidValidity?: number;
+  sourceEventId?: string;
+}
+
+export interface ReplayMailMessageResult {
+  event: CanonicalEvent;
+  job: PushOutboxRow;
 }
 
 export interface FolderPollResult {
@@ -166,6 +192,104 @@ export class MailPoller {
       if (this.active.get(accountId) === done.promise) this.active.delete(accountId);
       done.resolve();
     }
+  }
+
+  /**
+   * Re-fetches and re-parses a single IMAP message by `(accountId, folder, uid)` over a transient
+   * read-only connection, enqueuing a fresh `push_outbox` record without mutating `mailbox_cursors`.
+   */
+  async replayMessage(input: ReplayMailMessageInput): Promise<ReplayMailMessageResult> {
+    const account = this.db.db
+      .select()
+      .from(mailAccounts)
+      .where(eq(mailAccounts.id, input.accountId))
+      .get();
+    if (!account) throw new AccountNotFoundError(input.accountId);
+    if (account.authType !== 'password') {
+      throw new ImapConnectionError(
+        'OAuth2 mailbox authorization is reserved for Phase 2',
+        'unsupported_auth',
+      );
+    }
+
+    const connection = await this.connect(account);
+    let rawMessage: RawMailMessage | undefined;
+    let uidValidity: number;
+    try {
+      const state = await connection.openFolder(input.folder);
+      uidValidity = state.uidValidity;
+      if (input.uidValidity !== undefined && state.uidValidity !== input.uidValidity) {
+        throw new MailReplayError(
+          'uidvalidity_mismatch',
+          `Folder "${input.folder}" UIDVALIDITY changed (expected ${input.uidValidity}, got ${state.uidValidity})`,
+        );
+      }
+      const fetched = await connection.fetchRange(input.folder, input.uid, input.uid);
+      rawMessage = fetched.find((msg) => msg.uid === input.uid);
+    } finally {
+      await connection.close();
+    }
+
+    if (!rawMessage) {
+      throw new MailReplayError(
+        'message_not_found',
+        `Message UID ${input.uid} was not found in folder "${input.folder}"`,
+      );
+    }
+
+    const nowMs = this.now();
+    const [baseEvent] = await this.buildEvents(
+      { account, folder: input.folder, uidValidity, nowMs },
+      [rawMessage],
+    );
+    if (!baseEvent) {
+      throw new MailReplayError(
+        'message_not_found',
+        `Message UID ${input.uid} could not be built for replay`,
+      );
+    }
+
+    const replayedEvent = canonicalEventSchema.parse({
+      ...baseEvent,
+      idempotencyKey: `${baseEvent.idempotencyKey}:replay:${randomUUID()}`,
+      metadata: {
+        ...baseEvent.metadata,
+        replay: true,
+        ...(input.sourceEventId ? { replayedFromEventId: input.sourceEventId } : {}),
+      },
+    });
+
+    const nowIso = new Date(nowMs).toISOString();
+    const job = this.db.db
+      .insert(pushOutbox)
+      .values({
+        id: randomUUID(),
+        eventId: replayedEvent.eventId,
+        idempotencyKey: replayedEvent.idempotencyKey,
+        sourceKey: replayedEvent.sourceKey,
+        payloadJson: JSON.stringify(replayedEvent),
+        status: 'pending',
+        attemptCount: 0,
+        nextAttemptAt: nowMs,
+        lastError: null,
+        lastStatusCode: null,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+        deliveredAt: null,
+      })
+      .returning()
+      .get();
+
+    this.logger.info('poller', 'Enqueued IMAP message replay', {
+      accountId: account.id,
+      folder: input.folder,
+      uid: input.uid,
+      eventId: replayedEvent.eventId,
+      outboxId: job.id,
+      ...(input.sourceEventId ? { sourceEventId: input.sourceEventId } : {}),
+    });
+
+    return { event: replayedEvent, job };
   }
 
   private async collect(
