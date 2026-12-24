@@ -291,13 +291,16 @@ export function verifyInboundHmac(options: VerifyInboundHmacOptions): HmacVerify
     return { ok: false, reason: 'missing_signature', message: 'Inbound HMAC signature is missing' };
   }
 
-  const rawTimestamp = resolveRawTimestamp(options);
   const enforceTimestamp =
-    options.payloadMode === 'raw-body+ts' ||
-    options.requireTimestamp === true ||
-    options.timestamp !== undefined ||
-    options.timestampHeader !== undefined ||
-    options.timestampQueryParam !== undefined;
+    options.payloadMode === 'raw-body+ts'
+      ? true
+      : options.requireTimestamp === false
+        ? false
+        : options.requireTimestamp === true ||
+          options.timestamp !== undefined ||
+          options.timestampHeader !== undefined ||
+          options.timestampQueryParam !== undefined;
+  const rawTimestamp = enforceTimestamp ? resolveRawTimestamp(options) : undefined;
 
   let timestampMs: number | undefined;
   if (enforceTimestamp) {

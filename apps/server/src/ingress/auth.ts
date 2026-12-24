@@ -30,6 +30,7 @@ function verifyHmacAuth(
   secret: string,
   material: AuthMaterial,
 ): SourceAuthResult {
+  const enforceTimestamp = auth.payloadMode === 'raw-body+ts' || auth.requireTimestamp;
   const result = verifyInboundHmac({
     secret,
     algorithm: auth.algorithm,
@@ -43,13 +44,21 @@ function verifyHmacAuth(
     signatureQueryParam: auth.signatureQueryParam,
     signaturePrefix:
       auth.signaturePrefix && auth.signaturePrefix.length > 0 ? auth.signaturePrefix : undefined,
-    timestampHeader: auth.timestampHeader,
-    timestampQueryParam: auth.timestampQueryParam,
-    timestampUnit: auth.timestampUnit,
-    timestampOrder: auth.timestampOrder,
-    timestampSeparator: auth.timestampSeparator,
-    requireTimestamp: true,
-    toleranceSeconds: auth.timestampToleranceSeconds,
+    requireTimestamp: enforceTimestamp,
+    ...(enforceTimestamp
+      ? {
+          timestampHeader: auth.timestampHeader,
+          timestampQueryParam: auth.timestampQueryParam,
+          timestampUnit: auth.timestampUnit,
+          toleranceSeconds: auth.timestampToleranceSeconds,
+        }
+      : {}),
+    ...(auth.payloadMode === 'raw-body+ts'
+      ? {
+          timestampOrder: auth.timestampOrder,
+          timestampSeparator: auth.timestampSeparator,
+        }
+      : {}),
     now: material.nowMs,
   });
 

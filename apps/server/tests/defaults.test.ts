@@ -72,6 +72,8 @@ describe('centralized configuration defaults', () => {
       auth: { type: 'hmac' },
     });
     expect(hmac.auth).toMatchObject({
+      payloadMode: SOURCE_AUTH_DEFAULTS.payloadMode,
+      requireTimestamp: SOURCE_AUTH_DEFAULTS.requireTimestamp,
       signatureHeader: SOURCE_AUTH_DEFAULTS.signatureHeader,
       timestampHeader: SOURCE_AUTH_DEFAULTS.timestampHeader,
       timestampToleranceSeconds: SOURCE_AUTH_DEFAULTS.timestampToleranceSeconds,

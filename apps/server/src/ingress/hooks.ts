@@ -142,13 +142,19 @@ export function createWebhookHookHandler(runtime: WebhookHubRuntime) {
       return c.json({ ok: false, error: 'Unauthorized' }, 401);
     }
 
-    // Guard signed HMAC requests against intra-window replays even if dedupWindowSeconds is 0
+    // Guard timestamped HMAC requests against intra-window replays even if dedupWindowSeconds is 0
     // or a custom dedupHeaderName is excluded from the signature payload.
     let hmacReplayKey: string | null = null;
     let hmacClaimAccepted = false;
-    if (source.auth.type === 'hmac') {
+    if (
+      source.auth.type === 'hmac' &&
+      (source.auth.payloadMode === 'raw-body+ts' || source.auth.requireTimestamp)
+    ) {
       const sigHeader = source.auth.signatureHeader.toLowerCase();
-      const rawSig = c.req.raw.headers.get(sigHeader) ?? '';
+      const rawSig =
+        c.req.raw.headers.get(sigHeader) ??
+        (source.auth.signatureQueryParam ? query.get(source.auth.signatureQueryParam) : null) ??
+        '';
       const digest = createHash('sha256').update(rawSig).update('\0').update(rawBody).digest('hex');
       hmacReplayKey = `hmac-replay:${digest}`;
       const replayWindow = Math.max(

@@ -507,13 +507,91 @@ describe('Source drawer configuration layout', () => {
     expect(plain).not.toContain('App 配置指引');
   });
 
-  it('keeps signature parameters in a separate disclosure inside advanced settings', () => {
-    const html = renderWebhookSettings({ ...createSourceDraft(), authType: 'hmac' });
-    const { advanced } = splitAdvanced(html);
-    expect(advanced).toMatch(
+  it('keeps signature parameters in a separate disclosure inside advanced settings and gates timestamp fields by mode', () => {
+    const baseDraft = createSourceDraft();
+    expect(baseDraft.hmac.payloadMode).toBe('raw-body');
+    expect(baseDraft.hmac.requireTimestamp).toBe(false);
+
+    // Default raw-body mode without anti-replay: only core signature fields + opt-in toggle.
+    const defaultHtml = renderWebhookSettings({ ...baseDraft, authType: 'hmac' });
+    const { advanced: defaultAdvanced } = splitAdvanced(defaultHtml);
+    expect(defaultAdvanced).toMatch(
       /<details[^>]*><summary[^>]*>.*高级设置.*<details[^>]*><summary[^>]*>.*签名参数/s,
     );
-    expect(advanced).not.toMatch(/<details[^>]*\bopen[ =>]/);
-    expect(advanced).toContain('source-hmac-tolerance');
+    expect(defaultAdvanced).not.toMatch(/<details[^>]*\bopen[ =>]/);
+    expect(defaultAdvanced).toContain('source-hmac-require-timestamp');
+    expect(defaultAdvanced).toContain('如 sha256=，留空无前缀');
+    expect(defaultAdvanced).not.toContain('source-hmac-tolerance');
+    expect(defaultAdvanced).not.toContain('时间戳 Header 名称');
+    expect(defaultAdvanced).not.toContain('时间戳单位');
+    expect(defaultAdvanced).not.toContain('拼接顺序');
+    expect(defaultAdvanced).not.toContain('拼接分隔符');
+
+    // Opt-in anti-replay on raw-body: shows timestamp header + tolerance, still hides concat fields.
+    const optInHtml = renderWebhookSettings({
+      ...baseDraft,
+      authType: 'hmac',
+      hmac: { ...baseDraft.hmac, requireTimestamp: true },
+    });
+    expect(optInHtml).toContain('source-hmac-require-timestamp');
+    expect(optInHtml).toContain('时间戳 Header 名称');
+    expect(optInHtml).toContain('source-hmac-tolerance');
+    expect(optInHtml).not.toContain('拼接顺序');
+    expect(optInHtml).not.toContain('拼接分隔符');
+    expect(optInHtml).not.toContain('时间戳单位');
+
+    // raw-body+ts mode: hides toggle, shows timestamp + concat fields + live formula preview.
+    const bodyTsHtml = renderWebhookSettings({
+      ...baseDraft,
+      authType: 'hmac',
+      hmac: {
+        ...baseDraft.hmac,
+        payloadMode: 'raw-body+ts',
+        timestampOrder: 'ts-first',
+        timestampSeparator: '',
+      },
+    });
+    expect(bodyTsHtml).not.toContain('source-hmac-require-timestamp');
+    expect(bodyTsHtml).toContain('时间戳 Header 名称');
+    expect(bodyTsHtml).toContain('source-hmac-tolerance');
+    expect(bodyTsHtml).toContain('拼接顺序');
+    expect(bodyTsHtml).toContain('拼接分隔符');
+    expect(bodyTsHtml).toContain('签名原文：&lt;timestamp&gt;&lt;rawBody&gt;');
+    expect(bodyTsHtml).not.toContain('时间戳单位');
+
+    // Payload builder preserves empty separator and requireTimestamp flag.
+    const builtRaw = buildSourcePayload(
+      { ...baseDraft, key: 'gh', name: 'GH', authType: 'hmac' },
+      {},
+    );
+    expect(builtRaw.auth).toMatchObject({
+      type: 'hmac',
+      payloadMode: 'raw-body',
+      requireTimestamp: false,
+      timestampUnit: 'auto',
+    });
+    const builtTs = buildSourcePayload(
+      {
+        ...baseDraft,
+        key: 'ts-hook',
+        name: 'TS Hook',
+        authType: 'hmac',
+        hmac: {
+          ...baseDraft.hmac,
+          payloadMode: 'raw-body+ts',
+          timestampOrder: 'ts-first',
+          timestampSeparator: '',
+        },
+      },
+      {},
+    );
+    expect(builtTs.auth).toMatchObject({
+      type: 'hmac',
+      payloadMode: 'raw-body+ts',
+      requireTimestamp: true,
+      timestampOrder: 'ts-first',
+      timestampSeparator: '',
+      timestampUnit: 'auto',
+    });
   });
 });

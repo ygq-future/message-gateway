@@ -25,10 +25,10 @@ export interface HmacDraft {
   signatureHeader: string;
   signatureQueryParam: string;
   signaturePrefix: string;
+  requireTimestamp: boolean;
   timestampHeader: string;
   timestampQueryParam: string;
   timestampToleranceSeconds: string;
-  timestampUnit: 'auto' | 's' | 'ms' | 'iso';
   timestampOrder: 'body-first' | 'ts-first';
   timestampSeparator: string;
 }
@@ -74,10 +74,10 @@ const EMPTY_HMAC: HmacDraft = {
   signatureHeader: SOURCE_AUTH_DEFAULTS.signatureHeader,
   signatureQueryParam: '',
   signaturePrefix: '',
+  requireTimestamp: SOURCE_AUTH_DEFAULTS.requireTimestamp,
   timestampHeader: SOURCE_AUTH_DEFAULTS.timestampHeader,
   timestampQueryParam: '',
   timestampToleranceSeconds: String(SOURCE_AUTH_DEFAULTS.timestampToleranceSeconds),
-  timestampUnit: SOURCE_AUTH_DEFAULTS.timestampUnit,
   timestampOrder: SOURCE_AUTH_DEFAULTS.timestampOrder,
   timestampSeparator: SOURCE_AUTH_DEFAULTS.timestampSeparator,
 };
@@ -155,10 +155,10 @@ export function draftFromSource(source: AdminSource): SourceDraft {
             signatureHeader: auth.signatureHeader,
             signatureQueryParam: auth.signatureQueryParam ?? '',
             signaturePrefix: auth.signaturePrefix ?? '',
+            requireTimestamp: auth.payloadMode === 'raw-body+ts' ? true : auth.requireTimestamp,
             timestampHeader: auth.timestampHeader,
             timestampQueryParam: auth.timestampQueryParam ?? '',
             timestampToleranceSeconds: String(auth.timestampToleranceSeconds),
-            timestampUnit: auth.timestampUnit,
             timestampOrder: auth.timestampOrder,
             timestampSeparator: auth.timestampSeparator,
           }
@@ -228,6 +228,9 @@ function buildAuth(draft: SourceDraft): SourceAuth {
       return { type: 'query_token', queryParam: draft.queryParam.trim() };
     case 'hmac': {
       const hmac = draft.hmac;
+      const requireTimestamp = hmac.payloadMode === 'raw-body+ts' ? true : hmac.requireTimestamp;
+      const useQueryTs =
+        requireTimestamp && hmac.payloadMode === 'query' && hmac.timestampQueryParam.trim();
       return {
         type: 'hmac',
         algorithm: hmac.algorithm,
@@ -241,12 +244,16 @@ function buildAuth(draft: SourceDraft): SourceAuth {
           ? { signatureQueryParam: hmac.signatureQueryParam.trim() }
           : {}),
         ...(hmac.signaturePrefix.trim() ? { signaturePrefix: hmac.signaturePrefix.trim() } : {}),
-        timestampHeader: hmac.timestampHeader.trim(),
-        ...(hmac.payloadMode === 'query' && hmac.timestampQueryParam.trim()
-          ? { timestampQueryParam: hmac.timestampQueryParam.trim() }
-          : {}),
-        timestampToleranceSeconds: Number(hmac.timestampToleranceSeconds),
-        timestampUnit: hmac.timestampUnit,
+        requireTimestamp,
+        timestampHeader:
+          !requireTimestamp || useQueryTs
+            ? hmac.timestampHeader.trim() || SOURCE_AUTH_DEFAULTS.timestampHeader
+            : hmac.timestampHeader.trim(),
+        ...(useQueryTs ? { timestampQueryParam: hmac.timestampQueryParam.trim() } : {}),
+        timestampToleranceSeconds: requireTimestamp
+          ? Number(hmac.timestampToleranceSeconds)
+          : SOURCE_AUTH_DEFAULTS.timestampToleranceSeconds,
+        timestampUnit: SOURCE_AUTH_DEFAULTS.timestampUnit,
         timestampOrder: hmac.timestampOrder,
         timestampSeparator: hmac.timestampSeparator,
       };

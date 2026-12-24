@@ -20,6 +20,208 @@ export interface AuthSectionProps {
   patchHmac: (next: Partial<HmacDraft>) => void;
 }
 
+function HmacSettingsSection({
+  hmac,
+  patchHmac,
+}: {
+  hmac: HmacDraft;
+  patchHmac: (next: Partial<HmacDraft>) => void;
+}) {
+  const { t } = useI18n();
+  const isBodyTs = hmac.payloadMode === 'raw-body+ts';
+  const showTimestamp = isBodyTs || hmac.requireTimestamp;
+  const concatFormula =
+    hmac.timestampOrder === 'ts-first'
+      ? `<timestamp>${hmac.timestampSeparator}<rawBody>`
+      : `<rawBody>${hmac.timestampSeparator}<timestamp>`;
+
+  return (
+    <details className="group/hmac rounded-md border border-border bg-subtle/40">
+      <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-2.5 py-1.5 text-xs font-medium text-fg select-none [&::-webkit-details-marker]:hidden">
+        <span>{t('hub.sources.auth.hmacAdvanced')}</span>
+        <ChevronDown
+          className="size-3.5 shrink-0 text-fg-muted transition-transform group-open/hmac:rotate-180 motion-reduce:transition-none"
+          aria-hidden="true"
+        />
+      </summary>
+      <div className="flex flex-col gap-3 border-t border-border p-2.5">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <FormField label={t('hub.sources.auth.algorithm')}>
+            {({ id }) => (
+              <Select
+                id={id}
+                value={hmac.algorithm}
+                options={[
+                  { value: 'sha256', label: 'SHA-256' },
+                  { value: 'sha512', label: 'SHA-512' },
+                  { value: 'sha1', label: 'SHA-1' },
+                ]}
+                onValueChange={(value) => patchHmac({ algorithm: value })}
+              />
+            )}
+          </FormField>
+          <FormField label={t('hub.sources.auth.encoding')}>
+            {({ id }) => (
+              <Select
+                id={id}
+                value={hmac.encoding}
+                options={[
+                  { value: 'hex', label: 'hex' },
+                  { value: 'base64', label: 'base64' },
+                ]}
+                onValueChange={(value) => patchHmac({ encoding: value })}
+              />
+            )}
+          </FormField>
+          <FormField label={t('hub.sources.auth.payloadMode')}>
+            {({ id }) => (
+              <Select
+                id={id}
+                value={hmac.payloadMode}
+                options={[
+                  { value: 'raw-body', label: t('hub.sources.auth.payloadMode.rawBody') },
+                  { value: 'raw-body+ts', label: t('hub.sources.auth.payloadMode.rawBodyTs') },
+                  { value: 'query', label: t('hub.sources.auth.payloadMode.query') },
+                  { value: 'header', label: t('hub.sources.auth.payloadMode.header') },
+                ]}
+                onValueChange={(value) => patchHmac({ payloadMode: value })}
+              />
+            )}
+          </FormField>
+          <FormField label={t('hub.sources.auth.signatureHeader')}>
+            {({ id }) => (
+              <Input
+                id={id}
+                value={hmac.signatureHeader}
+                mono
+                onChange={(event) => patchHmac({ signatureHeader: event.target.value })}
+              />
+            )}
+          </FormField>
+          <FormField label={t('hub.sources.auth.signaturePrefix')}>
+            {({ id }) => (
+              <Input
+                id={id}
+                value={hmac.signaturePrefix}
+                placeholder={t('hub.sources.auth.signaturePrefixPlaceholder')}
+                mono
+                onChange={(event) => patchHmac({ signaturePrefix: event.target.value })}
+              />
+            )}
+          </FormField>
+          {hmac.payloadMode === 'header' ? (
+            <FormField label={t('hub.sources.auth.payloadHeader')}>
+              {({ id }) => (
+                <Input
+                  id={id}
+                  value={hmac.payloadHeaderName}
+                  mono
+                  onChange={(event) => patchHmac({ payloadHeaderName: event.target.value })}
+                />
+              )}
+            </FormField>
+          ) : null}
+          {hmac.payloadMode === 'query' ? (
+            <FormField label={t('hub.sources.auth.signatureQuery')}>
+              {({ id }) => (
+                <Input
+                  id={id}
+                  value={hmac.signatureQueryParam}
+                  mono
+                  onChange={(event) => patchHmac({ signatureQueryParam: event.target.value })}
+                />
+              )}
+            </FormField>
+          ) : null}
+        </div>
+
+        <div className="grid grid-cols-1 gap-3 border-t border-border/70 pt-3 sm:grid-cols-2">
+          {!isBodyTs ? (
+            <div className="sm:col-span-2">
+              <Switch
+                id="source-hmac-require-timestamp"
+                checked={hmac.requireTimestamp}
+                onCheckedChange={(checked) => patchHmac({ requireTimestamp: checked })}
+                label={t('hub.sources.auth.requireTimestamp')}
+              />
+            </div>
+          ) : null}
+          {showTimestamp ? (
+            <>
+              <FormField label={t('hub.sources.auth.timestampHeader')}>
+                {({ id }) => (
+                  <Input
+                    id={id}
+                    value={hmac.timestampHeader}
+                    mono
+                    onChange={(event) => patchHmac({ timestampHeader: event.target.value })}
+                  />
+                )}
+              </FormField>
+              <FormField label={t('hub.sources.auth.tolerance')} htmlFor="source-hmac-tolerance">
+                {({ id }) => (
+                  <Input
+                    id={id}
+                    value={hmac.timestampToleranceSeconds}
+                    inputMode="numeric"
+                    mono
+                    onChange={(event) =>
+                      patchHmac({ timestampToleranceSeconds: event.target.value })
+                    }
+                  />
+                )}
+              </FormField>
+              {hmac.payloadMode === 'query' ? (
+                <FormField label={t('hub.sources.auth.timestampQuery')}>
+                  {({ id }) => (
+                    <Input
+                      id={id}
+                      value={hmac.timestampQueryParam}
+                      mono
+                      onChange={(event) => patchHmac({ timestampQueryParam: event.target.value })}
+                    />
+                  )}
+                </FormField>
+              ) : null}
+            </>
+          ) : null}
+          {isBodyTs ? (
+            <>
+              <FormField label={t('hub.sources.auth.timestampOrder')}>
+                {({ id }) => (
+                  <Select
+                    id={id}
+                    value={hmac.timestampOrder}
+                    options={[
+                      { value: 'body-first', label: t('hub.sources.auth.order.bodyFirst') },
+                      { value: 'ts-first', label: t('hub.sources.auth.order.tsFirst') },
+                    ]}
+                    onValueChange={(value) => patchHmac({ timestampOrder: value })}
+                  />
+                )}
+              </FormField>
+              <FormField label={t('hub.sources.auth.separator')}>
+                {({ id }) => (
+                  <Input
+                    id={id}
+                    value={hmac.timestampSeparator}
+                    placeholder={t('hub.sources.auth.separatorPlaceholder')}
+                    mono
+                    onChange={(event) => patchHmac({ timestampSeparator: event.target.value })}
+                  />
+                )}
+              </FormField>
+              <p className="rounded bg-surface px-2 py-1 font-mono text-[11px] text-fg-muted sm:col-span-2">
+                {t('hub.sources.auth.concatPreview', { formula: concatFormula })}
+              </p>
+            </>
+          ) : null}
+        </div>
+      </div>
+    </details>
+  );
+}
+
 /** Compact authentication subform: the common bearer token stays one field deep. */
 export function AuthSection({ draft, isEdit, patch, patchHmac }: AuthSectionProps) {
   const { t } = useI18n();
@@ -76,174 +278,7 @@ export function AuthSection({ draft, isEdit, patch, patchHmac }: AuthSectionProp
       ) : null}
 
       {draft.authType === 'hmac' ? (
-        <details className="group/hmac rounded-md border border-border bg-subtle/40">
-          <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-2.5 py-1.5 text-xs font-medium text-fg select-none [&::-webkit-details-marker]:hidden">
-            <span>{t('hub.sources.auth.hmacAdvanced')}</span>
-            <ChevronDown
-              className="size-3.5 shrink-0 text-fg-muted transition-transform group-open/hmac:rotate-180 motion-reduce:transition-none"
-              aria-hidden="true"
-            />
-          </summary>
-          <div className="grid grid-cols-1 gap-3 border-t border-border p-2.5 sm:grid-cols-2">
-            <FormField label={t('hub.sources.auth.algorithm')}>
-              {({ id }) => (
-                <Select
-                  id={id}
-                  value={draft.hmac.algorithm}
-                  options={[
-                    { value: 'sha256', label: 'SHA-256' },
-                    { value: 'sha512', label: 'SHA-512' },
-                    { value: 'sha1', label: 'SHA-1' },
-                  ]}
-                  onValueChange={(value) => patchHmac({ algorithm: value })}
-                />
-              )}
-            </FormField>
-            <FormField label={t('hub.sources.auth.encoding')}>
-              {({ id }) => (
-                <Select
-                  id={id}
-                  value={draft.hmac.encoding}
-                  options={[
-                    { value: 'hex', label: 'hex' },
-                    { value: 'base64', label: 'base64' },
-                  ]}
-                  onValueChange={(value) => patchHmac({ encoding: value })}
-                />
-              )}
-            </FormField>
-            <FormField label={t('hub.sources.auth.payloadMode')}>
-              {({ id }) => (
-                <Select
-                  id={id}
-                  value={draft.hmac.payloadMode}
-                  options={[
-                    { value: 'raw-body', label: t('hub.sources.auth.payloadMode.rawBody') },
-                    { value: 'raw-body+ts', label: t('hub.sources.auth.payloadMode.rawBodyTs') },
-                    { value: 'query', label: t('hub.sources.auth.payloadMode.query') },
-                    { value: 'header', label: t('hub.sources.auth.payloadMode.header') },
-                  ]}
-                  onValueChange={(value) => patchHmac({ payloadMode: value })}
-                />
-              )}
-            </FormField>
-            <FormField label={t('hub.sources.auth.signatureHeader')}>
-              {({ id }) => (
-                <Input
-                  id={id}
-                  value={draft.hmac.signatureHeader}
-                  mono
-                  onChange={(event) => patchHmac({ signatureHeader: event.target.value })}
-                />
-              )}
-            </FormField>
-            <FormField label={t('hub.sources.auth.timestampHeader')}>
-              {({ id }) => (
-                <Input
-                  id={id}
-                  value={draft.hmac.timestampHeader}
-                  mono
-                  onChange={(event) => patchHmac({ timestampHeader: event.target.value })}
-                />
-              )}
-            </FormField>
-            <FormField label={t('hub.sources.auth.tolerance')} htmlFor="source-hmac-tolerance">
-              {({ id }) => (
-                <Input
-                  id={id}
-                  value={draft.hmac.timestampToleranceSeconds}
-                  inputMode="numeric"
-                  mono
-                  onChange={(event) => patchHmac({ timestampToleranceSeconds: event.target.value })}
-                />
-              )}
-            </FormField>
-            <FormField label={t('hub.sources.auth.timestampUnit')}>
-              {({ id }) => (
-                <Select
-                  id={id}
-                  value={draft.hmac.timestampUnit}
-                  options={[
-                    { value: 'auto', label: t('hub.sources.auth.unit.auto') },
-                    { value: 's', label: t('hub.sources.auth.unit.s') },
-                    { value: 'ms', label: t('hub.sources.auth.unit.ms') },
-                    { value: 'iso', label: t('hub.sources.auth.unit.iso') },
-                  ]}
-                  onValueChange={(value) => patchHmac({ timestampUnit: value })}
-                />
-              )}
-            </FormField>
-            <FormField label={t('hub.sources.auth.timestampOrder')}>
-              {({ id }) => (
-                <Select
-                  id={id}
-                  value={draft.hmac.timestampOrder}
-                  options={[
-                    { value: 'body-first', label: t('hub.sources.auth.order.bodyFirst') },
-                    { value: 'ts-first', label: t('hub.sources.auth.order.tsFirst') },
-                  ]}
-                  onValueChange={(value) => patchHmac({ timestampOrder: value })}
-                />
-              )}
-            </FormField>
-            <FormField label={t('hub.sources.auth.separator')}>
-              {({ id }) => (
-                <Input
-                  id={id}
-                  value={draft.hmac.timestampSeparator}
-                  mono
-                  onChange={(event) => patchHmac({ timestampSeparator: event.target.value })}
-                />
-              )}
-            </FormField>
-            {draft.hmac.payloadMode === 'header' ? (
-              <FormField label={t('hub.sources.auth.payloadHeader')}>
-                {({ id }) => (
-                  <Input
-                    id={id}
-                    value={draft.hmac.payloadHeaderName}
-                    mono
-                    onChange={(event) => patchHmac({ payloadHeaderName: event.target.value })}
-                  />
-                )}
-              </FormField>
-            ) : null}
-            {draft.hmac.payloadMode === 'query' ? (
-              <>
-                <FormField label={t('hub.sources.auth.signatureQuery')}>
-                  {({ id }) => (
-                    <Input
-                      id={id}
-                      value={draft.hmac.signatureQueryParam}
-                      mono
-                      onChange={(event) => patchHmac({ signatureQueryParam: event.target.value })}
-                    />
-                  )}
-                </FormField>
-                <FormField label={t('hub.sources.auth.timestampQuery')}>
-                  {({ id }) => (
-                    <Input
-                      id={id}
-                      value={draft.hmac.timestampQueryParam}
-                      mono
-                      onChange={(event) => patchHmac({ timestampQueryParam: event.target.value })}
-                    />
-                  )}
-                </FormField>
-              </>
-            ) : null}
-            <FormField label={t('hub.sources.auth.signaturePrefix')}>
-              {({ id }) => (
-                <Input
-                  id={id}
-                  value={draft.hmac.signaturePrefix}
-                  mono
-                  onChange={(event) => patchHmac({ signaturePrefix: event.target.value })}
-                />
-              )}
-            </FormField>
-          </div>
-        </details>
+        <HmacSettingsSection hmac={draft.hmac} patchHmac={patchHmac} />
       ) : null}
 
       {draft.authType !== 'none' ? (

@@ -69,6 +69,7 @@ export const sourceAuthSchema = z.discriminatedUnion('type', [
       .default(SOURCE_AUTH_DEFAULTS.signatureHeader),
     signatureQueryParam: z.string().trim().min(1).max(128).optional(),
     signaturePrefix: z.string().max(32).optional(),
+    requireTimestamp: z.boolean().default(SOURCE_AUTH_DEFAULTS.requireTimestamp),
     timestampHeader: z
       .string()
       .trim()
@@ -84,7 +85,7 @@ export const sourceAuthSchema = z.discriminatedUnion('type', [
       .default(DEFAULT_HMAC_TOLERANCE_SECONDS),
     timestampUnit: z.enum(['auto', 's', 'ms', 'iso']).default(SOURCE_AUTH_DEFAULTS.timestampUnit),
     timestampOrder: z.enum(['body-first', 'ts-first']).default(SOURCE_AUTH_DEFAULTS.timestampOrder),
-    timestampSeparator: z.string().min(1).max(8).default(SOURCE_AUTH_DEFAULTS.timestampSeparator),
+    timestampSeparator: z.string().max(8).default(SOURCE_AUTH_DEFAULTS.timestampSeparator),
   }),
 ]);
 export type SourceAuth = z.infer<typeof sourceAuthSchema>;

@@ -226,7 +226,7 @@ describe('security hardening items 1-9', () => {
         key: 'hmac-zero-dedup',
         name: 'HMAC zero dedup',
         dedupWindowSeconds: 0,
-        auth: { type: 'hmac', algorithm: 'sha256', encoding: 'hex' },
+        auth: { type: 'hmac', algorithm: 'sha256', encoding: 'hex', payloadMode: 'raw-body+ts' },
         authSecret: secret,
         adapter: {
           type: 'generic_json',

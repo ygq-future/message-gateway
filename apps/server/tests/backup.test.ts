@@ -108,6 +108,7 @@ describe('backup & restore', () => {
             encoding: 'hex',
             payloadMode: 'raw-body',
             signatureHeader: 'x-hub-signature-256',
+            requireTimestamp: false,
             timestampHeader: 'x-hub-timestamp',
             timestampToleranceSeconds: 300,
             timestampUnit: 'auto',

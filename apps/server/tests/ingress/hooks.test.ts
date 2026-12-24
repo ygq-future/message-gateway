@@ -135,7 +135,6 @@ describe('public webhook pipeline', () => {
         headers: {
           'content-type': 'application/json',
           'x-signature': signature,
-          'x-timestamp': String(NOW_MS / 1000),
         },
         body,
       });
@@ -226,7 +225,133 @@ describe('public webhook pipeline', () => {
     expect(limiter.check('a', 1, 60, NOW_MS).allowed).toBe(false);
   });
 
-  it('defaults HMAC sources to raw-body+ts and rejects timestamp-swap replays', async () => {
+  it('defaults HMAC sources to raw-body without requiring x-timestamp', async () => {
+    let sinkCalls = 0;
+    const runtime = createTestRuntime({
+      now: () => NOW_MS,
+      onEvent: () => void (sinkCalls += 1),
+    });
+    try {
+      const secret = 'hmac-raw-secret';
+      seedSource(runtime, {
+        key: 'hmac-raw',
+        name: 'HMAC raw source',
+        dedupWindowSeconds: 0,
+        auth: {
+          type: 'hmac',
+          algorithm: 'sha256',
+          encoding: 'hex',
+          signatureHeader: 'x-hub-signature-256',
+          signaturePrefix: 'sha256=',
+        },
+        authSecret: secret,
+        adapter: genericJsonAdapter,
+      });
+
+      const app = createTestPublicApp(runtime);
+      const body = JSON.stringify({ text: 'signed raw payload' });
+      const signature = computeInboundHmac({
+        secret,
+        algorithm: 'sha256',
+        encoding: 'hex',
+        signaturePrefix: 'sha256=',
+        payloadMode: 'raw-body',
+        rawBody: body,
+      });
+
+      const first = await app.request('/hooks/hmac-raw', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-hub-signature-256': signature },
+        body,
+      });
+      expect(first.status).toBe(202);
+
+      // Without timestamp anti-replay and with dedup disabled, identical deliveries stay allowed.
+      const second = await app.request('/hooks/hmac-raw', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-hub-signature-256': signature },
+        body,
+      });
+      expect(second.status).toBe(202);
+      expect(sinkCalls).toBe(2);
+
+      const tampered = await app.request('/hooks/hmac-raw', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-hub-signature-256': signature },
+        body: JSON.stringify({ text: 'tampered' }),
+      });
+      expect(tampered.status).toBe(401);
+    } finally {
+      runtime.close();
+    }
+  });
+
+  it('enforces optional timestamp anti-replay on raw-body HMAC when requireTimestamp is enabled', async () => {
+    let nowMs = NOW_MS;
+    const runtime = createTestRuntime({ now: () => nowMs });
+    try {
+      const secret = 'hmac-opt-ts-secret';
+      seedSource(runtime, {
+        key: 'hmac-opt-ts',
+        name: 'HMAC optional timestamp',
+        auth: {
+          type: 'hmac',
+          algorithm: 'sha256',
+          encoding: 'hex',
+          payloadMode: 'raw-body',
+          requireTimestamp: true,
+          timestampHeader: 'x-timestamp',
+          timestampToleranceSeconds: 60,
+        },
+        authSecret: secret,
+        adapter: genericJsonAdapter,
+      });
+
+      const app = createTestPublicApp(runtime);
+      const body = JSON.stringify({ text: 'timestamped raw body' });
+      const signature = computeInboundHmac({
+        secret,
+        algorithm: 'sha256',
+        encoding: 'hex',
+        payloadMode: 'raw-body',
+        rawBody: body,
+      });
+
+      const missingTs = await app.request('/hooks/hmac-opt-ts', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-signature': signature },
+        body,
+      });
+      expect(missingTs.status).toBe(401);
+
+      const valid = await app.request('/hooks/hmac-opt-ts', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'x-signature': signature,
+          'x-timestamp': String(nowMs),
+        },
+        body,
+      });
+      expect(valid.status).toBe(202);
+
+      nowMs = NOW_MS + 61_000;
+      const expired = await app.request('/hooks/hmac-opt-ts', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'x-signature': signature,
+          'x-timestamp': String(NOW_MS),
+        },
+        body,
+      });
+      expect(expired.status).toBe(401);
+    } finally {
+      runtime.close();
+    }
+  });
+
+  it('verifies raw-body+ts HMAC signatures and rejects timestamp-swap replays', async () => {
     let sinkCalls = 0;
     let nowMs = NOW_MS;
     const runtime = createTestRuntime({
@@ -238,7 +363,12 @@ describe('public webhook pipeline', () => {
       seedSource(runtime, {
         key: 'hmac',
         name: 'HMAC source',
-        auth: { type: 'hmac', algorithm: 'sha256', encoding: 'hex' },
+        auth: {
+          type: 'hmac',
+          algorithm: 'sha256',
+          encoding: 'hex',
+          payloadMode: 'raw-body+ts',
+        },
         authSecret: secret,
         adapter: genericJsonAdapter,
       });

@@ -325,6 +325,67 @@ describe('@mg/shared universal inbound HMAC verifier', () => {
       timestampMs: Date.UTC(2026, 11, 10, 11, 57, 0),
     });
   });
+
+  it('skips timestamp enforcement when requireTimestamp is false even if timestampHeader is configured', () => {
+    const sig = createHmac('sha256', secret).update(rawBody).digest('hex');
+    const res = verifyInboundHmac({
+      secret,
+      algorithm: 'sha256',
+      payloadMode: 'raw-body',
+      rawBody,
+      headers: { 'x-signature': sig },
+      signatureHeader: 'x-signature',
+      timestampHeader: 'x-timestamp',
+      requireTimestamp: false,
+    });
+    expect(res).toEqual({ ok: true, algorithm: 'sha256' });
+  });
+
+  it('supports empty timestampSeparator in raw-body+ts mode for both join orders', () => {
+    const nowMs = Date.UTC(2026, 11, 10, 12, 0, 0);
+    const ts = String(Math.floor(nowMs / 1000));
+
+    const bodyFirstSig = createHmac('sha256', secret).update(`${rawBody}${ts}`).digest('hex');
+    expect(
+      computeInboundHmac({
+        secret,
+        algorithm: 'sha256',
+        payloadMode: 'raw-body+ts',
+        rawBody,
+        timestamp: ts,
+        timestampOrder: 'body-first',
+        timestampSeparator: '',
+      }),
+    ).toBe(bodyFirstSig);
+    expect(
+      verifyInboundHmac({
+        secret,
+        algorithm: 'sha256',
+        payloadMode: 'raw-body+ts',
+        rawBody,
+        timestamp: ts,
+        signature: bodyFirstSig,
+        timestampOrder: 'body-first',
+        timestampSeparator: '',
+        now: nowMs,
+      }),
+    ).toEqual({ ok: true, algorithm: 'sha256', timestampMs: Number(ts) * 1000 });
+
+    const tsFirstSig = createHmac('sha256', secret).update(`${ts}${rawBody}`).digest('hex');
+    expect(
+      verifyInboundHmac({
+        secret,
+        algorithm: 'sha256',
+        payloadMode: 'raw-body+ts',
+        rawBody,
+        timestamp: ts,
+        signature: tsFirstSig,
+        timestampOrder: 'ts-first',
+        timestampSeparator: '',
+        now: nowMs,
+      }),
+    ).toEqual({ ok: true, algorithm: 'sha256', timestampMs: Number(ts) * 1000 });
+  });
 });
 
 describe('@mg/shared Cookie session middleware + Admin Auth routes', () => {

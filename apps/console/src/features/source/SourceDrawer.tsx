@@ -233,12 +233,17 @@ export function SourceDrawer({
         fail(t('hub.sources.error.keyInvalid'), 'source-key');
         return;
       }
+      const hmacNeedsTimestamp =
+        draft.authType === 'hmac' &&
+        (draft.hmac.payloadMode === 'raw-body+ts' || draft.hmac.requireTimestamp);
       const numericFields = [
         { id: 'source-rate-limit', value: Number(draft.rateLimit) },
         { id: 'source-rate-window', value: Number(draft.rateWindow) },
         { id: 'source-dedup-window', value: Number(draft.dedupWindow) },
         { id: 'source-reply-status', value: Number(draft.replyStatus) },
-        { id: 'source-hmac-tolerance', value: Number(draft.hmac.timestampToleranceSeconds) },
+        ...(hmacNeedsTimestamp
+          ? [{ id: 'source-hmac-tolerance', value: Number(draft.hmac.timestampToleranceSeconds) }]
+          : []),
       ];
       const invalidNumber = numericFields.find((field) => !Number.isInteger(field.value));
       if (invalidNumber) {
