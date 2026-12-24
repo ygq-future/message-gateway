@@ -51,15 +51,16 @@ export function useAsyncResource<T>(
         setData(value);
         setSettled({ token: activeToken, error: null });
         r.onSuccess?.(value);
+        return value;
       }
-      return value;
+      return undefined;
     } catch (err) {
       if (r.mounted && req === r.req) {
         setSettled({ token: activeToken, error: r.onError ? r.onError(err) : errorMessage(err) });
       }
       return undefined;
     } finally {
-      if (!silent && r.mounted && req === r.req) {
+      if (r.mounted && req === r.req) {
         setReloading((prev) => (prev === activeToken ? null : prev));
       }
     }

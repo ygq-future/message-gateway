@@ -89,7 +89,9 @@ interface BackupSectionSpec {
   readonly tables?: readonly BackupTableSpec[];
   readonly settings?: readonly BackupSettingsSpec[];
   readonly proxyTouchedAlways?: boolean;
+  readonly guardTouchedAlways?: boolean;
   readonly redactionTouched?: boolean;
+  readonly mailAccountsTouched?: boolean;
 }
 
 const BACKUP_SECTION_SPECS: Readonly<Record<BackupSectionId, BackupSectionSpec>> = {
@@ -102,6 +104,7 @@ const BACKUP_SECTION_SPECS: Readonly<Record<BackupSectionId, BackupSectionSpec>>
   mail_accounts: {
     tables: [{ table: 'mail_accounts', jsonKey: 'mailAccounts', normalizeProxy: true }],
     proxyTouchedAlways: true,
+    mailAccountsTouched: true,
   },
   chat_channels: {
     tables: [
@@ -109,6 +112,7 @@ const BACKUP_SECTION_SPECS: Readonly<Record<BackupSectionId, BackupSectionSpec>>
       { table: 'channel_aliases', jsonKey: 'channelAliases' },
       { table: 'provider_accounts', jsonKey: 'providerAccounts', normalizeProxy: true },
     ],
+    proxyTouchedAlways: true,
   },
   routing_rules: {
     tables: [{ table: 'routing_rules', jsonKey: 'routingRules' }],
@@ -133,6 +137,7 @@ const BACKUP_SECTION_SPECS: Readonly<Record<BackupSectionId, BackupSectionSpec>>
         keys: AI_SETTING_KEYS,
       },
     ],
+    proxyTouchedAlways: true,
   },
   system_settings: {
     settings: [
@@ -147,6 +152,8 @@ const BACKUP_SECTION_SPECS: Readonly<Record<BackupSectionId, BackupSectionSpec>>
         keys: CHAT_SYSTEM_SETTING_KEYS,
       },
     ],
+    proxyTouchedAlways: true,
+    guardTouchedAlways: true,
   },
   network_ingress: {
     settings: [
@@ -455,6 +462,7 @@ export async function importBackup(
     passphrase?: string;
     proxyOverride?: BackupProxyOverride;
     onProxyChanged?: () => void;
+    onMailAccountsChanged?: () => void;
   },
 ): Promise<BackupImportResponse> {
   const { sections } = await openBackupEnvelope(rawText, options.passphrase);
@@ -490,6 +498,7 @@ export async function importBackup(
   let guardTouched = false;
   let redactionTouched = false;
   let networkTouched = false;
+  let mailAccountsTouched = false;
   let normalizedCustomProxyCount = 0;
 
   const applySection = (id: BackupSectionId): void => {
@@ -563,7 +572,11 @@ export async function importBackup(
 
     let warning: BackupSectionWarning | undefined;
     for (const settingSpec of settingSpecs) {
-      const rows = parseSettingArray(record[settingSpec.jsonKey], `${id}.${settingSpec.jsonKey}`);
+      const allowedKeys = new Set(settingSpec.keys);
+      const rows = parseSettingArray(
+        record[settingSpec.jsonKey],
+        `${id}.${settingSpec.jsonKey}`,
+      ).filter((row) => allowedKeys.has(row.key));
       for (const row of rows) {
         if (settingSpec.table === WEBHOOK_HUB_SYSTEM_SETTINGS_TABLE) {
           if (id === 'system_settings' && row.key === GLOBAL_PROXY_SETTING_KEY) {
@@ -623,7 +636,9 @@ export async function importBackup(
     }
 
     if (spec.proxyTouchedAlways) proxyTouched = true;
+    if (spec.guardTouchedAlways) guardTouched = true;
     if (spec.redactionTouched) redactionTouched = true;
+    if (spec.mailAccountsTouched) mailAccountsTouched = true;
 
     outcomes.push({
       id,
@@ -641,6 +656,41 @@ export async function importBackup(
     if (overrideGlobalProxy !== undefined) {
       setDefaultProxyUrl(runtime.db, overrideGlobalProxy, nowMs, encryptKey);
       proxyTouched = true;
+    }
+    // Preserve ON DELETE CASCADE semantics when parent tables are replaced without history tables.
+    if (options.mode === 'replace' && !selected.has('history_messages')) {
+      if (selected.has('mail_accounts')) {
+        client
+          .query(
+            'DELETE FROM "mailbox_cursors" WHERE "account_id" NOT IN (SELECT "id" FROM "mail_accounts")',
+          )
+          .run();
+        client
+          .query(
+            'DELETE FROM "poll_logs" WHERE "account_id" NOT IN (SELECT "id" FROM "mail_accounts")',
+          )
+          .run();
+      }
+      if (selected.has('chat_channels')) {
+        client
+          .query(
+            'DELETE FROM "quota_counters" WHERE "provider_account_id" NOT IN (SELECT "id" FROM "provider_accounts")',
+          )
+          .run();
+      }
+    }
+    const fkViolations = client.query('PRAGMA foreign_key_check').all() as Array<{
+      table: string;
+      rowid: number;
+      parent: string;
+    }>;
+    if (fkViolations.length > 0) {
+      const first = fkViolations[0];
+      throw new BackupError(
+        'invalid_backup',
+        `Backup violates foreign key integrity (${first?.table ?? 'unknown'} -> ${first?.parent ?? 'unknown'})`,
+        400,
+      );
     }
   });
 
@@ -661,6 +711,8 @@ export async function importBackup(
 
   if (redactionTouched) ensureBuiltInRedactionRules(runtime.db, nowMs);
   if (guardTouched) runtime.guard.configure(getGuardSettings(runtime.db));
+  if (networkTouched) runtime.network.reload();
+  if (mailAccountsTouched) options.onMailAccountsChanged?.();
   if (proxyTouched) options.onProxyChanged?.();
 
   return {

@@ -1,7 +1,8 @@
 import { parseJsonBody } from '@mg/shared';
-import { asc, eq } from 'drizzle-orm';
+import { eq } from 'drizzle-orm';
 import type { Hono } from 'hono';
-import { channelAliases, channelBindings, providerAccounts } from '../db';
+import { listChannelAliasRecords } from '../channel-summaries';
+import { channelAliases } from '../db';
 import {
   createDestination,
   createDestinationGroup,
@@ -22,52 +23,7 @@ export function registerAdminChannelRoutes(app: Hono, runtime: ChatGatewayRuntim
   // Channel Aliases (read/delete retained for console filter & legacy removal)
   // ---------------------------------------------------------------------------
   app.get('/channels', (c) => {
-    const aliases = runtime.db.db
-      .select()
-      .from(channelAliases)
-      .orderBy(asc(channelAliases.alias))
-      .all();
-
-    const bindingRows = runtime.db.db
-      .select({
-        id: channelBindings.id,
-        channelAliasId: channelBindings.channelAliasId,
-        providerAccountId: channelBindings.providerAccountId,
-        providerAccountName: providerAccounts.name,
-        providerType: providerAccounts.providerType,
-        providerAccountEnabled: providerAccounts.enabled,
-        targetType: channelBindings.targetType,
-        targetId: channelBindings.targetId,
-        targetLabel: channelBindings.targetLabel,
-        chatKind: channelBindings.chatKind,
-        enabled: channelBindings.enabled,
-        createdAt: channelBindings.createdAt,
-        updatedAt: channelBindings.updatedAt,
-      })
-      .from(channelBindings)
-      .innerJoin(providerAccounts, eq(channelBindings.providerAccountId, providerAccounts.id))
-      .orderBy(asc(channelBindings.createdAt), asc(channelBindings.id))
-      .all();
-
-    const byAlias = new Map<string, typeof bindingRows>();
-    for (const binding of bindingRows) {
-      const list = byAlias.get(binding.channelAliasId) ?? [];
-      list.push(binding);
-      byAlias.set(binding.channelAliasId, list);
-    }
-
-    return c.json({
-      ok: true,
-      channels: aliases.map((row) => {
-        const bindings = byAlias.get(row.id) ?? [];
-        return {
-          ...row,
-          bindingCount: bindings.length,
-          activeBindingCount: bindings.filter((b) => b.enabled && b.providerAccountEnabled).length,
-          bindings,
-        };
-      }),
-    });
+    return c.json({ ok: true, channels: listChannelAliasRecords(runtime) });
   });
 
   app.delete('/channels/:id', (c) => {

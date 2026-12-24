@@ -3,7 +3,7 @@ import { normalizeHttpProxyUrl, proxyModeOf as providerProxyModeOf } from '@mg/s
 import { api, buildProviderProxyPayload } from '../../api';
 import { ProxyFields } from '../../shared/ProxyFields';
 import { errorMessage } from '../../shared/error-message';
-import { useMemo, useRef, useState, type SubmitEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type SubmitEvent } from 'react';
 import {
   Button,
   FormDrawer,
@@ -105,8 +105,18 @@ export function ProviderAccountDrawer({
   const [draft, setDraft] = useState<ProviderAccountDraft>(() => emptyDraft(defaultType));
   const [verifying, setVerifying] = useState(false);
   const verifyInFlightRef = useRef(false);
+  const verifySeqRef = useRef(0);
+  const mountedRef = useRef(true);
   const [verifyMessage, setVerifyMessage] = useState<{ ok: boolean; text: string } | null>(null);
   const formRef = useRef<HTMLFormElement>(null);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      verifySeqRef.current += 1;
+    };
+  }, []);
 
   const updateDraft = (patch: Partial<ProviderAccountDraft>) => {
     setDraft((prev) => ({ ...prev, ...patch }));
@@ -126,6 +136,9 @@ export function ProviderAccountDrawer({
     baseline,
     value: draft,
     onInitialize: (initial) => {
+      verifySeqRef.current += 1;
+      verifyInFlightRef.current = false;
+      setVerifying(false);
       setDraft(initial);
       setVerifyMessage(null);
     },
@@ -204,6 +217,7 @@ export function ProviderAccountDrawer({
       focusDrawerField(formRef.current, 'provider-account-proxy-url');
       return;
     }
+    const seq = ++verifySeqRef.current;
     verifyInFlightRef.current = true;
     setVerifying(true);
     try {
@@ -216,6 +230,7 @@ export function ProviderAccountDrawer({
             secret,
             ...proxy,
           });
+      if (!mountedRef.current || seq !== verifySeqRef.current) return;
       if (res.ok && res.result) {
         const identity = res.result.identity as {
           id?: string;
@@ -256,10 +271,13 @@ export function ProviderAccountDrawer({
         });
       }
     } catch (err) {
+      if (!mountedRef.current || seq !== verifySeqRef.current) return;
       setVerifyMessage({ ok: false, text: errorMessage(err) });
     } finally {
-      verifyInFlightRef.current = false;
-      setVerifying(false);
+      if (seq === verifySeqRef.current) {
+        verifyInFlightRef.current = false;
+        if (mountedRef.current) setVerifying(false);
+      }
     }
   };
 

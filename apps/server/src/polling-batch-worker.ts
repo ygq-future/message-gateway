@@ -79,11 +79,21 @@ export class PollingBatchWorker<TJob extends { id: string }> {
   }
 
   async flush(): Promise<void> {
-    while (this.drainPromise) {
+    while (this.drainPromise !== null) {
       await this.drainPromise;
     }
-    if (!this.stopped) {
-      await this.processOnce();
+    if (this.stopped) return;
+    const drain = this.drainLoop().finally(() => {
+      if (this.drainPromise === drain) this.drainPromise = null;
+      if (this.pendingKick && !this.stopped) {
+        this.pendingKick = false;
+        this.kick();
+      }
+    });
+    this.drainPromise = drain;
+    await drain;
+    while (this.drainPromise !== null) {
+      await this.drainPromise;
     }
   }
 
@@ -92,13 +102,23 @@ export class PollingBatchWorker<TJob extends { id: string }> {
     while (!this.stopped) {
       const claimed = this.claimDueBatch();
       if (claimed.length === 0) break;
-      for (const job of claimed) {
+      for (let i = 0; i < claimed.length; i += 1) {
+        const job = claimed[i];
+        if (!job) continue;
         if (this.stopped) {
           this.requeueInterruptedJob(job.id);
           continue;
         }
-        await this.executeJob(job);
-        attempts += 1;
+        try {
+          await this.executeJob(job);
+          attempts += 1;
+        } catch (err) {
+          for (let j = i; j < claimed.length; j += 1) {
+            const pending = claimed[j];
+            if (pending) this.requeueInterruptedJob(pending.id);
+          }
+          throw err;
+        }
       }
     }
     return attempts;

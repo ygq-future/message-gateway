@@ -79,6 +79,8 @@ export function RedactionPage({ embedded = false }: { embedded?: boolean } = {})
     return () => {
       active = false;
       window.clearTimeout(timer);
+      setTesting(false);
+      setTestError(null);
     };
   }, [sample, t]);
 

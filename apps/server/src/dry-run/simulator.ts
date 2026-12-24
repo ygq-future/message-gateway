@@ -2,39 +2,33 @@ import { DEFAULT_PUSH } from '@mg/shared/defaults';
 import { createHash } from 'node:crypto';
 import { canonicalEventSchema, type CanonicalEvent, type RuntimeSecrets } from '@mg/shared';
 import { z } from 'zod';
-import type { AiPipelinePolicy, AiPipelineStatus } from '../ai/pipeline';
+import { runAiPipeline, type AiPipelineResult } from '../ai/pipeline';
 import { DEFAULT_DRY_RUN_AI_MODE, DRY_RUN_RAW_BODY_MAX_CHARS } from '@mg/shared/contracts';
-import { getAiMasterSwitch, getAiPolicy, resolveQualifiedAiProviders } from '../ai/providers';
+import { getAiPolicy } from '../ai/providers';
 import { ruleUsesAi } from '../ai/readiness';
 import { ignoreTerms, type AiPolicy } from '@mg/shared/contracts';
-import { triageModule } from '../ai/triage';
-import { includeVerificationDetails } from '../ai/restore';
+import { AI_REDACTION_WINDOW } from '../ai/triage';
 import {
-  aiPatchSchema,
-  classifyAiError,
-  type AiPatch,
-  type AiProviderConfig,
-  type AiTokenUsage,
-} from '../ai/types';
+  includeVerificationDetails,
+  restoreAiPatchDetailed,
+  type RestoredAiPatchDetailed,
+} from '../ai/restore';
+import { aiPatchSchema, type AiPatch, type FetchLike } from '../ai/types';
 import { sanitizeAuditHeaders } from '../audit/privacy';
 import { findEventAudit, readAuditRawPayload } from '../audit/store';
 import type { EventAuditRecord } from '../audit/types';
 import { adaptInboundEvent, AdapterError, type NormalizedEvent } from '../adapters';
 import { describeError } from '../errors';
 import type { WebhookHubDbHandle } from '../db';
-import type { FetchLike } from '../ai/types';
-import { createAiProviderFetch } from '../outbound-proxy';
-import { buildAiSafeEvent, type AiSafeEvent } from '../redaction/ai-safe-event';
-import { PlaceholderVault, type RestoreDetailedResult } from '../redaction/placeholder-vault';
-import { RegexDetector } from '../redaction/regex-detector';
+import { evaluateRoutingAndDispatches } from '../processing/evaluate';
+import { buildAiSafeEvent } from '../redaction/ai-safe-event';
+import { PlaceholderVault } from '../redaction/placeholder-vault';
+import { RedactionInputTooLargeError, RegexDetector } from '../redaction/regex-detector';
 import type { RedactionDetector } from '../redaction/types';
 import { listEnabledRedactionRules } from '../redaction/rules';
 import {
   describeMatchedRule,
   matchesStaticConditions,
-  planRuleDispatches,
-  renderRulePush,
-  selectRoutes,
   type MatchedRuleSummary,
 } from '../routing/engine';
 import { getPushLocale } from '../routing/locale';
@@ -81,30 +75,6 @@ export interface DryRunDeps {
   detector?: RedactionDetector;
 }
 
-interface AiSimulation {
-  status: AiPipelineStatus;
-  policy: AiPipelinePolicy;
-  providerId?: string;
-  latencyMs: number;
-  externalRequestMade: boolean;
-  tokenUsage?: AiTokenUsage;
-  rawOutput?: AiPatch;
-  output?: AiPatch;
-  error?: string;
-}
-
-interface RestorationPreview {
-  title: RestoreDetailedResult;
-  summary: RestoreDetailedResult;
-  reason: RestoreDetailedResult;
-  keyPoints: RestoreDetailedResult[];
-  actions: RestoreDetailedResult[];
-  tags: RestoreDetailedResult[];
-  corrupted: string[];
-}
-
-type AiSimulationOutcome = AiSimulation & { restoration?: RestorationPreview };
-
 interface PushPreview extends MatchedRuleSummary {
   wouldDispatch: boolean;
   dispatchId: string;
@@ -141,24 +111,6 @@ function buildEventFromPayload(
     tags: normalized.tags,
     metadata: normalized.metadata,
   });
-}
-
-function restorePatch(vault: PlaceholderVault, rawPatch: AiPatch): RestorationPreview {
-  const title = vault.restoreDetailed(rawPatch.title);
-  const summary = vault.restoreDetailed(rawPatch.summary);
-  const reason = vault.restoreDetailed(rawPatch.reason);
-  const keyPoints = rawPatch.keyPoints.map((point) => vault.restoreDetailed(point));
-  const actions = rawPatch.actions.map((action) => vault.restoreDetailed(action));
-  const tags = rawPatch.tags.map((tag) => vault.restoreDetailed(tag));
-  const corrupted = [
-    ...title.corrupted,
-    ...summary.corrupted,
-    ...reason.corrupted,
-    ...keyPoints.flatMap((point) => point.corrupted),
-    ...actions.flatMap((action) => action.corrupted),
-    ...tags.flatMap((tag) => tag.corrupted),
-  ];
-  return { title, summary, reason, keyPoints, actions, tags, corrupted };
 }
 
 /**
@@ -253,8 +205,6 @@ export async function runDryRun(deps: DryRunDeps, input: DryRunRequest) {
     headers: sanitizeAuditHeaders(headers),
   };
 
-  // Eligibility is resolved exactly once: the plan both gates model inference and drives the AI
-  // stage, so a provider error surfaces instead of being re-resolved (or swallowed) later.
   const matchOptions = { internal: internalAudit };
   const draftRule: RoutingRule | undefined = input.draftRule
     ? {
@@ -271,18 +221,8 @@ export async function runDryRun(deps: DryRunDeps, input: DryRunRequest) {
   const skipDraft = draftRule && (!ruleUsesAi(draftRule) || candidates.length === 0);
   const promptPolicy = getAiPolicy(deps.db);
   const terms = candidates.length ? ignoreTerms(promptPolicy.ignoreWords) : [];
-  const aiPlan = planAiSimulation(deps, skipDraft ? 'skip' : input.aiMode);
-  const simulation = await runAiSimulation(deps, event, aiPlan, promptPolicy, input.mockPatch);
-  const { ai, built } = simulation;
-
-  const aiSucceeded = ai.status === 'ok';
-  const { suppressed, suppressionReason, matchedRules } = selectRoutes(
-    candidates,
-    event,
-    aiSucceeded ? 'ok' : ai.status === 'skipped' ? 'skipped' : 'failed',
-    ai.output ?? ai.rawOutput,
-    { ...matchOptions, hasIgnoreTerms: terms.length > 0 },
-  );
+  const effectiveMode = skipDraft ? 'skip' : input.aiMode;
+  const aiResult = await executeDryRunAi(deps, event, effectiveMode, promptPolicy, input.mockPatch);
 
   const renderContext = {
     locale: getPushLocale(deps.db),
@@ -290,33 +230,44 @@ export async function runDryRun(deps: DryRunDeps, input: DryRunRequest) {
   };
   // A lone `direct` rule never triggers a model call, so its preview must not use simulated AI
   // output either: the operator sees the same fallback body production would send.
-  const renderPatch = draftRule && !ruleUsesAi(draftRule) ? undefined : ai.output;
-  const previews: PushPreview[] = [];
-  for (const plan of planRuleDispatches(matchedRules, event, { aiSucceeded })) {
-    const base = describeMatchedRule(plan.rule);
-    if (plan.kind === 'skip') {
-      previews.push({
+  const renderPatch =
+    draftRule && !ruleUsesAi(draftRule)
+      ? undefined
+      : aiResult.status === 'ok'
+        ? aiResult.patch
+        : undefined;
+  const evaluation = evaluateRoutingAndDispatches({
+    candidates,
+    event,
+    aiStatus: aiResult.status,
+    routingPatch: aiResult.patch ?? aiResult.rawPatch,
+    renderPatch,
+    matchOptions,
+    hasIgnoreTerms: terms.length > 0,
+    renderContext,
+  });
+
+  const previews: PushPreview[] = evaluation.dispatches.map((item) => {
+    const base = describeMatchedRule(item.rule);
+    if (item.kind === 'skip') {
+      return {
         ...base,
         wouldDispatch: false,
-        dispatchId: plan.dispatchId,
-        reason: plan.reason,
-      });
-      continue;
+        dispatchId: item.dispatchId,
+        reason: item.reason,
+      };
     }
-    const rendered = renderRulePush(plan.rule, event, renderPatch, {
-      ...renderContext,
-      ...(plan.forceOriginal ? { forceOriginal: true } : {}),
-    });
-    previews.push({
+    return {
       ...base,
       wouldDispatch: true,
-      dispatchId: plan.dispatchId,
-      content: rendered.content,
-      urgency: rendered.urgency,
-      fallbackApplied: rendered.fallbackApplied || plan.action === 'fallback_original',
-    });
-  }
+      dispatchId: item.dispatchId,
+      content: item.rendered.content,
+      urgency: item.urgency,
+      fallbackApplied: item.fallbackApplied,
+    };
+  });
 
+  const reports = aiResult.reports ?? [];
   return {
     ok: true,
     sourceKey: effectiveSourceKey,
@@ -330,231 +281,129 @@ export async function runDryRun(deps: DryRunDeps, input: DryRunRequest) {
         event,
       },
       redaction: {
-        aiSafePayload: built?.aiSafeEvent ?? null,
-        reports: built?.reports ?? [],
-        totalHits: built?.reports.reduce((total, report) => total + report.spans.length, 0) ?? 0,
+        aiSafePayload: aiResult.aiSafeEvent ?? null,
+        reports,
+        totalHits: reports.reduce((total, report) => total + report.spans.length, 0),
       },
       ai: {
-        status: ai.status,
-        policy: ai.policy,
-        providerId: ai.providerId ?? null,
-        latencyMs: ai.latencyMs,
-        externalRequestMade: ai.externalRequestMade,
-        tokenUsage: ai.tokenUsage ?? null,
-        rawOutput: ai.rawOutput ?? null,
-        output: ai.output ?? null,
-        error: ai.error ?? null,
+        status: aiResult.status,
+        policy: aiResult.policy,
+        providerId: aiResult.providerId ?? null,
+        latencyMs: aiResult.latencyMs,
+        externalRequestMade: aiResult.externalRequestMade,
+        tokenUsage: aiResult.tokenUsage ?? null,
+        rawOutput: aiResult.rawPatch ?? null,
+        output: aiResult.patch ?? null,
+        error: aiResult.error ?? null,
       },
       routing: {
-        suppressed,
-        suppressionReason: suppressionReason ?? null,
-        matchedRules: matchedRules.map(describeMatchedRule),
+        suppressed: evaluation.suppressed,
+        suppressionReason: evaluation.suppressionReason ?? null,
+        matchedRules: evaluation.matchedRules.map(describeMatchedRule),
         previews,
       },
     },
     restoration: {
-      summary: ai.restoration?.summary ?? null,
-      reason: ai.restoration?.reason ?? null,
-      tags: ai.restoration?.tags ?? [],
+      summary: aiResult.restoration?.summary ?? null,
+      reason: aiResult.restoration?.reason ?? null,
+      tags: aiResult.restoration?.tags ?? [],
     },
   };
 }
 
-/**
- * Resolved Dry-Run AI plan. Master-switch and provider resolution happen once, before redaction,
- * and the typed outcome is carried into the simulation: provider errors stay visible and are
- * never silently downgraded to "regex only" by a second lookup.
- */
-type AiSimulationPlan =
-  | { kind: 'skip' }
-  | { kind: 'mock' }
-  | { kind: 'master_off' }
-  | { kind: 'provider_unreadable'; error: string }
-  | { kind: 'no_provider' }
-  | { kind: 'live'; provider: AiProviderConfig };
-
-function planAiSimulation(deps: DryRunDeps, mode: DryRunRequest['aiMode']): AiSimulationPlan {
-  if (mode === 'skip') return { kind: 'skip' };
-  if (mode === 'mock') return { kind: 'mock' };
-  if (!getAiMasterSwitch(deps.db)) return { kind: 'master_off' };
-  try {
-    const provider = resolveQualifiedAiProviders(deps.db, deps.secrets.encryptKey)[0];
-    return provider ? { kind: 'live', provider } : { kind: 'no_provider' };
-  } catch (err) {
-    return {
-      kind: 'provider_unreadable',
-      error: `AI provider configuration is unreadable: ${describeError(err)}`,
-    };
-  }
-}
-
-/** The model only runs when the AI stage will actually consume an AI-bound payload. */
-interface SimulateAiInput {
-  event: CanonicalEvent;
-  promptPolicy: AiPolicy;
-  plan: Extract<AiSimulationPlan, { kind: 'mock' | 'live' }>;
-  aiSafeEvent: AiSafeEvent;
-  reports: Awaited<ReturnType<typeof buildAiSafeEvent>>['reports'];
-  vault: PlaceholderVault;
-  mockPatch: DryRunRequest['mockPatch'];
-}
-
-async function runAiSimulation(
+async function executeDryRunAi(
   deps: DryRunDeps,
   event: CanonicalEvent,
-  plan: AiSimulationPlan,
+  mode: DryRunRequest['aiMode'],
   promptPolicy: AiPolicy,
   mockPatch: DryRunRequest['mockPatch'],
-): Promise<{ ai: AiSimulationOutcome; built?: Awaited<ReturnType<typeof buildAiSafeEvent>> }> {
-  if (plan.kind === 'mock' || plan.kind === 'live') {
-    const vault = new PlaceholderVault();
-    try {
-      const built = await buildAiSafeEvent(
-        event,
-        deps.detector ?? new RegexDetector(listEnabledRedactionRules(deps.db)),
-        vault,
-      );
-      const ai = await simulateAi(deps, { event, plan, promptPolicy, ...built, vault, mockPatch });
-      return { ai, built };
-    } finally {
-      vault.destroy();
-    }
-  }
-  return { ai: skippedSimulation(plan) };
-}
-function skippedSimulation(
-  plan: Exclude<AiSimulationPlan, { kind: 'mock' | 'live' }>,
-): AiSimulationOutcome {
-  if (plan.kind === 'skip') {
+): Promise<AiPipelineResult & { restoration?: RestoredAiPatchDetailed }> {
+  if (mode === 'skip') {
     return {
       status: 'skipped',
       policy: 'skip_fast_path',
-      latencyMs: 0,
+      aiEnabled: false,
       externalRequestMade: false,
+      latencyMs: 0,
     };
   }
 
-  if (plan.kind === 'master_off') {
-    return {
-      status: 'skipped',
+  if (mode === 'live') {
+    return runAiPipeline(deps.db, {
+      event,
+      encryptKey: deps.secrets.encryptKey,
       policy: 'inherit',
-      latencyMs: 0,
-      externalRequestMade: false,
-      error: 'AI master switch is off',
-    };
+      promptPolicy,
+      fetchImpl: deps.fetchImpl,
+      ...(deps.resolveGlobalProxyUrl ? { resolveGlobalProxyUrl: deps.resolveGlobalProxyUrl } : {}),
+      now: deps.now,
+      ...(deps.detector ? { detector: deps.detector } : {}),
+      recordSideEffects: false,
+      detailedRestoration: true,
+    });
   }
 
-  if (plan.kind === 'provider_unreadable') {
-    return {
-      status: 'provider_error',
-      policy: 'inherit',
-      latencyMs: 0,
-      externalRequestMade: false,
-      error: plan.error,
-    };
-  }
-
-  return {
-    status: 'no_provider',
-    policy: 'inherit',
-    latencyMs: 0,
-    externalRequestMade: false,
-  };
-}
-async function simulateAi(deps: DryRunDeps, input: SimulateAiInput): Promise<AiSimulationOutcome> {
-  const { plan } = input;
-  if (plan.kind === 'mock') {
+  const vault = new PlaceholderVault();
+  try {
+    const built = await buildAiSafeEvent(
+      event,
+      deps.detector ?? new RegexDetector(listEnabledRedactionRules(deps.db)),
+      vault,
+      AI_REDACTION_WINDOW,
+    );
     const rawPatch = aiPatchSchema.parse({
       shouldNotify: true,
       urgency: DEFAULT_PUSH.urgency,
       summary:
-        input.aiSafeEvent.title || input.aiSafeEvent.content.slice(0, 200) || 'Dry-run mock event',
+        built.aiSafeEvent.title || built.aiSafeEvent.content.slice(0, 200) || 'Dry-run mock event',
       reason: 'Dry-run mock',
       tags: [],
-      ...input.mockPatch,
+      ...mockPatch,
     });
-    const restored = restorePatch(
-      input.vault,
-      includeVerificationDetails(rawPatch, input.reports, input.event),
+    const restored = restoreAiPatchDetailed(
+      vault,
+      includeVerificationDetails(rawPatch, built.reports, event),
     );
-    return finalizeSimulation(rawPatch, restored, {
+    if (restored.corrupted.length > 0) {
+      return {
+        status: 'corrupted_placeholder',
+        policy: 'inherit',
+        aiEnabled: true,
+        externalRequestMade: false,
+        latencyMs: 0,
+        aiSafeEvent: built.aiSafeEvent,
+        reports: built.reports,
+        rawPatch,
+        restoration: restored.detailed,
+        error: `AI corrupted ${restored.corrupted.length} placeholder token(s)`,
+      };
+    }
+    return {
       status: 'ok',
       policy: 'inherit',
-      latencyMs: 0,
+      aiEnabled: true,
       externalRequestMade: false,
-    });
-  }
-
-  // `live` is the only remaining plan kind: its provider was already resolved exactly once.
-  const provider = plan.provider;
-  const startedAt = deps.now();
-  let tokenUsage: AiTokenUsage | undefined;
-  try {
-    const providerFetch = createAiProviderFetch({
-      fetchImpl: deps.fetchImpl,
-      proxyMode: provider.proxyMode,
-      proxyUrl: provider.proxyUrl,
-      ...(deps.resolveGlobalProxyUrl ? { resolveGlobalProxyUrl: deps.resolveGlobalProxyUrl } : {}),
-    });
-    const rawPatch = await triageModule.run(input.aiSafeEvent, {
-      provider,
-      policy: input.promptPolicy,
-      fetchImpl: providerFetch,
-      now: deps.now,
-      onUsage: (usage) => {
-        tokenUsage = usage;
-      },
-    });
-    const restoration = restorePatch(
-      input.vault,
-      includeVerificationDetails(rawPatch, input.reports, input.event),
-    );
-    return finalizeSimulation(rawPatch, restoration, {
-      status: 'ok',
-      policy: 'inherit',
-      latencyMs: deps.now() - startedAt,
-      externalRequestMade: true,
-      providerId: provider.id,
-      tokenUsage,
-    });
+      latencyMs: 0,
+      aiSafeEvent: built.aiSafeEvent,
+      reports: built.reports,
+      rawPatch,
+      patch: restored.patch,
+      restoration: restored.detailed,
+    };
   } catch (err) {
+    const errorText =
+      err instanceof RedactionInputTooLargeError
+        ? err.message
+        : `Local redaction failed: ${describeError(err)}`;
     return {
-      status: classifyAiError(err),
+      status: 'redaction_error',
       policy: 'inherit',
-      latencyMs: deps.now() - startedAt,
-      externalRequestMade: true,
-      providerId: provider.id,
-      error: describeError(err),
+      aiEnabled: true,
+      externalRequestMade: false,
+      latencyMs: 0,
+      error: errorText,
     };
+  } finally {
+    vault.destroy();
   }
-}
-
-function finalizeSimulation(
-  rawPatch: AiPatch,
-  restoration: RestorationPreview,
-  base: Omit<AiSimulation, 'rawOutput' | 'output'>,
-): AiSimulationOutcome {
-  if (restoration.corrupted.length > 0) {
-    return {
-      ...base,
-      status: 'corrupted_placeholder',
-      rawOutput: rawPatch,
-      error: 'AI corrupted one or more placeholder tokens',
-      restoration,
-    };
-  }
-  return {
-    ...base,
-    rawOutput: rawPatch,
-    output: {
-      ...rawPatch,
-      title: restoration.title.text,
-      summary: restoration.summary.text,
-      reason: restoration.reason.text,
-      keyPoints: restoration.keyPoints.map((point) => point.text),
-      actions: restoration.actions.map((action) => action.text),
-      tags: restoration.tags.map((tag) => tag.text),
-    },
-    restoration,
-  };
 }

@@ -68,10 +68,23 @@ export function DryRunPage({ seed }: DryRunPageProps) {
   const [error, setError] = useState<string | null>(null);
   const effectiveAiMode: AiMode = !aiReady && aiMode === 'live' ? 'skip' : aiMode;
   const aiModeRef = useRef<AiMode>(effectiveAiMode);
+  const tRef = useRef(t);
+  const runSeqRef = useRef(0);
+  const runInFlightRef = useRef(false);
+  const mountedRef = useRef(true);
 
   useEffect(() => {
     aiModeRef.current = effectiveAiMode;
-  }, [effectiveAiMode]);
+    tRef.current = t;
+  }, [effectiveAiMode, t]);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      runSeqRef.current += 1;
+    };
+  }, []);
 
   const sourcesResource = useAsyncResource(() => api.sources.list(), {
     onSuccess: (response) => setSourceKey((prev) => prev || (response.sources[0]?.key ?? '')),
@@ -81,30 +94,35 @@ export function DryRunPage({ seed }: DryRunPageProps) {
   const sourceError = sourcesResource.error ?? undefined;
   const retrySources = () => void sourcesResource.reload();
 
-  useAsyncResource(
-    () =>
-      api.dryRun.run({
-        sourceKey: seed?.sourceKey ?? '',
-        auditId: seed?.auditId ?? '',
+  useEffect(() => {
+    if (!seed) return;
+    const seq = ++runSeqRef.current;
+    runInFlightRef.current = true;
+    api.dryRun
+      .run({
+        sourceKey: seed.sourceKey,
+        auditId: seed.auditId,
         aiMode: aiModeRef.current,
-      }),
-    {
-      enabled: Boolean(seed),
-      key: seed ? `${seed.sourceKey}|${seed.auditId}` : null,
-      onSuccess: (response) => {
+      })
+      .then((response) => {
+        if (!mountedRef.current || seq !== runSeqRef.current) return;
         setResult(response);
-        setRunning(false);
-      },
-      onError: (err) => {
-        const msg = t('hub.dryRun.error.runFailed', { message: errorMessage(err) });
-        setError(msg);
-        setRunning(false);
-        return msg;
-      },
-    },
-  );
+        setError(null);
+      })
+      .catch((err: unknown) => {
+        if (!mountedRef.current || seq !== runSeqRef.current) return;
+        setError(tRef.current('hub.dryRun.error.runFailed', { message: errorMessage(err) }));
+      })
+      .finally(() => {
+        if (seq === runSeqRef.current) {
+          runInFlightRef.current = false;
+          if (mountedRef.current) setRunning(false);
+        }
+      });
+  }, [seed]);
 
   const execute = async () => {
+    if (runInFlightRef.current) return;
     if (!sourceKey) {
       setError(t('hub.dryRun.error.sourceRequired'));
       return;
@@ -113,6 +131,8 @@ export function DryRunPage({ seed }: DryRunPageProps) {
       setError(t('hub.dryRun.error.payloadRequired'));
       return;
     }
+    const seq = ++runSeqRef.current;
+    runInFlightRef.current = true;
     setRunning(true);
     setResult(null);
     setError(null);
@@ -122,15 +142,20 @@ export function DryRunPage({ seed }: DryRunPageProps) {
         ...(importedAuditId ? { auditId: importedAuditId } : { rawBody: payload }),
         aiMode: effectiveAiMode,
       });
+      if (!mountedRef.current || seq !== runSeqRef.current) return;
       setResult(response);
     } catch (err) {
+      if (!mountedRef.current || seq !== runSeqRef.current) return;
       setError(
         t('hub.dryRun.error.runFailed', {
           message: errorMessage(err),
         }),
       );
     } finally {
-      setRunning(false);
+      if (seq === runSeqRef.current) {
+        runInFlightRef.current = false;
+        if (mountedRef.current) setRunning(false);
+      }
     }
   };
 

@@ -1,7 +1,8 @@
 import { decryptStoredProxyUrl, encryptSecret, redactProxyCredentials } from '@mg/shared';
+import { eq } from 'drizzle-orm';
 import { z } from 'zod';
 import { MAIL_ACCOUNT_DEFAULTS, MAIL_ACCOUNT_LIMITS } from '@mg/shared/defaults';
-import type { MailAccountRow } from './db';
+import { mailAccounts, type MailAccountRow, type MailCollectorDbHandle } from './db';
 import { MAIL_PROVIDER_PRESETS, mailProviderPresetSchema } from './presets';
 import {
   MAIL_PROXY_MODES,
@@ -236,4 +237,27 @@ export function sanitizeMailAccount(
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   };
+}
+
+export function listMailCustomProxies(
+  handle: MailCollectorDbHandle,
+  encryptKey: string,
+): Array<{ url: string; source: string }> {
+  const rows = handle.db
+    .select({
+      id: mailAccounts.id,
+      name: mailAccounts.name,
+      proxyMode: mailAccounts.proxyMode,
+      proxyUrl: mailAccounts.proxyUrl,
+    })
+    .from(mailAccounts)
+    .where(eq(mailAccounts.enabled, true))
+    .all();
+  const refs: Array<{ url: string; source: string }> = [];
+  for (const row of rows) {
+    if (row.proxyMode !== 'custom' || !row.proxyUrl) continue;
+    const plain = decryptStoredProxyUrl(row.proxyUrl, encryptKey, mailAccountProxyAad(row.id));
+    if (plain) refs.push({ url: plain, source: `mail:${row.name}` });
+  }
+  return refs;
 }

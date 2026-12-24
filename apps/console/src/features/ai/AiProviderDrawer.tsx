@@ -5,7 +5,7 @@ import {
   AI_RESPONSE_LANGUAGE_PRESETS,
   PROXY_UNAVAILABLE_CODE,
 } from '@mg/shared/contracts';
-import { useMemo, useRef, useState, type SubmitEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type SubmitEvent } from 'react';
 import {
   Button,
   FormDrawer,
@@ -64,6 +64,17 @@ export function AiProviderDrawer({ open, provider, onOpenChange, onSaved }: AiPr
   const [modelsError, setModelsError] = useState<string | null>(null);
   const [globalProxyUrl, setGlobalProxyUrl] = useState<string | null>(null);
   const formRef = useRef<HTMLFormElement>(null);
+  const modelsSeqRef = useRef(0);
+  const modelsInFlightRef = useRef(false);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      modelsSeqRef.current += 1;
+    };
+  }, []);
 
   const draftKey = provider ? `hub:ai-provider:${provider.id}` : 'hub:ai-provider:new';
   const baseline = useMemo(() => toProviderDraft(provider), [provider]);
@@ -80,7 +91,12 @@ export function AiProviderDrawer({ open, provider, onOpenChange, onSaved }: AiPr
     baseline,
     value: draft,
     onInitialize: (initial) => {
+      modelsSeqRef.current += 1;
+      modelsInFlightRef.current = false;
       setDraft(initial);
+      setModels([]);
+      setModelsError(null);
+      setModelsLoading(false);
     },
     onClose: () => onOpenChange(false),
     onSubmit: async () => {
@@ -124,7 +140,9 @@ export function AiProviderDrawer({ open, provider, onOpenChange, onSaved }: AiPr
   const canFetchModels = canFetchProviderModels(draft, provider);
 
   const fetchModels = async () => {
-    if (!canFetchModels) return;
+    if (!canFetchModels || modelsInFlightRef.current) return;
+    const seq = ++modelsSeqRef.current;
+    modelsInFlightRef.current = true;
     setModelsLoading(true);
     setModelsError(null);
     try {
@@ -136,6 +154,7 @@ export function AiProviderDrawer({ open, provider, onOpenChange, onSaved }: AiPr
         proxyMode: draft.proxyMode,
         proxyUrl: draft.proxyMode === 'custom' ? draft.proxyUrl.trim() : null,
       });
+      if (!mountedRef.current || seq !== modelsSeqRef.current) return;
       if (!result.ok) {
         const message =
           result.code === PROXY_UNAVAILABLE_CODE
@@ -151,13 +170,17 @@ export function AiProviderDrawer({ open, provider, onOpenChange, onSaved }: AiPr
         patch({ model: result.models[0] });
       }
     } catch (err) {
+      if (!mountedRef.current || seq !== modelsSeqRef.current) return;
       setModelsError(
         t('hub.ai.fetchModelsFailed', {
           message: errorMessage(err),
         }),
       );
     } finally {
-      setModelsLoading(false);
+      if (seq === modelsSeqRef.current) {
+        modelsInFlightRef.current = false;
+        if (mountedRef.current) setModelsLoading(false);
+      }
     }
   };
 

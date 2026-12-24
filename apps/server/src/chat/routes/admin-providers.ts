@@ -6,7 +6,6 @@ import {
   encryptSecret,
   encryptStoredProxyUrl,
   formatZodIssues,
-  preserveRedactedProxyUrl,
   pushProviderTypeSchema,
   parseJsonBody,
   resolveUpdatedSecret,
@@ -23,8 +22,8 @@ import {
   providerProxyModeSchema,
   providerProxyUrlFieldSchema,
   resolveCreateProviderProxy,
-  resolveProviderProxyPatch,
 } from '../providers';
+import { guardCustomProxyPatch } from '../../proxy-monitor';
 import type { ChatGatewayRuntime } from '../runtime';
 
 const createProviderAccountSchema = z
@@ -333,43 +332,37 @@ export function registerAdminProviderRoutes(app: Hono, runtime: ChatGatewayRunti
       runtime.secrets.encryptKey,
       providerAccountProxyAad(id),
     );
-    const proxy = resolveProviderProxyPatch(
-      { proxyMode: existing.proxyMode, proxyUrl: existingProxyPlain },
-      {
-        ...patch,
-        ...(patch.proxyUrl !== undefined
-          ? { proxyUrl: preserveRedactedProxyUrl(patch.proxyUrl, existingProxyPlain) }
-          : {}),
+    const proxy = await guardCustomProxyPatch({
+      existing: {
+        proxyMode: existing.proxyMode,
+        proxyUrl: existingProxyPlain,
+        enabled: existing.enabled,
       },
-    );
+      patch: {
+        proxyMode: patch.proxyMode,
+        proxyUrl: patch.proxyUrl,
+        enabled: patch.enabled,
+      },
+      checkCustomProxy: runtime.checkCustomProxy,
+    });
     if (!proxy.ok) {
+      if (proxy.kind === 'unavailable') {
+        return c.json(
+          {
+            ok: false,
+            code: PROXY_UNAVAILABLE_CODE,
+            error: proxy.error,
+            proxyError: proxy.proxyError,
+          },
+          400,
+        );
+      }
       return c.json(
         { ok: false, error: proxy.error, issues: [{ path: 'proxyUrl', message: proxy.error }] },
         400,
       );
     }
-    const proxyChanged =
-      proxy.proxyMode !== existing.proxyMode || proxy.proxyUrl !== existingProxyPlain;
-    const newlyEnabling = patch.enabled === true && !existing.enabled;
-    if (
-      (proxyChanged || newlyEnabling) &&
-      proxy.proxyMode === 'custom' &&
-      proxy.proxyUrl &&
-      runtime.checkCustomProxy
-    ) {
-      const check = await runtime.checkCustomProxy(proxy.proxyUrl);
-      if (!check.ok) {
-        return c.json(
-          {
-            ok: false,
-            code: PROXY_UNAVAILABLE_CODE,
-            error: `自定义代理不可用，无法保存：${check.error}`,
-            proxyError: check.error,
-          },
-          400,
-        );
-      }
-    }
+    const proxyChanged = proxy.proxyChanged;
 
     const nextName = patch.name ?? existing.name;
     const nextEnabled = patch.enabled ?? existing.enabled;

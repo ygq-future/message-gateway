@@ -145,8 +145,8 @@ function fallbackDialog(): Promise<DrawerDraftAction> {
 }
 
 /**
- * Opens the shared close/leave dialog. With no draft host mounted, falls back to
- * `window.confirm` and, failing that, keeps the user where they are.
+ * Opens the shared close/leave dialog. Without a mounted draft dialog host, keeps the user on the
+ * current form so edits are never silently discarded.
  */
 export function requestDrawerDraftResolution(
   options: { allowRetain?: boolean } = {},
@@ -337,7 +337,7 @@ export function useDrawerDraft<T>({
 /** Close handler that prompts for continue/discard/retain and ignores repeated close attempts. */
 export interface DrawerCloseGuardOptions {
   isDirty: () => boolean;
-  saving?: boolean;
+  saving?: boolean | (() => boolean);
   /** Only the embedded form owned by this drawer participates in its close decision. */
   nestedDraftKey?: string;
   onClose: () => void;
@@ -351,7 +351,7 @@ export interface DrawerCloseGuardOptions {
  */
 export async function runDrawerCloseGuard(options: DrawerCloseGuardOptions): Promise<void> {
   const { isDirty, saving, nestedDraftKey, onClose, onDiscard, onRetain } = options;
-  if (saving) return;
+  if (typeof saving === 'function' ? saving() : saving) return;
   const nested = nestedDraftKey ? activeDrafts.get(nestedDraftKey) : undefined;
   const dirty = isDirty();
   const nestedDirty = nested?.isDirty();

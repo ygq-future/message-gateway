@@ -275,6 +275,14 @@ export class MailPollScheduler {
     this.notifyMonitoringChange();
   }
 
+  refreshAll(): void {
+    for (const [id, watch] of this.watches) {
+      this.retire(id, watch);
+    }
+    if (this.timer) queueMicrotask(() => void this.tick());
+    this.notifyMonitoringChange();
+  }
+
   async syncNow(accountId: string, folder?: string): Promise<PollAccountResult> {
     const watch = this.watches.get(accountId);
     this.manualSyncing.add(accountId);

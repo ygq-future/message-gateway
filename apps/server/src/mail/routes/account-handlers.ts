@@ -28,10 +28,10 @@ import {
   MAIL_PROXY_MODES,
   getStoredGlobalMailProxyUrl,
   mailProxyUrlSchema,
-  normalizeMailProxyUrl,
   resolveMailProxyUrl,
   type MailProxyMode,
 } from '../proxy';
+import { guardCustomProxyPatch } from '../../proxy-monitor';
 import type { MailCollectorRuntime } from '../runtime';
 
 const probeSchema = z
@@ -73,41 +73,6 @@ const pollSchema = z.object({
 const cursorResetSchema = z.object({
   folder: z.string().trim().min(1).max(MAIL_ACCOUNT_LIMITS.folderPathMaxLength).optional(),
 });
-
-type ProxyPatchResult =
-  { ok: true; proxyMode: MailProxyMode; proxyUrl: string | null } | { ok: false; error: string };
-
-function resolveProxyPatch(
-  existing: { proxyMode: string; proxyUrl: string | null },
-  patch: { proxyMode?: MailProxyMode; proxyUrl?: string | null },
-): ProxyPatchResult {
-  let mode: MailProxyMode;
-  if (patch.proxyMode !== undefined) {
-    mode = patch.proxyMode;
-  } else if (patch.proxyUrl !== undefined) {
-    mode =
-      patch.proxyUrl && patch.proxyUrl.trim().length > 0
-        ? 'custom'
-        : MAIL_ACCOUNT_DEFAULTS.proxyMode;
-  } else {
-    mode = existing.proxyMode as MailProxyMode;
-  }
-  if (mode !== 'custom') return { ok: true, proxyMode: mode, proxyUrl: null };
-  const candidate =
-    patch.proxyUrl !== undefined
-      ? patch.proxyUrl
-      : existing.proxyMode === 'custom'
-        ? existing.proxyUrl
-        : null;
-  if (candidate === null || candidate.trim().length === 0) {
-    return { ok: false, error: 'Proxy URL is required when a custom proxy is selected' };
-  }
-  try {
-    return { ok: true, proxyMode: 'custom', proxyUrl: normalizeMailProxyUrl(candidate) };
-  } catch (err) {
-    return { ok: false, error: err instanceof Error ? err.message : 'Invalid proxy URL' };
-  }
-}
 
 export async function handleCreateAccount(c: Context, runtime: MailCollectorRuntime) {
   const parsed = await parseJsonBody(c, createMailAccountSchema, 'Invalid mail account payload');
@@ -202,38 +167,34 @@ export async function handleUpdateAccount(c: Context, runtime: MailCollectorRunt
     runtime.secrets.encryptKey,
     mailAccountProxyAad(existing.id),
   );
-  const proxy = resolveProxyPatch(
-    { proxyMode: existing.proxyMode, proxyUrl: existingProxyPlain },
-    {
-      ...patch,
-      ...(patch.proxyUrl !== undefined
-        ? { proxyUrl: preserveRedactedProxyUrl(patch.proxyUrl, existingProxyPlain) }
-        : {}),
+  const proxy = await guardCustomProxyPatch({
+    existing: {
+      proxyMode: existing.proxyMode,
+      proxyUrl: existingProxyPlain,
+      enabled: existing.enabled,
     },
-  );
-  if (!proxy.ok) return c.json({ ok: false, error: proxy.error }, 400);
-  const proxyChanged =
-    proxy.proxyMode !== existing.proxyMode || proxy.proxyUrl !== existingProxyPlain;
-  const newlyEnabling = patch.enabled === true && !existing.enabled;
-  if (
-    (proxyChanged || newlyEnabling) &&
-    proxy.proxyMode === 'custom' &&
-    proxy.proxyUrl &&
-    runtime.checkCustomProxy
-  ) {
-    const check = await runtime.checkCustomProxy(proxy.proxyUrl);
-    if (!check.ok) {
+    patch: {
+      proxyMode: patch.proxyMode,
+      proxyUrl: patch.proxyUrl,
+      enabled: patch.enabled,
+    },
+    checkCustomProxy: runtime.checkCustomProxy,
+  });
+  if (!proxy.ok) {
+    if (proxy.kind === 'unavailable') {
       return c.json(
         {
           ok: false,
           code: PROXY_UNAVAILABLE_CODE,
-          error: `自定义代理不可用，无法保存：${check.error}`,
-          proxyError: check.error,
+          error: proxy.error,
+          proxyError: proxy.proxyError,
         },
         400,
       );
     }
+    return c.json({ ok: false, error: proxy.error }, 400);
   }
+  const proxyChanged = proxy.proxyChanged;
   const nextProviderPreset = patch.providerPreset ?? existing.providerPreset;
   const normalizedPassword =
     incomingPassword === undefined
@@ -247,6 +208,7 @@ export async function handleUpdateAccount(c: Context, runtime: MailCollectorRunt
         existing.secretEnc,
         existing.id,
         runtime.secrets.encryptKey,
+        existing.providerPreset,
       );
       secretChanged = normalizedPassword !== currentSecret;
     } catch {

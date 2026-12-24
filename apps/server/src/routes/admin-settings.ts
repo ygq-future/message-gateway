@@ -11,6 +11,7 @@ import { mailDedupSummary, saveMailDedup, clearMailDedup } from '../ingress/mail
 import {
   getDefaultProxyUrl,
   getMessageRetentionDays,
+  normalizeProxyUrl,
   setDefaultProxyUrl,
   setMessageRetentionDays,
   SettingValidationError,
@@ -70,8 +71,12 @@ export function registerAdminSettingsRoutes(
     try {
       if (parsed.data.defaultProxyUrl !== undefined) {
         const previous = getDefaultProxyUrl(runtime.db, runtime.secrets.encryptKey);
-        const nextCandidate =
+        const rawCandidate =
           preserveRedactedProxyUrl(parsed.data.defaultProxyUrl, previous) ?? null;
+        const nextCandidate =
+          rawCandidate === null || rawCandidate.trim().length === 0
+            ? null
+            : normalizeProxyUrl(rawCandidate);
         if (nextCandidate !== previous) {
           if (nextCandidate && runtime.proxyMonitor) {
             const check = await runtime.proxyMonitor.checkUrl(nextCandidate, {
@@ -97,6 +102,8 @@ export function registerAdminSettingsRoutes(
             runtime.secrets.encryptKey,
           );
           if (previous !== saved) onProxyChanged?.();
+        } else if (nextCandidate === null) {
+          setDefaultProxyUrl(runtime.db, null, runtime.now(), runtime.secrets.encryptKey);
         }
       }
       if (parsed.data.messageRetentionDays !== undefined) {

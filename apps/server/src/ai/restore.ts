@@ -1,4 +1,4 @@
-import type { PlaceholderVault } from '../redaction/placeholder-vault';
+import type { PlaceholderVault, RestoreDetailedResult } from '../redaction/placeholder-vault';
 import type { FieldRedactionReport } from '../redaction/types';
 import { scanUrls, type UrlMatch } from '../redaction/url-compaction';
 import type { AiPatch } from './types';
@@ -6,6 +6,16 @@ import type { AiPatch } from './types';
 export interface RestoredAiPatch {
   patch: AiPatch;
   /** Placeholder-like tokens the model corrupted or invented; the caller must degrade. */
+  corrupted: string[];
+}
+
+export interface RestoredAiPatchDetailed {
+  title: RestoreDetailedResult;
+  summary: RestoreDetailedResult;
+  reason: RestoreDetailedResult;
+  keyPoints: RestoreDetailedResult[];
+  actions: RestoreDetailedResult[];
+  tags: RestoreDetailedResult[];
   corrupted: string[];
 }
 
@@ -190,6 +200,54 @@ export function includeVerificationCode(
   }
   if (!code || patch.summary.includes(code)) return patch;
   return { ...patch, summary: patch.summary ? `${patch.summary}\n${code}` : code };
+}
+
+/**
+ * Restores every placeholder-bearing AI field from the per-request vault with char-level spans.
+ */
+export function restoreAiPatchDetailed(
+  vault: PlaceholderVault,
+  raw: AiPatch,
+): { patch: AiPatch; detailed: RestoredAiPatchDetailed; corrupted: string[] } {
+  const title = vault.restoreDetailed(raw.title);
+  const summary = vault.restoreDetailed(raw.summary);
+  const reason = vault.restoreDetailed(raw.reason);
+  const keyPoints = raw.keyPoints.map((point) => vault.restoreDetailed(point));
+  const actions = raw.actions.map((action) => vault.restoreDetailed(action));
+  const tags = raw.tags.map((tag) => vault.restoreDetailed(tag));
+
+  const corrupted = [
+    ...title.corrupted,
+    ...summary.corrupted,
+    ...reason.corrupted,
+    ...keyPoints.flatMap((point) => point.corrupted),
+    ...actions.flatMap((action) => action.corrupted),
+    ...tags.flatMap((tag) => tag.corrupted),
+  ];
+
+  const detailed: RestoredAiPatchDetailed = {
+    title,
+    summary,
+    reason,
+    keyPoints,
+    actions,
+    tags,
+    corrupted,
+  };
+
+  return {
+    patch: {
+      ...raw,
+      title: title.text,
+      summary: summary.text,
+      reason: reason.text,
+      keyPoints: keyPoints.map((point) => point.text),
+      actions: actions.map((action) => action.text),
+      tags: tags.map((tag) => tag.text),
+    },
+    detailed,
+    corrupted,
+  };
 }
 
 /**

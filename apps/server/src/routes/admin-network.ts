@@ -1,4 +1,9 @@
-import { preserveRedactedProxyUrl, readJsonBody, redactProxyCredentials } from '@mg/shared';
+import {
+  parseJsonBody,
+  preserveRedactedProxyUrl,
+  readJsonBody,
+  redactProxyCredentials,
+} from '@mg/shared';
 import { proxyTestRequestSchema } from '@mg/shared/contracts';
 import type { Hono } from 'hono';
 import { probeHttpProxy } from '../backup/proxy-probe';
@@ -52,14 +57,8 @@ export function registerAdminNetworkRoutes(app: Hono, runtime: WebhookHubRuntime
   });
 
   app.post('/api/network/proxy/test', async (c) => {
-    const rawBody = await readJsonBody(c);
-    if (rawBody === undefined) {
-      return c.json({ ok: false, error: 'Invalid JSON request body' }, 400);
-    }
-    const parsed = proxyTestRequestSchema.safeParse(rawBody);
-    if (!parsed.success) {
-      return c.json({ ok: false, error: 'Invalid proxy test payload' }, 400);
-    }
+    const parsed = await parseJsonBody(c, proxyTestRequestSchema, 'Invalid proxy test payload');
+    if (!parsed.ok) return parsed.response;
     const globalProxy = getDefaultProxyUrl(runtime.db, runtime.secrets.encryptKey);
     const candidate =
       parsed.data.proxyUrl === undefined ||

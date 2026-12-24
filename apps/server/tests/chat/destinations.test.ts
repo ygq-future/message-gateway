@@ -1,5 +1,10 @@
 import { afterEach, describe, expect, it } from 'bun:test';
-import { loadRuntimeSecrets } from '@mg/shared';
+import {
+  GLOBAL_PROXY_AAD,
+  GLOBAL_PROXY_SETTING_KEY,
+  encryptStoredProxyUrl,
+  loadRuntimeSecrets,
+} from '@mg/shared';
 import { lookupGatewayDeliveries } from '../../src/chat/destinations';
 import { dispatchPush } from '../../src/chat/dispatch';
 import { createChatGatewayApp } from '../../src/chat';
@@ -455,5 +460,75 @@ describe('Chat Gateway Destinations, Groups & Physical-Binding Deduplication', (
     ).group;
     const keptBinding = patched.allTargets?.find((t) => t.targetId === '101');
     expect(keptBinding?.bindingId).toBe(originalBindingId);
+
+    // Kind invariants: single destination and destination group endpoints must not cross-mutate.
+    const crossDest = await app.request(`/api/destinations/${group.id}`, {
+      method: 'PATCH',
+      headers: jsonHeaders(),
+      body: JSON.stringify({ targetLabel: 'Hijack' }),
+    });
+    expect(crossDest.status).toBe(400);
+    expect(((await crossDest.json()) as { code?: string }).code).toBe('invalid_channel_kind');
+
+    const destId = (
+      (await (await app.request('/api/destinations')).json()) as {
+        destinations: Array<{ id: string; alias: string }>;
+      }
+    ).destinations.find((item) => item.alias === d1.alias)!.id;
+    const crossGroup = await app.request(`/api/destination-groups/${destId}`, {
+      method: 'PATCH',
+      headers: jsonHeaders(),
+      body: JSON.stringify({ displayName: 'Should Fail' }),
+    });
+    expect(crossGroup.status).toBe(400);
+    expect(((await crossGroup.json()) as { code?: string }).code).toBe('invalid_channel_kind');
+  });
+
+  it('redacts encrypted global proxy credentials on GET and PATCH /api/settings', async () => {
+    const rt = createChatGatewayRuntime({
+      dbPath: ':memory:',
+      secrets: loadRuntimeSecrets({
+        localMode: false,
+        env: TEST_ENV,
+        dataDir: '/tmp/mg-chat-settings-redact-test',
+      }),
+      fetch: makeFakeFetch([]),
+    });
+    runtimes.push(rt);
+    const encrypted = encryptStoredProxyUrl(
+      'http://alice:supersecret@127.0.0.1:7890',
+      rt.secrets.encryptKey,
+      GLOBAL_PROXY_AAD,
+    );
+    rt.db.client
+      .query(
+        `INSERT INTO webhook_hub_system_settings (key, value_json, updated_at) VALUES (?, ?, ?)`,
+      )
+      .run(GLOBAL_PROXY_SETTING_KEY, JSON.stringify(encrypted), new Date().toISOString());
+
+    const app = createChatGatewayApp(rt);
+
+    const getRes = await app.request('/api/settings');
+    expect(getRes.status).toBe(200);
+    const getText = await getRes.text();
+    expect(getText).not.toContain('supersecret');
+    const getBody = JSON.parse(getText) as { settings: { defaultProxyUrl: string | null } };
+    expect(getBody.settings.defaultProxyUrl).toContain('127.0.0.1:7890');
+    expect(getBody.settings.defaultProxyUrl).toContain('***');
+
+    const patchRes = await app.request('/api/settings', {
+      method: 'PATCH',
+      headers: jsonHeaders(),
+      body: JSON.stringify({ httpTimeoutMs: 12_000 }),
+    });
+    expect(patchRes.status).toBe(200);
+    const patchText = await patchRes.text();
+    expect(patchText).not.toContain('supersecret');
+    const patchBody = JSON.parse(patchText) as {
+      settings: { defaultProxyUrl: string | null; httpTimeoutMs: number };
+    };
+    expect(patchBody.settings.httpTimeoutMs).toBe(12_000);
+    expect(patchBody.settings.defaultProxyUrl).toContain('127.0.0.1:7890');
+    expect(patchBody.settings.defaultProxyUrl).toContain('***');
   });
 });

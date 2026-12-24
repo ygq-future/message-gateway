@@ -3,6 +3,8 @@ import { canonicalEventSchema, type CanonicalEvent } from '@mg/shared';
 import { setAiPolicy } from '../../src/ai/providers';
 import type { FetchLike } from '../../src/ai/types';
 import { listEventAudits } from '../../src/audit/store';
+import { runDryRun } from '../../src/dry-run/simulator';
+import { RedactionInputTooLargeError } from '../../src/redaction/regex-detector';
 import { createRoutingRule } from '../../src/routing/store';
 import { routingRuleInputSchema } from '../../src/routing/types';
 import {
@@ -760,6 +762,117 @@ describe('Dry-Run simulator', () => {
       });
 
       expect(result.stages.routing.previews).toMatchObject([{ wouldDispatch: true }]);
+    } finally {
+      runtime.close();
+    }
+  });
+
+  it('fails over across qualified providers in live dry-run without writing usage or failure rows', async () => {
+    const calledUrls: string[] = [];
+    const fetchImpl: FetchLike = (input) => {
+      const url = input instanceof Request ? input.url : input.toString();
+      calledUrls.push(url);
+      if (url.startsWith('https://primary.example.test')) {
+        return Promise.resolve(new Response('upstream error', { status: 503 }));
+      }
+      return Promise.resolve(
+        jsonResponse({
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({
+                  shouldNotify: true,
+                  urgency: 'high',
+                  category: 'system',
+                  summary: 'Recovered by secondary provider',
+                  reason: 'failover succeeded',
+                  tags: [],
+                }),
+              },
+            },
+          ],
+        }),
+      );
+    };
+
+    const runtime = createTestRuntime({ now: () => NOW_MS, fetchImpl });
+    try {
+      seedSourceWith(runtime);
+      seedRule(runtime, { mode: 'ai_organize', messageTemplate: '{{ai.summary}}' });
+      const primary = seedQualifiedAiProvider(
+        runtime,
+        { name: 'Primary', baseUrl: 'https://primary.example.test/v1', priority: 10 },
+        { enableMaster: true, nowMs: NOW_MS },
+      );
+      const secondary = seedQualifiedAiProvider(
+        runtime,
+        { name: 'Secondary', baseUrl: 'https://secondary.example.test/v1', priority: 20 },
+        { enableMaster: true, nowMs: NOW_MS },
+      );
+
+      const result = await requestDryRun(createTestAdminApp(runtime), {
+        sourceKey: 'android-sms',
+        body: { text: 'Disk space alert on server' },
+        aiMode: 'live',
+      });
+
+      expect(calledUrls).toHaveLength(2);
+      expect(result.stages.ai.status).toBe('ok');
+      expect(result.stages.ai.output?.summary).toBe('Recovered by secondary provider');
+      expect(result.stages.routing.previews[0]?.content).toContain(
+        'Recovered by secondary provider',
+      );
+
+      // Dry-Run must record zero AI failures and zero node usage counters.
+      const failureCount = runtime.db.client
+        .query('SELECT COUNT(*) AS count FROM ai_failures')
+        .get() as { count: number };
+      expect(failureCount.count).toBe(0);
+      const usageRows = runtime.db.client
+        .query('SELECT id, analysis_count FROM ai_providers WHERE id IN (?, ?)')
+        .all(primary.id, secondary.id) as Array<{ id: string; analysis_count: number }>;
+      expect(usageRows.every((row) => row.analysis_count === 0)).toBe(true);
+    } finally {
+      runtime.close();
+    }
+  });
+
+  it('applies AI_REDACTION_WINDOW and degrades cleanly to redaction_error on RedactionInputTooLargeError', async () => {
+    const runtime = createTestRuntime({ now: () => NOW_MS });
+    try {
+      seedSourceWith(runtime);
+      seedRule(runtime, { mode: 'ai_organize' });
+
+      const windowed = await requestDryRun(createTestAdminApp(runtime), {
+        sourceKey: 'android-sms',
+        body: { text: 'x'.repeat(20_000) },
+        aiMode: 'mock',
+      });
+      expect(windowed.stages.ai.status).toBe('ok');
+      expect(windowed.stages.redaction.aiSafePayload?.content.length ?? 0).toBeLessThan(20_000);
+
+      const degraded = await runDryRun(
+        {
+          db: runtime.db,
+          secrets: runtime.secrets,
+          now: runtime.now,
+          fetchImpl: runtime.fetchImpl,
+          detector: {
+            id: 'test-oversized',
+            detect: () => {
+              throw new RedactionInputTooLargeError(300_000, 200_000);
+            },
+          },
+        },
+        {
+          sourceKey: 'android-sms',
+          body: { text: 'oversized sample' },
+          headers: {},
+          aiMode: 'mock',
+        },
+      );
+      expect(degraded.stages.ai.status).toBe('redaction_error');
+      expect(degraded.stages.ai.error).toContain('200000');
     } finally {
       runtime.close();
     }

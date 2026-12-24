@@ -133,9 +133,14 @@ function batchLookupDeliveries(
   }
 
   const combined: GatewayDeliveryStatusItem[] = [];
-  for (let i = 0; i < Math.max(allDispatchIds.length, 1); i += GATEWAY_LOOKUP_BATCH_SIZE) {
-    const batchDispatchIds = allDispatchIds.slice(i, i + GATEWAY_LOOKUP_BATCH_SIZE);
-    const batchEventIds = i === 0 ? allEventIds.slice(0, GATEWAY_LOOKUP_BATCH_SIZE) : [];
+  const totalBatches = Math.max(
+    Math.ceil(allDispatchIds.length / GATEWAY_LOOKUP_BATCH_SIZE),
+    Math.ceil(allEventIds.length / GATEWAY_LOOKUP_BATCH_SIZE),
+  );
+  for (let batch = 0; batch < totalBatches; batch += 1) {
+    const start = batch * GATEWAY_LOOKUP_BATCH_SIZE;
+    const batchDispatchIds = allDispatchIds.slice(start, start + GATEWAY_LOOKUP_BATCH_SIZE);
+    const batchEventIds = allEventIds.slice(start, start + GATEWAY_LOOKUP_BATCH_SIZE);
     if (batchDispatchIds.length === 0 && batchEventIds.length === 0) break;
     const result = runtime.gateway.lookupDeliveries({
       dispatchIds: batchDispatchIds,

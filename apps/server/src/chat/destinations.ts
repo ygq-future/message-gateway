@@ -2,25 +2,28 @@ import { randomUUID } from 'node:crypto';
 import {
   pushFormatSchema,
   pushProviderTypeSchema,
-  pushTargetTypeSchema,
   type ChannelAliasSummary,
-  type ChannelKind,
-  type ChannelStatus,
-  type ChannelTargetSummary,
-  type GatewayDeliveryStatusItem,
   type PushProviderType,
   type PushTargetType,
-  type TargetBindingStatus,
 } from '@mg/shared';
 import { DEFAULT_PUSH } from '@mg/shared/defaults';
-import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { PAYLOAD_LIMITS, RECORD_DEFAULTS } from './defaults';
-import { channelAliases, channelBindings, deliveryJobs, providerAccounts } from './db';
+import { channelAliases, channelBindings, providerAccounts } from './db';
 import type { PushErrorDiagnostic } from './diagnostics';
 import { providerTargetTypeSchema } from './providers';
 import { executeProviderTestPush } from './providers/test-push';
 import type { ChatGatewayRuntime } from './runtime';
+import {
+  classifyChannelKind,
+  getChannelSummary,
+  inferIsGroup,
+  listChannelSummaries,
+} from './channel-summaries';
+
+export { classifyChannelKind, getChannelSummary, inferIsGroup, listChannelSummaries };
+export { lookupGatewayDeliveries } from './deliveries';
 
 const ALIAS_SLUG_RE = new RegExp(
   `^[a-zA-Z0-9][a-zA-Z0-9._-]{0,${PAYLOAD_LIMITS.aliasSlugChars - 1}}$`,
@@ -71,26 +74,6 @@ export const destinationTestPushSchema = z.object({
 });
 export type DestinationTestPushInput = z.infer<typeof destinationTestPushSchema>;
 
-export function inferIsGroup(
-  providerType: PushProviderType,
-  targetType: PushTargetType,
-  targetId: string,
-  chatKind?: string | null,
-): boolean {
-  if (chatKind === 'group') return true;
-  if (chatKind === 'private') return false;
-  if (targetType === 'group') return true;
-  if (targetType === 'c2c') return false;
-  return providerType === 'telegram' && targetId.trim().startsWith('-');
-}
-
-export function classifyChannelKind(rowKind: string, totalBindings: number): ChannelKind {
-  if (rowKind === 'destination') return 'destination';
-  if (rowKind === 'group') return 'group';
-  if (totalBindings === 0) return 'empty';
-  return totalBindings === 1 ? 'destination' : 'group';
-}
-
 function generateStableAlias(prefix: string, seed: string): string {
   const slug = seed
     .toLowerCase()
@@ -109,8 +92,7 @@ function defaultDisplayName(
   isGroup: boolean,
 ): string {
   if (targetLabel && targetLabel.trim().length > 0) return targetLabel.trim();
-  const platform =
-    providerType === 'qq_official' ? 'QQ' : providerType === 'telegram' ? 'Telegram' : 'OneBot';
+  const platform = providerType === 'qq_official' ? 'QQ' : 'Telegram';
   const kindLabel = isGroup
     ? '群聊'
     : targetType === 'c2c' || targetType === 'chat'
@@ -118,149 +100,6 @@ function defaultDisplayName(
       : targetType;
   const shortId = targetId.length > 12 ? `${targetId.slice(0, 6)}…${targetId.slice(-4)}` : targetId;
   return `${platform} ${kindLabel} (${shortId})`;
-}
-
-export function listChannelSummaries(
-  runtime: ChatGatewayRuntime,
-  options?: { includeDisabled?: boolean; detailed?: boolean; aliasId?: string },
-): ChannelAliasSummary[] {
-  const includeDisabled = options?.includeDisabled ?? false;
-  const detailed = options?.detailed ?? includeDisabled;
-  const aliasId = options?.aliasId;
-  const aliasRows = aliasId
-    ? runtime.db.db.select().from(channelAliases).where(eq(channelAliases.id, aliasId)).all()
-    : includeDisabled
-      ? runtime.db.db.select().from(channelAliases).orderBy(asc(channelAliases.alias)).all()
-      : runtime.db.db
-          .select()
-          .from(channelAliases)
-          .where(eq(channelAliases.enabled, true))
-          .orderBy(asc(channelAliases.alias))
-          .all();
-
-  if (aliasRows.length === 0) return [];
-
-  const bindingQuery = runtime.db.db
-    .select({
-      bindingId: channelBindings.id,
-      channelAliasId: channelBindings.channelAliasId,
-      providerAccountId: channelBindings.providerAccountId,
-      targetType: channelBindings.targetType,
-      targetId: channelBindings.targetId,
-      targetLabel: channelBindings.targetLabel,
-      chatKind: channelBindings.chatKind,
-      bindingEnabled: channelBindings.enabled,
-      providerType: providerAccounts.providerType,
-      accountName: providerAccounts.name,
-      providerEnabled: providerAccounts.enabled,
-    })
-    .from(channelBindings)
-    .innerJoin(providerAccounts, eq(channelBindings.providerAccountId, providerAccounts.id));
-  const bindingRows = (
-    aliasId ? bindingQuery.where(eq(channelBindings.channelAliasId, aliasId)) : bindingQuery
-  )
-    .orderBy(asc(channelBindings.createdAt), asc(channelBindings.id))
-    .all();
-
-  const byAlias = new Map<string, typeof bindingRows>();
-  for (const row of bindingRows) {
-    const list = byAlias.get(row.channelAliasId) ?? [];
-    list.push(row);
-    byAlias.set(row.channelAliasId, list);
-  }
-
-  return aliasRows.map((aliasRow) => {
-    const rows = byAlias.get(aliasRow.id) ?? [];
-    const allTargets: ChannelTargetSummary[] = [];
-    const activeTargets: ChannelTargetSummary[] = [];
-    const activeProviders = new Set<PushProviderType>();
-
-    for (const row of rows) {
-      const parsedProvider = pushProviderTypeSchema.safeParse(row.providerType);
-      const parsedTarget = pushTargetTypeSchema.safeParse(row.targetType);
-      if (!parsedProvider.success || !parsedTarget.success) continue;
-      const supported = runtime.providers.isTargetTypeSupported(
-        parsedProvider.data,
-        parsedTarget.data,
-      );
-      const isGroup = inferIsGroup(
-        parsedProvider.data,
-        parsedTarget.data,
-        row.targetId,
-        row.chatKind,
-      );
-      const targetStatus: TargetBindingStatus = !supported
-        ? 'invalid'
-        : !row.providerEnabled
-          ? 'provider_disabled'
-          : !row.bindingEnabled
-            ? 'disabled'
-            : 'active';
-      const label = row.targetLabel?.trim();
-      const summary: ChannelTargetSummary = detailed
-        ? {
-            bindingId: row.bindingId,
-            providerAccountId: row.providerAccountId,
-            targetType: parsedTarget.data,
-            targetId: row.targetId,
-            label: label && label.length > 0 ? label : null,
-            providerType: parsedProvider.data,
-            accountName: row.accountName,
-            isGroup,
-            enabled: row.bindingEnabled,
-            providerEnabled: row.providerEnabled,
-            status: targetStatus,
-          }
-        : {
-            targetType: parsedTarget.data,
-            targetId: row.targetId,
-            label: label && label.length > 0 ? label : null,
-            providerType: parsedProvider.data,
-            accountName: row.accountName,
-          };
-      allTargets.push(summary);
-      if (targetStatus === 'active') {
-        activeTargets.push(summary);
-        activeProviders.add(parsedProvider.data);
-      }
-    }
-
-    const kind = classifyChannelKind(aliasRow.kind, allTargets.length);
-    const hasGroupTarget = allTargets.some((t) => t.isGroup === true);
-    let status: ChannelStatus;
-    if (!aliasRow.enabled) {
-      status = 'disabled';
-    } else if (allTargets.length === 0) {
-      status = 'empty';
-    } else if (activeTargets.length === 0) {
-      status = 'invalid';
-    } else {
-      status = 'active';
-    }
-
-    return {
-      id: aliasRow.id,
-      alias: aliasRow.alias,
-      displayName: aliasRow.displayName,
-      ...(aliasRow.description ? { description: aliasRow.description } : {}),
-      enabled: aliasRow.enabled,
-      bindingCount: activeTargets.length,
-      activeBindingCount: activeTargets.length,
-      providers: Array.from(activeProviders).sort(),
-      kind,
-      hasGroupTarget,
-      status,
-      targets: activeTargets,
-      ...(includeDisabled ? { allTargets } : {}),
-    };
-  });
-}
-
-export function getChannelSummary(
-  runtime: ChatGatewayRuntime,
-  channelId: string,
-): ChannelAliasSummary | undefined {
-  return listChannelSummaries(runtime, { includeDisabled: true, aliasId: channelId })[0];
 }
 
 export type DestinationMutationResult =
@@ -426,6 +265,14 @@ export function updateDestination(
       status: 404,
       code: 'destination_not_found',
       error: 'Destination not found',
+    };
+  }
+  if (existing.kind === 'group') {
+    return {
+      ok: false,
+      status: 400,
+      code: 'invalid_channel_kind',
+      error: 'Cannot update a destination group through the destination endpoint',
     };
   }
   const nextDisplayName = patch.displayName ?? existing.displayName;
@@ -624,6 +471,14 @@ export function updateDestinationGroup(
       status: 404,
       code: 'group_not_found',
       error: 'Destination group not found',
+    };
+  }
+  if (existing.kind === 'destination') {
+    return {
+      ok: false,
+      status: 400,
+      code: 'invalid_channel_kind',
+      error: 'Cannot update a single destination through the destination group endpoint',
     };
   }
 
@@ -842,71 +697,4 @@ export async function sendDestinationTestPush(
     ...(outcome.error !== undefined ? { error: outcome.error } : {}),
     ...(outcome.diagnostic !== undefined ? { diagnostic: outcome.diagnostic } : {}),
   };
-}
-
-export function lookupGatewayDeliveries(
-  runtime: ChatGatewayRuntime,
-  params: { dispatchIds?: string[]; eventIds?: string[]; limit?: number },
-): GatewayDeliveryStatusItem[] {
-  const dispatchIds = (params.dispatchIds ?? []).filter((id) => id.trim().length > 0);
-  const eventIds = (params.eventIds ?? []).filter((id) => id.trim().length > 0);
-  if (dispatchIds.length === 0 && eventIds.length === 0) return [];
-
-  const conditions = [];
-  if (dispatchIds.length > 0) conditions.push(inArray(deliveryJobs.dispatchId, dispatchIds));
-  if (eventIds.length > 0) conditions.push(inArray(deliveryJobs.eventId, eventIds));
-
-  const rows = runtime.db.db
-    .select({
-      id: deliveryJobs.id,
-      dispatchId: deliveryJobs.dispatchId,
-      eventId: deliveryJobs.eventId,
-      channelAlias: deliveryJobs.channelAlias,
-      bindingId: deliveryJobs.bindingId,
-      providerAccountId: deliveryJobs.providerAccountId,
-      providerAccountName: providerAccounts.name,
-      providerType: deliveryJobs.providerType,
-      targetType: deliveryJobs.targetType,
-      targetId: deliveryJobs.targetId,
-      targetLabel: channelBindings.targetLabel,
-      status: deliveryJobs.status,
-      attemptCount: deliveryJobs.attemptCount,
-      maxAttempts: deliveryJobs.maxAttempts,
-      nextAttemptAt: deliveryJobs.nextAttemptAt,
-      lastError: deliveryJobs.lastError,
-      lastErrorCode: deliveryJobs.lastErrorCode,
-      createdAt: deliveryJobs.createdAt,
-      updatedAt: deliveryJobs.updatedAt,
-      deliveredAt: deliveryJobs.deliveredAt,
-    })
-    .from(deliveryJobs)
-    .leftJoin(providerAccounts, eq(deliveryJobs.providerAccountId, providerAccounts.id))
-    .leftJoin(channelBindings, eq(deliveryJobs.bindingId, channelBindings.id))
-    .where(conditions.length === 1 ? conditions[0] : sql`(${conditions[0]} OR ${conditions[1]})`)
-    .orderBy(desc(deliveryJobs.createdAt), asc(deliveryJobs.id))
-    .limit(params.limit ?? 200)
-    .all();
-
-  return rows.map((row) => ({
-    id: row.id,
-    dispatchId: row.dispatchId,
-    eventId: row.eventId,
-    channelAlias: row.channelAlias,
-    bindingId: row.bindingId,
-    providerAccountId: row.providerAccountId,
-    providerAccountName: row.providerAccountName ?? null,
-    providerType: pushProviderTypeSchema.parse(row.providerType),
-    targetType: pushTargetTypeSchema.parse(row.targetType),
-    targetId: row.targetId,
-    targetLabel: row.targetLabel ?? null,
-    status: row.status as GatewayDeliveryStatusItem['status'],
-    attemptCount: row.attemptCount,
-    maxAttempts: row.maxAttempts,
-    nextAttemptAt: row.nextAttemptAt,
-    lastError: row.lastError,
-    lastErrorCode: row.lastErrorCode,
-    createdAt: row.createdAt,
-    updatedAt: row.updatedAt,
-    deliveredAt: row.deliveredAt,
-  }));
 }

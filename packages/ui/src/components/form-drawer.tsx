@@ -83,16 +83,26 @@ export function useDrawerForm<T>({
     onError,
   });
 
+  const {
+    isInFlight: isSubmissionInFlight,
+    submitting: isSubmissionSubmitting,
+    setError: setSubmissionError,
+    submit: submitForm,
+  } = submission;
+
+  const isSaving = useCallback(
+    () => isSubmissionInFlight() || isSubmissionSubmitting,
+    [isSubmissionInFlight, isSubmissionSubmitting],
+  );
+
   const close = useDrawerCloseGuard({
     isDirty: draft.isDirty,
-    saving: submission.submitting,
+    saving: isSaving,
     nestedDraftKey,
     onClose,
     onDiscard: draft.discard,
     onRetain: draft.retain,
   });
-
-  const { setError: setSubmissionError, submit: submitForm } = submission;
 
   useEffect(() => {
     if (!open) {

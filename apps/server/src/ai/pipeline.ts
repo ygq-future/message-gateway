@@ -29,7 +29,12 @@ import {
   recordAiNodeUsage,
   resolveQualifiedAiProviders,
 } from './providers';
-import { includeVerificationDetails, restoreAiPatch } from './restore';
+import {
+  includeVerificationDetails,
+  restoreAiPatch,
+  restoreAiPatchDetailed,
+  type RestoredAiPatchDetailed,
+} from './restore';
 import { AI_REDACTION_WINDOW, triageModule } from './triage';
 import {
   classifyAiError,
@@ -61,6 +66,7 @@ export interface AiPipelineResult {
   reports?: FieldRedactionReport[];
   providerId?: string;
   tokenUsage?: AiTokenUsage;
+  restoration?: RestoredAiPatchDetailed;
   error?: string;
 }
 
@@ -79,6 +85,10 @@ export interface RunAiPipelineOptions {
   /** Reuses redaction produced earlier in the same event (e.g. Layer 1 System One). Caller owns vault disposal. */
   preparedRedaction?: PreparedAiRedaction;
   onUsage?: (usage: AiTokenUsage) => void;
+  /** When false (Dry-Run), never writes AI node usage counters or `ai_failures` audit rows. */
+  recordSideEffects?: boolean;
+  /** When true (Dry-Run), retains char-level restoration spans for diff visualization. */
+  detailedRestoration?: boolean;
 }
 
 /**
@@ -97,13 +107,21 @@ export async function runAiPipeline(
     latencyMs: 0,
   };
 
+  const recordSideEffects = options.recordSideEffects ?? true;
+  const detailedRestoration = options.detailedRestoration ?? false;
+
   if (policy === 'skip_fast_path') {
     return { ...base, status: 'skipped', aiEnabled: false };
   }
 
   const masterEnabled = getAiMasterSwitch(handle);
   if (!masterEnabled && policy !== 'force_on') {
-    return { ...base, status: 'skipped', aiEnabled: false };
+    return {
+      ...base,
+      status: 'skipped',
+      aiEnabled: false,
+      ...(!recordSideEffects ? { error: 'AI master switch is off' } : {}),
+    };
   }
   const aiEnabled = true;
 
@@ -129,7 +147,9 @@ export async function runAiPipeline(
   let reports: FieldRedactionReport[] | undefined;
   let tokenUsage: AiTokenUsage | undefined;
   const capture: AiExchangeRecorder | undefined =
-    getAiFailureRetentionDays(handle) > 0 ? { systemPrompt: '', userMessage: '' } : undefined;
+    recordSideEffects && getAiFailureRetentionDays(handle) > 0
+      ? { systemPrompt: '', userMessage: '' }
+      : undefined;
   const captureUsage = (usage: AiTokenUsage): void => {
     tokenUsage = usage;
     options.onUsage?.(usage);
@@ -138,6 +158,7 @@ export async function runAiPipeline(
   // Lifetime counters are attributed to the node that actually ran, whichever priority slot it
   // holds. A node only counts when a request left the host.
   const recordUsage = (providerId: string, success: boolean, ranExternal: boolean): void => {
+    if (!recordSideEffects) return;
     try {
       recordAiNodeUsage(handle, {
         providerId,
@@ -196,6 +217,7 @@ export async function runAiPipeline(
     latencyMs: number,
     error: string,
     rawPatch?: AiPatch,
+    restoration?: RestoredAiPatchDetailed,
   ): AiPipelineResult => ({
     ...base,
     status,
@@ -207,6 +229,7 @@ export async function runAiPipeline(
     ...(providerId ? { providerId } : {}),
     tokenUsage,
     rawPatch,
+    ...(restoration ? { restoration } : {}),
     error,
   });
 
@@ -237,6 +260,7 @@ export async function runAiPipeline(
     let lastErrorText = 'All qualified AI providers failed';
     let lastProviderId: string | undefined;
     let lastRawPatch: AiPatch | undefined;
+    let lastRestoration: RestoredAiPatchDetailed | undefined;
 
     for (const provider of providers) {
       lastProviderId = provider.id;
@@ -271,11 +295,16 @@ export async function runAiPipeline(
         recordCandidateFailure(provider, status, now() - startedAt, errorText);
         lastErrorStatus = status;
         lastErrorText = errorText;
+        lastRawPatch = undefined;
+        lastRestoration = undefined;
         continue;
       }
 
       const forDelivery = includeVerificationDetails(patch, reports, options.event);
-      const restored = restoreAiPatch(activeVault, forDelivery);
+      const restoredDetailed = detailedRestoration
+        ? restoreAiPatchDetailed(activeVault, forDelivery)
+        : undefined;
+      const restored = restoredDetailed ?? restoreAiPatch(activeVault, forDelivery);
       const latencyMs = now() - startedAt;
       if (restored.corrupted.length > 0) {
         const errorText = `AI corrupted ${restored.corrupted.length} placeholder token(s)`;
@@ -283,6 +312,7 @@ export async function runAiPipeline(
         lastErrorStatus = 'corrupted_placeholder';
         lastErrorText = errorText;
         lastRawPatch = patch;
+        lastRestoration = restoredDetailed?.detailed;
         continue;
       }
 
@@ -299,6 +329,7 @@ export async function runAiPipeline(
         tokenUsage,
         rawPatch: patch,
         patch: restored.patch,
+        ...(restoredDetailed ? { restoration: restoredDetailed.detailed } : {}),
       };
     }
 
@@ -308,6 +339,7 @@ export async function runAiPipeline(
       now() - startedAt,
       lastErrorText,
       lastRawPatch,
+      lastRestoration,
     );
   } catch (err) {
     const errorText =

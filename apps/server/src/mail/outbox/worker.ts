@@ -108,6 +108,9 @@ export class PushOutboxWorker {
       claimDueBatch: () => this.claimDueBatch(),
       executeJob: (job) => this.executeJob(job),
       requeueInterruptedJob: (jobId) => this.requeueInterruptedJob(jobId),
+      onDrainError: (err) => {
+        this.logger.error('outbox', 'Push outbox drain failed', { error: describeError(err) });
+      },
     });
   }
 

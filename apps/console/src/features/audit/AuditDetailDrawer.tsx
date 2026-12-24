@@ -30,32 +30,39 @@ export function AuditDetailDrawer({
   const [mailBusy, setMailBusy] = useState<'retry' | 'purge' | null>(null);
   const [confirmPurge, setConfirmPurge] = useState(false);
 
-  const [revision, setRevision] = useState(0);
   const refreshTimer = useRef<number | null>(null);
   useEffect(() => {
+    if (!open && refreshTimer.current !== null) {
+      window.clearTimeout(refreshTimer.current);
+      refreshTimer.current = null;
+    }
     return () => {
-      if (refreshTimer.current !== null) window.clearTimeout(refreshTimer.current);
+      if (refreshTimer.current !== null) {
+        window.clearTimeout(refreshTimer.current);
+        refreshTimer.current = null;
+      }
     };
-  }, []);
+  }, [open]);
+
+  const detailResource = useAsyncResource(() => api.audits.get(auditId ?? ''), {
+    enabled: Boolean(open && auditId),
+    key: auditId ?? '',
+    onError: (err) => t('hub.audits.detailLoadFailed', { message: errorMessage(err) }),
+  });
+  const reloadDetail = detailResource.reload;
 
   const scheduleDetailRefresh = () => {
     if (!auditId || !open) return;
     if (refreshTimer.current !== null) window.clearTimeout(refreshTimer.current);
     refreshTimer.current = window.setTimeout(() => {
       refreshTimer.current = null;
-      setRevision((value) => value + 1);
+      void reloadDetail({ silent: true });
     }, 150);
   };
 
   useServerEvent('delivery.changed', scheduleDetailRefresh, Boolean(open && auditId));
   useServerEvent('outbox.changed', scheduleDetailRefresh, Boolean(open && auditId));
   useServerReconnect(scheduleDetailRefresh, Boolean(open && auditId));
-
-  const detailResource = useAsyncResource(() => api.audits.get(auditId ?? ''), {
-    enabled: Boolean(auditId),
-    key: `${auditId ?? ''}|${revision}`,
-    onError: (err) => t('hub.audits.detailLoadFailed', { message: errorMessage(err) }),
-  });
   const detail = detailResource.data ?? null;
   const loadingAudit = detailResource.loading;
   const error = detailResource.error;
@@ -79,7 +86,7 @@ export function AuditDetailDrawer({
         toast.notify({ tone: 'success', title: t('gateway.deliveries.redriveSingleToast') });
       }
       onRefresh();
-      if (auditId) setRevision((value) => value + 1);
+      if (auditId) void reloadDetail({ silent: true });
     } catch (err: unknown) {
       toast.notify({
         tone: 'error',
@@ -101,7 +108,7 @@ export function AuditDetailDrawer({
         title: t('collector.logs.outbox.retried', { count: 1 }),
       });
       onRefresh();
-      if (auditId) setRevision((value) => value + 1);
+      if (auditId) void reloadDetail({ silent: true });
     } catch (err: unknown) {
       toast.notify({
         tone: 'error',
@@ -124,7 +131,7 @@ export function AuditDetailDrawer({
       });
       setConfirmPurge(false);
       onRefresh();
-      if (auditId) setRevision((value) => value + 1);
+      if (auditId) void reloadDetail({ silent: true });
     } catch (err: unknown) {
       toast.notify({
         tone: 'error',

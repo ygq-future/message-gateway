@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import {
+  decryptStoredProxyUrl,
   httpProxyUrlSchema,
   openSqliteDatabase,
   readGlobalProxyUrl,
@@ -9,7 +10,14 @@ import { and, eq } from 'drizzle-orm';
 import { z } from 'zod';
 import { DATABASE_MIGRATIONS, DATABASE_MIGRATIONS_TABLE } from '../../db';
 import { HTTP_DEFAULTS, HTTP_LIMITS, QUOTA_DEFAULTS, QUOTA_LIMITS } from '../defaults';
-import { chatGatewaySchema, quotaCounters, systemSettings, type ChatGatewaySchema } from './schema';
+import { providerAccountProxyAad } from '../providers/types';
+import {
+  chatGatewaySchema,
+  providerAccounts,
+  quotaCounters,
+  systemSettings,
+  type ChatGatewaySchema,
+} from './schema';
 
 export type ChatGatewayDbHandle = SqliteDatabaseHandle<ChatGatewaySchema>;
 
@@ -127,8 +135,9 @@ export function updateGatewaySettings(
   handle: ChatGatewayDbHandle,
   patch: GatewaySettingsPatch,
   nowMs = Date.now(),
+  encryptKey?: string,
 ): GatewaySettings {
-  const current = readGatewaySettings(handle);
+  const current = readGatewaySettings(handle, encryptKey);
   const next = gatewaySettingsSchema.parse({
     defaultProxyUrl: current.defaultProxyUrl,
     qqDailyQuotaLimit: patch.qqDailyQuotaLimit ?? current.qqDailyQuotaLimit,
@@ -301,6 +310,29 @@ export function incrementDailyQuotaCounter(
   });
 
   return tx();
+}
+
+export function listChatCustomProxies(
+  handle: ChatGatewayDbHandle,
+  encryptKey: string,
+): Array<{ url: string; source: string }> {
+  const rows = handle.db
+    .select({
+      id: providerAccounts.id,
+      name: providerAccounts.name,
+      proxyMode: providerAccounts.proxyMode,
+      proxyUrl: providerAccounts.proxyUrl,
+    })
+    .from(providerAccounts)
+    .where(eq(providerAccounts.enabled, true))
+    .all();
+  const refs: Array<{ url: string; source: string }> = [];
+  for (const row of rows) {
+    if (row.proxyMode !== 'custom' || !row.proxyUrl) continue;
+    const plain = decryptStoredProxyUrl(row.proxyUrl, encryptKey, providerAccountProxyAad(row.id));
+    if (plain) refs.push({ url: plain, source: `chat:${row.name}` });
+  }
+  return refs;
 }
 
 export * from './schema';

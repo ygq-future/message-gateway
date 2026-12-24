@@ -22,7 +22,7 @@ import {
   useToast,
 } from '@mg/ui';
 import { CheckCircle2, FileUp, Lock, Network, Upload } from 'lucide-react';
-import { useCallback, useMemo, useRef, useState, type DragEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
 import { api, formatTimestamp, HubApiError } from '../../api';
 import { errorMessage } from '../../shared/error-message';
 import { useProxyProbe } from '../../shared/use-proxy-probe';
@@ -39,6 +39,15 @@ export function BackupImportCard({ onImported }: BackupImportCardProps) {
   const previewInFlightRef = useRef(false);
   const importInFlightRef = useRef(false);
   const previewSeqRef = useRef(0);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      previewSeqRef.current += 1;
+    };
+  }, []);
 
   const [fileName, setFileName] = useState<string | null>(null);
   const [rawPayload, setRawPayload] = useState<string | null>(null);
@@ -77,6 +86,8 @@ export function BackupImportCard({ onImported }: BackupImportCardProps) {
 
   const clearImportFile = useCallback(() => {
     previewSeqRef.current += 1;
+    previewInFlightRef.current = false;
+    setPreviewLoading(false);
     setFileName(null);
     setRawPayload(null);
     setImportPassphrase('');
@@ -99,6 +110,7 @@ export function BackupImportCard({ onImported }: BackupImportCardProps) {
   const runPreview = useCallback(
     async (payload: string, passphrase?: string, fromDialog = false) => {
       if (previewInFlightRef.current) return;
+      const seq = ++previewSeqRef.current;
       previewInFlightRef.current = true;
       setPreviewLoading(true);
       setPreviewError(null);
@@ -106,13 +118,13 @@ export function BackupImportCard({ onImported }: BackupImportCardProps) {
       setImportResult(null);
       try {
         const result = await api.backup.previewBackup(payload, passphrase);
+        if (!mountedRef.current || previewSeqRef.current !== seq) return;
         setPreview(result);
         setPassphraseDialogOpen(false);
         setPassphraseDialogError(null);
         setImportSelected(
           new Set(result.sections.filter((section) => section.compatible).map((s) => s.id)),
         );
-        const seq = ++previewSeqRef.current;
         setImportGlobalProxyUrl('');
         setNormalizeCustomProxies(true);
         resetProxyProbe();
@@ -123,12 +135,12 @@ export function BackupImportCard({ onImported }: BackupImportCardProps) {
           void api.backup
             .testBackupProxy(payload, passphrase)
             .then((probe) => {
-              if (previewSeqRef.current !== seq) return;
+              if (!mountedRef.current || previewSeqRef.current !== seq) return;
               setBackupProxyStatus(probe);
               setProxyReconfigEnabled(!probe.ok);
             })
             .catch((probeErr: unknown) => {
-              if (previewSeqRef.current !== seq) return;
+              if (!mountedRef.current || previewSeqRef.current !== seq) return;
               setBackupProxyStatus({
                 ok: false,
                 proxyUrl: result.proxySummary?.globalProxyUrl ?? '',
@@ -139,12 +151,14 @@ export function BackupImportCard({ onImported }: BackupImportCardProps) {
               setProxyReconfigEnabled(true);
             })
             .finally(() => {
-              if (previewSeqRef.current === seq) setBackupProxyChecking(false);
+              if (mountedRef.current && previewSeqRef.current === seq)
+                setBackupProxyChecking(false);
             });
         } else {
           setBackupProxyChecking(false);
         }
       } catch (err) {
+        if (!mountedRef.current || previewSeqRef.current !== seq) return;
         if (err instanceof HubApiError && err.code === 'passphrase_required') {
           setPreview(null);
           setPassphraseDialogOpen(true);
@@ -164,8 +178,10 @@ export function BackupImportCard({ onImported }: BackupImportCardProps) {
           }
         }
       } finally {
-        previewInFlightRef.current = false;
-        setPreviewLoading(false);
+        if (previewSeqRef.current === seq) {
+          previewInFlightRef.current = false;
+          if (mountedRef.current) setPreviewLoading(false);
+        }
       }
     },
     [resetProxyProbe, t],

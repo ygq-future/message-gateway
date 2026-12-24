@@ -1,14 +1,8 @@
-import { parseJsonBody } from '@mg/shared';
+import { parseJsonBody, redactProxyCredentials } from '@mg/shared';
 import { PAGINATION_DEFAULTS } from '../defaults';
-import { desc, inArray, sql } from 'drizzle-orm';
 import type { Hono } from 'hono';
 import { z } from 'zod';
-import {
-  deliveryJobs,
-  gatewaySettingsPatchSchema,
-  readGatewaySettings,
-  updateGatewaySettings,
-} from '../db';
+import { gatewaySettingsPatchSchema, readGatewaySettings, updateGatewaySettings } from '../db';
 import type { ChatGatewayRuntime } from '../runtime';
 
 const batchRedriveSchema = z.object({
@@ -18,19 +12,6 @@ const batchRedriveSchema = z.object({
   channelAlias: z.string().trim().min(1).optional(),
   limit: z.number().int().min(1).max(PAGINATION_DEFAULTS.redriveMaxLimit).optional(),
 });
-
-export function readDeliveryJobs(runtime: ChatGatewayRuntime, ids: string[]) {
-  if (!ids.length) return [];
-  return (
-    runtime.db.db
-      .select()
-      .from(deliveryJobs)
-      // A single event may fan out to many bindings. Keep the parameter count independent of fan-out.
-      .where(inArray(deliveryJobs.id, sql`(SELECT value FROM json_each(${JSON.stringify(ids)}))`))
-      .orderBy(desc(deliveryJobs.createdAt), desc(deliveryJobs.id))
-      .all()
-  );
-}
 
 export function registerAdminOperationRoutes(app: Hono, runtime: ChatGatewayRuntime): void {
   // ---------------------------------------------------------------------------
@@ -76,7 +57,12 @@ export function registerAdminOperationRoutes(app: Hono, runtime: ChatGatewayRunt
     const settings = readGatewaySettings(runtime.db, runtime.secrets.encryptKey);
     return c.json({
       ok: true,
-      settings,
+      settings: {
+        ...settings,
+        defaultProxyUrl: settings.defaultProxyUrl
+          ? redactProxyCredentials(settings.defaultProxyUrl)
+          : null,
+      },
       runtime: {
         mode: runtime.secrets.mode,
         canChangePassword: runtime.secrets.changeAdminPassword !== undefined,
@@ -89,8 +75,21 @@ export function registerAdminOperationRoutes(app: Hono, runtime: ChatGatewayRunt
     if (!parsed.ok) return parsed.response;
 
     try {
-      const updated = updateGatewaySettings(runtime.db, parsed.data, runtime.now());
-      return c.json({ ok: true, settings: updated });
+      const updated = updateGatewaySettings(
+        runtime.db,
+        parsed.data,
+        runtime.now(),
+        runtime.secrets.encryptKey,
+      );
+      return c.json({
+        ok: true,
+        settings: {
+          ...updated,
+          defaultProxyUrl: updated.defaultProxyUrl
+            ? redactProxyCredentials(updated.defaultProxyUrl)
+            : null,
+        },
+      });
     } catch (err) {
       if (err instanceof z.ZodError) {
         return c.json(

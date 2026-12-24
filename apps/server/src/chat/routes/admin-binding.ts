@@ -1,4 +1,10 @@
-import { formatZodIssues, pushFormatSchema, pushProviderTypeSchema } from '@mg/shared';
+import {
+  formatZodIssues,
+  parseJsonBody,
+  preserveRedactedProxyUrl,
+  pushFormatSchema,
+  pushProviderTypeSchema,
+} from '@mg/shared';
 import { DEFAULT_PUSH } from '@mg/shared/defaults';
 import { eq } from 'drizzle-orm';
 import type { Context, Hono } from 'hono';
@@ -54,24 +60,6 @@ const testPushSchema = z.object({
   content: z.string().trim().min(1).max(PAYLOAD_LIMITS.testContentChars).optional(),
   format: pushFormatSchema.default(DEFAULT_PUSH.format),
 });
-
-async function readOptionalJsonBody(
-  c: Context,
-): Promise<{ ok: true; data: Record<string, unknown> } | { ok: false }> {
-  const raw = await c.req.text();
-  if (raw.trim().length === 0) {
-    return { ok: true, data: {} };
-  }
-  try {
-    const parsed: unknown = JSON.parse(raw);
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-      return { ok: false };
-    }
-    return { ok: true, data: parsed as Record<string, unknown> };
-  } catch {
-    return { ok: false };
-  }
-}
 
 export function registerAdminBindingRoutes(app: Hono, runtime: ChatGatewayRuntime): void {
   const runCredentialVerification = async (
@@ -129,7 +117,9 @@ export function registerAdminBindingRoutes(app: Hono, runtime: ChatGatewayRuntim
 
       proxySelection = resolveProviderProxyPatch(decoded, {
         ...(params.proxyMode !== undefined ? { proxyMode: params.proxyMode } : {}),
-        ...(params.proxyUrl !== undefined ? { proxyUrl: params.proxyUrl } : {}),
+        ...(params.proxyUrl !== undefined
+          ? { proxyUrl: preserveRedactedProxyUrl(params.proxyUrl, decoded.proxyUrl) }
+          : {}),
       });
     } else {
       if (!params.providerType) {
@@ -241,44 +231,26 @@ export function registerAdminBindingRoutes(app: Hono, runtime: ChatGatewayRuntim
   // Credential Verification (draft credentials or existing account)
   // ---------------------------------------------------------------------------
   app.post('/providers/verify', async (c) => {
-    const body = await readOptionalJsonBody(c);
-    if (!body.ok) {
-      return c.json({ ok: false, error: 'Invalid JSON request body' }, 400);
-    }
-
-    const parsed = verifyDraftProviderSchema.safeParse(body.data);
-    if (!parsed.success) {
-      return c.json(
-        {
-          ok: false,
-          error: 'Invalid credential verification payload',
-          issues: formatZodIssues(parsed.error),
-        },
-        400,
-      );
-    }
+    const parsed = await parseJsonBody(
+      c,
+      verifyDraftProviderSchema,
+      'Invalid credential verification payload',
+      { allowEmpty: true },
+    );
+    if (!parsed.ok) return parsed.response;
 
     return runCredentialVerification(c, parsed.data);
   });
 
   app.post('/providers/:id/verify', async (c) => {
     const id = c.req.param('id');
-    const body = await readOptionalJsonBody(c);
-    if (!body.ok) {
-      return c.json({ ok: false, error: 'Invalid JSON request body' }, 400);
-    }
-
-    const parsed = verifyAccountOverrideSchema.safeParse(body.data);
-    if (!parsed.success) {
-      return c.json(
-        {
-          ok: false,
-          error: 'Invalid credential verification payload',
-          issues: formatZodIssues(parsed.error),
-        },
-        400,
-      );
-    }
+    const parsed = await parseJsonBody(
+      c,
+      verifyAccountOverrideSchema,
+      'Invalid credential verification payload',
+      { allowEmpty: true },
+    );
+    if (!parsed.ok) return parsed.response;
 
     return runCredentialVerification(c, {
       providerAccountId: id,
@@ -301,22 +273,10 @@ export function registerAdminBindingRoutes(app: Hono, runtime: ChatGatewayRuntim
       return c.json({ ok: false, error: 'Provider account not found' }, 404);
     }
 
-    const body = await readOptionalJsonBody(c);
-    if (!body.ok) {
-      return c.json({ ok: false, error: 'Invalid JSON request body' }, 400);
-    }
-
-    const parsed = testPushSchema.safeParse(body.data);
-    if (!parsed.success) {
-      return c.json(
-        {
-          ok: false,
-          error: 'Invalid test push payload',
-          issues: formatZodIssues(parsed.error),
-        },
-        400,
-      );
-    }
+    const parsed = await parseJsonBody(c, testPushSchema, 'Invalid test push payload', {
+      allowEmpty: true,
+    });
+    if (!parsed.ok) return parsed.response;
 
     const outcome = await executeProviderTestPush(runtime, existing, {
       targetType: parsed.data.targetType,
@@ -377,22 +337,13 @@ export function registerAdminBindingRoutes(app: Hono, runtime: ChatGatewayRuntim
   // On-Demand 120s Temporary Binding Sessions
   // ---------------------------------------------------------------------------
   app.post('/binding-sessions', async (c) => {
-    const body = await readOptionalJsonBody(c);
-    if (!body.ok) {
-      return c.json({ ok: false, error: 'Invalid JSON request body' }, 400);
-    }
-
-    const parsed = createBindingSessionSchema.safeParse(body.data);
-    if (!parsed.success) {
-      return c.json(
-        {
-          ok: false,
-          error: 'Invalid binding session request payload',
-          issues: formatZodIssues(parsed.error),
-        },
-        400,
-      );
-    }
+    const parsed = await parseJsonBody(
+      c,
+      createBindingSessionSchema,
+      'Invalid binding session request payload',
+      { allowEmpty: true },
+    );
+    if (!parsed.ok) return parsed.response;
 
     const existing = runtime.db.db
       .select()

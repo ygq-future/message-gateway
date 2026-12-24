@@ -208,6 +208,82 @@ export function parseSettingArray(value: unknown, label: string): ExportedSettin
   }));
 }
 
+interface SettingCodec {
+  exportValue: (value: unknown, encryptKey: string) => unknown;
+  importValue: (value: unknown, encryptKey: string) => unknown;
+}
+
+const HUB_SETTING_CODECS: Readonly<Record<string, SettingCodec>> = {
+  [GLOBAL_PROXY_SETTING_KEY]: {
+    exportValue: (value, encryptKey) =>
+      typeof value === 'string' && value.length > 0
+        ? decryptStoredProxyUrl(value, encryptKey, GLOBAL_PROXY_AAD)
+        : value,
+    importValue: (value, encryptKey) =>
+      typeof value === 'string' && value.trim().length > 0
+        ? encryptStoredProxyUrl(value.trim(), encryptKey, GLOBAL_PROXY_AAD)
+        : value,
+  },
+  [SYSTEM_ONE_SETTING_KEY]: {
+    exportValue: (value, encryptKey) => {
+      if (typeof value !== 'object' || value === null) return value;
+      const record = { ...(value as Record<string, unknown>) };
+      if (typeof record.apiKeyEnc === 'string' && record.apiKeyEnc.length > 0) {
+        record.apiKey = decryptSecret(record.apiKeyEnc, encryptKey, SYSTEM_ONE_API_KEY_AAD);
+      }
+      delete record.apiKeyEnc;
+      if (typeof record.proxyUrl === 'string' && record.proxyUrl.length > 0) {
+        record.proxyUrl = decryptStoredProxyUrl(record.proxyUrl, encryptKey, SYSTEM_ONE_PROXY_AAD);
+      }
+      return record;
+    },
+    importValue: (value, encryptKey) => {
+      if (typeof value !== 'object' || value === null) return value;
+      const record = { ...(value as Record<string, unknown>) };
+      if (typeof record.apiKey === 'string' && record.apiKey.length > 0) {
+        record.apiKeyEnc = encryptSecret(record.apiKey, encryptKey, SYSTEM_ONE_API_KEY_AAD);
+      } else {
+        record.apiKeyEnc = null;
+      }
+      delete record.apiKey;
+      if (typeof record.proxyUrl === 'string' && record.proxyUrl.trim().length > 0) {
+        record.proxyUrl = encryptStoredProxyUrl(
+          record.proxyUrl.trim(),
+          encryptKey,
+          SYSTEM_ONE_PROXY_AAD,
+        );
+      }
+      return record;
+    },
+  },
+  [AUTH_MFA_SETTING_KEY]: {
+    exportValue: (value, encryptKey) => {
+      if (typeof value !== 'object' || value === null) return value;
+      const record = { ...(value as Record<string, unknown>) };
+      if (typeof record.secretEnc === 'string' && record.secretEnc.length > 0) {
+        record.secret = decryptSecret(record.secretEnc, encryptKey, MFA_SECRET_AAD);
+      }
+      delete record.secretEnc;
+      delete record.pendingSecretEnc;
+      delete record.pendingExpiresAtMs;
+      return record;
+    },
+    importValue: (value, encryptKey) => {
+      if (typeof value !== 'object' || value === null) return value;
+      const record = { ...(value as Record<string, unknown>) };
+      if (typeof record.secret === 'string' && record.secret.length > 0) {
+        record.secretEnc = encryptSecret(record.secret, encryptKey, MFA_SECRET_AAD);
+      } else {
+        record.secretEnc = null;
+      }
+      delete record.secret;
+      record.pendingSecretEnc = null;
+      record.pendingExpiresAtMs = null;
+      return record;
+    },
+  },
+};
+
 export function readSettingRows(
   client: Database,
   table: string,
@@ -231,36 +307,8 @@ export function readSettingRows(
       continue;
     }
     if (table === WEBHOOK_HUB_SYSTEM_SETTINGS_TABLE) {
-      if (row.key === GLOBAL_PROXY_SETTING_KEY && typeof value === 'string' && value.length > 0) {
-        value = decryptStoredProxyUrl(value, encryptKey, GLOBAL_PROXY_AAD);
-      } else if (
-        row.key === SYSTEM_ONE_SETTING_KEY &&
-        typeof value === 'object' &&
-        value !== null
-      ) {
-        const record = { ...(value as Record<string, unknown>) };
-        if (typeof record.apiKeyEnc === 'string' && record.apiKeyEnc.length > 0) {
-          record.apiKey = decryptSecret(record.apiKeyEnc, encryptKey, SYSTEM_ONE_API_KEY_AAD);
-        }
-        delete record.apiKeyEnc;
-        if (typeof record.proxyUrl === 'string' && record.proxyUrl.length > 0) {
-          record.proxyUrl = decryptStoredProxyUrl(
-            record.proxyUrl,
-            encryptKey,
-            SYSTEM_ONE_PROXY_AAD,
-          );
-        }
-        value = record;
-      } else if (row.key === AUTH_MFA_SETTING_KEY && typeof value === 'object' && value !== null) {
-        const record = { ...(value as Record<string, unknown>) };
-        if (typeof record.secretEnc === 'string' && record.secretEnc.length > 0) {
-          record.secret = decryptSecret(record.secretEnc, encryptKey, MFA_SECRET_AAD);
-        }
-        delete record.secretEnc;
-        delete record.pendingSecretEnc;
-        delete record.pendingExpiresAtMs;
-        value = record;
-      }
+      const codec = HUB_SETTING_CODECS[row.key];
+      if (codec) value = codec.exportValue(value, encryptKey);
     }
     result.push({ key: row.key, value, updatedAt: row.updated_at });
   }
@@ -276,40 +324,8 @@ export function writeSettingRow(
 ): void {
   let value = row.value;
   if (table === WEBHOOK_HUB_SYSTEM_SETTINGS_TABLE) {
-    if (
-      row.key === GLOBAL_PROXY_SETTING_KEY &&
-      typeof value === 'string' &&
-      value.trim().length > 0
-    ) {
-      value = encryptStoredProxyUrl(value.trim(), encryptKey, GLOBAL_PROXY_AAD);
-    } else if (row.key === SYSTEM_ONE_SETTING_KEY && typeof value === 'object' && value !== null) {
-      const record = { ...(value as Record<string, unknown>) };
-      if (typeof record.apiKey === 'string' && record.apiKey.length > 0) {
-        record.apiKeyEnc = encryptSecret(record.apiKey, encryptKey, SYSTEM_ONE_API_KEY_AAD);
-      } else if (record.apiKeyEnc === undefined) {
-        record.apiKeyEnc = null;
-      }
-      delete record.apiKey;
-      if (typeof record.proxyUrl === 'string' && record.proxyUrl.trim().length > 0) {
-        record.proxyUrl = encryptStoredProxyUrl(
-          record.proxyUrl.trim(),
-          encryptKey,
-          SYSTEM_ONE_PROXY_AAD,
-        );
-      }
-      value = record;
-    } else if (row.key === AUTH_MFA_SETTING_KEY && typeof value === 'object' && value !== null) {
-      const record = { ...(value as Record<string, unknown>) };
-      if (typeof record.secret === 'string' && record.secret.length > 0) {
-        record.secretEnc = encryptSecret(record.secret, encryptKey, MFA_SECRET_AAD);
-      } else {
-        record.secretEnc = null;
-      }
-      delete record.secret;
-      record.pendingSecretEnc = null;
-      record.pendingExpiresAtMs = null;
-      value = record;
-    }
+    const codec = HUB_SETTING_CODECS[row.key];
+    if (codec) value = codec.importValue(value, encryptKey);
   }
   client
     .query(

@@ -36,28 +36,9 @@ export function LogsPage({ embedded = false }: { embedded?: boolean } = {}) {
   const [accountFilter, setAccountFilter] = useState(ALL);
   const [pollStatusFilter, setPollStatusFilter] = useState(ALL);
   const [pollOffset, setPollOffset] = useState(0);
-  const [pollRefreshToken, setPollRefreshToken] = useState(0);
   const logRefreshTimer = useRef<number | null>(null);
 
-  useEffect(() => {
-    return () => {
-      if (logRefreshTimer.current !== null) window.clearTimeout(logRefreshTimer.current);
-    };
-  }, []);
-
-  const scheduleLogRefresh = () => {
-    if (logRefreshTimer.current !== null) window.clearTimeout(logRefreshTimer.current);
-    logRefreshTimer.current = window.setTimeout(() => {
-      logRefreshTimer.current = null;
-      setPollRefreshToken((value) => value + 1);
-    }, 150);
-  };
-
-  useServerEvent('mail.logs', scheduleLogRefresh);
-  useServerReconnect(scheduleLogRefresh);
-
   const accountsResource = useAsyncResource(() => api.mail.listAccounts(), {
-    key: pollRefreshToken,
     onSuccess: (response) => setAccounts(response.accounts),
     onError: (err) => t('collector.logs.loadFailed', { message: errorMessage(err) }),
   });
@@ -72,7 +53,7 @@ export function LogsPage({ embedded = false }: { embedded?: boolean } = {}) {
         offset: pollOffset,
       }),
     {
-      key: `${accountFilter}|${pollStatusFilter}|${pollOffset}|${pollRefreshToken}`,
+      key: `${accountFilter}|${pollStatusFilter}|${pollOffset}`,
       onSuccess: (response) => {
         setPollTotal(response.total);
         const normalized = normalizeListOffset(pollOffset, response.total, PAGE_SIZE);
@@ -85,6 +66,24 @@ export function LogsPage({ embedded = false }: { embedded?: boolean } = {}) {
       onError: (err) => t('collector.logs.loadFailed', { message: errorMessage(err) }),
     },
   );
+  const reloadLogs = logsResource.reload;
+
+  useEffect(() => {
+    return () => {
+      if (logRefreshTimer.current !== null) window.clearTimeout(logRefreshTimer.current);
+    };
+  }, []);
+
+  const scheduleLogRefresh = () => {
+    if (logRefreshTimer.current !== null) window.clearTimeout(logRefreshTimer.current);
+    logRefreshTimer.current = window.setTimeout(() => {
+      logRefreshTimer.current = null;
+      void reloadLogs({ silent: true });
+    }, 150);
+  };
+
+  useServerEvent('mail.logs', scheduleLogRefresh);
+  useServerReconnect(scheduleLogRefresh);
   const pollLoading = logsResource.loading;
   const error = logsResource.error;
 
@@ -243,7 +242,8 @@ export function LogsPage({ embedded = false }: { embedded?: boolean } = {}) {
           variant="outline"
           leadingIcon={<RefreshCw className="size-3.5" />}
           onClick={() => {
-            setPollRefreshToken((value) => value + 1);
+            void accountsResource.reload({ silent: true });
+            void logsResource.reload();
           }}
         >
           {t('common.action.refresh')}

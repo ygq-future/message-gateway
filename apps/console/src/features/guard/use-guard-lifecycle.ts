@@ -82,13 +82,23 @@ export function useGuardLifecycle(): GuardLifecycle {
   const busyRef = useRef<GuardBusy>(null);
   const statusRequestId = useRef(0);
   const statusInFlight = useRef(0);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      statusRequestId.current += 1;
+    };
+  }, []);
 
   const changeBusy = useCallback((next: GuardBusy) => {
     busyRef.current = next;
-    setBusy(next);
+    if (mountedRef.current) setBusy(next);
   }, []);
 
   const applyStatus = useCallback((next: GuardStatus) => {
+    if (!mountedRef.current) return;
     setStatus(next);
     if (!draftDirtyRef.current) setDraft(guardDraftFromSettings(next.settings));
     setLoadError(null);
@@ -153,18 +163,21 @@ export function useGuardLifecycle(): GuardLifecycle {
 
   useEffect(() => {
     let active = true;
+    const requestId = ++statusRequestId.current;
+    statusInFlight.current += 1;
     api.guard
       .get()
       .then((next) => {
-        if (!active) return;
+        if (!active || requestId !== statusRequestId.current || busyRef.current !== null) return;
         applyStatus(next);
-        if (!next.installed) void loadInstallation();
+        if (!next.installed && next.state !== 'downloading') void loadInstallation();
       })
       .catch((err: unknown) => {
-        if (active) handleLoadError(err);
+        if (active && requestId === statusRequestId.current) handleLoadError(err);
       })
       .finally(() => {
-        if (active) setLoading(false);
+        statusInFlight.current -= 1;
+        if (active && mountedRef.current) setLoading(false);
       });
     return () => {
       active = false;
@@ -468,7 +481,10 @@ export function useGuardLifecycle(): GuardLifecycle {
     copyDirectory,
     setTestOpen,
     requestDelete: () => setDeleting(true),
-    cancelDelete: () => setDeleting(false),
+    cancelDelete: () => {
+      if (busyRef.current === 'delete') return;
+      setDeleting(false);
+    },
     confirmDelete: deleteModel,
     retryDelete: deleteModel,
   };

@@ -10,7 +10,11 @@ import { resolveCreateProxy } from '@mg/shared/proxy';
 import type { Hono } from 'hono';
 import { classifyEventWithSystemOne, probeSystemOneEndpoint } from '../ai/systemone';
 import { createAiProviderFetch } from '../outbound-proxy';
-import { checkEffectiveProxy, PROXY_UNAVAILABLE_MESSAGE } from '../proxy-monitor';
+import {
+  checkEffectiveProxy,
+  guardCustomProxyPatch,
+  PROXY_UNAVAILABLE_MESSAGE,
+} from '../proxy-monitor';
 import type { WebhookHubRuntime } from '../runtime';
 import { triageLocalEvent } from '../routing/otp-detection';
 import {
@@ -42,28 +46,33 @@ export function registerAdminSystemOneRoutes(app: Hono, runtime: WebhookHubRunti
       'Invalid System One settings payload',
     );
     if (!parsed.ok) return parsed.response;
-    if (runtime.proxyMonitor && parsed.data.proxyMode === 'custom' && parsed.data.proxyUrl) {
-      const stored = getSystemOneConfig(runtime.db, runtime.secrets.encryptKey);
-      const nextUrl =
-        preserveRedactedProxyUrl(parsed.data.proxyUrl, stored.proxyUrl) ?? parsed.data.proxyUrl;
-      const proxyChanged = stored.proxyMode !== 'custom' || nextUrl !== stored.proxyUrl;
-      if (proxyChanged) {
-        const check = await runtime.proxyMonitor.checkUrl(nextUrl, {
-          immediateFailure: true,
-          suppressAlerts: true,
-        });
-        if (!check.ok) {
-          return c.json(
-            {
-              ok: false,
-              code: PROXY_UNAVAILABLE_CODE,
-              error: `自定义代理不可用，无法保存：${check.error ?? '连接失败'}`,
-              proxyError: check.error,
-            },
-            400,
-          );
-        }
+    const stored = getSystemOneConfig(runtime.db, runtime.secrets.encryptKey);
+    const proxyGuard = await guardCustomProxyPatch({
+      existing: {
+        proxyMode: stored.proxyMode,
+        proxyUrl: stored.proxyUrl,
+        enabled: stored.enabled,
+      },
+      patch: {
+        proxyMode: parsed.data.proxyMode,
+        proxyUrl: parsed.data.proxyUrl,
+        enabled: parsed.data.enabled,
+      },
+      monitor: runtime.proxyMonitor,
+    });
+    if (!proxyGuard.ok) {
+      if (proxyGuard.kind === 'unavailable') {
+        return c.json(
+          {
+            ok: false,
+            code: PROXY_UNAVAILABLE_CODE,
+            error: proxyGuard.error,
+            proxyError: proxyGuard.proxyError,
+          },
+          400,
+        );
       }
+      return c.json({ ok: false, error: proxyGuard.error }, 400);
     }
     try {
       const updated = setSystemOneConfig(
@@ -72,6 +81,7 @@ export function registerAdminSystemOneRoutes(app: Hono, runtime: WebhookHubRunti
         runtime.secrets.encryptKey,
         runtime.now(),
       );
+      if (proxyGuard.proxyChanged) void runtime.proxyMonitor?.refresh();
       return c.json({ ok: true, settings: toSystemOneSettingsView(updated) });
     } catch (err) {
       if (err instanceof SystemOneNotReadyError) {

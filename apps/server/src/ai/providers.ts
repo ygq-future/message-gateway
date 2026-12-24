@@ -561,3 +561,26 @@ export function recordAiNodeUsage(
     .where(eq(aiProviders.id, input.providerId))
     .run();
 }
+
+export function listAiCustomProxies(
+  handle: WebhookHubDbHandle,
+  encryptKey: string,
+): Array<{ url: string; source: string }> {
+  const rows = handle.db
+    .select({
+      id: aiProviders.id,
+      name: aiProviders.name,
+      proxyMode: aiProviders.proxyMode,
+      proxyUrl: aiProviders.proxyUrl,
+    })
+    .from(aiProviders)
+    .where(eq(aiProviders.enabled, true))
+    .all();
+  const refs: Array<{ url: string; source: string }> = [];
+  for (const row of rows) {
+    if (row.proxyMode !== 'custom' || !row.proxyUrl) continue;
+    const plain = decryptStoredProxyUrl(row.proxyUrl, encryptKey, providerProxyAad(row.id));
+    if (plain) refs.push({ url: plain, source: `ai:${row.name}` });
+  }
+  return refs;
+}

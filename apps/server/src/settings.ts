@@ -108,8 +108,12 @@ export function setDefaultProxyUrl(
   encryptKey?: string,
 ): string | null {
   const normalized = raw === null || raw.trim().length === 0 ? null : normalizeProxyUrl(raw);
+  const rawStored = readSetting(handle, OUTBOUND_PROXY_SETTING_KEY);
+  if (normalized === null && (rawStored === undefined || rawStored === null)) {
+    return null;
+  }
   const previous = getDefaultProxyUrl(handle, encryptKey);
-  if (previous === normalized) return normalized;
+  if (normalized !== null && previous === normalized) return normalized;
   const stored =
     normalized && encryptKey
       ? encryptStoredProxyUrl(normalized, encryptKey, GLOBAL_PROXY_AAD)

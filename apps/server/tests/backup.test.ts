@@ -1102,4 +1102,191 @@ describe('backup & restore', () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  test('reloads runtime network cache, enforces setting key whitelist, prunes replace orphans, and rejects FK violations', async () => {
+    const env = createTestEnv(TARGET_KEY, [{ name: 'eth0', address: '192.168.1.10' }]);
+    try {
+      const client = env.runtime.db.client;
+      const nowIso = '2026-12-22T08:00:00.000Z';
+      env.runtime.network.markApplied({ host: '127.0.0.1', port: 3000 });
+
+      // Seed an existing mail account + cursor + MFA setting.
+      client
+        .query(
+          `INSERT INTO mail_accounts (
+            id, name, provider_preset, email_address, imap_host, imap_port, imap_secure,
+            username, auth_type, secret_enc, folders_json, poll_interval_seconds,
+            first_sync_policy, latest_n, body_max_chars, enabled, proxy_mode, proxy_url,
+            created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(
+          'mail-old',
+          'Old Mail',
+          'custom',
+          'old@example.com',
+          'imap.example.com',
+          993,
+          1,
+          'old@example.com',
+          'password',
+          encryptSecret('pw', TARGET_KEY, mailAccountSecretAad('mail-old')),
+          '["INBOX"]',
+          60,
+          'future_only',
+          20,
+          8000,
+          1,
+          'direct',
+          null,
+          nowIso,
+          nowIso,
+        );
+      client
+        .query(
+          `INSERT INTO mailbox_cursors (id, account_id, folder, uid_validity, last_uid, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run('cursor-1', 'mail-old', 'INBOX', 1, 42, nowIso, nowIso);
+      writeSetting(env.runtime.db, AUTH_MFA_SETTING_KEY, { enabled: true }, Date.parse(nowIso));
+
+      let mailRefreshCalls = 0;
+      const backupPayload = JSON.stringify({
+        format: BACKUP_FORMAT,
+        version: BACKUP_VERSION,
+        encrypted: false,
+        exportedAt: nowIso,
+        appVersion: '0.1.0',
+        data: {
+          network_ingress: {
+            settings: {
+              mode: 'loopback',
+              port: 3999,
+              interfaceName: null,
+              address: null,
+              customBindHost: null,
+              externalBaseUrl: null,
+            },
+          },
+          routing_rules: {
+            routingRules: [],
+            hubSettings: [
+              { key: AUTH_MFA_SETTING_KEY, value: { enabled: false }, updatedAt: nowIso },
+            ],
+          },
+          mail_accounts: {
+            mailAccounts: [],
+          },
+          ai_config: {
+            aiProviders: [],
+            hubSettings: [
+              {
+                key: 'ai.systemOne',
+                value: {
+                  enabled: false,
+                  baseUrl: 'http://127.0.0.1:8080',
+                  model: 'systemone',
+                  apiKeyEnc: 'foreign-stale-ciphertext',
+                  proxyMode: 'direct',
+                  proxyUrl: null,
+                },
+                updatedAt: nowIso,
+              },
+            ],
+          },
+        },
+      });
+
+      const imported = await importBackup(env.runtime, backupPayload, {
+        sections: ['network_ingress', 'routing_rules', 'mail_accounts', 'ai_config'],
+        mode: 'replace',
+        onMailAccountsChanged: () => {
+          mailRefreshCalls += 1;
+        },
+      });
+
+      // Stale foreign apiKeyEnc without plaintext apiKey must be cleared to null.
+      const sysOneRow = client
+        .query(`SELECT value_json FROM webhook_hub_system_settings WHERE key = 'ai.systemOne'`)
+        .get() as { value_json: string } | null;
+      expect((JSON.parse(sysOneRow?.value_json ?? '{}') as { apiKeyEnc?: unknown }).apiKeyEnc).toBe(
+        null,
+      );
+
+      // Network cache reloaded immediately -> restartRequired reflects changed port.
+      expect(imported.restartRequired).toBe(true);
+      expect(env.runtime.network.state().port).toBe(3999);
+      expect(env.runtime.network.state().restartRequired).toBe(true);
+
+      // Unknown setting key inside routing_rules was ignored -> MFA untouched.
+      const mfaRow = client
+        .query(`SELECT value_json FROM webhook_hub_system_settings WHERE key = ?`)
+        .get(AUTH_MFA_SETTING_KEY) as { value_json: string } | null;
+      expect(JSON.parse(mfaRow?.value_json ?? '{}')).toEqual({ enabled: true });
+
+      // Replace-mode mail_accounts cleaned up orphaned mailbox_cursors & triggered refreshAll callback.
+      const cursorCount = client.query(`SELECT COUNT(*) AS count FROM mailbox_cursors`).get() as {
+        count: number;
+      };
+      expect(cursorCount.count).toBe(0);
+      expect(mailRefreshCalls).toBe(1);
+
+      // Corrupt backup with dangling FK rolls back cleanly.
+      const corruptBackup = JSON.stringify({
+        format: BACKUP_FORMAT,
+        version: BACKUP_VERSION,
+        encrypted: false,
+        exportedAt: nowIso,
+        appVersion: '0.1.0',
+        data: {
+          chat_channels: {
+            providerAccounts: [],
+            channelAliases: [
+              {
+                id: 'alias-1',
+                alias: 'orphan-alias',
+                display_name: 'Orphan',
+                description: null,
+                kind: 'destination',
+                enabled: 1,
+                created_at: nowIso,
+                updated_at: nowIso,
+              },
+            ],
+            channelBindings: [
+              {
+                id: 'bind-1',
+                channel_alias_id: 'alias-1',
+                provider_account_id: 'missing-provider',
+                target_type: 'chat',
+                target_id: '123',
+                target_label: null,
+                chat_kind: 'private',
+                enabled: 1,
+                created_at: nowIso,
+                updated_at: nowIso,
+              },
+            ],
+          },
+        },
+      });
+      let fkError: unknown;
+      try {
+        await importBackup(env.runtime, corruptBackup, {
+          sections: ['chat_channels'],
+          mode: 'merge',
+        });
+      } catch (err) {
+        fkError = err;
+      }
+      expect(fkError).toBeInstanceOf(Error);
+      expect((fkError as Error).message).toMatch(/foreign key integrity/i);
+      const aliasCount = client
+        .query(`SELECT COUNT(*) AS count FROM channel_aliases WHERE id = 'alias-1'`)
+        .get() as { count: number };
+      expect(aliasCount.count).toBe(0);
+    } finally {
+      env.cleanup();
+    }
+  });
 });

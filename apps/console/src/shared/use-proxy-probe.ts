@@ -57,6 +57,8 @@ export function useProxyProbe({ probeFn }: UseProxyProbeOptions = {}) {
 
   const reset = useCallback(() => {
     refs.current.seq += 1;
+    refs.current.inFlight = false;
+    setTesting(false);
     setState(null);
   }, []);
 

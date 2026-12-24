@@ -133,14 +133,23 @@ export function TwoFactorSection({ onSignedOutAll }: { onSignedOutAll?: () => vo
     });
   };
 
+  const [logoutAllBusy, setLogoutAllBusy] = useState(false);
+  const logoutAllInFlightRef = useRef(false);
+
   const confirmLogoutAll = async () => {
-    setLogoutAllOpen(false);
+    if (logoutAllInFlightRef.current) return;
+    logoutAllInFlightRef.current = true;
+    setLogoutAllBusy(true);
     try {
       await api.auth.logoutAll();
+      setLogoutAllOpen(false);
       toast.notify({ tone: 'success', title: t('hub.settings.logoutAllDone') });
       onSignedOutAll?.();
     } catch (err) {
       toast.notify({ tone: 'error', title: errorMessage(err) });
+    } finally {
+      logoutAllInFlightRef.current = false;
+      setLogoutAllBusy(false);
     }
   };
 
@@ -428,14 +437,15 @@ export function TwoFactorSection({ onSignedOutAll }: { onSignedOutAll?: () => vo
 
       <ConfirmDialog
         open={logoutAllOpen}
-        onOpenChange={setLogoutAllOpen}
+        onOpenChange={(next) => {
+          if (!logoutAllBusy) setLogoutAllOpen(next);
+        }}
+        loading={logoutAllBusy}
         title={t('hub.settings.logoutAll')}
         description={t('hub.settings.logoutAllConfirm')}
         confirmLabel={t('common.action.confirm')}
         cancelLabel={t('common.action.cancel')}
-        onConfirm={() => {
-          void confirmLogoutAll();
-        }}
+        onConfirm={() => confirmLogoutAll()}
       />
     </section>
   );

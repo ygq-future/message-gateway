@@ -30,11 +30,9 @@ import type { ChatGatewayPort } from '../runtime';
 import {
   describeMatchedRule,
   matchesStaticConditions,
-  planRuleDispatches,
-  renderRulePush,
   resolveRoutingAiPolicy,
-  selectRoutes,
 } from '../routing/engine';
+import { evaluateRoutingAndDispatches } from './evaluate';
 import { getPushLocale } from '../routing/locale';
 import { triageLocalEvent } from '../routing/otp-detection';
 import { isSourceNotificationPaused, sourceRefFromEvent } from '../routing/source-binding';
@@ -351,38 +349,37 @@ export async function processEvent(
   const patch = aiResult.status === 'ok' ? aiResult.patch : undefined;
   const aiSucceeded = aiResult.status === 'ok';
   const aiFailed = !aiSucceeded && aiResult.status !== 'skipped';
-  const { suppressed, suppressionReason, matchedRules } = selectRoutes(
+  const evaluation = evaluateRoutingAndDispatches({
     candidates,
     event,
-    aiSucceeded ? 'ok' : aiResult.status === 'skipped' ? 'skipped' : 'failed',
-    patch ?? aiResult.rawPatch,
-    { ...matchOptions, hasIgnoreTerms: terms.length > 0 },
-  );
+    aiStatus: aiResult.status,
+    routingPatch: patch ?? aiResult.rawPatch,
+    renderPatch: patch,
+    fastPathMatched,
+    matchOptions,
+    hasIgnoreTerms: terms.length > 0,
+    renderContext,
+  });
+  const { suppressed, suppressionReason, matchedRules } = evaluation;
 
   const outcomes: AuditRouteOutcome[] = [];
   let aiFallbackTriggered = false;
-  for (const plan of planRuleDispatches(matchedRules, event, { aiSucceeded, fastPathMatched })) {
-    const { rule, dispatchId } = plan;
-    if (plan.kind === 'skip') {
+  for (const item of evaluation.dispatches) {
+    const { rule, dispatchId } = item;
+    if (item.kind === 'skip') {
       outcomes.push({
         ruleId: rule.id,
         ruleName: rule.name,
         channelAlias: rule.targetChannelAlias,
         channelAliases: rule.targetChannelAliases,
         status: 'dropped',
-        reason: plan.reason,
+        reason: item.reason,
       });
       continue;
     }
 
-    if (plan.action === 'fallback_original') aiFallbackTriggered = true;
-
-    // Forward the original event (never the placeholder-redacted AI-safe copy) on fallback or fast-path.
-    const rendered = renderRulePush(rule, event, patch, {
-      ...renderContext,
-      ...(plan.forceOriginal ? { forceOriginal: true } : {}),
-    });
-    const urgency = fastPathMatched ? 'high' : rendered.urgency;
+    if (item.action === 'fallback_original') aiFallbackTriggered = true;
+    const { rendered, urgency } = item;
     const request = pushDispatchRequestSchema.parse({
       dispatchId,
       eventId: event.eventId,
@@ -400,7 +397,7 @@ export async function processEvent(
         aiStatus: aiResult.status,
         ...(rendered.otpCode ? { verificationCode: rendered.otpCode } : {}),
         ...(patch ? { aiCategory: patch.category, aiUrgency: patch.urgency } : {}),
-        ...(plan.action === 'fallback_original' ? { aiFallback: rule.aiFailureFallback } : {}),
+        ...(item.action === 'fallback_original' ? { aiFallback: rule.aiFailureFallback } : {}),
         ...(fastPathMatched && fastPath
           ? {
               fastPathLayer: fastPath.layer,

@@ -96,8 +96,10 @@ function WizardDrawerHost({
   onCompleted?: (destination: ChannelAliasSummary) => void;
   initialProviderId?: string;
 }) {
+  const [busy, setBusy] = useState(false);
   const close = useDrawerCloseGuard({
     isDirty: () => false,
+    saving: busy,
     nestedDraftKey: DESTINATION_DRAFT_KEY,
     onClose: () => onOpenChange(false),
   });
@@ -108,10 +110,12 @@ function WizardDrawerHost({
         if (next) onOpenChange(true);
         else close();
       }}
+      saving={busy}
       title={title}
     >
       <DestinationQuickForm
         initialProviderId={initialProviderId}
+        onBusyChange={setBusy}
         onCancel={() => onOpenChange(false)}
         onCompleted={(destination) => {
           onCompleted?.(destination);
@@ -146,6 +150,7 @@ export function DestinationQuickWizard({
 export interface DestinationQuickFormProps {
   onCompleted?: (destination: ChannelAliasSummary) => void;
   onCancel?: () => void;
+  onBusyChange?: (busy: boolean) => void;
   /** Preloaded providers (tests or callers that already fetched them). */
   initialProviders?: ProviderAccount[];
   initialProviderId?: string;
@@ -160,6 +165,7 @@ export interface DestinationQuickFormProps {
 export function DestinationQuickForm({
   onCompleted,
   onCancel,
+  onBusyChange,
   initialProviders,
   initialProviderId,
   className,
@@ -191,6 +197,10 @@ export function DestinationQuickForm({
   const busyRef = useRef<'verify' | 'bind' | 'save' | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [clockMs, setClockMs] = useState(() => Date.now());
+
+  useEffect(() => {
+    onBusyChange?.(busy !== null);
+  }, [busy, onBusyChange]);
 
   const updateDraft = useCallback((patch: Partial<DestinationQuickDraft>) => {
     setDraft((prev) => ({ ...prev, ...patch }));
@@ -415,6 +425,8 @@ export function DestinationQuickForm({
   };
 
   const startListener = async (providerId: string) => {
+    if (busyRef.current !== null) return;
+    busyRef.current = 'bind';
     setBusy('bind');
     setError(null);
     try {
@@ -427,9 +439,10 @@ export function DestinationQuickForm({
       setClockMs(Date.now());
       setSession(res.session);
     } catch (err) {
-      setError(errorMessage(err));
+      if (mounted.current) setError(errorMessage(err));
     } finally {
-      setBusy(null);
+      busyRef.current = null;
+      if (mounted.current) setBusy(null);
     }
   };
 

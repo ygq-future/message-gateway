@@ -6,7 +6,14 @@ import type {
   ProxyStatusEntry,
   SystemAlertSummary,
 } from '@mg/shared/contracts';
-import { normalizeHttpProxyUrl, redactProxyCredentials } from '@mg/shared/proxy';
+import {
+  normalizeHttpProxyUrl,
+  preserveRedactedProxyUrl,
+  proxyModeOf,
+  redactProxyCredentials,
+  resolveProxyPatch,
+  type ProxyMode,
+} from '@mg/shared/proxy';
 import { probeHttpProxy, type ProbeHttpProxyOptions } from './backup/proxy-probe';
 
 export const DEFAULT_PROXY_MONITOR_INTERVAL_MS = 60_000;
@@ -70,6 +77,79 @@ export async function checkEffectiveProxy(options: {
     proxyUrl: probe.proxyUrl,
     latencyMs: probe.latencyMs,
     error: probe.error ?? 'Proxy probe failed',
+  };
+}
+
+export type CustomProxyCheckFn = (
+  proxyUrl: string,
+) => Promise<{ ok: true } | { ok: false; error: string }>;
+
+export type CustomProxyPatchGuardResult =
+  | { ok: true; proxyMode: ProxyMode; proxyUrl: string | null; proxyChanged: boolean }
+  | { ok: false; kind: 'invalid'; error: string }
+  | { ok: false; kind: 'unavailable'; error: string; proxyError: string };
+
+/**
+ * Shared custom-proxy patch validation & live reachability guard across AI providers, System One,
+ * Chat providers, and Mail accounts: preserves redacted proxy URLs, validates mode/URL invariants,
+ * and probes custom proxies whenever the proxy changes or the target is newly enabled.
+ */
+export async function guardCustomProxyPatch(options: {
+  existing: { proxyMode?: string; proxyUrl: string | null; enabled?: boolean };
+  patch: { proxyMode?: ProxyMode; proxyUrl?: string | null; enabled?: boolean };
+  checkCustomProxy?: CustomProxyCheckFn;
+  monitor?: ProxyHealthMonitor;
+}): Promise<CustomProxyPatchGuardResult> {
+  const existingMode = proxyModeOf(options.existing);
+  const resolved = resolveProxyPatch(
+    { proxyMode: existingMode, proxyUrl: options.existing.proxyUrl },
+    {
+      ...(options.patch.proxyMode !== undefined ? { proxyMode: options.patch.proxyMode } : {}),
+      ...(options.patch.proxyUrl !== undefined
+        ? { proxyUrl: preserveRedactedProxyUrl(options.patch.proxyUrl, options.existing.proxyUrl) }
+        : {}),
+    },
+  );
+  if (!resolved.ok) {
+    return { ok: false, kind: 'invalid', error: resolved.error };
+  }
+
+  const proxyChanged =
+    resolved.proxyMode !== existingMode || resolved.proxyUrl !== options.existing.proxyUrl;
+  const newlyEnabling = options.patch.enabled === true && options.existing.enabled === false;
+  if ((proxyChanged || newlyEnabling) && resolved.proxyMode === 'custom' && resolved.proxyUrl) {
+    const monitor = options.monitor;
+    const checker: CustomProxyCheckFn | undefined =
+      options.checkCustomProxy ??
+      (monitor
+        ? async (url) => {
+            const check = await monitor.checkUrl(url, {
+              immediateFailure: true,
+              suppressAlerts: true,
+            });
+            return check.ok
+              ? { ok: true as const }
+              : { ok: false as const, error: check.error ?? '连接失败' };
+          }
+        : undefined);
+    if (checker) {
+      const check = await checker(resolved.proxyUrl);
+      if (!check.ok) {
+        return {
+          ok: false,
+          kind: 'unavailable',
+          error: `自定义代理不可用，无法保存：${check.error}`,
+          proxyError: check.error,
+        };
+      }
+    }
+  }
+
+  return {
+    ok: true,
+    proxyMode: resolved.proxyMode,
+    proxyUrl: resolved.proxyUrl,
+    proxyChanged,
   };
 }
 

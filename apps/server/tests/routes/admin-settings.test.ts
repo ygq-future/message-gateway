@@ -114,6 +114,18 @@ describe('Hub settings proxy API', () => {
         await app.request('/api/settings', { headers: adminHeaders() })
       ).json()) as SettingsEnvelope;
       expect(res.defaultProxyUrl).toBeNull();
+
+      // Clearing with null overwrites the unreadable stored row instead of no-oping.
+      const cleared = await app.request('/api/settings', {
+        method: 'PUT',
+        headers: adminHeaders(),
+        body: JSON.stringify({ defaultProxyUrl: null }),
+      });
+      expect(cleared.status).toBe(200);
+      const storedRow = runtime.db.client
+        .query('SELECT value_json FROM webhook_hub_system_settings WHERE key = ?')
+        .get(OUTBOUND_PROXY_SETTING_KEY) as { value_json: string } | null;
+      expect(storedRow?.value_json).toBe('null');
     } finally {
       runtime.close();
     }

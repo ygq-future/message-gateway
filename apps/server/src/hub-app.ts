@@ -65,6 +65,7 @@ export interface MountedModuleApp {
 export interface CreateWebhookHubAdminAppOptions {
   listMessageDeliveries?: (query: MessageDeliveryQuery) => Response;
   onProxyChanged?: () => void;
+  onMailAccountsChanged?: () => void;
   distRoot?: string;
   cookieSecure?: boolean;
   /** Optional URL sub-path prefix under which the console and its APIs are mounted (e.g. `'/console'`). */
@@ -150,7 +151,13 @@ export function createWebhookHubAdminApp(
   registerAdminGuardRoutes(app, runtime);
   registerAdminSystemOneRoutes(app, runtime);
   registerAdminSettingsRoutes(app, runtime, options?.onProxyChanged);
-  registerAdminBackupRoutes(app, runtime, options?.onProxyChanged);
+  registerAdminBackupRoutes(
+    app,
+    runtime,
+    options?.onProxyChanged,
+    undefined,
+    options?.onMailAccountsChanged,
+  );
   registerAdminNetworkRoutes(app, runtime);
 
   for (const mounted of options?.moduleApps ?? []) {
@@ -180,7 +187,7 @@ export function createWebhookHubAdminApp(
       return c.json({ ok: false, error: 'Not Found' }, 404);
     }
     url.pathname = stripBasePath(url.pathname, basePath);
-    return app.fetch(new Request(url, c.req.raw));
+    return app.fetch(new Request(url, c.req.raw), c.env);
   });
 
   return rootApp;

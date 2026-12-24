@@ -28,6 +28,7 @@ export function registerAdminBackupRoutes(
   runtime: WebhookHubRuntime,
   onProxyChanged?: () => void,
   probeProxy: (proxyUrl: string) => Promise<BackupProxyTestResponse> = probeHttpProxy,
+  onMailAccountsChanged?: () => void,
 ): void {
   app.get('/api/backup/summary', (c) => c.json(getBackupSummary(runtime)));
 
@@ -127,6 +128,7 @@ export function registerAdminBackupRoutes(
         passphrase: parsed.data.passphrase,
         proxyOverride: parsed.data.proxyOverride,
         onProxyChanged,
+        onMailAccountsChanged,
       });
       return c.json(result);
     } catch (err) {

@@ -342,6 +342,7 @@ export interface CreateIngressNetworkOptions {
 export interface IngressNetworkController {
   settings(): IngressNetworkSettings;
   state(): IngressNetworkState;
+  reload(): IngressNetworkState;
   startupBind(): IngressBindTarget;
   markApplied(target: IngressBindTarget): void;
   update(input: unknown): Promise<IngressNetworkState>;
@@ -446,6 +447,10 @@ export function createIngressNetwork(
   return {
     settings: () => ({ ...current }),
     state,
+    reload(): IngressNetworkState {
+      current = readStoredSettings(options.db) ?? settingsFromDefaultBind(options.defaultBind);
+      return state();
+    },
     startupBind(): IngressBindTarget {
       return ingressBindTarget(state());
     },
