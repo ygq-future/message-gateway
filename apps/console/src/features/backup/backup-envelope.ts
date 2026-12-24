@@ -1,4 +1,27 @@
-import { BACKUP_FORMAT, BACKUP_VERSION, type BackupSectionGroup } from '@mg/shared/contracts';
+import {
+  BACKUP_FORMAT,
+  BACKUP_VERSION,
+  type BackupImportMode,
+  type BackupSectionGroup,
+} from '@mg/shared/contracts';
+
+/**
+ * Returns true when merge import should preserve the host's existing working global proxy
+ * instead of prompting to replace it with an unreachable backup proxy.
+ */
+export function shouldKeepCurrentProxyOnMerge(input: {
+  mode: BackupImportMode;
+  backupProxyOk: boolean | null;
+  currentGlobalProxyUrl: string | null | undefined;
+  currentGlobalProxyUnhealthy: boolean;
+}): boolean {
+  return (
+    input.mode === 'merge' &&
+    input.backupProxyOk === false &&
+    Boolean(input.currentGlobalProxyUrl) &&
+    !input.currentGlobalProxyUnhealthy
+  );
+}
 
 export const GROUP_ORDER: readonly BackupSectionGroup[] = [
   'ingress',

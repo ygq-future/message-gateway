@@ -171,6 +171,8 @@ export type BackupPreviewRequest = z.infer<typeof backupPreviewRequestSchema>;
 export const backupProxyOverrideSchema = z.object({
   /** Global outbound proxy URL (`http://` or `https://`). Empty/null clears the global proxy (direct). */
   globalProxyUrl: z.union([z.string().trim().max(PROXY_URL_MAX_LENGTH), z.null()]).optional(),
+  /** Preserves the host's existing global proxy instead of overwriting it with the backup value. */
+  keepCurrentGlobal: z.boolean().optional(),
   /** Rewrites imported `custom` proxy modes to `inherit` so all entries follow the global proxy. */
   normalizeCustomToGlobal: z.boolean().default(true),
 });
@@ -200,6 +202,8 @@ export interface BackupProxyTestResponse {
 export interface BackupPreviewProxySummary {
   /** Redacted global proxy URL stored in the backup, if any. */
   globalProxyUrl: string | null;
+  /** Redacted global proxy URL currently configured on this host, when present. */
+  currentGlobalProxyUrl?: string;
   customCounts: {
     mailAccounts: number;
     providerAccounts: number;

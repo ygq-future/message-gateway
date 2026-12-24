@@ -84,6 +84,8 @@ export const hubBackupZhCn = {
   'backup.proxy.checkingBackup': '正在检测备份中的全局代理…',
   'backup.proxy.backupOk': '备份中的全局代理可用（{ms} ms），可直接导入。',
   'backup.proxy.backupFailed': '备份中的全局代理不可用（{error}），建议在下方更换新的全局代理。',
+  'backup.proxy.keepCurrent':
+    '本机已有可用全局代理（{url}），合并导入将自动保留现有代理，忽略备份中不可用的代理。',
   'backup.proxy.globalUrlLabel': '全局代理地址',
   'backup.proxy.globalUrlHint': '留空表示直连；仅填写全局代理，避免沿用旧机器的失效地址。',
   'backup.proxy.globalUrlPlaceholder': 'http://127.0.0.1:7890（留空为直连）',
@@ -194,6 +196,8 @@ export const hubBackupEnUs = {
   'backup.proxy.backupOk': 'Global proxy from backup is reachable ({ms} ms). Ready to import.',
   'backup.proxy.backupFailed':
     'Global proxy from backup is unavailable ({error}). Please enter a new global proxy below.',
+  'backup.proxy.keepCurrent':
+    'This host already has a working global proxy ({url}). Merge import will keep it and ignore the unreachable backup proxy.',
   'backup.proxy.globalUrlLabel': 'Global proxy URL',
   'backup.proxy.globalUrlHint':
     'Leave blank for direct connection. Set only the global proxy to avoid stale addresses from the source host.',

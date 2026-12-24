@@ -38,6 +38,7 @@ import type { WebhookHubRuntime } from '../runtime';
 import {
   GUARD_SETTINGS_SETTING_KEY,
   SYSTEM_ONE_SETTING_KEY,
+  getDefaultProxyUrl,
   getGuardSettings,
   setDefaultProxyUrl,
 } from '../settings';
@@ -297,15 +298,18 @@ function hasSystemOneCustomProxy(sectionData: unknown): boolean {
 }
 
 function summarizeBackupProxies(
+  runtime: WebhookHubRuntime,
   sections: Partial<Record<BackupSectionId, unknown>>,
 ): BackupPreviewProxySummary {
   const rawGlobal = readBackupGlobalProxyRaw(sections);
+  const currentGlobal = getDefaultProxyUrl(runtime.db, runtime.secrets.encryptKey);
   const mailAccounts = countCustomProxyRows(sections.mail_accounts, 'mailAccounts');
   const providerAccounts = countCustomProxyRows(sections.chat_channels, 'providerAccounts');
   const aiProviders = countCustomProxyRows(sections.ai_config, 'aiProviders');
   const systemOne = hasSystemOneCustomProxy(sections.ai_config);
   return {
     globalProxyUrl: rawGlobal ? redactProxyCredentials(rawGlobal) : null,
+    ...(currentGlobal ? { currentGlobalProxyUrl: redactProxyCredentials(currentGlobal) } : {}),
     customCounts: { mailAccounts, providerAccounts, aiProviders, systemOne },
     totalCustomCount: mailAccounts + providerAccounts + aiProviders + (systemOne ? 1 : 0),
   };
@@ -449,7 +453,7 @@ export async function previewBackup(
     exportedAt: envelope.exportedAt,
     appVersion: envelope.appVersion,
     sections: previewSections,
-    proxySummary: summarizeBackupProxies(sections),
+    proxySummary: summarizeBackupProxies(runtime, sections),
   };
 }
 
@@ -473,10 +477,15 @@ export async function importBackup(
   const interfaces = runtime.network.state().interfaces;
   const outcomes: BackupSectionImportOutcome[] = [];
   const selected = new Set(options.sections);
+  const keepCurrentGlobal = options.proxyOverride?.keepCurrentGlobal ?? false;
   const normalizeCustomToGlobal = options.proxyOverride?.normalizeCustomToGlobal ?? false;
 
   let overrideGlobalProxy: string | null | undefined;
-  if (options.proxyOverride && options.proxyOverride.globalProxyUrl !== undefined) {
+  if (
+    !keepCurrentGlobal &&
+    options.proxyOverride &&
+    options.proxyOverride.globalProxyUrl !== undefined
+  ) {
     const rawCandidate = options.proxyOverride.globalProxyUrl;
     if (rawCandidate === null || rawCandidate.trim().length === 0) {
       overrideGlobalProxy = null;
@@ -550,7 +559,13 @@ export async function importBackup(
         client.query(`DELETE FROM "${tableSpec.table}"`).run();
       }
       for (const settingSpec of settingSpecs) {
-        deleteSettingKeys(client, settingSpec.table, settingSpec.keys);
+        const keysToDelete =
+          id === 'system_settings' &&
+          keepCurrentGlobal &&
+          settingSpec.table === WEBHOOK_HUB_SYSTEM_SETTINGS_TABLE
+            ? settingSpec.keys.filter((key) => key !== GLOBAL_PROXY_SETTING_KEY)
+            : settingSpec.keys;
+        deleteSettingKeys(client, settingSpec.table, keysToDelete);
       }
     }
 
@@ -580,6 +595,7 @@ export async function importBackup(
       for (const row of rows) {
         if (settingSpec.table === WEBHOOK_HUB_SYSTEM_SETTINGS_TABLE) {
           if (id === 'system_settings' && row.key === GLOBAL_PROXY_SETTING_KEY) {
+            if (keepCurrentGlobal) continue;
             proxyTouched = true;
             if (overrideGlobalProxy !== undefined) continue;
           }

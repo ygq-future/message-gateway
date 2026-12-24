@@ -2,7 +2,11 @@ import { describe, expect, it } from 'bun:test';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { BACKUP_FORMAT, BACKUP_VERSION } from '@mg/shared/contracts';
 import { api, HubApiError, requestResponse, setUnauthorizedListener } from '../src/api';
-import { detectBackupEnvelope, groupItems } from '../src/features/backup/backup-envelope';
+import {
+  detectBackupEnvelope,
+  groupItems,
+  shouldKeepCurrentProxyOnMerge,
+} from '../src/features/backup/backup-envelope';
 import { errorMessage } from '../src/shared/error-message';
 import { useAsyncResource } from '../src/shared/use-async-resource';
 import { useConfirmAction } from '../src/shared/use-confirm-action';
@@ -65,6 +69,49 @@ describe('console shared helpers', () => {
     expect(errorMessage('plain failure')).toBe('plain failure');
     expect(errorMessage(404)).toBe('404');
     expect(errorMessage(null)).toBe('null');
+  });
+
+  it('shouldKeepCurrentProxyOnMerge preserves a working host proxy only during merge when backup proxy fails', () => {
+    expect(
+      shouldKeepCurrentProxyOnMerge({
+        mode: 'merge',
+        backupProxyOk: false,
+        currentGlobalProxyUrl: 'http://10.254.254.254:7890',
+        currentGlobalProxyUnhealthy: false,
+      }),
+    ).toBe(true);
+    expect(
+      shouldKeepCurrentProxyOnMerge({
+        mode: 'replace',
+        backupProxyOk: false,
+        currentGlobalProxyUrl: 'http://10.254.254.254:7890',
+        currentGlobalProxyUnhealthy: false,
+      }),
+    ).toBe(false);
+    expect(
+      shouldKeepCurrentProxyOnMerge({
+        mode: 'merge',
+        backupProxyOk: false,
+        currentGlobalProxyUrl: 'http://10.254.254.254:7890',
+        currentGlobalProxyUnhealthy: true,
+      }),
+    ).toBe(false);
+    expect(
+      shouldKeepCurrentProxyOnMerge({
+        mode: 'merge',
+        backupProxyOk: false,
+        currentGlobalProxyUrl: null,
+        currentGlobalProxyUnhealthy: false,
+      }),
+    ).toBe(false);
+    expect(
+      shouldKeepCurrentProxyOnMerge({
+        mode: 'merge',
+        backupProxyOk: true,
+        currentGlobalProxyUrl: 'http://10.254.254.254:7890',
+        currentGlobalProxyUnhealthy: false,
+      }),
+    ).toBe(false);
   });
 
   it('useAsyncResource derives initial loading from enabled without cascading state', () => {

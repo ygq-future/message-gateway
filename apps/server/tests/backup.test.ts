@@ -924,6 +924,49 @@ describe('backup & restore', () => {
     }
   });
 
+  test('preview surfaces currentGlobalProxyUrl and keepCurrentGlobal preserves host proxy across merge and replace', async () => {
+    const src = createTestEnv(SOURCE_KEY);
+    const dst = createTestEnv(TARGET_KEY);
+    try {
+      setDefaultProxyUrl(src.runtime.db, 'http://127.0.0.1:7890', Date.now(), SOURCE_KEY);
+      setMessageRetentionDays(src.runtime.db, 7);
+      setDefaultProxyUrl(
+        dst.runtime.db,
+        'http://ops:secret@10.254.254.254:7890',
+        Date.now(),
+        TARGET_KEY,
+      );
+
+      const rawJson = JSON.stringify(
+        await exportBackup(src.runtime, {
+          sections: ['system_settings'],
+          passphrase: TEST_PASSPHRASE,
+        }),
+      );
+
+      const preview = await previewBackup(dst.runtime, rawJson, TEST_PASSPHRASE);
+      expect(preview.proxySummary?.globalProxyUrl).toBe('http://127.0.0.1:7890');
+      expect(preview.proxySummary?.currentGlobalProxyUrl).toBe('http://***@10.254.254.254:7890');
+
+      for (const mode of ['merge', 'replace'] as const) {
+        const res = await importBackup(dst.runtime, rawJson, {
+          sections: ['system_settings'],
+          mode,
+          passphrase: TEST_PASSPHRASE,
+          proxyOverride: { keepCurrentGlobal: true, normalizeCustomToGlobal: false },
+        });
+        expect(res.ok).toBe(true);
+        expect(res.globalProxyApplied).toBeUndefined();
+        expect(getDefaultProxyUrl(dst.runtime.db, TARGET_KEY)).toBe(
+          'http://ops:secret@10.254.254.254:7890',
+        );
+      }
+    } finally {
+      src.cleanup();
+      dst.cleanup();
+    }
+  });
+
   test('probeHttpProxy reports invalid URLs, unreachable ports, HTTP 407, and success', async () => {
     const invalid = await probeHttpProxy('ftp://bad-proxy:21');
     expect(invalid.ok).toBe(false);

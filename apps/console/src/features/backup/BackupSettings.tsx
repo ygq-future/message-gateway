@@ -6,7 +6,15 @@ import { useAsyncResource } from '../../shared/use-async-resource';
 import { BackupExportCard } from './BackupExportCard';
 import { BackupImportCard } from './BackupImportCard';
 
-export function BackupSettings() {
+export interface BackupSettingsProps {
+  currentGlobalProxyUrl?: string | null;
+  currentGlobalProxyUnhealthy?: boolean;
+}
+
+export function BackupSettings({
+  currentGlobalProxyUrl,
+  currentGlobalProxyUnhealthy,
+}: BackupSettingsProps = {}) {
   const { t } = useI18n();
   const toast = useToast();
 
@@ -32,7 +40,11 @@ export function BackupSettings() {
   return (
     <div className="flex flex-col gap-4">
       <BackupExportCard summary={summaryResource.data ?? []} loading={summaryResource.loading} />
-      <BackupImportCard onImported={handleImported} />
+      <BackupImportCard
+        onImported={handleImported}
+        currentGlobalProxyUrl={currentGlobalProxyUrl}
+        currentGlobalProxyUnhealthy={currentGlobalProxyUnhealthy}
+      />
     </div>
   );
 }

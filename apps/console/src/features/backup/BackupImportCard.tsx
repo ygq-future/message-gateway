@@ -28,14 +28,20 @@ import { api, formatTimestamp, HubApiError } from '../../api';
 import { errorMessage } from '../../shared/error-message';
 import { useConfirmAction } from '../../shared/use-confirm-action';
 import { useProxyProbe } from '../../shared/use-proxy-probe';
-import { detectBackupEnvelope } from './backup-envelope';
+import { detectBackupEnvelope, shouldKeepCurrentProxyOnMerge } from './backup-envelope';
 import { BackupSectionChecklist } from './BackupSectionChecklist';
 
 export interface BackupImportCardProps {
   onImported: () => Promise<void>;
+  currentGlobalProxyUrl?: string | null;
+  currentGlobalProxyUnhealthy?: boolean;
 }
 
-export function BackupImportCard({ onImported }: BackupImportCardProps) {
+export function BackupImportCard({
+  onImported,
+  currentGlobalProxyUrl,
+  currentGlobalProxyUnhealthy = false,
+}: BackupImportCardProps) {
   const { t, locale } = useI18n();
   const toast = useToast();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -43,6 +49,8 @@ export function BackupImportCard({ onImported }: BackupImportCardProps) {
   const startImportInFlightRef = useRef(false);
   const previewSeqRef = useRef(0);
   const mountedRef = useRef(true);
+  const importModeRef = useRef<BackupImportMode>('merge');
+  const userTouchedProxyReconfigRef = useRef(false);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -73,25 +81,38 @@ export function BackupImportCard({ onImported }: BackupImportCardProps) {
   const proxyProbe = useProxyProbe({ probeFn: (url) => api.backup.testProxy(url) });
   const resetProxyProbe = proxyProbe.reset;
 
+  const effectiveCurrentProxy =
+    currentGlobalProxyUrl ?? preview?.proxySummary?.currentGlobalProxyUrl ?? null;
+  const keepCurrentProxyInMerge = shouldKeepCurrentProxyOnMerge({
+    mode: importMode,
+    backupProxyOk: backupProxyStatus ? backupProxyStatus.ok : null,
+    currentGlobalProxyUrl: effectiveCurrentProxy,
+    currentGlobalProxyUnhealthy,
+  });
+
   const importSubmission = useFormSubmission<[], void>({
     allowCleanSubmit: true,
     onSubmit: async () => {
       if (!rawPayload || importSelected.size === 0) return;
       setPreviewError(null);
       const trimmedProxy = importGlobalProxyUrl.trim();
+      const proxyOverride = proxyReconfigEnabled
+        ? {
+            globalProxyUrl: trimmedProxy.length > 0 ? trimmedProxy : null,
+            normalizeCustomToGlobal: normalizeCustomProxies,
+          }
+        : keepCurrentProxyInMerge
+          ? {
+              keepCurrentGlobal: true,
+              normalizeCustomToGlobal: false,
+            }
+          : undefined;
       const result = await api.backup.importBackup({
         payload: rawPayload,
         sections: [...importSelected],
         mode: importMode,
         ...(importPassphrase ? { passphrase: importPassphrase } : {}),
-        ...(proxyReconfigEnabled
-          ? {
-              proxyOverride: {
-                globalProxyUrl: trimmedProxy.length > 0 ? trimmedProxy : null,
-                normalizeCustomToGlobal: normalizeCustomProxies,
-              },
-            }
-          : {}),
+        ...(proxyOverride ? { proxyOverride } : {}),
       });
       setImportResult(result);
       toast.notify({
@@ -150,6 +171,7 @@ export function BackupImportCard({ onImported }: BackupImportCardProps) {
     setImportResult(null);
     setBackupProxyChecking(false);
     setBackupProxyStatus(null);
+    userTouchedProxyReconfigRef.current = false;
     setProxyReconfigEnabled(false);
     setImportGlobalProxyUrl('');
     setNormalizeCustomProxies(true);
@@ -180,8 +202,18 @@ export function BackupImportCard({ onImported }: BackupImportCardProps) {
         setImportGlobalProxyUrl('');
         setNormalizeCustomProxies(true);
         resetProxyProbe();
+        userTouchedProxyReconfigRef.current = false;
         setProxyReconfigEnabled(false);
         setBackupProxyStatus(null);
+        const shouldAutoReconfig = (probeOk: boolean): boolean =>
+          !probeOk &&
+          !shouldKeepCurrentProxyOnMerge({
+            mode: importModeRef.current,
+            backupProxyOk: probeOk,
+            currentGlobalProxyUrl:
+              currentGlobalProxyUrl ?? result.proxySummary?.currentGlobalProxyUrl ?? null,
+            currentGlobalProxyUnhealthy,
+          });
         if (result.proxySummary?.globalProxyUrl) {
           setBackupProxyChecking(true);
           void api.backup
@@ -189,7 +221,9 @@ export function BackupImportCard({ onImported }: BackupImportCardProps) {
             .then((probe) => {
               if (!mountedRef.current || previewSeqRef.current !== seq) return;
               setBackupProxyStatus(probe);
-              setProxyReconfigEnabled(!probe.ok);
+              if (!userTouchedProxyReconfigRef.current) {
+                setProxyReconfigEnabled(shouldAutoReconfig(probe.ok));
+              }
             })
             .catch((probeErr: unknown) => {
               if (!mountedRef.current || previewSeqRef.current !== seq) return;
@@ -200,7 +234,9 @@ export function BackupImportCard({ onImported }: BackupImportCardProps) {
                 latencyMs: 0,
                 error: errorMessage(probeErr),
               });
-              setProxyReconfigEnabled(true);
+              if (!userTouchedProxyReconfigRef.current) {
+                setProxyReconfigEnabled(shouldAutoReconfig(false));
+              }
             })
             .finally(() => {
               if (mountedRef.current && previewSeqRef.current === seq)
@@ -236,7 +272,7 @@ export function BackupImportCard({ onImported }: BackupImportCardProps) {
         }
       }
     },
-    [resetProxyProbe, t],
+    [currentGlobalProxyUnhealthy, currentGlobalProxyUrl, resetProxyProbe, t],
   );
 
   const loadBackupFile = async (file: File) => {
@@ -431,7 +467,10 @@ export function BackupImportCard({ onImported }: BackupImportCardProps) {
                 <div className="inline-flex items-center gap-1.5">
                   <Checkbox
                     checked={proxyReconfigEnabled}
-                    onCheckedChange={setProxyReconfigEnabled}
+                    onCheckedChange={(checked) => {
+                      userTouchedProxyReconfigRef.current = true;
+                      setProxyReconfigEnabled(checked);
+                    }}
                     label={t('hub.backup.proxy.title')}
                   />
                   <Network className="size-3.5 shrink-0 text-fg-muted" aria-hidden="true" />
@@ -453,14 +492,18 @@ export function BackupImportCard({ onImported }: BackupImportCardProps) {
                 <p
                   role="status"
                   className={`pl-6 text-xs ${
-                    backupProxyStatus.ok ? 'text-success' : 'text-warning'
+                    backupProxyStatus.ok || (keepCurrentProxyInMerge && !proxyReconfigEnabled)
+                      ? 'text-success'
+                      : 'text-warning'
                   }`}
                 >
                   {backupProxyStatus.ok
                     ? t('hub.backup.proxy.backupOk', { ms: backupProxyStatus.latencyMs })
-                    : t('hub.backup.proxy.backupFailed', {
-                        error: backupProxyStatus.error ?? 'Unknown error',
-                      })}
+                    : keepCurrentProxyInMerge && !proxyReconfigEnabled && effectiveCurrentProxy
+                      ? t('hub.backup.proxy.keepCurrent', { url: effectiveCurrentProxy })
+                      : t('hub.backup.proxy.backupFailed', {
+                          error: backupProxyStatus.error ?? 'Unknown error',
+                        })}
                 </p>
               ) : null}
 
@@ -546,7 +589,24 @@ export function BackupImportCard({ onImported }: BackupImportCardProps) {
                   { value: 'merge', label: t('hub.backup.importMode.merge') },
                   { value: 'replace', label: t('hub.backup.importMode.replace') },
                 ]}
-                onValueChange={(value) => setImportMode(value)}
+                onValueChange={(value) => {
+                  importModeRef.current = value;
+                  setImportMode(value);
+                  if (
+                    !userTouchedProxyReconfigRef.current &&
+                    backupProxyStatus &&
+                    !backupProxyStatus.ok
+                  ) {
+                    setProxyReconfigEnabled(
+                      !shouldKeepCurrentProxyOnMerge({
+                        mode: value,
+                        backupProxyOk: backupProxyStatus.ok,
+                        currentGlobalProxyUrl: effectiveCurrentProxy,
+                        currentGlobalProxyUnhealthy,
+                      }),
+                    );
+                  }
+                }}
                 aria-label={t('hub.backup.importMode.label')}
               />
             </div>

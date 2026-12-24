@@ -73,6 +73,10 @@ export function SettingsPage({
   });
 
   const settings = hubResource.data ?? null;
+  const activeProxyUrl = settings?.defaultProxyUrl ?? null;
+  const activeProxyEntry = activeProxyUrl
+    ? proxyStatusResource.data?.entries.find((entry) => entry.proxyUrl === activeProxyUrl)
+    : undefined;
 
   const retentionForm = useFormSubmission<
     [Pick<Parameters<typeof api.settings.update>[0], 'messageRetentionDays'>],
@@ -196,7 +200,12 @@ export function SettingsPage({
           {
             value: 'backup',
             label: t('hub.settings.tab.backup'),
-            content: <BackupSettings />,
+            content: (
+              <BackupSettings
+                currentGlobalProxyUrl={activeProxyUrl}
+                currentGlobalProxyUnhealthy={activeProxyEntry?.state === 'unhealthy'}
+              />
+            ),
           },
           {
             value: 'appearance',
