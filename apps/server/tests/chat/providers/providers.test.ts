@@ -626,4 +626,53 @@ describe('PushContentFormatter abstraction and QQ Official OTP formatting', () =
     );
     expect(result).toBe('### Verify\n\n[CODE:482913]\n\nUse <<482913>> now. Keep `999999`.');
   });
+
+  it('derives public config via provider derivePublicConfig hook without exposing secrets', async () => {
+    const { encryptSecret } = await import('@mg/shared');
+    const { createDefaultProviderRegistry, providerAccountSecretAad } =
+      await import('../../../src/chat/providers');
+    const registry = createDefaultProviderRegistry();
+    const encryptKey = 'unit-test-encrypt-key-with-plenty-of-entropy-123456';
+    const tgRow = {
+      id: 'acc-tg-1',
+      providerType: 'telegram',
+      name: 'Ops TG',
+      enabled: true,
+      configJson: JSON.stringify({ disableNotification: true }),
+      secretEnc: encryptSecret(
+        JSON.stringify({ botToken: '987654321:secret-token-part' }),
+        encryptKey,
+        providerAccountSecretAad('acc-tg-1'),
+      ),
+      proxyMode: 'inherit',
+      proxyUrl: null,
+      createdAt: '2026-12-20T00:00:00.000Z',
+      updatedAt: '2026-12-20T00:00:00.000Z',
+    };
+
+    const sanitized = registry.sanitizeAccountRow(tgRow, 2, encryptKey);
+    expect(sanitized.config).toEqual({ disableNotification: true, botUserId: '987654321' });
+    expect(sanitized.bindingCount).toBe(2);
+    expect(JSON.stringify(sanitized)).not.toContain('secret-token-part');
+
+    const qqRow = {
+      id: 'acc-qq-1',
+      providerType: 'qq_official',
+      name: 'Ops QQ',
+      enabled: true,
+      configJson: JSON.stringify({ appId: '102030' }),
+      secretEnc: encryptSecret(
+        JSON.stringify({ appSecret: 'qq-secret-value' }),
+        encryptKey,
+        providerAccountSecretAad('acc-qq-1'),
+      ),
+      proxyMode: 'inherit',
+      proxyUrl: null,
+      createdAt: '2026-12-20T00:00:00.000Z',
+      updatedAt: '2026-12-20T00:00:00.000Z',
+    };
+    const sanitizedQq = registry.sanitizeAccountRow(qqRow, undefined, encryptKey);
+    expect(sanitizedQq.config).toEqual({ appId: '102030' });
+    expect(JSON.stringify(sanitizedQq)).not.toContain('qq-secret-value');
+  });
 });

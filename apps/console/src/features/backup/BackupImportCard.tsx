@@ -23,12 +23,13 @@ import {
   useToast,
 } from '@mg/ui';
 import { CheckCircle2, FileUp, Lock, Network, Upload } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type DragEvent } from 'react';
 import { api, formatTimestamp, HubApiError } from '../../api';
 import { errorMessage } from '../../shared/error-message';
 import { useConfirmAction } from '../../shared/use-confirm-action';
 import { useProxyProbe } from '../../shared/use-proxy-probe';
-import { detectBackupEnvelope, groupItems } from './backup-envelope';
+import { detectBackupEnvelope } from './backup-envelope';
+import { BackupSectionChecklist } from './BackupSectionChecklist';
 
 export interface BackupImportCardProps {
   onImported: () => Promise<void>;
@@ -124,8 +125,6 @@ export function BackupImportCard({ onImported }: BackupImportCardProps) {
       await importSubmission.submit();
     },
   });
-
-  const previewGroups = useMemo(() => groupItems(preview?.sections ?? []), [preview]);
 
   const toggleImport = (id: BackupSectionId, checked: boolean) => {
     setImportSelected((prev) => {
@@ -403,51 +402,29 @@ export function BackupImportCard({ onImported }: BackupImportCardProps) {
               </span>
             </div>
 
-            <div className="divide-y divide-border overflow-hidden rounded-md border border-border bg-surface">
-              {previewGroups.map(({ group, items }) => (
-                <div
-                  key={group}
-                  className="flex flex-col gap-1.5 px-3 py-2 sm:flex-row sm:items-start sm:gap-4"
-                >
-                  <span className="w-24 shrink-0 pt-0.5 text-[11px] font-semibold tracking-wide text-fg-muted">
-                    {t(`hub.backup.group.${group}`)}
-                  </span>
-                  <div className="flex min-w-0 flex-1 flex-col divide-y divide-border/50">
-                    {items.map((item) => (
-                      <div key={item.id} className="flex flex-col gap-1 py-1 first:pt-0 last:pb-0">
-                        <div className="flex items-center justify-between gap-2">
-                          <Checkbox
-                            checked={item.compatible && importSelected.has(item.id)}
-                            disabled={!item.compatible}
-                            onCheckedChange={(checked) => toggleImport(item.id, checked)}
-                            label={t(`hub.backup.section.${item.id}`)}
-                          />
-                          <div className="flex shrink-0 items-center gap-1.5">
-                            {!item.compatible ? (
-                              <Badge tone="warning">{t('hub.backup.incompatibleBadge')}</Badge>
-                            ) : item.warning ? (
-                              <Badge tone="warning">{t('hub.backup.warningBadge')}</Badge>
-                            ) : null}
-                            <Badge tone="neutral" mono className="min-w-12 justify-center">
-                              {t('hub.backup.itemCount', { count: item.count })}
-                            </Badge>
-                          </div>
-                        </div>
-                        {!item.compatible && item.skipReason ? (
-                          <p className="pl-6 text-[11px] text-warning">
-                            {skipLabel(item.skipReason, item.skipDetail)}
-                          </p>
-                        ) : item.warning ? (
-                          <p className="pl-6 text-[11px] text-warning">
-                            {warningLabel(item.warning)}
-                          </p>
-                        ) : null}
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              ))}
-            </div>
+            <BackupSectionChecklist
+              items={preview.sections}
+              selected={importSelected}
+              onToggle={toggleImport}
+              isDisabled={(item) => !item.compatible}
+              className="bg-surface"
+              renderBadges={(item) =>
+                !item.compatible ? (
+                  <Badge tone="warning">{t('hub.backup.incompatibleBadge')}</Badge>
+                ) : item.warning ? (
+                  <Badge tone="warning">{t('hub.backup.warningBadge')}</Badge>
+                ) : null
+              }
+              renderNote={(item) =>
+                !item.compatible && item.skipReason ? (
+                  <p className="pl-6 text-[11px] text-warning">
+                    {skipLabel(item.skipReason, item.skipDetail)}
+                  </p>
+                ) : item.warning ? (
+                  <p className="pl-6 text-[11px] text-warning">{warningLabel(item.warning)}</p>
+                ) : null
+              }
+            />
 
             <div className="flex flex-col gap-2.5 rounded-md border border-border bg-surface p-3">
               <div className="flex flex-wrap items-center justify-between gap-2">

@@ -40,6 +40,7 @@ import { RecentMessagesSection } from '../features/source/RecentMessagesSection'
 import { SourcesDialogs } from '../features/source/SourcesDialogs';
 import { errorMessage } from '../shared/error-message';
 import { useConfirmAction } from '../shared/use-confirm-action';
+import { useDebouncedServerRefresh } from '../shared/use-debounced-server-refresh';
 import { useKeyedAction } from '../shared/use-keyed-action';
 
 const RECENT_COLLAPSED_STORAGE_KEY = 'mg-sources-recent-collapsed';
@@ -196,23 +197,13 @@ export function SourcesPage({
     };
   }, [loadRulesAndPaused, refreshMailboxes, refresh]);
 
-  const mailRefreshTimer = useRef<number | null>(null);
-  useEffect(() => {
-    return () => {
-      if (mailRefreshTimer.current !== null) window.clearTimeout(mailRefreshTimer.current);
-    };
-  }, []);
-
   useServerEvent('mail.monitoring', (event) => {
     setMailboxes((current) => (current ? { ...current, monitoring: event.monitoring } : current));
   });
 
-  useServerEvent('mail.logs', () => {
-    if (mailRefreshTimer.current !== null) window.clearTimeout(mailRefreshTimer.current);
-    mailRefreshTimer.current = window.setTimeout(() => {
-      mailRefreshTimer.current = null;
-      void refreshMailboxes();
-    }, 150);
+  useDebouncedServerRefresh(refreshMailboxes, {
+    events: ['mail.logs'],
+    onReconnect: false,
   });
 
   useServerReconnect(() => {

@@ -8,8 +8,7 @@ import type {
   BackupSectionId,
   BackupSummaryResponse,
 } from '@mg/shared/contracts';
-import { withConsoleBasePath } from '../shared/base-path';
-import { HubApiError, notifyUnauthorized, requestJson } from './http';
+import { requestJson, requestResponse } from './http';
 
 function parseFilename(disposition: string | null): string {
   const match = disposition?.match(/filename="([^"]+)"/i);
@@ -20,25 +19,10 @@ export const backupApi = {
   getSummary: () => requestJson<BackupSummaryResponse>('/api/backup/summary'),
 
   exportBackup: async (request: BackupExportRequest): Promise<{ blob: Blob; filename: string }> => {
-    const response = await fetch(withConsoleBasePath('/api/backup/export'), {
+    const response = await requestResponse('/api/backup/export', {
       method: 'POST',
-      credentials: 'same-origin',
-      headers: { 'content-type': 'application/json' },
       body: JSON.stringify(request),
     });
-    if (!response.ok) {
-      const data = (await response.json().catch(() => null)) as {
-        error?: string;
-        code?: string;
-      } | null;
-      if (response.status === 401) notifyUnauthorized();
-      throw new HubApiError(
-        data?.error ?? `HTTP ${response.status}`,
-        response.status,
-        undefined,
-        data?.code,
-      );
-    }
     return {
       blob: await response.blob(),
       filename: parseFilename(response.headers.get('content-disposition')),

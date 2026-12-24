@@ -13,7 +13,6 @@ export {
   type StorageLike,
   type ThemeContextValue,
   type ThemeMode,
-  type ThemeProviderProps,
   type ThemeToggleProps,
 } from './theme';
 
@@ -24,7 +23,6 @@ export {
   type ExtractPlaceholders,
   type I18nContextValue,
   type I18nNamespace,
-  type I18nProviderProps,
   type Locale,
   type LocaleToggleProps,
   type TranslateFn,
@@ -74,7 +72,6 @@ export {
   type DrawerSide,
   type PopoverProps,
   type TooltipProps,
-  type TooltipProviderProps,
 } from './components/overlays';
 
 export {
@@ -82,7 +79,6 @@ export {
   drawerDraftsEqual,
   focusDrawerField,
   focusFirstInvalid,
-  readDrawerDraft,
   useDrawerCloseGuard,
   useDrawerDraft,
   type DrawerCloseGuardOptions,
@@ -111,9 +107,7 @@ export {
   type TabItem,
   type TabsProps,
   type ToastInput,
-  type ToastProviderProps,
   type ToastTone,
-  type UiMotionProviderProps,
 } from './components/feedback';
 
 export {

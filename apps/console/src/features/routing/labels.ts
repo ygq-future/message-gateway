@@ -142,7 +142,6 @@ export const TARGET_TYPE_KEYS = {
 export const PROVIDER_TYPE_KEYS = {
   qq_official: 'hub.routing.provider.qq_official',
   telegram: 'hub.routing.provider.telegram',
-  onebot_v11: 'hub.routing.provider.onebot_v11',
 } as const satisfies Record<PushProviderType, TranslationKey>;
 
 /**

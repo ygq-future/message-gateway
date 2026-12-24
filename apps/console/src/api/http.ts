@@ -22,23 +22,67 @@ export class HubApiError extends Error {
   }
 }
 
+export type RequestInitWithAuth = RequestInit & {
+  skipUnauthorizedEvent?: boolean;
+  ignoreUnauthorizedCodes?: readonly string[];
+};
+
 let unauthorizedListener: (() => void) | null = null;
 
 export function setUnauthorizedListener(fn: (() => void) | null): void {
   unauthorizedListener = fn;
 }
 
-export function notifyUnauthorized(): void {
-  unauthorizedListener?.();
+function parseJsonObject(rawText: string): {
+  parsed: unknown;
+  data: Record<string, unknown> | undefined;
+} {
+  let parsed: unknown = null;
+  if (rawText.trim().length > 0) {
+    try {
+      parsed = JSON.parse(rawText);
+    } catch {
+      parsed = null;
+    }
+  }
+  const data =
+    parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : undefined;
+  return { parsed, data };
 }
 
-export async function requestJson<T>(
-  path: string,
-  init?: RequestInit & {
-    skipUnauthorizedEvent?: boolean;
-    ignoreUnauthorizedCodes?: readonly string[];
-  },
-): Promise<T> {
+function throwApiError(
+  response: Response,
+  data: Record<string, unknown> | undefined,
+  options: Pick<RequestInitWithAuth, 'skipUnauthorizedEvent' | 'ignoreUnauthorizedCodes'>,
+): never {
+  const code = data && typeof data.code === 'string' ? data.code : undefined;
+
+  if (
+    response.status === 401 &&
+    !options.skipUnauthorizedEvent &&
+    !(code !== undefined && options.ignoreUnauthorizedCodes?.includes(code))
+  ) {
+    unauthorizedListener?.();
+  }
+
+  const errorMessage =
+    data && typeof data.error === 'string' && data.error.trim().length > 0
+      ? data.error
+      : `HTTP ${response.status}`;
+  const issues =
+    data && Array.isArray(data.issues)
+      ? (data.issues as Array<{ path: string; message: string }>)
+      : undefined;
+  throw new HubApiError(errorMessage, response.status, issues, code, data);
+}
+
+/**
+ * Executes a same-origin console HTTP request, handling default JSON content headers,
+ * unauthorized session notifications, and structured `HubApiError` parsing on non-2xx responses.
+ */
+export async function requestResponse(path: string, init?: RequestInitWithAuth): Promise<Response> {
   const { skipUnauthorizedEvent, ignoreUnauthorizedCodes, ...fetchInit } = init ?? {};
   const headers = new Headers(fetchInit.headers);
   if (fetchInit.body !== undefined && !headers.has('Content-Type')) {
@@ -51,42 +95,19 @@ export async function requestJson<T>(
     headers,
   });
 
-  let parsed: unknown = null;
-  const rawText = await response.text();
-  if (rawText.trim().length > 0) {
-    try {
-      parsed = JSON.parse(rawText);
-    } catch {
-      parsed = null;
-    }
-  }
-
-  const data =
-    parsed && typeof parsed === 'object' && !Array.isArray(parsed)
-      ? (parsed as Record<string, unknown>)
-      : undefined;
-  const code = data && typeof data.code === 'string' ? data.code : undefined;
-
-  if (
-    response.status === 401 &&
-    !skipUnauthorizedEvent &&
-    !(code !== undefined && ignoreUnauthorizedCodes?.includes(code))
-  ) {
-    unauthorizedListener?.();
-  }
-
   if (!response.ok) {
-    const errorMessage =
-      data && typeof data.error === 'string' && data.error.trim().length > 0
-        ? data.error
-        : `HTTP ${response.status}`;
-    const issues =
-      data && Array.isArray(data.issues)
-        ? (data.issues as Array<{ path: string; message: string }>)
-        : undefined;
-    throw new HubApiError(errorMessage, response.status, issues, code, data);
+    const rawText = await response.text().catch(() => '');
+    const { data } = parseJsonObject(rawText);
+    throwApiError(response, data, { skipUnauthorizedEvent, ignoreUnauthorizedCodes });
   }
 
+  return response;
+}
+
+export async function requestJson<T>(path: string, init?: RequestInitWithAuth): Promise<T> {
+  const response = await requestResponse(path, init);
+  const rawText = await response.text();
+  const { parsed } = parseJsonObject(rawText);
   return parsed as T;
 }
 

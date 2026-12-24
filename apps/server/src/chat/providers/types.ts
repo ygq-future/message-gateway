@@ -13,7 +13,23 @@ import {
 import type { ProviderAccount } from '@mg/shared/contracts';
 import { z } from 'zod';
 import type { GatewaySettings, ProviderAccountRow } from '../db';
-import type { PushContentFormatter } from './formatting';
+
+export type VerificationCodePlacement = 'standalone' | 'inline';
+
+/**
+ * Platform-specific formatter for highlighted snippets (such as verification codes) inside
+ * outbound push messages. Each bot provider implements this contract so `routing/render.ts`
+ * emits platform-agnostic canonical Markdown while every platform renders codes using its
+ * native highlight or tap-to-copy syntax.
+ */
+export interface PushContentFormatter {
+  /** Formats a verification code for the target platform, message format, and line placement. */
+  formatVerificationCode(
+    code: string,
+    format: PushFormat,
+    placement?: VerificationCodePlacement,
+  ): string;
+}
 
 /** Provider-side name for the shared delivery target kind (`c2c` | `group` | `chat`). */
 export const providerTargetTypeSchema = pushTargetTypeSchema;
@@ -144,6 +160,11 @@ export interface PushProvider {
   parseConfig(raw: unknown): ProviderConfigObject;
   parseSecret(raw: unknown): ProviderSecretObject;
   parseOptionalSecretUpdate(raw: Record<string, unknown>): ProviderSecretObject | undefined;
+  /** Optional hook to enrich sanitized public config from decrypted secret without leaking it. */
+  derivePublicConfig?(
+    config: ProviderConfigObject,
+    secret: ProviderSecretObject,
+  ): ProviderConfigObject;
   verifyCredentials(input: ProviderCredentialVerifyInput): Promise<ProviderCredentialVerifyResult>;
   send(input: PushProviderSendInput): Promise<PushDeliveryResult>;
   invalidateAccountCache?(accountId: string): void;
@@ -235,15 +256,12 @@ export class PushProviderRegistry {
       throw new Error(`Invalid provider config JSON for account ${row.id}`, { cause: err });
     }
     let config = provider.parseConfig(parsedRawConfig);
-    if (providerType === 'telegram' && encryptKey) {
+    if (provider.derivePublicConfig && encryptKey) {
       try {
         const secret = provider.parseSecret(
           JSON.parse(decryptSecret(row.secretEnc, encryptKey, providerAccountSecretAad(row.id))),
-        ) as { botToken?: unknown };
-        if (typeof secret.botToken === 'string') {
-          const match = /^\s*(\d+):/.exec(secret.botToken);
-          if (match?.[1]) config = { ...config, botUserId: match[1] };
-        }
+        );
+        config = provider.derivePublicConfig(config, secret);
       } catch {
         // Unreadable secrets must not block listing accounts; never expose secret material.
       }
@@ -474,4 +492,21 @@ export function formatProviderApiCode(
   providerCode?: number,
 ): string {
   return providerCode !== undefined ? `${prefix}_API_${providerCode}` : `${prefix}_HTTP_${status}`;
+}
+
+/** Transient HTTP statuses (request timeout, rate-limit, server errors) that warrant a retry. */
+export function isRetryableHttpStatus(status: number): boolean {
+  return status === 408 || status === 429 || status >= 500;
+}
+
+/** Parses a single optional string secret update field, returning `undefined` when blank/absent. */
+export function parseOptionalSecretField<
+  TKey extends string,
+  TSchema extends z.ZodType<Record<TKey, string>>,
+>(raw: Record<string, unknown>, field: TKey, schema: TSchema): z.infer<TSchema> | undefined {
+  const incoming = raw[field];
+  if (typeof incoming !== 'string' || incoming.trim().length === 0) {
+    return undefined;
+  }
+  return schema.parse({ [field]: incoming });
 }

@@ -20,7 +20,7 @@ import {
 } from '@mg/ui';
 import { PlayCircle, RotateCcw, Trash2 } from 'lucide-react';
 import { DEFAULT_PAGE_SIZE as PAGE_SIZE } from '@mg/shared/contracts';
-import { useServerEvent, useServerReconnect } from '../../api/events-context';
+import { useDebouncedServerRefresh } from '../../shared/use-debounced-server-refresh';
 import { Pager } from '../../shared/Pager';
 import { normalizeListOffset } from '../../shared/presentation';
 import { AuditDetailDrawer } from '../audit/AuditDetailDrawer';
@@ -57,26 +57,14 @@ export function MessageHistory({ onImportAudit }: MessageHistoryProps) {
   const [refreshToken, setRefreshToken] = useState(0);
   const [liveRefreshToken, setLiveRefreshToken] = useState(0);
   const [loading, setLoading] = useState(true);
-  const liveRefreshTimer = useRef<number | null>(null);
   const lastLiveRefreshToken = useRef(0);
 
-  useEffect(() => {
-    return () => {
-      if (liveRefreshTimer.current !== null) window.clearTimeout(liveRefreshTimer.current);
-    };
-  }, []);
-
-  const scheduleLiveRefresh = () => {
-    if (liveRefreshTimer.current !== null) window.clearTimeout(liveRefreshTimer.current);
-    liveRefreshTimer.current = window.setTimeout(() => {
-      liveRefreshTimer.current = null;
+  useDebouncedServerRefresh(
+    () => {
       setLiveRefreshToken((value) => value + 1);
-    }, 150);
-  };
-
-  useServerEvent('delivery.changed', scheduleLiveRefresh);
-  useServerEvent('outbox.changed', scheduleLiveRefresh);
-  useServerReconnect(scheduleLiveRefresh);
+    },
+    { events: ['delivery.changed', 'outbox.changed'] },
+  );
   const [error, setError] = useState<string | null>(null);
   const [filters, setFilters] = useState<MessageFilters>(() => ({ ...DEFAULT_FILTERS }));
 

@@ -1,13 +1,13 @@
 import type { MessageDeliveryGroup } from '@mg/shared/contracts';
 import { api, isRedrivableDelivery } from '../../api';
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import { Button, ConfirmDialog, Drawer, useFormSubmission, useI18n, useToast } from '@mg/ui';
-import { useServerEvent, useServerReconnect } from '../../api/events-context';
 import { AuditDetailContent } from './AuditDetailSections';
 import { messageDetailTitle, type DetailTarget } from './audit-detail-model';
 import { errorMessage } from '../../shared/error-message';
 import { useAsyncResource } from '../../shared/use-async-resource';
 import { useConfirmAction } from '../../shared/use-confirm-action';
+import { useDebouncedServerRefresh } from '../../shared/use-debounced-server-refresh';
 import { useKeyedAction } from '../../shared/use-keyed-action';
 export interface AuditDetailDrawerProps {
   group: MessageDeliveryGroup;
@@ -30,20 +30,6 @@ export function AuditDetailDrawer({
   const [revealOriginal, setRevealOriginal] = useState(false);
   const retryTargetAction = useKeyedAction<string>();
 
-  const refreshTimer = useRef<number | null>(null);
-  useEffect(() => {
-    if (!open && refreshTimer.current !== null) {
-      window.clearTimeout(refreshTimer.current);
-      refreshTimer.current = null;
-    }
-    return () => {
-      if (refreshTimer.current !== null) {
-        window.clearTimeout(refreshTimer.current);
-        refreshTimer.current = null;
-      }
-    };
-  }, [open]);
-
   const detailResource = useAsyncResource(() => api.audits.get(auditId ?? ''), {
     enabled: Boolean(open && auditId),
     key: auditId ?? '',
@@ -51,18 +37,10 @@ export function AuditDetailDrawer({
   });
   const reloadDetail = detailResource.reload;
 
-  const scheduleDetailRefresh = () => {
-    if (!auditId || !open) return;
-    if (refreshTimer.current !== null) window.clearTimeout(refreshTimer.current);
-    refreshTimer.current = window.setTimeout(() => {
-      refreshTimer.current = null;
-      void reloadDetail({ silent: true });
-    }, 150);
-  };
-
-  useServerEvent('delivery.changed', scheduleDetailRefresh, Boolean(open && auditId));
-  useServerEvent('outbox.changed', scheduleDetailRefresh, Boolean(open && auditId));
-  useServerReconnect(scheduleDetailRefresh, Boolean(open && auditId));
+  useDebouncedServerRefresh(() => reloadDetail({ silent: true }), {
+    events: ['delivery.changed', 'outbox.changed'],
+    enabled: Boolean(open && auditId),
+  });
   const detail = detailResource.data ?? null;
   const loadingAudit = detailResource.loading;
   const error = detailResource.error;

@@ -1,10 +1,15 @@
 import { describe, expect, it } from 'bun:test';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { BACKUP_FORMAT, BACKUP_VERSION } from '@mg/shared/contracts';
+import { api, HubApiError, requestResponse, setUnauthorizedListener } from '../src/api';
 import { detectBackupEnvelope, groupItems } from '../src/features/backup/backup-envelope';
 import { errorMessage } from '../src/shared/error-message';
 import { useAsyncResource } from '../src/shared/use-async-resource';
 import { useConfirmAction } from '../src/shared/use-confirm-action';
+import {
+  useDebouncedServerRefresh,
+  type DebouncedServerRefreshController,
+} from '../src/shared/use-debounced-server-refresh';
 import { useKeyedAction, type KeyedActionController } from '../src/shared/use-keyed-action';
 import { useProxyProbe } from '../src/shared/use-proxy-probe';
 
@@ -38,6 +43,20 @@ function KeyedActionProbe({ onReady }: { onReady: (ctrl: KeyedActionController<s
   const action = useKeyedAction<string>();
   onReady(action);
   return <span data-any-pending={String(action.anyPending)} />;
+}
+
+function DebouncedRefreshProbe({
+  onRefresh,
+  delayMs,
+  onReady,
+}: {
+  onRefresh: () => void | Promise<unknown>;
+  delayMs: number;
+  onReady: (ctrl: DebouncedServerRefreshController) => void;
+}) {
+  const ctrl = useDebouncedServerRefresh(onRefresh, { events: ['delivery.changed'], delayMs });
+  onReady(ctrl);
+  return <span />;
 }
 
 describe('console shared helpers', () => {
@@ -127,6 +146,107 @@ describe('console shared helpers', () => {
     }
     expect(threw).toBe(true);
     expect(ctrl.isInFlight('row-err')).toBe(false);
+  });
+
+  it('useDebouncedServerRefresh coalesces bursts, cancels, and absorbs rejections', async () => {
+    let calls = 0;
+    let ctrl: DebouncedServerRefreshController | undefined;
+    renderToStaticMarkup(
+      <DebouncedRefreshProbe
+        delayMs={15}
+        onRefresh={() => {
+          calls += 1;
+          return Promise.reject(new Error('transient'));
+        }}
+        onReady={(c) => {
+          ctrl = c;
+        }}
+      />,
+    );
+    expect(ctrl).toBeDefined();
+    if (!ctrl) return;
+
+    ctrl.schedule();
+    ctrl.schedule();
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    expect(calls).toBe(1);
+
+    ctrl.schedule();
+    ctrl.cancel();
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    expect(calls).toBe(1);
+  });
+
+  it('requestResponse and backupApi.exportBackup share 401 handling and HubApiError parsing', async () => {
+    const originalFetch = globalThis.fetch;
+    let unauthorizedCount = 0;
+    setUnauthorizedListener(() => {
+      unauthorizedCount += 1;
+    });
+    try {
+      globalThis.fetch = (() =>
+        Promise.resolve(
+          new Response(JSON.stringify({ error: 'Session expired', code: 'session_expired' }), {
+            status: 401,
+            headers: { 'content-type': 'application/json' },
+          }),
+        )) as unknown as typeof fetch;
+
+      let exportErr: unknown;
+      try {
+        await api.backup.exportBackup({ sections: ['sources'], passphrase: 'Strong!1Password' });
+      } catch (err) {
+        exportErr = err;
+      }
+      expect(exportErr).toMatchObject({
+        name: 'HubApiError',
+        status: 401,
+        code: 'session_expired',
+        message: 'Session expired',
+      });
+      expect(unauthorizedCount).toBe(1);
+
+      globalThis.fetch = (() =>
+        Promise.resolve(
+          new Response(JSON.stringify({ error: 'Wrong passphrase', code: 'invalid_passphrase' }), {
+            status: 401,
+            headers: { 'content-type': 'application/json' },
+          }),
+        )) as unknown as typeof fetch;
+
+      let previewErr: unknown;
+      try {
+        await requestResponse('/api/backup/preview', {
+          method: 'POST',
+          ignoreUnauthorizedCodes: ['invalid_passphrase'],
+        });
+      } catch (err) {
+        previewErr = err;
+      }
+      expect(previewErr).toBeInstanceOf(HubApiError);
+      expect(unauthorizedCount).toBe(1);
+
+      globalThis.fetch = (() =>
+        Promise.resolve(
+          new Response('{"ok":true}', {
+            status: 200,
+            headers: {
+              'content-type': 'application/json',
+              'content-disposition': 'attachment; filename="mg-2026.json"',
+            },
+          }),
+        )) as unknown as typeof fetch;
+
+      const exported = await api.backup.exportBackup({
+        sections: ['sources'],
+        passphrase: 'Strong!1Password',
+      });
+      expect(exported.filename).toBe('mg-2026.json');
+      expect(await exported.blob.text()).toBe('{"ok":true}');
+    } finally {
+      setUnauthorizedListener(null);
+      globalThis.fetch = originalFetch;
+    }
   });
 });
 

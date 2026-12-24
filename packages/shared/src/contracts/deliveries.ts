@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { MAIL_CONSOLE_DEFAULTS } from '../defaults';
 
-export const pushProviderTypeSchema = z.enum(['qq_official', 'telegram', 'onebot_v11']);
+export const pushProviderTypeSchema = z.enum(['qq_official', 'telegram']);
 export type PushProviderType = z.infer<typeof pushProviderTypeSchema>;
 
 /** Delivery target kind of one channel binding: QQ direct chat, QQ group, Telegram chat. */

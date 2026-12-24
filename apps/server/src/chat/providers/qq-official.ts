@@ -2,19 +2,20 @@ import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { PROVIDER_DEFAULTS, QUOTA_DEFAULTS } from '../defaults';
 import { quotaDailyLimitSchema, type QuotaRecordInput, type QuotaRecordResult } from '../db';
-import { applyVerificationCodeFormat, type PushContentFormatter } from './formatting';
+import { prepareProviderMessage } from './formatting';
 import {
   PushDeliveryError,
   buildFetchInit,
-  composeProviderMessage,
-  flattenMarkdownLinks,
   formatProviderApiCode,
   httpUrlSchema,
+  isRetryableHttpStatus,
+  parseOptionalSecretField,
   readProviderJson,
   toProviderNetworkError,
   type FetchLike,
   type ProviderCredentialVerifyInput,
   type ProviderCredentialVerifyResult,
+  type PushContentFormatter,
   type PushDeliveryResult,
   type PushProvider,
   type PushProviderSendInput,
@@ -130,10 +131,6 @@ function extractErrorMessage(
   return `QQ Bot API returned HTTP ${status}`;
 }
 
-function isRetryableHttpStatus(status: number): boolean {
-  return status === 408 || status === 429 || status >= 500;
-}
-
 function isAuthExpiredFailure(status: number, providerCode: number | undefined): boolean {
   if (status === 401) return true;
   return providerCode !== undefined && QQ_AUTH_EXPIRED_CODES.has(providerCode);
@@ -206,11 +203,7 @@ export class QqOfficialPushProvider implements PushProvider {
   }
 
   parseOptionalSecretUpdate(raw: Record<string, unknown>): QqOfficialAccountSecret | undefined {
-    const incoming = raw.appSecret;
-    if (typeof incoming !== 'string' || incoming.trim().length === 0) {
-      return undefined;
-    }
-    return qqOfficialSecretSchema.parse({ appSecret: incoming });
+    return parseOptionalSecretField(raw, 'appSecret', qqOfficialSecretSchema);
   }
 
   invalidateAccountCache(accountId: string): void {
@@ -506,28 +499,14 @@ export class QqOfficialPushProvider implements PushProvider {
         ? `${baseUrl}/v2/users/${encodeURIComponent(targetId)}/messages`
         : `${baseUrl}/v2/groups/${encodeURIComponent(targetId)}/messages`;
 
-    const formattedPlainContent = applyVerificationCodeFormat(
-      message.content,
-      message.metadata,
-      'text',
+    const { plainText, markdownBody, markdownPlainFallback } = prepareProviderMessage(
+      message,
       this.formatter,
     );
-    const plainText = composeProviderMessage(message.title, formattedPlainContent, 'text');
     let usedFallbackFormat = false;
     let providerMessageId: string | undefined;
 
     if (message.format === 'markdown') {
-      const formattedMarkdownContent = applyVerificationCodeFormat(
-        message.content,
-        message.metadata,
-        'markdown',
-        this.formatter,
-      );
-      const markdownBody = composeProviderMessage(
-        message.title,
-        formattedMarkdownContent,
-        'markdown',
-      );
       const primary = await this.postMessageWithAuthRetry(
         account.id,
         config,
@@ -546,11 +525,6 @@ export class QqOfficialPushProvider implements PushProvider {
       if (primary.ok) {
         providerMessageId = primary.messageId;
       } else if (shouldFallbackToPlainText(primary.status, primary.providerCode, primary.message)) {
-        const fallbackText = composeProviderMessage(
-          message.title,
-          flattenMarkdownLinks(formattedPlainContent),
-          'text',
-        );
         const fallback = await this.postMessageWithAuthRetry(
           account.id,
           config,
@@ -560,7 +534,7 @@ export class QqOfficialPushProvider implements PushProvider {
           endpoint,
           {
             msg_type: 0,
-            content: fallbackText,
+            content: markdownPlainFallback,
           },
         );
         if (!fallback.ok) {

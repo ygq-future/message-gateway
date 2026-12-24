@@ -1,24 +1,23 @@
 import telegramifyMarkdown from 'telegramify-markdown';
 import { z } from 'zod';
 import { PROVIDER_DEFAULTS } from '../defaults';
-import {
-  applyVerificationCodeFormat,
-  DEFAULT_PUSH_CONTENT_FORMATTER,
-  type PushContentFormatter,
-} from './formatting';
+import { DEFAULT_PUSH_CONTENT_FORMATTER, prepareProviderMessage } from './formatting';
 import {
   PushDeliveryError,
   buildFetchInit,
-  composeProviderMessage,
   countTrailingBackslashes,
   flattenMarkdownLinks,
   formatProviderApiCode,
   httpUrlSchema,
+  isRetryableHttpStatus,
+  parseOptionalSecretField,
   readProviderJson,
   toProviderNetworkError,
   type FetchLike,
+  type ProviderConfigObject,
   type ProviderCredentialVerifyInput,
   type ProviderCredentialVerifyResult,
+  type PushContentFormatter,
   type PushDeliveryResult,
   type PushProvider,
   type PushProviderSendInput,
@@ -195,7 +194,7 @@ function buildMarkdownChunkPairs(
 }
 
 function isRetryableTelegramError(status: number, errorCode: number | undefined): boolean {
-  if (status === 408 || status === 429 || status >= 500) return true;
+  if (isRetryableHttpStatus(status)) return true;
   if (errorCode === 429 || (errorCode !== undefined && errorCode >= 500)) return true;
   return false;
 }
@@ -238,11 +237,15 @@ export class TelegramPushProvider implements PushProvider {
   }
 
   parseOptionalSecretUpdate(raw: Record<string, unknown>): TelegramAccountSecret | undefined {
-    const incoming = raw.botToken;
-    if (typeof incoming !== 'string' || incoming.trim().length === 0) {
-      return undefined;
-    }
-    return telegramSecretSchema.parse({ botToken: incoming });
+    return parseOptionalSecretField(raw, 'botToken', telegramSecretSchema);
+  }
+
+  derivePublicConfig(
+    config: TelegramAccountConfig,
+    secret: TelegramAccountSecret,
+  ): ProviderConfigObject {
+    const match = /^\s*(\d+):/.exec(secret.botToken);
+    return match?.[1] ? { ...config, botUserId: match[1] } : config;
   }
 
   async verifyCredentials(
@@ -461,13 +464,11 @@ export class TelegramPushProvider implements PushProvider {
 
     const config = this.parseConfig(input.account.config);
     const secret = this.parseSecret(input.account.secret);
-    const formattedPlainContent = applyVerificationCodeFormat(
-      input.message.content,
-      input.message.metadata,
-      'text',
-      this.formatter,
-    );
-    const plainText = composeProviderMessage(input.message.title, formattedPlainContent, 'text');
+    const {
+      plainText,
+      markdownBody: rawMarkdown,
+      markdownPlainFallback,
+    } = prepareProviderMessage(input.message, this.formatter);
     const messageIds: string[] = [];
     let usedFallbackFormat = false;
     let totalSentChunks = 0;
@@ -489,22 +490,6 @@ export class TelegramPushProvider implements PushProvider {
       };
     }
 
-    const formattedMarkdownContent = applyVerificationCodeFormat(
-      input.message.content,
-      input.message.metadata,
-      'markdown',
-      this.formatter,
-    );
-    const rawMarkdown = composeProviderMessage(
-      input.message.title,
-      formattedMarkdownContent,
-      'markdown',
-    );
-    const markdownPlainFallback = composeProviderMessage(
-      input.message.title,
-      flattenMarkdownLinks(formattedPlainContent),
-      'text',
-    );
     let pairs: MarkdownChunkPair[];
     try {
       pairs = buildMarkdownChunkPairs(rawMarkdown, markdownPlainFallback, this.maxChunkLength);

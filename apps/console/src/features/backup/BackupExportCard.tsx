@@ -8,7 +8,6 @@ import {
 import {
   Badge,
   Button,
-  Checkbox,
   FormField,
   SecretInput,
   Skeleton,
@@ -20,7 +19,7 @@ import { Download } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { api } from '../../api';
 import { errorMessage } from '../../shared/error-message';
-import { groupItems } from './backup-envelope';
+import { BackupSectionChecklist } from './BackupSectionChecklist';
 
 export interface BackupExportCardProps {
   summary: BackupSectionSummaryItem[];
@@ -35,7 +34,6 @@ export function BackupExportCard({ summary, loading }: BackupExportCardProps) {
   );
   const [passphrase, setPassphrase] = useState('');
 
-  const exportGroups = useMemo(() => groupItems(summary), [summary]);
   const passphraseChecks = useMemo(() => getBackupPassphraseChecks(passphrase), [passphrase]);
   const passphraseValid =
     passphraseChecks.length &&
@@ -119,43 +117,22 @@ export function BackupExportCard({ summary, loading }: BackupExportCardProps) {
       {loading ? (
         <Skeleton className="h-44 w-full" />
       ) : (
-        <div className="divide-y divide-border overflow-hidden rounded-md border border-border bg-subtle/20">
-          {exportGroups.map(({ group, items }) => (
-            <div
-              key={group}
-              className="flex flex-col gap-1.5 px-3 py-2 sm:flex-row sm:items-start sm:gap-4"
-            >
-              <span className="w-24 shrink-0 pt-0.5 text-[11px] font-semibold tracking-wide text-fg-muted">
-                {t(`hub.backup.group.${group}`)}
-              </span>
-              <div className="flex min-w-0 flex-1 flex-col divide-y divide-border/50">
-                {items.map((item) => (
-                  <div
-                    key={item.id}
-                    className="flex items-center justify-between gap-2 py-1 first:pt-0 last:pb-0"
-                  >
-                    <Checkbox
-                      checked={selected.has(item.id)}
-                      onCheckedChange={(checked) => toggle(item.id, checked)}
-                      label={t(`hub.backup.section.${item.id}`)}
-                    />
-                    <div className="flex shrink-0 items-center gap-1.5">
-                      {item.dependsOnHost ? (
-                        <Badge tone="warning">{t('hub.backup.hostBadge')}</Badge>
-                      ) : null}
-                      {item.containsSecrets ? (
-                        <Badge tone="accent">{t('hub.backup.secretBadge')}</Badge>
-                      ) : null}
-                      <Badge tone="neutral" mono className="min-w-12 justify-center">
-                        {t('hub.backup.itemCount', { count: item.count })}
-                      </Badge>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          ))}
-        </div>
+        <BackupSectionChecklist
+          items={summary}
+          selected={selected}
+          onToggle={toggle}
+          className="bg-subtle/20"
+          renderBadges={(item) => (
+            <>
+              {item.dependsOnHost ? (
+                <Badge tone="warning">{t('hub.backup.hostBadge')}</Badge>
+              ) : null}
+              {item.containsSecrets ? (
+                <Badge tone="accent">{t('hub.backup.secretBadge')}</Badge>
+              ) : null}
+            </>
+          )}
+        />
       )}
 
       <FormField

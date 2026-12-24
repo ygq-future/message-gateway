@@ -1,21 +1,10 @@
 import type { PushFormat } from '@mg/shared';
-
-export type VerificationCodePlacement = 'standalone' | 'inline';
-
-/**
- * Platform-specific formatter for highlighted snippets (such as verification codes) inside
- * outbound push messages. Each bot provider implements this contract so `routing/render.ts`
- * emits platform-agnostic canonical Markdown while every platform renders codes using its
- * native highlight or tap-to-copy syntax.
- */
-export interface PushContentFormatter {
-  /** Formats a verification code for the target platform, message format, and line placement. */
-  formatVerificationCode(
-    code: string,
-    format: PushFormat,
-    placement?: VerificationCodePlacement,
-  ): string;
-}
+import {
+  composeProviderMessage,
+  flattenMarkdownLinks,
+  type PushContentFormatter,
+  type PushMessagePayload,
+} from './types';
 
 /** Canonical inline-code default: keeps backticks for Markdown channels and raw text otherwise. */
 export const DEFAULT_PUSH_CONTENT_FORMATTER: PushContentFormatter = {
@@ -66,4 +55,38 @@ export function applyVerificationCodeFormat(
       return line.replace(inlinePattern, () => inlineText);
     })
     .join('\n');
+}
+
+export interface PreparedProviderMessage {
+  plainText: string;
+  markdownBody: string;
+  markdownPlainFallback: string;
+}
+
+/** Applies provider verification-code formatting and composes plain, Markdown, and fallback bodies. */
+export function prepareProviderMessage(
+  message: Pick<PushMessagePayload, 'title' | 'content' | 'metadata'>,
+  formatter: PushContentFormatter = DEFAULT_PUSH_CONTENT_FORMATTER,
+): PreparedProviderMessage {
+  const formattedPlainContent = applyVerificationCodeFormat(
+    message.content,
+    message.metadata,
+    'text',
+    formatter,
+  );
+  const formattedMarkdownContent = applyVerificationCodeFormat(
+    message.content,
+    message.metadata,
+    'markdown',
+    formatter,
+  );
+  return {
+    plainText: composeProviderMessage(message.title, formattedPlainContent, 'text'),
+    markdownBody: composeProviderMessage(message.title, formattedMarkdownContent, 'markdown'),
+    markdownPlainFallback: composeProviderMessage(
+      message.title,
+      flattenMarkdownLinks(formattedPlainContent),
+      'text',
+    ),
+  };
 }

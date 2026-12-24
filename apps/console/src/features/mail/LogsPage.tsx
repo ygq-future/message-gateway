@@ -1,6 +1,6 @@
 import type { MailAccount, PollLogEntry, PollLogStatus } from '@mg/shared/contracts';
 import { api, formatTimestamp } from '../../api';
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import {
   Badge,
   Button,
@@ -12,7 +12,7 @@ import {
 } from '@mg/ui';
 import { RefreshCw } from 'lucide-react';
 import { DEFAULT_PAGE_SIZE as PAGE_SIZE } from '@mg/shared/contracts';
-import { useServerEvent, useServerReconnect } from '../../api/events-context';
+import { useDebouncedServerRefresh } from '../../shared/use-debounced-server-refresh';
 import { localizedImapError, pollStatusTone } from '../../shared/mail-presentation';
 import { Pager } from '../../shared/Pager';
 import { normalizeListOffset } from '../../shared/presentation';
@@ -36,7 +36,6 @@ export function LogsPage({ embedded = false }: { embedded?: boolean } = {}) {
   const [accountFilter, setAccountFilter] = useState(ALL);
   const [pollStatusFilter, setPollStatusFilter] = useState(ALL);
   const [pollOffset, setPollOffset] = useState(0);
-  const logRefreshTimer = useRef<number | null>(null);
 
   const accountsResource = useAsyncResource(() => api.mail.listAccounts(), {
     onSuccess: (response) => setAccounts(response.accounts),
@@ -68,22 +67,9 @@ export function LogsPage({ embedded = false }: { embedded?: boolean } = {}) {
   );
   const reloadLogs = logsResource.reload;
 
-  useEffect(() => {
-    return () => {
-      if (logRefreshTimer.current !== null) window.clearTimeout(logRefreshTimer.current);
-    };
-  }, []);
-
-  const scheduleLogRefresh = () => {
-    if (logRefreshTimer.current !== null) window.clearTimeout(logRefreshTimer.current);
-    logRefreshTimer.current = window.setTimeout(() => {
-      logRefreshTimer.current = null;
-      void reloadLogs({ silent: true });
-    }, 150);
-  };
-
-  useServerEvent('mail.logs', scheduleLogRefresh);
-  useServerReconnect(scheduleLogRefresh);
+  useDebouncedServerRefresh(() => reloadLogs({ silent: true }), {
+    events: ['mail.logs'],
+  });
   const pollLoading = logsResource.loading;
   const error = logsResource.error;
 
