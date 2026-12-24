@@ -1,3 +1,4 @@
+import { errorMessage } from '../../shared/error-message';
 import { api } from '../../api';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { drawerDraftsEqual, useI18n, useToast } from '@mg/ui';
@@ -19,7 +20,7 @@ import {
   type GuardDraft,
 } from './guard-model';
 import { copyText } from '../../shared/presentation';
-import { errorMessage } from '../../shared/error-message';
+import { useConfirmAction } from '../../shared/use-confirm-action';
 
 export interface GuardLifecycle {
   status: GuardStatus | null;
@@ -68,7 +69,6 @@ export function useGuardLifecycle(): GuardLifecycle {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [draftError, setDraftError] = useState<string | null>(null);
   const [busy, setBusy] = useState<GuardBusy>(null);
-  const [deleting, setDeleting] = useState(false);
   const [installation, setInstallation] = useState<GuardInstallation | null>(null);
   const [installationError, setInstallationError] = useState<string | null>(null);
   const [probeResult, setProbeResult] = useState<GuardRemoteProbeResult | null>(null);
@@ -425,35 +425,37 @@ export function useGuardLifecycle(): GuardLifecycle {
     })();
   };
 
-  const deleteModel = () => {
+  const executeDeleteModel = async () => {
     if (busyRef.current !== null) return;
     invalidateStatusReads();
     changeBusy('delete');
-    void (async () => {
-      try {
-        const next = await api.guard.delete();
-        commitStatus(next);
-        setDeleting(false);
-        if (next.error === 'delete') {
-          toast.notify({
-            tone: 'error',
-            title: t('hub.redaction.guard.error.delete'),
-          });
-        } else {
-          toast.notify({ tone: 'success', title: t('hub.redaction.guard.deletedToast') });
-          if (!next.installed) void loadInstallation();
-        }
-      } catch (err) {
+    try {
+      const next = await api.guard.delete();
+      commitStatus(next);
+      if (next.error === 'delete') {
         toast.notify({
           tone: 'error',
-          title: t('hub.redaction.guard.actionFailed', { message: errorMessage(err) }),
+          title: t('hub.redaction.guard.error.delete'),
         });
-        void loadStatus(true);
-      } finally {
-        changeBusy(null);
+      } else {
+        toast.notify({ tone: 'success', title: t('hub.redaction.guard.deletedToast') });
+        if (!next.installed) void loadInstallation();
       }
-    })();
+    } catch (err) {
+      toast.notify({
+        tone: 'error',
+        title: t('hub.redaction.guard.actionFailed', { message: errorMessage(err) }),
+      });
+      void loadStatus(true);
+    } finally {
+      changeBusy(null);
+    }
   };
+
+  const deleteConfirm = useConfirmAction<true>({
+    closeOnError: true,
+    onConfirm: executeDeleteModel,
+  });
 
   return {
     status,
@@ -463,7 +465,7 @@ export function useGuardLifecycle(): GuardLifecycle {
     loadError,
     draftError,
     busy,
-    deleting,
+    deleting: deleteConfirm.target !== null,
     installation,
     installationError,
     probeResult,
@@ -480,12 +482,13 @@ export function useGuardLifecycle(): GuardLifecycle {
     retryModel,
     copyDirectory,
     setTestOpen,
-    requestDelete: () => setDeleting(true),
-    cancelDelete: () => {
-      if (busyRef.current === 'delete') return;
-      setDeleting(false);
+    requestDelete: () => deleteConfirm.request(true),
+    cancelDelete: deleteConfirm.cancel,
+    confirmDelete: () => {
+      void deleteConfirm.confirm();
     },
-    confirmDelete: deleteModel,
-    retryDelete: deleteModel,
+    retryDelete: () => {
+      void executeDeleteModel();
+    },
   };
 }

@@ -1,3 +1,4 @@
+import { errorMessage } from '../shared/error-message';
 import type {
   AdminSource,
   InternalMailbox,
@@ -34,8 +35,8 @@ import { AiDisabledNotice } from '../features/ai/ai-readiness';
 import { useAiReadiness } from '../features/ai/ai-readiness-context';
 import { RoutingRuleDrawer } from '../features/routing/RoutingRuleDrawer';
 import { channelSyncNotice, countUpgradableRules } from '../features/routing/model';
-import { errorMessage } from '../shared/error-message';
 import { useConfirmAction } from '../shared/use-confirm-action';
+import { useKeyedAction } from '../shared/use-keyed-action';
 
 const PUSH_LOCALE_OPTIONS: ReadonlyArray<{ value: RoutingPushLocale; label: string }> = [
   { value: 'zh-CN', label: '简体中文' },
@@ -77,9 +78,8 @@ export function RoutingPage() {
   const [stale, setStale] = useState(false);
   const [syncError, setSyncError] = useState<string | undefined>(undefined);
   const [refreshing, setRefreshing] = useState(false);
-  const [upgrading, setUpgrading] = useState(false);
   const [pushLocale, setPushLocale] = useState<RoutingPushLocale>('zh-CN');
-  const [busyId, setBusyId] = useState<string | null>(null);
+  const ruleAction = useKeyedAction<string>();
   const [drawer, setDrawer] = useState<RoutingDeepLink | { kind: 'new' } | null>(
     readRoutingDeepLink,
   );
@@ -99,7 +99,27 @@ export function RoutingPage() {
     },
   });
   const setDeleting = deleteConfirm.request;
-  const [upgradeConfirm, setUpgradeConfirm] = useState(false);
+  const upgradeConfirm = useConfirmAction<true>({
+    onConfirm: async () => {
+      const response = await api.routing.upgradeDefaultTemplates();
+      setRules(response.rules);
+      toast.notify({
+        tone: response.upgraded > 0 ? 'success' : 'info',
+        title:
+          response.upgraded > 0
+            ? t('hub.routing.upgradeDefaultsDone', { count: response.upgraded })
+            : t('hub.routing.upgradeDefaultsNone'),
+      });
+    },
+    onError: (err) => {
+      const msg = errorMessage(err);
+      toast.notify({
+        tone: 'error',
+        title: t('hub.routing.upgradeDefaultsFailed', { message: msg }),
+      });
+      return msg;
+    },
+  });
   const routingResource = useAsyncResource(() => loadRoutingPage(false), {
     onSuccess: ({ list, sync, mailboxDiscovery, sourceList, pushCopy }) => {
       setRules(list.rules);
@@ -166,27 +186,23 @@ export function RoutingPage() {
     }
   };
 
-  const ruleBusyRef = useRef(new Set<string>());
   const moveInFlightRef = useRef(false);
   const localeInFlightRef = useRef(false);
 
   const toggleRule = async (rule: RoutingRule, enabled: boolean) => {
-    if (ruleBusyRef.current.has(rule.id) || enabled === rule.enabled) return;
-    ruleBusyRef.current.add(rule.id);
-    setBusyId(rule.id);
-    try {
-      const response = await api.routing.updateRule(rule.id, {
-        enabled,
-        expectedVersion: rule.version,
-      });
-      setRules((prev) => prev.map((row) => (row.id === rule.id ? response.rule : row)));
-      toast.notify({ tone: 'success', title: t('hub.routing.toggleToast') });
-    } catch (err) {
-      toast.notify({ tone: 'error', title: errorMessage(err) });
-    } finally {
-      ruleBusyRef.current.delete(rule.id);
-      setBusyId(null);
-    }
+    if (enabled === rule.enabled) return;
+    await ruleAction.run(rule.id, async () => {
+      try {
+        const response = await api.routing.updateRule(rule.id, {
+          enabled,
+          expectedVersion: rule.version,
+        });
+        setRules((prev) => prev.map((row) => (row.id === rule.id ? response.rule : row)));
+        toast.notify({ tone: 'success', title: t('hub.routing.toggleToast') });
+      } catch (err) {
+        toast.notify({ tone: 'error', title: errorMessage(err) });
+      }
+    });
   };
 
   const moveRule = async (index: number, direction: -1 | 1) => {
@@ -215,31 +231,6 @@ export function RoutingPage() {
       });
     } finally {
       moveInFlightRef.current = false;
-    }
-  };
-
-  const upgradeDefaults = async () => {
-    setUpgrading(true);
-    try {
-      const response = await api.routing.upgradeDefaultTemplates();
-      setRules(response.rules);
-      setUpgradeConfirm(false);
-      toast.notify({
-        tone: response.upgraded > 0 ? 'success' : 'info',
-        title:
-          response.upgraded > 0
-            ? t('hub.routing.upgradeDefaultsDone', { count: response.upgraded })
-            : t('hub.routing.upgradeDefaultsNone'),
-      });
-    } catch (err) {
-      toast.notify({
-        tone: 'error',
-        title: t('hub.routing.upgradeDefaultsFailed', {
-          message: errorMessage(err),
-        }),
-      });
-    } finally {
-      setUpgrading(false);
     }
   };
 
@@ -285,8 +276,8 @@ export function RoutingPage() {
                 size="sm"
                 variant="outline"
                 leadingIcon={<Sparkles className="size-3.5" />}
-                loading={upgrading}
-                onClick={() => setUpgradeConfirm(true)}
+                loading={upgradeConfirm.busy}
+                onClick={() => upgradeConfirm.request(true)}
               >
                 {t('hub.routing.upgradeDefaults')}
               </Button>
@@ -403,7 +394,7 @@ export function RoutingPage() {
                         total={rules.length}
                         channels={channels}
                         mailboxes={mailboxes}
-                        busy={busyId === rule.id}
+                        busy={ruleAction.isPending(rule.id)}
                         onToggle={(enabled) => {
                           void toggleRule(rule, enabled);
                         }}
@@ -480,12 +471,16 @@ export function RoutingPage() {
       />
 
       <ConfirmDialog
-        open={upgradeConfirm}
-        onOpenChange={setUpgradeConfirm}
+        open={upgradeConfirm.target !== null}
+        onOpenChange={(open) => {
+          if (!open) upgradeConfirm.cancel();
+        }}
         title={t('hub.routing.upgradeDefaultsTitle')}
         description={t('hub.routing.upgradeDefaultsConfirm', { count: upgradable })}
-        loading={upgrading}
-        onConfirm={upgradeDefaults}
+        loading={upgradeConfirm.busy}
+        onConfirm={() => {
+          void upgradeConfirm.confirm();
+        }}
       />
     </div>
   );

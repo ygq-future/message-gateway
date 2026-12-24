@@ -1,3 +1,4 @@
+import { errorMessage } from '../../shared/error-message';
 import {
   SYSTEM_ONE_LIMITS,
   isLocalSystemOneUrl,
@@ -18,10 +19,9 @@ import {
   useToast,
 } from '@mg/ui';
 import { Activity, CheckCircle2, RefreshCw, Trash2, Zap } from 'lucide-react';
-import { useMemo, useRef, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { api } from '../../api';
 import { ProxyFields } from '../../shared/ProxyFields';
-import { errorMessage } from '../../shared/error-message';
 import { useAsyncResource } from '../../shared/use-async-resource';
 import {
   SYSTEM_ONE_KIND_LABEL_KEYS,
@@ -410,9 +410,6 @@ export function SystemOnePanel() {
   const [settings, setSettings] = useState<SystemOneSettingsView | null>(null);
   const [draft, setDraft] = useState<SystemOneDraft>(() => toSystemOneDraft(null));
   const [globalProxyUrl, setGlobalProxyUrl] = useState<string | null>(null);
-  const [clearingKey, setClearingKey] = useState(false);
-  const clearKeyInFlightRef = useRef(false);
-  const [probing, setProbing] = useState(false);
   const [probeResult, setProbeResult] = useState<SystemOneProbeResult | null>(null);
   const [test, setTest] = useState<SystemOneTestState>({
     sourceType: 'email',
@@ -460,50 +457,51 @@ export function SystemOnePanel() {
     onError: (err) => t('hub.ai.fastPath.saveFailed', { message: errorMessage(err) }),
   });
 
+  const clearKeyAction = useFormSubmission<[], void>({
+    allowCleanSubmit: true,
+    onSubmit: async () => {
+      if (saveForm.isInFlight()) return;
+      saveForm.setError(null);
+      const res = await api.systemOne.update({ clearApiKey: true });
+      setSettings(res.settings);
+      setDraft((prev) => ({ ...prev, apiKey: '' }));
+      toast.notify({ tone: 'success', title: t('hub.ai.fastPath.apiKeyCleared') });
+    },
+    onError: (err) => {
+      saveForm.setError(t('hub.ai.fastPath.saveFailed', { message: errorMessage(err) }));
+      return null;
+    },
+  });
+  const clearingKey = clearKeyAction.submitting;
   const handleClearApiKey = () => {
-    if (clearKeyInFlightRef.current || saveForm.isInFlight()) return;
-    clearKeyInFlightRef.current = true;
-    setClearingKey(true);
-    saveForm.setError(null);
-    void api.systemOne
-      .update({ clearApiKey: true })
-      .then((res) => {
-        setSettings(res.settings);
-        setDraft((prev) => ({ ...prev, apiKey: '' }));
-        toast.notify({ tone: 'success', title: t('hub.ai.fastPath.apiKeyCleared') });
-      })
-      .catch((err) => {
-        saveForm.setError(t('hub.ai.fastPath.saveFailed', { message: errorMessage(err) }));
-      })
-      .finally(() => {
-        clearKeyInFlightRef.current = false;
-        setClearingKey(false);
-      });
+    void clearKeyAction.submit();
   };
 
+  const probeAction = useFormSubmission<[], void>({
+    allowCleanSubmit: true,
+    onSubmit: async () => {
+      setProbeResult(null);
+      const res = await api.systemOne.probe(toSystemOneProbePayload(draft));
+      setSettings(res.settings);
+      setProbeResult({
+        available: res.available,
+        latencyMs: res.latencyMs,
+        ...(res.model ? { model: res.model } : {}),
+        ...(res.instantVerifyProbability !== undefined
+          ? { instantVerifyProbability: res.instantVerifyProbability }
+          : {}),
+        ...(res.kind ? { kind: res.kind } : {}),
+        ...(res.error ? { error: res.error } : {}),
+      });
+    },
+    onError: (err) => {
+      setProbeResult({ available: false, latencyMs: 0, error: errorMessage(err) });
+      return null;
+    },
+  });
+  const probing = probeAction.submitting;
   const handleProbe = () => {
-    if (probing) return;
-    setProbing(true);
-    setProbeResult(null);
-    void api.systemOne
-      .probe(toSystemOneProbePayload(draft))
-      .then((res) => {
-        setSettings(res.settings);
-        setProbeResult({
-          available: res.available,
-          latencyMs: res.latencyMs,
-          ...(res.model ? { model: res.model } : {}),
-          ...(res.instantVerifyProbability !== undefined
-            ? { instantVerifyProbability: res.instantVerifyProbability }
-            : {}),
-          ...(res.kind ? { kind: res.kind } : {}),
-          ...(res.error ? { error: res.error } : {}),
-        });
-      })
-      .catch((err) => {
-        setProbeResult({ available: false, latencyMs: 0, error: errorMessage(err) });
-      })
-      .finally(() => setProbing(false));
+    void probeAction.submit();
   };
 
   const handleRunTest = () => {

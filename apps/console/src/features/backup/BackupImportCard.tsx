@@ -18,6 +18,7 @@ import {
   PASSWORD_MANAGER_IGNORE,
   RadioGroup,
   SecretInput,
+  useFormSubmission,
   useI18n,
   useToast,
 } from '@mg/ui';
@@ -25,6 +26,7 @@ import { CheckCircle2, FileUp, Lock, Network, Upload } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
 import { api, formatTimestamp, HubApiError } from '../../api';
 import { errorMessage } from '../../shared/error-message';
+import { useConfirmAction } from '../../shared/use-confirm-action';
 import { useProxyProbe } from '../../shared/use-proxy-probe';
 import { detectBackupEnvelope, groupItems } from './backup-envelope';
 
@@ -37,7 +39,7 @@ export function BackupImportCard({ onImported }: BackupImportCardProps) {
   const toast = useToast();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const previewInFlightRef = useRef(false);
-  const importInFlightRef = useRef(false);
+  const startImportInFlightRef = useRef(false);
   const previewSeqRef = useRef(0);
   const mountedRef = useRef(true);
 
@@ -59,9 +61,6 @@ export function BackupImportCard({ onImported }: BackupImportCardProps) {
   const [previewError, setPreviewError] = useState<string | null>(null);
   const [importSelected, setImportSelected] = useState<Set<BackupSectionId>>(() => new Set());
   const [importMode, setImportMode] = useState<BackupImportMode>('merge');
-  const [importing, setImporting] = useState(false);
-  const [confirmReplaceOpen, setConfirmReplaceOpen] = useState(false);
-  const [confirmProxyFailOpen, setConfirmProxyFailOpen] = useState(false);
   const [backupProxyChecking, setBackupProxyChecking] = useState(false);
   const [backupProxyStatus, setBackupProxyStatus] = useState<BackupProxyTestResponse | null>(null);
   const [proxyReconfigEnabled, setProxyReconfigEnabled] = useState(false);
@@ -72,6 +71,59 @@ export function BackupImportCard({ onImported }: BackupImportCardProps) {
 
   const proxyProbe = useProxyProbe({ probeFn: (url) => api.backup.testProxy(url) });
   const resetProxyProbe = proxyProbe.reset;
+
+  const importSubmission = useFormSubmission<[], void>({
+    allowCleanSubmit: true,
+    onSubmit: async () => {
+      if (!rawPayload || importSelected.size === 0) return;
+      setPreviewError(null);
+      const trimmedProxy = importGlobalProxyUrl.trim();
+      const result = await api.backup.importBackup({
+        payload: rawPayload,
+        sections: [...importSelected],
+        mode: importMode,
+        ...(importPassphrase ? { passphrase: importPassphrase } : {}),
+        ...(proxyReconfigEnabled
+          ? {
+              proxyOverride: {
+                globalProxyUrl: trimmedProxy.length > 0 ? trimmedProxy : null,
+                normalizeCustomToGlobal: normalizeCustomProxies,
+              },
+            }
+          : {}),
+      });
+      setImportResult(result);
+      toast.notify({
+        tone: result.restartRequired ? 'warning' : 'success',
+        title: t('hub.backup.importSuccess'),
+      });
+      await onImported();
+    },
+    onError: (err) => {
+      const msg = errorMessage(err);
+      setPreviewError(msg);
+      return msg;
+    },
+  });
+  const importing = importSubmission.submitting;
+
+  const replaceConfirm = useConfirmAction<true>({
+    closeOnError: true,
+    onConfirm: async () => {
+      await importSubmission.submit();
+    },
+  });
+
+  const proxyFailConfirm = useConfirmAction<true>({
+    closeOnError: true,
+    onConfirm: async () => {
+      if (importMode === 'replace') {
+        replaceConfirm.request(true);
+        return;
+      }
+      await importSubmission.submit();
+    },
+  });
 
   const previewGroups = useMemo(() => groupItems(preview?.sections ?? []), [preview]);
 
@@ -103,9 +155,10 @@ export function BackupImportCard({ onImported }: BackupImportCardProps) {
     setImportGlobalProxyUrl('');
     setNormalizeCustomProxies(true);
     resetProxyProbe();
-    setConfirmProxyFailOpen(false);
+    proxyFailConfirm.cancel();
+    replaceConfirm.cancel();
     if (fileInputRef.current) fileInputRef.current.value = '';
-  }, [resetProxyProbe]);
+  }, [proxyFailConfirm, replaceConfirm, resetProxyProbe]);
 
   const runPreview = useCallback(
     async (payload: string, passphrase?: string, fromDialog = false) => {
@@ -188,7 +241,14 @@ export function BackupImportCard({ onImported }: BackupImportCardProps) {
   );
 
   const loadBackupFile = async (file: File) => {
+    const seq = ++previewSeqRef.current;
+    previewInFlightRef.current = false;
+    setPreviewLoading(false);
+    setBackupProxyChecking(false);
+    setBackupProxyStatus(null);
+    resetProxyProbe();
     const text = await file.text();
+    if (!mountedRef.current || previewSeqRef.current !== seq) return;
     const detected = detectBackupEnvelope(text);
     setPreview(null);
     setImportSelected(new Set());
@@ -228,68 +288,34 @@ export function BackupImportCard({ onImported }: BackupImportCardProps) {
     if (file) void loadBackupFile(file);
   };
 
-  const performImport = async () => {
-    if (!rawPayload || importSelected.size === 0 || importInFlightRef.current) return;
-    importInFlightRef.current = true;
-    setImporting(true);
-    setPreviewError(null);
-    const trimmedProxy = importGlobalProxyUrl.trim();
-    try {
-      const result = await api.backup.importBackup({
-        payload: rawPayload,
-        sections: [...importSelected],
-        mode: importMode,
-        ...(importPassphrase ? { passphrase: importPassphrase } : {}),
-        ...(proxyReconfigEnabled
-          ? {
-              proxyOverride: {
-                globalProxyUrl: trimmedProxy.length > 0 ? trimmedProxy : null,
-                normalizeCustomToGlobal: normalizeCustomProxies,
-              },
-            }
-          : {}),
-      });
-      setImportResult(result);
-      toast.notify({
-        tone: result.restartRequired ? 'warning' : 'success',
-        title: t('hub.backup.importSuccess'),
-      });
-      await onImported();
-    } catch (err) {
-      setPreviewError(errorMessage(err));
-    } finally {
-      importInFlightRef.current = false;
-      setImporting(false);
-      setConfirmReplaceOpen(false);
-      setConfirmProxyFailOpen(false);
-    }
-  };
-
-  const continueImportAfterProxyCheck = () => {
-    if (importMode === 'replace') {
-      setConfirmReplaceOpen(true);
-      return;
-    }
-    void performImport();
-  };
-
   const onClickImport = async () => {
+    if (startImportInFlightRef.current || importSubmission.isInFlight()) return;
     if (importSelected.size === 0) {
       setPreviewError(t('hub.backup.importEmptySelection'));
       return;
     }
-    const trimmedProxy = importGlobalProxyUrl.trim();
-    if (proxyReconfigEnabled && trimmedProxy.length > 0) {
-      const cachedOk = proxyProbe.resultFor(trimmedProxy)?.ok === true;
-      if (!cachedOk) {
-        const result = await proxyProbe.probe(trimmedProxy);
-        if (!result?.ok) {
-          setConfirmProxyFailOpen(true);
-          return;
+    startImportInFlightRef.current = true;
+    try {
+      const trimmedProxy = importGlobalProxyUrl.trim();
+      if (proxyReconfigEnabled && trimmedProxy.length > 0) {
+        const cachedOk = proxyProbe.resultFor(trimmedProxy)?.ok === true;
+        if (!cachedOk) {
+          const result = await proxyProbe.probe(trimmedProxy);
+          if (!mountedRef.current) return;
+          if (!result?.ok) {
+            proxyFailConfirm.request(true);
+            return;
+          }
         }
       }
+      if (importMode === 'replace') {
+        replaceConfirm.request(true);
+        return;
+      }
+      await importSubmission.submit();
+    } finally {
+      startImportInFlightRef.current = false;
     }
-    continueImportAfterProxyCheck();
   };
 
   const activeProxyResult = proxyProbe.resultFor(importGlobalProxyUrl);
@@ -675,29 +701,34 @@ export function BackupImportCard({ onImported }: BackupImportCardProps) {
       </Dialog>
 
       <ConfirmDialog
-        open={confirmProxyFailOpen}
-        onOpenChange={setConfirmProxyFailOpen}
+        open={proxyFailConfirm.target !== null}
+        onOpenChange={(open) => {
+          if (!open) proxyFailConfirm.cancel();
+        }}
         title={t('hub.backup.proxy.confirmContinueTitle')}
         description={t('hub.backup.proxy.confirmContinueDesc', {
           error: proxyProbe.result?.error ?? 'Unknown error',
         })}
         confirmLabel={t('hub.backup.proxy.confirmContinueAction')}
         variant="danger"
-        loading={importing}
-        onConfirm={() => {
-          setConfirmProxyFailOpen(false);
-          continueImportAfterProxyCheck();
+        loading={importing || proxyFailConfirm.busy}
+        onConfirm={async () => {
+          await proxyFailConfirm.confirm();
         }}
       />
 
       <ConfirmDialog
-        open={confirmReplaceOpen}
-        onOpenChange={setConfirmReplaceOpen}
+        open={replaceConfirm.target !== null}
+        onOpenChange={(open) => {
+          if (!open) replaceConfirm.cancel();
+        }}
         title={t('hub.backup.confirmReplaceTitle')}
         description={t('hub.backup.confirmReplaceDesc')}
         variant="danger"
-        loading={importing}
-        onConfirm={() => performImport()}
+        loading={importing || replaceConfirm.busy}
+        onConfirm={async () => {
+          await replaceConfirm.confirm();
+        }}
       />
     </>
   );

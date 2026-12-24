@@ -1,6 +1,5 @@
+import { errorMessage } from '../../shared/error-message';
 import type { TwoFactorSetupResponse, TwoFactorStatus } from '@mg/shared/contracts';
-import { api } from '../../api';
-import { useRef, useState, type SubmitEvent } from 'react';
 import {
   Badge,
   Button,
@@ -8,15 +7,20 @@ import {
   FormField,
   Input,
   SecretInput,
+  useFormSubmission,
   useI18n,
   useToast,
 } from '@mg/ui';
 import { Copy, LogOut, ShieldCheck } from 'lucide-react';
-import { IngressQr } from '../network/IngressQr';
-import { errorMessage } from '../../shared/error-message';
+import { useState, type SubmitEvent } from 'react';
+import { api } from '../../api';
+import { copyText } from '../../shared/presentation';
 import { useAsyncResource } from '../../shared/use-async-resource';
+import { useConfirmAction } from '../../shared/use-confirm-action';
+import { IngressQr } from '../network/IngressQr';
 
 type PanelMode = 'idle' | 'setup' | 'disable' | 'regen';
+type TwoFactorAction = 'startSetup' | 'confirmSetup' | 'disable' | 'regen';
 
 export function TwoFactorSection({ onSignedOutAll }: { onSignedOutAll?: () => void }) {
   const { t } = useI18n();
@@ -27,91 +31,39 @@ export function TwoFactorSection({ onSignedOutAll }: { onSignedOutAll?: () => vo
   const [recoveryCodes, setRecoveryCodes] = useState<string[] | null>(null);
   const [currentPassword, setCurrentPassword] = useState('');
   const [code, setCode] = useState('');
-  const [submitting, setSubmitting] = useState(false);
-  const inFlightRef = useRef(false);
-  const [error, setError] = useState<string | null>(null);
-  const [logoutAllOpen, setLogoutAllOpen] = useState(false);
 
   useAsyncResource(() => api.auth.getTwoFactorStatus(), { onSuccess: setStatus });
 
-  const resetForm = () => {
-    setMode('idle');
-    setSetupData(null);
-    setCurrentPassword('');
-    setCode('');
-    setError(null);
-  };
-
-  const handleStartSetup = async (event: SubmitEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    if (inFlightRef.current) return;
-    inFlightRef.current = true;
-    setError(null);
-    setSubmitting(true);
-    try {
-      const res = await api.auth.setupTwoFactor(currentPassword);
-      setSetupData(res);
-      setCode('');
-    } catch (err) {
-      setError(errorMessage(err));
-    } finally {
-      inFlightRef.current = false;
-      setSubmitting(false);
-    }
-  };
-
-  const handleConfirmSetup = async (event: SubmitEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    if (inFlightRef.current) return;
-    inFlightRef.current = true;
-    setError(null);
-    setSubmitting(true);
-    try {
-      const res = await api.auth.confirmTwoFactor(code.trim());
-      setStatus({
-        ok: true,
-        enabled: true,
-        enabledAt: new Date().toISOString(),
-        remainingRecoveryCodes: res.remainingRecoveryCodes,
-      });
-      setRecoveryCodes(res.recoveryCodes);
-      resetForm();
-      toast.notify({ tone: 'success', title: t('hub.settings.twoFactor.enabledToast') });
-    } catch (err) {
-      setError(errorMessage(err));
-    } finally {
-      inFlightRef.current = false;
-      setSubmitting(false);
-    }
-  };
-
-  const handleDisable = async (event: SubmitEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    if (inFlightRef.current) return;
-    inFlightRef.current = true;
-    setError(null);
-    setSubmitting(true);
-    try {
-      await api.auth.disableTwoFactor(currentPassword, code.trim());
-      setStatus({ ok: true, enabled: false, enabledAt: null, remainingRecoveryCodes: 0 });
-      setRecoveryCodes(null);
-      resetForm();
-      toast.notify({ tone: 'success', title: t('hub.settings.twoFactor.disabledToast') });
-    } catch (err) {
-      setError(errorMessage(err));
-    } finally {
-      inFlightRef.current = false;
-      setSubmitting(false);
-    }
-  };
-
-  const handleRegen = async (event: SubmitEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    if (inFlightRef.current) return;
-    inFlightRef.current = true;
-    setError(null);
-    setSubmitting(true);
-    try {
+  const twoFactorForm = useFormSubmission<[TwoFactorAction], void>({
+    allowCleanSubmit: true,
+    onSubmit: async (action) => {
+      if (action === 'startSetup') {
+        const res = await api.auth.setupTwoFactor(currentPassword);
+        setSetupData(res);
+        setCode('');
+        return;
+      }
+      if (action === 'confirmSetup') {
+        const res = await api.auth.confirmTwoFactor(code.trim());
+        setStatus({
+          ok: true,
+          enabled: true,
+          enabledAt: new Date().toISOString(),
+          remainingRecoveryCodes: res.remainingRecoveryCodes,
+        });
+        setRecoveryCodes(res.recoveryCodes);
+        resetForm();
+        toast.notify({ tone: 'success', title: t('hub.settings.twoFactor.enabledToast') });
+        return;
+      }
+      if (action === 'disable') {
+        await api.auth.disableTwoFactor(currentPassword, code.trim());
+        setStatus({ ok: true, enabled: false, enabledAt: null, remainingRecoveryCodes: 0 });
+        setRecoveryCodes(null);
+        resetForm();
+        toast.notify({ tone: 'success', title: t('hub.settings.twoFactor.disabledToast') });
+        return;
+      }
       const res = await api.auth.regenerateRecoveryCodes(currentPassword, code.trim());
       setStatus((prev) =>
         prev ? { ...prev, remainingRecoveryCodes: res.remainingRecoveryCodes } : prev,
@@ -119,39 +71,44 @@ export function TwoFactorSection({ onSignedOutAll }: { onSignedOutAll?: () => vo
       setRecoveryCodes(res.recoveryCodes);
       resetForm();
       toast.notify({ tone: 'success', title: t('hub.settings.twoFactor.regenToast') });
-    } catch (err) {
-      setError(errorMessage(err));
-    } finally {
-      inFlightRef.current = false;
-      setSubmitting(false);
-    }
+    },
+    onError: errorMessage,
+  });
+
+  const submitting = twoFactorForm.submitting;
+  const error = twoFactorForm.error;
+
+  const resetForm = () => {
+    setMode('idle');
+    setSetupData(null);
+    setCurrentPassword('');
+    setCode('');
+    twoFactorForm.setError(null);
   };
 
-  const copyText = (text: string) => {
-    void navigator.clipboard?.writeText(text).then(() => {
-      toast.notify({ tone: 'success', title: t('common.action.copied') });
+  const submitAction = (event: SubmitEvent<HTMLFormElement>, action: TwoFactorAction) => {
+    event.preventDefault();
+    void twoFactorForm.submit(action);
+  };
+
+  const handleCopy = (text: string) => {
+    void copyText(text).then((ok) => {
+      if (ok) toast.notify({ tone: 'success', title: t('common.action.copied') });
     });
   };
 
-  const [logoutAllBusy, setLogoutAllBusy] = useState(false);
-  const logoutAllInFlightRef = useRef(false);
-
-  const confirmLogoutAll = async () => {
-    if (logoutAllInFlightRef.current) return;
-    logoutAllInFlightRef.current = true;
-    setLogoutAllBusy(true);
-    try {
+  const logoutAllConfirm = useConfirmAction<true>({
+    onConfirm: async () => {
       await api.auth.logoutAll();
-      setLogoutAllOpen(false);
       toast.notify({ tone: 'success', title: t('hub.settings.logoutAllDone') });
       onSignedOutAll?.();
-    } catch (err) {
-      toast.notify({ tone: 'error', title: errorMessage(err) });
-    } finally {
-      logoutAllInFlightRef.current = false;
-      setLogoutAllBusy(false);
-    }
-  };
+    },
+    onError: (err) => {
+      const msg = errorMessage(err);
+      toast.notify({ tone: 'error', title: msg });
+      return msg;
+    },
+  });
 
   return (
     <section className="flex flex-col gap-3 rounded-lg border border-border bg-surface p-4">
@@ -174,7 +131,7 @@ export function TwoFactorSection({ onSignedOutAll }: { onSignedOutAll?: () => vo
           size="sm"
           variant="outline"
           leadingIcon={<LogOut className="size-3.5" />}
-          onClick={() => setLogoutAllOpen(true)}
+          onClick={() => logoutAllConfirm.request(true)}
         >
           {t('hub.settings.logoutAll')}
         </Button>
@@ -210,7 +167,7 @@ export function TwoFactorSection({ onSignedOutAll }: { onSignedOutAll?: () => vo
               size="sm"
               variant="outline"
               leadingIcon={<Copy className="size-3.5" />}
-              onClick={() => copyText(recoveryCodes.join('\n'))}
+              onClick={() => handleCopy(recoveryCodes.join('\n'))}
             >
               {t('hub.settings.twoFactor.recoveryCopy')}
             </Button>
@@ -234,7 +191,7 @@ export function TwoFactorSection({ onSignedOutAll }: { onSignedOutAll?: () => vo
                 size="sm"
                 variant="outline"
                 onClick={() => {
-                  setError(null);
+                  twoFactorForm.setError(null);
                   setMode('regen');
                 }}
               >
@@ -245,7 +202,7 @@ export function TwoFactorSection({ onSignedOutAll }: { onSignedOutAll?: () => vo
                 size="sm"
                 variant="outline"
                 onClick={() => {
-                  setError(null);
+                  twoFactorForm.setError(null);
                   setMode('disable');
                 }}
               >
@@ -259,9 +216,7 @@ export function TwoFactorSection({ onSignedOutAll }: { onSignedOutAll?: () => vo
       {mode === 'setup' && !setupData ? (
         <form
           className="flex flex-col gap-3"
-          onSubmit={(event) => {
-            void handleStartSetup(event);
-          }}
+          onSubmit={(event) => submitAction(event, 'startSetup')}
         >
           <FormField label={t('hub.settings.currentPassword')} required>
             {({ id }) => (
@@ -300,9 +255,7 @@ export function TwoFactorSection({ onSignedOutAll }: { onSignedOutAll?: () => vo
       {mode === 'setup' && setupData ? (
         <form
           className="flex flex-col gap-3"
-          onSubmit={(event) => {
-            void handleConfirmSetup(event);
-          }}
+          onSubmit={(event) => submitAction(event, 'confirmSetup')}
         >
           <div className="flex flex-col items-start gap-3 sm:flex-row sm:items-center">
             <IngressQr value={setupData.otpauthUri} />
@@ -319,7 +272,7 @@ export function TwoFactorSection({ onSignedOutAll }: { onSignedOutAll?: () => vo
                   size="sm"
                   variant="outline"
                   leadingIcon={<Copy className="size-3.5" />}
-                  onClick={() => copyText(setupData.secret)}
+                  onClick={() => handleCopy(setupData.secret)}
                 >
                   {t('common.action.copy')}
                 </Button>
@@ -369,9 +322,7 @@ export function TwoFactorSection({ onSignedOutAll }: { onSignedOutAll?: () => vo
       {mode === 'disable' || mode === 'regen' ? (
         <form
           className="flex flex-col gap-3"
-          onSubmit={(event) => {
-            void (mode === 'disable' ? handleDisable(event) : handleRegen(event));
-          }}
+          onSubmit={(event) => submitAction(event, mode === 'disable' ? 'disable' : 'regen')}
         >
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <FormField label={t('hub.settings.currentPassword')} required>
@@ -436,16 +387,18 @@ export function TwoFactorSection({ onSignedOutAll }: { onSignedOutAll?: () => vo
       ) : null}
 
       <ConfirmDialog
-        open={logoutAllOpen}
+        open={logoutAllConfirm.target !== null}
         onOpenChange={(next) => {
-          if (!logoutAllBusy) setLogoutAllOpen(next);
+          if (!next) logoutAllConfirm.cancel();
         }}
-        loading={logoutAllBusy}
+        loading={logoutAllConfirm.busy}
         title={t('hub.settings.logoutAll')}
         description={t('hub.settings.logoutAllConfirm')}
         confirmLabel={t('common.action.confirm')}
         cancelLabel={t('common.action.cancel')}
-        onConfirm={() => confirmLogoutAll()}
+        onConfirm={async () => {
+          await logoutAllConfirm.confirm();
+        }}
       />
     </section>
   );

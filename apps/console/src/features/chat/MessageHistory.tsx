@@ -14,6 +14,7 @@ import {
   Checkbox,
   ConfirmDialog,
   DrawerPresence,
+  useFormSubmission,
   useI18n,
   useToast,
 } from '@mg/ui';
@@ -33,6 +34,8 @@ import {
 import { MessageFilterBar } from './MessageFilterBar';
 import { MessageDeliveryList } from './MessageDeliveryList';
 import { errorMessage } from '../../shared/error-message';
+import { useConfirmAction } from '../../shared/use-confirm-action';
+import { useKeyedAction } from '../../shared/use-keyed-action';
 
 type ErrorTitleKey =
   | 'gateway.error.loadFailed'
@@ -82,12 +85,8 @@ export function MessageHistory({ onImportAudit }: MessageHistoryProps) {
   const [selectedMailIds, setSelectedMailIds] = useState<Set<string>>(() => new Set());
   const [selectedTargetIds, setSelectedTargetIds] = useState<Set<string>>(() => new Set());
 
-  const [busyGroupKey, setBusyGroupKey] = useState<string | null>(null);
-  const [busyTargetId, setBusyTargetId] = useState<string | null>(null);
-  const [batchRedriving, setBatchRedriving] = useState(false);
-  const [batchMailRetrying, setBatchMailRetrying] = useState(false);
-  const [purgingMail, setPurgingMail] = useState(false);
-  const [purgeMailIds, setPurgeMailIds] = useState<string[] | null>(null);
+  const retryGroupAction = useKeyedAction<string>();
+  const redriveTargetAction = useKeyedAction<string>();
   const [detailKey, setDetailKey] = useState<string | null>(null);
 
   const channelName = useMemo(() => deliveryChannelNames(channels), [channels]);
@@ -198,51 +197,51 @@ export function MessageHistory({ onImportAudit }: MessageHistoryProps) {
   const handleRetryGroup = async (group: MessageDeliveryGroup) => {
     const failedJobs = group.deliveries.filter((job) => isRedrivableDelivery(job.status));
     if (failedJobs.length === 0 && !group.mail?.retryable) return;
-    setBusyGroupKey(group.key);
-    try {
-      if (failedJobs.length > 0) {
-        const res = await api.chat.redriveDeliveriesBatch({
-          ids: failedJobs.map((job) => job.id),
-        });
-        toast.notify({
-          tone: 'success',
-          title: t('gateway.deliveries.redrivenToast', { count: res.redrivenCount }),
-        });
-      } else if (group.mail) {
-        await api.mail.retryOutboxEntry(group.mail.id);
-        toast.notify({
-          tone: 'success',
-          title: t('collector.logs.outbox.retried', { count: 1 }),
-        });
+    await retryGroupAction.run(group.key, async () => {
+      try {
+        if (failedJobs.length > 0) {
+          const res = await api.chat.redriveDeliveriesBatch({
+            ids: failedJobs.map((job) => job.id),
+          });
+          toast.notify({
+            tone: 'success',
+            title: t('gateway.deliveries.redrivenToast', { count: res.redrivenCount }),
+          });
+        } else if (group.mail) {
+          await api.mail.retryOutboxEntry(group.mail.id);
+          toast.notify({
+            tone: 'success',
+            title: t('collector.logs.outbox.retried', { count: 1 }),
+          });
+        }
+        refreshDeliveries();
+      } catch (err) {
+        notifyError(
+          failedJobs.length > 0
+            ? 'gateway.error.requestFailed'
+            : 'collector.logs.outbox.retryFailed',
+          err,
+        );
       }
-      refreshDeliveries();
-    } catch (err) {
-      notifyError(
-        failedJobs.length > 0 ? 'gateway.error.requestFailed' : 'collector.logs.outbox.retryFailed',
-        err,
-      );
-    } finally {
-      setBusyGroupKey(null);
-    }
+    });
   };
 
   const handleRedriveTarget = async (id: string) => {
-    setBusyTargetId(id);
-    try {
-      await api.chat.redriveDelivery(id);
-      toast.notify({ tone: 'success', title: t('gateway.deliveries.redriveSingleToast') });
-      refreshDeliveries();
-    } catch (err) {
-      notifyError('gateway.error.requestFailed', err);
-    } finally {
-      setBusyTargetId(null);
-    }
+    await redriveTargetAction.run(id, async () => {
+      try {
+        await api.chat.redriveDelivery(id);
+        toast.notify({ tone: 'success', title: t('gateway.deliveries.redriveSingleToast') });
+        refreshDeliveries();
+      } catch (err) {
+        notifyError('gateway.error.requestFailed', err);
+      }
+    });
   };
 
-  const handleRetrySelectedTargets = async () => {
-    if (selectedTargetIds.size === 0) return;
-    setBatchRedriving(true);
-    try {
+  const batchRedriveAction = useFormSubmission<[], void>({
+    allowCleanSubmit: true,
+    onSubmit: async () => {
+      if (selectedTargetIds.size === 0) return;
       const res = await api.chat.redriveDeliveriesBatch({
         ids: Array.from(selectedTargetIds),
       });
@@ -252,12 +251,12 @@ export function MessageHistory({ onImportAudit }: MessageHistoryProps) {
       });
       setSelectedTargetIds(new Set());
       refreshDeliveries();
-    } catch (err) {
+    },
+    onError: (err) => {
       notifyError('gateway.error.requestFailed', err);
-    } finally {
-      setBatchRedriving(false);
-    }
-  };
+      return null;
+    },
+  });
 
   const items = data?.items ?? [];
   const detailGroup = detailKey
@@ -279,13 +278,13 @@ export function MessageHistory({ onImportAudit }: MessageHistoryProps) {
   const allMailSelected =
     mailEntries.length > 0 && mailEntries.every((entry) => selectedMailIds.has(entry.id));
 
-  const handleRetrySelectedMail = async () => {
-    if (retryableMailIds.length === 0) {
-      toast.notify({ tone: 'warning', title: t('collector.logs.outbox.retryNotAllowed') });
-      return;
-    }
-    setBatchMailRetrying(true);
-    try {
+  const batchMailRetryAction = useFormSubmission<[], void>({
+    allowCleanSubmit: true,
+    onSubmit: async () => {
+      if (retryableMailIds.length === 0) {
+        toast.notify({ tone: 'warning', title: t('collector.logs.outbox.retryNotAllowed') });
+        return;
+      }
       const result = await api.mail.retryOutbox({ ids: retryableMailIds });
       toast.notify({
         tone: 'success',
@@ -293,31 +292,28 @@ export function MessageHistory({ onImportAudit }: MessageHistoryProps) {
       });
       setSelectedMailIds(new Set());
       refreshDeliveries();
-    } catch (err) {
+    },
+    onError: (err) => {
       notifyError('collector.logs.outbox.retryFailed', err);
-    } finally {
-      setBatchMailRetrying(false);
-    }
-  };
+      return null;
+    },
+  });
 
-  const handlePurgeMail = async () => {
-    if (!purgeMailIds) return;
-    setPurgingMail(true);
-    try {
-      const result = await api.mail.purgeOutbox({ ids: purgeMailIds });
+  const purgeConfirm = useConfirmAction<string[]>({
+    onConfirm: async (ids) => {
+      const result = await api.mail.purgeOutbox({ ids });
       toast.notify({
         tone: 'success',
         title: t('collector.logs.outbox.purged', { count: result.purgedCount }),
       });
-      setPurgeMailIds(null);
       setSelectedMailIds(new Set());
       refreshDeliveries();
-    } catch (err) {
+    },
+    onError: (err) => {
       notifyError('collector.logs.outbox.purgeFailed', err);
-    } finally {
-      setPurgingMail(false);
-    }
-  };
+      return errorMessage(err);
+    },
+  });
 
   const toggleExpand = (key: string) => {
     setExpandedKeys((prev) => {
@@ -379,20 +375,20 @@ export function MessageHistory({ onImportAudit }: MessageHistoryProps) {
                   purgeableMailCount={purgeableMailIds.length}
                   allMailSelected={allMailSelected}
                   selectedTargetCount={selectedTargetIds.size}
-                  batchMailRetrying={batchMailRetrying}
-                  batchRedriving={batchRedriving}
-                  purgingMail={purgingMail}
+                  batchMailRetrying={batchMailRetryAction.submitting}
+                  batchRedriving={batchRedriveAction.submitting}
+                  purgingMail={purgeConfirm.busy}
                   onSelectAllMail={(checked) =>
                     setSelectedMailIds(
                       checked ? new Set(mailEntries.map((entry) => entry.id)) : new Set(),
                     )
                   }
                   onRetrySelectedMail={() => {
-                    void handleRetrySelectedMail();
+                    void batchMailRetryAction.submit();
                   }}
-                  onPurgeSelectedMail={() => setPurgeMailIds(purgeableMailIds)}
+                  onPurgeSelectedMail={() => purgeConfirm.request(purgeableMailIds)}
                   onRetrySelectedTargets={() => {
-                    void handleRetrySelectedTargets();
+                    void batchRedriveAction.submit();
                   }}
                 />
               </div>
@@ -420,8 +416,8 @@ export function MessageHistory({ onImportAudit }: MessageHistoryProps) {
           batchMode={batchMode}
           selectedMailIds={selectedMailIds}
           selectedTargetIds={selectedTargetIds}
-          busyGroupKey={busyGroupKey}
-          busyTargetId={busyTargetId}
+          busyGroupKeys={retryGroupAction.pending}
+          busyTargetIds={redriveTargetAction.pending}
           channelName={channelName}
           onToggleExpand={toggleExpand}
           onToggleMail={toggleMailSelect}
@@ -463,18 +459,20 @@ export function MessageHistory({ onImportAudit }: MessageHistoryProps) {
       </DrawerPresence>
 
       <ConfirmDialog
-        open={purgeMailIds !== null}
+        open={purgeConfirm.target !== null}
         onOpenChange={(open) => {
-          if (!open) setPurgeMailIds(null);
+          if (!open) purgeConfirm.cancel();
         }}
         title={t('collector.logs.outbox.purgeConfirmTitle')}
         description={t('collector.logs.outbox.purgeConfirmDesc', {
-          count: purgeMailIds?.length ?? 0,
+          count: purgeConfirm.target?.length ?? 0,
         })}
         confirmLabel={t('collector.logs.outbox.purge')}
         variant="danger"
-        loading={purgingMail}
-        onConfirm={handlePurgeMail}
+        loading={purgeConfirm.busy}
+        onConfirm={async () => {
+          await purgeConfirm.confirm();
+        }}
       />
     </div>
   );

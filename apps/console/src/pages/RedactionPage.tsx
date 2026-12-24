@@ -1,6 +1,7 @@
+import { errorMessage } from '../shared/error-message';
 import type { RedactionCategory, RedactionRule, RedactionTestResult } from '@mg/shared/contracts';
 import { api } from '../api';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   DrawerPresence,
   AutoHeight,
@@ -21,9 +22,9 @@ import { ListPresence, ListItem } from '@mg/ui';
 import { placeholderSegments } from '../shared/presentation';
 import { RedactionRuleDrawer } from '../features/redaction/RedactionRuleDrawer';
 import { GuardCard } from '../features/guard/GuardCardView';
-import { errorMessage } from '../shared/error-message';
 import { useAsyncResource } from '../shared/use-async-resource';
 import { useConfirmAction } from '../shared/use-confirm-action';
+import { useKeyedAction } from '../shared/use-keyed-action';
 
 const CATEGORIES: ReadonlyArray<RedactionCategory> = ['gitleaks', 'cn_privacy', 'custom'];
 
@@ -31,7 +32,7 @@ export function RedactionPage({ embedded = false }: { embedded?: boolean } = {})
   const { t } = useI18n();
   const toast = useToast();
   const [rules, setRules] = useState<RedactionRule[]>([]);
-  const [busyId, setBusyId] = useState<string | null>(null);
+  const ruleAction = useKeyedAction<string>();
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [editing, setEditing] = useState<RedactionRule | null>(null);
 
@@ -84,38 +85,29 @@ export function RedactionPage({ embedded = false }: { embedded?: boolean } = {})
     };
   }, [sample, t]);
 
-  const ruleBusyRef = useRef(new Set<string>());
-
   const toggleRule = async (rule: RedactionRule, enabled: boolean) => {
-    if (ruleBusyRef.current.has(rule.id) || enabled === rule.enabled) return;
-    ruleBusyRef.current.add(rule.id);
-    setBusyId(rule.id);
-    try {
-      const response = await api.redaction.updateRule(rule.id, { enabled });
-      setRules((prev) => prev.map((row) => (row.id === rule.id ? response.rule : row)));
-      toast.notify({ tone: 'success', title: t('hub.redaction.toggleToast') });
-    } catch (err) {
-      toast.notify({ tone: 'error', title: errorMessage(err) });
-    } finally {
-      ruleBusyRef.current.delete(rule.id);
-      setBusyId(null);
-    }
+    if (enabled === rule.enabled) return;
+    await ruleAction.run(rule.id, async () => {
+      try {
+        const response = await api.redaction.updateRule(rule.id, { enabled });
+        setRules((prev) => prev.map((row) => (row.id === rule.id ? response.rule : row)));
+        toast.notify({ tone: 'success', title: t('hub.redaction.toggleToast') });
+      } catch (err) {
+        toast.notify({ tone: 'error', title: errorMessage(err) });
+      }
+    });
   };
 
   const deleteRule = async (rule: RedactionRule) => {
-    if (ruleBusyRef.current.has(rule.id)) return;
-    ruleBusyRef.current.add(rule.id);
-    setBusyId(rule.id);
-    try {
-      await api.redaction.deleteRule(rule.id);
-      setRules((prev) => prev.filter((row) => row.id !== rule.id));
-      toast.notify({ tone: 'success', title: t('hub.redaction.deletedToast') });
-    } catch (err) {
-      toast.notify({ tone: 'error', title: errorMessage(err) });
-    } finally {
-      ruleBusyRef.current.delete(rule.id);
-      setBusyId(null);
-    }
+    await ruleAction.run(rule.id, async () => {
+      try {
+        await api.redaction.deleteRule(rule.id);
+        setRules((prev) => prev.filter((row) => row.id !== rule.id));
+        toast.notify({ tone: 'success', title: t('hub.redaction.deletedToast') });
+      } catch (err) {
+        toast.notify({ tone: 'error', title: errorMessage(err) });
+      }
+    });
   };
 
   const deleteConfirm = useConfirmAction<RedactionRule>({
@@ -190,7 +182,7 @@ export function RedactionPage({ embedded = false }: { embedded?: boolean } = {})
                     <div className="flex shrink-0 items-center gap-1">
                       <Switch
                         checked={rule.enabled}
-                        disabled={busyId === rule.id}
+                        disabled={ruleAction.isPending(rule.id)}
                         onCheckedChange={(checked) => {
                           void toggleRule(rule, checked);
                         }}
@@ -211,7 +203,7 @@ export function RedactionPage({ embedded = false }: { embedded?: boolean } = {})
                           <Button
                             size="sm"
                             variant="ghost"
-                            disabled={busyId === rule.id}
+                            disabled={ruleAction.isPending(rule.id)}
                             onClick={() => setDeleting(rule)}
                           >
                             {t('common.action.delete')}

@@ -81,8 +81,8 @@ describe('embedded RedactionPage and merged BotDestinationsPanel', () => {
             },
           ]}
           loading={false}
-          busyDestId={null}
-          testingDestId={null}
+          busyDestIds={new Set()}
+          testingDestIds={new Set()}
           onRefresh={async () => {}}
           onEditProvider={() => {}}
           onBindProvider={() => {}}

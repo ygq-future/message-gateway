@@ -1,3 +1,4 @@
+import { deliveryStatusTone, formatTimestamp, isRedrivableDelivery } from '../../api';
 import type {
   AiPatch,
   AiPipelineStatus,
@@ -7,7 +8,6 @@ import type {
   MessageDeliveryGroup,
   OutboxEntry,
 } from '@mg/shared/contracts';
-import { deliveryStatusTone, formatTimestamp, isRedrivableDelivery } from '../../api';
 import type { ReactNode } from 'react';
 import {
   Badge,
@@ -485,7 +485,8 @@ export interface AuditDetailContentProps {
   gatewayDeliveries: ReadonlyArray<GatewayDeliveryStatusItem>;
   revealOriginal: boolean;
   onToggleReveal: () => void;
-  retryingId: string | null;
+  retryingId?: string | null;
+  retryingIds?: ReadonlySet<string>;
   mailBusy: 'retry' | 'purge' | null;
   onRetryTarget: (target: DetailTarget) => void;
   onRetryMail: () => void;
@@ -502,6 +503,7 @@ export function AuditDetailContent({
   revealOriginal,
   onToggleReveal,
   retryingId,
+  retryingIds,
   mailBusy,
   onRetryTarget,
   onRetryMail,
@@ -618,7 +620,7 @@ export function AuditDetailContent({
               <TargetRow
                 key={target.id}
                 target={target}
-                retrying={retryingId === target.id}
+                retrying={Boolean(retryingIds?.has(target.id) || retryingId === target.id)}
                 onRetry={() => onRetryTarget(target)}
               />
             ))}

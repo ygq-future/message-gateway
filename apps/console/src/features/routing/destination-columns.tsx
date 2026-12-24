@@ -3,8 +3,8 @@ import { Badge, Button, Switch, type TableColumn, useI18n } from '@mg/ui';
 import { Pencil, Send, Trash2 } from 'lucide-react';
 import { TARGET_TYPE_KEYS, PROVIDER_TYPE_KEYS } from './model';
 export function useDestinationColumns({
-  busyId,
-  testingId,
+  busyIds,
+  testingIds,
   toggleEnabled,
   testPush,
   openGroupEditor,
@@ -12,8 +12,8 @@ export function useDestinationColumns({
   setRenameValue,
   setDeleting,
 }: {
-  busyId: string | null;
-  testingId: string | null;
+  busyIds: ReadonlySet<string>;
+  testingIds: ReadonlySet<string>;
   toggleEnabled: (d: ChannelAliasSummary, v: boolean) => Promise<void>;
   testPush: (d: ChannelAliasSummary) => Promise<void>;
   openGroupEditor: (d: ChannelAliasSummary) => void;
@@ -75,7 +75,7 @@ export function useDestinationColumns({
       cell: (row) => (
         <Switch
           checked={row.enabled}
-          disabled={busyId === row.id}
+          disabled={Boolean(row.id && busyIds.has(row.id))}
           onCheckedChange={(checked) => {
             void toggleEnabled(row, checked);
           }}
@@ -96,7 +96,7 @@ export function useDestinationColumns({
               variant="ghost"
               aria-label={`${t('hub.dest.action.test')} · ${row.displayName}`}
               title={t('hub.dest.action.test')}
-              loading={testingId === row.id}
+              loading={Boolean(row.id && testingIds.has(row.id))}
               leadingIcon={<Send className="size-3.5" />}
               onClick={() => {
                 void testPush(row);
@@ -161,7 +161,7 @@ export function useDestinationColumns({
       cell: (row) => (
         <Switch
           checked={row.enabled}
-          disabled={busyId === row.id}
+          disabled={Boolean(row.id && busyIds.has(row.id))}
           onCheckedChange={(checked) => {
             void toggleEnabled(row, checked);
           }}
@@ -181,7 +181,7 @@ export function useDestinationColumns({
             variant="ghost"
             aria-label={`${t('hub.dest.action.test')} · ${row.displayName}`}
             title={t('hub.dest.action.test')}
-            loading={testingId === row.id}
+            loading={Boolean(row.id && testingIds.has(row.id))}
             leadingIcon={<Send className="size-3.5" />}
             onClick={() => {
               void testPush(row);

@@ -1,3 +1,4 @@
+import { errorMessage } from '../shared/error-message';
 import type { ChannelAliasSummary, ProviderAccount, PushProviderType } from '@mg/shared/contracts';
 import {
   Badge,
@@ -15,16 +16,16 @@ import {
   useToast,
 } from '@mg/ui';
 import { Plus, RefreshCw, Users } from 'lucide-react';
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { api } from '../api';
 import { ProviderAccountDrawer } from '../features/chat/ProviderAccountDrawer';
 import { BotDestinationsPanel } from '../features/destination/BotDestinationsPanel';
 import { DestinationQuickWizard } from '../features/destination/DestinationQuickWizard';
 import { useDestinationColumns } from '../features/routing/destination-columns';
 import { buildDestinationOptions } from '../features/routing/selection';
-import { errorMessage } from '../shared/error-message';
 import { useAsyncResource } from '../shared/use-async-resource';
 import { useConfirmAction } from '../shared/use-confirm-action';
+import { useKeyedAction } from '../shared/use-keyed-action';
 
 const RENAME_FORM_ID = 'destination-rename-form';
 const GROUP_FORM_ID = 'destination-group-form';
@@ -46,8 +47,8 @@ export function DestinationsPage() {
   const [providerDrawerOpen, setProviderDrawerOpen] = useState(false);
   const [providerDrawerType, setProviderDrawerType] = useState<PushProviderType>('telegram');
   const [editingProvider, setEditingProvider] = useState<ProviderAccount | null>(null);
-  const [testingId, setTestingId] = useState<string | null>(null);
-  const [busyId, setBusyId] = useState<string | null>(null);
+  const testAction = useKeyedAction<string>();
+  const toggleAction = useKeyedAction<string>();
 
   const [renameTarget, setRenameTarget] = useState<ChannelAliasSummary | null>(null);
   const [renameValue, setRenameValue] = useState('');
@@ -177,54 +178,50 @@ export function DestinationsPage() {
   });
 
   const testPush = async (dest: ChannelAliasSummary) => {
-    if (!dest.id) return;
-    setTestingId(dest.id);
-    try {
-      const res = await api.chat.testDestination(dest.id, {
-        title: 'Message Gateway Test',
-        content: `Test notification for ${dest.displayName}`,
-      });
-      if (res.ok) {
-        toast.notify({
-          tone: 'success',
-          title: t('hub.dest.testSuccess', {
-            name: dest.displayName,
-            latencyMs: res.latencyMs ?? 0,
-          }),
+    const destId = dest.id;
+    if (!destId) return;
+    await testAction.run(destId, async () => {
+      try {
+        const res = await api.chat.testDestination(destId, {
+          title: 'Message Gateway Test',
+          content: `Test notification for ${dest.displayName}`,
         });
-      } else {
+        if (res.ok) {
+          toast.notify({
+            tone: 'success',
+            title: t('hub.dest.testSuccess', {
+              name: dest.displayName,
+              latencyMs: res.latencyMs ?? 0,
+            }),
+          });
+        } else {
+          toast.notify({
+            tone: 'error',
+            title: t('hub.dest.testFailed', { error: res.error ?? 'Failed' }),
+          });
+        }
+      } catch (err) {
         toast.notify({
           tone: 'error',
-          title: t('hub.dest.testFailed', { error: res.error ?? 'Failed' }),
+          title: t('hub.dest.testFailed', { error: errorMessage(err) }),
         });
       }
-    } catch (err) {
-      toast.notify({
-        tone: 'error',
-        title: t('hub.dest.testFailed', { error: errorMessage(err) }),
-      });
-    } finally {
-      setTestingId(null);
-    }
+    });
   };
 
-  const toggleInFlightRef = useRef(new Set<string>());
-
   const toggleEnabled = async (dest: ChannelAliasSummary, enabled: boolean) => {
-    if (!dest.id || toggleInFlightRef.current.has(dest.id) || enabled === dest.enabled) return;
-    toggleInFlightRef.current.add(dest.id);
-    setBusyId(dest.id);
-    try {
-      const fn =
-        dest.kind === 'group' ? api.chat.updateDestinationGroup : api.chat.updateDestination;
-      await fn(dest.id, { enabled });
-      await loadAll();
-    } catch (err) {
-      toast.notify({ tone: 'error', title: errorMessage(err) });
-    } finally {
-      toggleInFlightRef.current.delete(dest.id);
-      setBusyId(null);
-    }
+    const destId = dest.id;
+    if (!destId || enabled === dest.enabled) return;
+    await toggleAction.run(destId, async () => {
+      try {
+        const fn =
+          dest.kind === 'group' ? api.chat.updateDestinationGroup : api.chat.updateDestination;
+        await fn(destId, { enabled });
+        await loadAll();
+      } catch (err) {
+        toast.notify({ tone: 'error', title: errorMessage(err) });
+      }
+    });
   };
 
   const openGroupEditor = (group: ChannelAliasSummary | null) => {
@@ -255,8 +252,8 @@ export function DestinationsPage() {
   };
 
   const { groupColumns } = useDestinationColumns({
-    busyId,
-    testingId,
+    busyIds: toggleAction.pending,
+    testingIds: testAction.pending,
     toggleEnabled,
     testPush,
     openGroupEditor,
@@ -349,8 +346,8 @@ export function DestinationsPage() {
                 providers={providers}
                 destinations={destinations}
                 loading={loading}
-                busyDestId={busyId}
-                testingDestId={testingId}
+                busyDestIds={toggleAction.pending}
+                testingDestIds={testAction.pending}
                 onRefresh={loadAll}
                 onEditProvider={(account) => {
                   setEditingProvider(account);

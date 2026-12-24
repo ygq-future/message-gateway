@@ -1,6 +1,7 @@
+import { errorMessage } from '../shared/error-message';
 import type { AiPolicy, AiProviderAdmin, AiProviderTestResult } from '@mg/shared/contracts';
 import { api, formatTimestamp } from '../api';
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useState } from 'react';
 import {
   DrawerPresence,
   Badge,
@@ -12,6 +13,7 @@ import {
   Skeleton,
   Switch,
   Tabs,
+  useFormSubmission,
   useI18n,
   useToast,
   type TableColumn,
@@ -26,9 +28,9 @@ import { AiFailureHistoryPanel } from '../features/ai/AiFailureHistory';
 import { AiAffectedRulesBanner, AiMasterSwitchCard } from '../features/ai/AiOverviewCards';
 import { SystemOnePanel } from '../features/ai/SystemOnePanel';
 import type { TranslateFn } from '@mg/ui';
-import { errorMessage } from '../shared/error-message';
 import { useAsyncResource } from '../shared/use-async-resource';
 import { useConfirmAction } from '../shared/use-confirm-action';
+import { useKeyedAction } from '../shared/use-keyed-action';
 
 const EXPECTED_JSON = `{
   "shouldNotify": true,
@@ -70,10 +72,8 @@ export function AiPage() {
   const [activeTab, setActiveTab] = useState<string>('nodes');
   const [providers, setProviders] = useState<AiProviderAdmin[]>([]);
   const [masterEnabled, setMasterEnabled] = useState(false);
-  const [switching, setSwitching] = useState(false);
-  const [busyId, setBusyId] = useState<string | null>(null);
-  const [testingId, setTestingId] = useState<string | null>(null);
-  const [testingAll, setTestingAll] = useState(false);
+  const toggleProviderAction = useKeyedAction<string>();
+  const testProviderAction = useKeyedAction<string>();
   const [diagnostic, setDiagnostic] = useState<{
     provider: AiProviderAdmin;
     result: AiProviderTestResult;
@@ -126,75 +126,70 @@ export function AiPage() {
   });
   const setDeleting = deleteConfirm.request;
 
-  const masterInFlightRef = useRef(false);
-  const providerBusyRef = useRef(new Set<string>());
-
-  const toggleMaster = async (enabled: boolean) => {
-    if (masterInFlightRef.current || enabled === masterEnabled) return;
-    masterInFlightRef.current = true;
-    setSwitching(true);
-    try {
+  const masterAction = useFormSubmission<[boolean], void>({
+    allowCleanSubmit: true,
+    onSubmit: async (enabled) => {
+      if (enabled === masterEnabled) return;
       const response = await api.ai.updateSettings(enabled);
       setMasterEnabled(response.enabled);
       await refreshReadiness();
       toast.notify({ tone: 'success', title: t('hub.ai.masterUpdated') });
-    } catch (err) {
+    },
+    onError: (err) => {
       toast.notify({ tone: 'error', title: errorMessage(err) });
-    } finally {
-      masterInFlightRef.current = false;
-      setSwitching(false);
-    }
-  };
+      return null;
+    },
+  });
+  const switching = masterAction.submitting;
+  const toggleMaster = masterAction.submit;
 
   const toggleProvider = async (provider: AiProviderAdmin, enabled: boolean) => {
-    if (providerBusyRef.current.has(provider.id) || enabled === provider.enabled) return;
-    providerBusyRef.current.add(provider.id);
-    setBusyId(provider.id);
-    try {
-      const response = await api.ai.updateProvider(provider.id, { enabled });
-      setProviders((prev) => prev.map((row) => (row.id === provider.id ? response.provider : row)));
-      await refreshReadiness();
-      toast.notify({ tone: 'success', title: t('hub.ai.savedToast') });
-    } catch (err) {
-      toast.notify({ tone: 'error', title: errorMessage(err) });
-    } finally {
-      providerBusyRef.current.delete(provider.id);
-      setBusyId(null);
-    }
+    if (enabled === provider.enabled) return;
+    await toggleProviderAction.run(provider.id, async () => {
+      try {
+        const response = await api.ai.updateProvider(provider.id, { enabled });
+        setProviders((prev) =>
+          prev.map((row) => (row.id === provider.id ? response.provider : row)),
+        );
+        await refreshReadiness();
+        toast.notify({ tone: 'success', title: t('hub.ai.savedToast') });
+      } catch (err) {
+        toast.notify({ tone: 'error', title: errorMessage(err) });
+      }
+    });
   };
 
   const testProvider = async (provider: AiProviderAdmin) => {
-    setTestingId(provider.id);
-    try {
-      const result = await api.ai.testProvider(provider.id);
-      if (result.provider) {
-        const updated = result.provider;
-        setProviders((prev) => prev.map((row) => (row.id === provider.id ? updated : row)));
-      } else {
-        loadProviders();
+    await testProviderAction.run(provider.id, async () => {
+      try {
+        const result = await api.ai.testProvider(provider.id);
+        if (result.provider) {
+          const updated = result.provider;
+          setProviders((prev) => prev.map((row) => (row.id === provider.id ? updated : row)));
+        } else {
+          loadProviders();
+        }
+        await refreshReadiness();
+        setDiagnostic({ provider: result.provider ?? provider, result });
+        const failureMessage =
+          result.code === PROXY_UNAVAILABLE_CODE
+            ? t('hub.ai.proxyUnavailable')
+            : (result.error ?? result.status);
+        toast.notify({
+          tone: result.ok ? 'success' : 'error',
+          title: result.ok
+            ? t('hub.ai.testOk', { latencyMs: result.latencyMs })
+            : t('hub.ai.testFailed', { message: failureMessage }),
+        });
+      } catch (err) {
+        toast.notify({ tone: 'error', title: errorMessage(err) });
       }
-      await refreshReadiness();
-      setDiagnostic({ provider: result.provider ?? provider, result });
-      const failureMessage =
-        result.code === PROXY_UNAVAILABLE_CODE
-          ? t('hub.ai.proxyUnavailable')
-          : (result.error ?? result.status);
-      toast.notify({
-        tone: result.ok ? 'success' : 'error',
-        title: result.ok
-          ? t('hub.ai.testOk', { latencyMs: result.latencyMs })
-          : t('hub.ai.testFailed', { message: failureMessage }),
-      });
-    } catch (err) {
-      toast.notify({ tone: 'error', title: errorMessage(err) });
-    } finally {
-      setTestingId(null);
-    }
+    });
   };
 
-  const testAll = async () => {
-    setTestingAll(true);
-    try {
+  const testAllAction = useFormSubmission<[], void>({
+    allowCleanSubmit: true,
+    onSubmit: async () => {
       const response = await api.ai.testAllProviders();
       setProviders(response.providers);
       await refreshReadiness();
@@ -202,12 +197,14 @@ export function AiPage() {
         tone: 'info',
         title: t('hub.ai.testAllDone', { tested: response.results.length }),
       });
-    } catch (err) {
+    },
+    onError: (err) => {
       toast.notify({ tone: 'error', title: errorMessage(err) });
-    } finally {
-      setTestingAll(false);
-    }
-  };
+      return null;
+    },
+  });
+  const testingAll = testAllAction.submitting;
+  const testAll = testAllAction.submit;
 
   const policyCustomizedCount =
     policy && policyDefaults ? customizedPolicySections(policy, policyDefaults).length : 0;
@@ -311,7 +308,7 @@ export function AiPage() {
       cell: (provider) => (
         <Switch
           checked={provider.enabled}
-          disabled={busyId === provider.id}
+          disabled={toggleProviderAction.isPending(provider.id)}
           onCheckedChange={(checked) => {
             void toggleProvider(provider, checked);
           }}
@@ -328,12 +325,12 @@ export function AiPage() {
           <Button
             size="sm"
             variant="outline"
-            loading={testingId === provider.id}
+            loading={testProviderAction.isPending(provider.id)}
             onClick={() => {
               void testProvider(provider);
             }}
           >
-            {testingId === provider.id ? t('hub.ai.testing') : t('hub.ai.test')}
+            {testProviderAction.isPending(provider.id) ? t('hub.ai.testing') : t('hub.ai.test')}
           </Button>
           <Button
             size="icon"

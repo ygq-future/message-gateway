@@ -1,14 +1,14 @@
+import {
+  formatTimestamp,
+  deliveryStatusTone,
+  formatTimestamp as formatShortTimestamp,
+} from '../../api';
 import type {
   AiPipelineStatus,
   AuditListItem,
   DeliveryJob,
   MessageDeliveryGroup,
 } from '@mg/shared/contracts';
-import {
-  formatTimestamp,
-  deliveryStatusTone,
-  formatTimestamp as formatShortTimestamp,
-} from '../../api';
 import { Badge, Button, Checkbox, EmptyState, Skeleton, useI18n, type BadgeTone } from '@mg/ui';
 import { ChevronRight, Eye, RotateCcw } from 'lucide-react';
 import {
@@ -264,7 +264,8 @@ interface FailedTargetsProps {
   jobs: DeliveryJob[];
   channelName: (job: DeliveryJob) => string;
   selectedTargetIds: ReadonlySet<string>;
-  busyTargetId: string | null;
+  busyTargetId?: string | null;
+  busyTargetIds?: ReadonlySet<string>;
   onToggleTarget: (id: string, checked: boolean) => void;
   onRedriveTarget: (id: string) => void;
 }
@@ -274,6 +275,7 @@ export function FailedTargets({
   channelName,
   selectedTargetIds,
   busyTargetId,
+  busyTargetIds,
   onToggleTarget,
   onRedriveTarget,
 }: FailedTargetsProps) {
@@ -321,7 +323,7 @@ export function FailedTargets({
           <Button
             size="sm"
             variant="outline"
-            loading={busyTargetId === job.id}
+            loading={Boolean(busyTargetIds?.has(job.id) || busyTargetId === job.id)}
             leadingIcon={<RotateCcw className="size-3.5" />}
             onClick={() => onRedriveTarget(job.id)}
           >
@@ -340,8 +342,10 @@ export interface MessageDeliveryListProps {
   batchMode: boolean;
   selectedMailIds: ReadonlySet<string>;
   selectedTargetIds: ReadonlySet<string>;
-  busyGroupKey: string | null;
-  busyTargetId: string | null;
+  busyGroupKey?: string | null;
+  busyGroupKeys?: ReadonlySet<string>;
+  busyTargetId?: string | null;
+  busyTargetIds?: ReadonlySet<string>;
   channelName: (job: DeliveryJob) => string;
   onToggleExpand: (key: string) => void;
   onToggleMail: (id: string, checked: boolean) => void;
@@ -359,7 +363,9 @@ export function MessageDeliveryList({
   selectedMailIds,
   selectedTargetIds,
   busyGroupKey,
+  busyGroupKeys,
   busyTargetId,
+  busyTargetIds,
   channelName,
   onToggleExpand,
   onToggleMail,
@@ -397,7 +403,7 @@ export function MessageDeliveryList({
       <Button
         size="sm"
         variant="outline"
-        loading={busyGroupKey === group.key}
+        loading={Boolean(busyGroupKeys?.has(group.key) || busyGroupKey === group.key)}
         leadingIcon={<RotateCcw className="size-3.5" />}
         onClick={() => onRetryGroup(group)}
       >
@@ -610,6 +616,7 @@ export function MessageDeliveryList({
                               channelName={channelName}
                               selectedTargetIds={selectedTargetIds}
                               busyTargetId={busyTargetId}
+                              busyTargetIds={busyTargetIds}
                               onToggleTarget={onToggleTarget}
                               onRedriveTarget={onRedriveTarget}
                             />

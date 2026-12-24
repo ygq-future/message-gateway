@@ -1,3 +1,4 @@
+import { errorMessage } from '../shared/error-message';
 import type { GatewaySettings, HubSettings, ProxyHealthSnapshot } from '@mg/shared/contracts';
 import { DEFAULT_MESSAGE_RETENTION_DAYS, MESSAGE_RETENTION_OPTIONS } from '@mg/shared/contracts';
 import {
@@ -8,11 +9,12 @@ import {
   Skeleton,
   Tabs,
   ThemeToggle,
+  useFormSubmission,
   useI18n,
   useToast,
 } from '@mg/ui';
 import { FlaskConical, Palette, ShieldCheck } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { api } from '../api';
 import { useServerEvent } from '../api/events-context';
 import { BackupSettings } from '../features/backup/BackupSettings';
@@ -22,7 +24,6 @@ import { GatewaySettingsSection } from '../features/settings/GatewaySettingsSect
 import { GlobalProxySection } from '../features/settings/GlobalProxySection';
 import { PasswordSection } from '../features/settings/PasswordSection';
 import { MailDedupSettings } from '../features/source/MailDedupSettings';
-import { errorMessage } from '../shared/error-message';
 import { useAsyncResource } from '../shared/use-async-resource';
 import { RedactionPage } from './RedactionPage';
 import { isSettingsTab, writeCachedSettingsTab, type SettingsTab } from './settings-tabs';
@@ -49,9 +50,6 @@ export function SettingsPage({
     else setUncontrolledTab(value);
   };
 
-  const [retentionSaving, setRetentionSaving] = useState(false);
-  const retentionInFlightRef = useRef(false);
-
   const hubResource = useAsyncResource<HubSettings>(() => api.settings.get());
   const proxyStatusResource = useAsyncResource<ProxyHealthSnapshot | null>(() =>
     api.network.getProxyStatus().catch(() => null),
@@ -76,24 +74,24 @@ export function SettingsPage({
 
   const settings = hubResource.data ?? null;
 
-  const changeRetention = async (
-    update: Pick<Parameters<typeof api.settings.update>[0], 'messageRetentionDays'>,
-  ) => {
-    if (!settings || retentionInFlightRef.current) return;
-    if (update.messageRetentionDays === settings.messageRetentionDays) return;
-    retentionInFlightRef.current = true;
-    setRetentionSaving(true);
-    try {
+  const retentionForm = useFormSubmission<
+    [Pick<Parameters<typeof api.settings.update>[0], 'messageRetentionDays'>],
+    void
+  >({
+    allowCleanSubmit: true,
+    onSubmit: async (update) => {
+      if (!settings || update.messageRetentionDays === settings.messageRetentionDays) return;
       const response = await api.settings.update(update);
       hubResource.setData(response);
       toast.notify({ tone: 'success', title: t('hub.settings.retentionSaved') });
-    } catch (err) {
+    },
+    onError: (err) => {
       toast.notify({ tone: 'error', title: errorMessage(err) });
-    } finally {
-      retentionInFlightRef.current = false;
-      setRetentionSaving(false);
-    }
-  };
+      return null;
+    },
+  });
+  const retentionSaving = retentionForm.submitting;
+  const changeRetention = retentionForm.submit;
 
   if (hubResource.loading) {
     return (

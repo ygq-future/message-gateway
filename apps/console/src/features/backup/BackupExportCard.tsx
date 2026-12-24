@@ -12,11 +12,12 @@ import {
   FormField,
   SecretInput,
   Skeleton,
+  useFormSubmission,
   useI18n,
   useToast,
 } from '@mg/ui';
 import { Download } from 'lucide-react';
-import { useMemo, useRef, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { api } from '../../api';
 import { errorMessage } from '../../shared/error-message';
 import { groupItems } from './backup-envelope';
@@ -33,9 +34,6 @@ export function BackupExportCard({ summary, loading }: BackupExportCardProps) {
     () => new Set(DEFAULT_EXPORT_SECTION_IDS),
   );
   const [passphrase, setPassphrase] = useState('');
-  const [exporting, setExporting] = useState(false);
-  const exportInFlightRef = useRef(false);
-  const [error, setError] = useState<string | null>(null);
 
   const exportGroups = useMemo(() => groupItems(summary), [summary]);
   const passphraseChecks = useMemo(() => getBackupPassphraseChecks(passphrase), [passphrase]);
@@ -46,30 +44,17 @@ export function BackupExportCard({ summary, loading }: BackupExportCardProps) {
     passphraseChecks.digit &&
     passphraseChecks.symbol;
 
-  const toggle = (id: BackupSectionId, checked: boolean) => {
-    setSelected((prev) => {
-      const next = new Set(prev);
-      if (checked) next.add(id);
-      else next.delete(id);
-      return next;
-    });
-    setError(null);
-  };
-
-  const handleExport = async () => {
-    if (exportInFlightRef.current) return;
-    if (selected.size === 0) {
-      setError(t('hub.backup.emptySelection'));
-      return;
-    }
-    if (!passphraseValid) {
-      setError(t('hub.backup.passphrase.weak'));
-      return;
-    }
-    exportInFlightRef.current = true;
-    setError(null);
-    setExporting(true);
-    try {
+  const exportSubmission = useFormSubmission<[], void>({
+    allowCleanSubmit: true,
+    onSubmit: async () => {
+      if (selected.size === 0) {
+        exportSubmission.setError(t('hub.backup.emptySelection'));
+        return;
+      }
+      if (!passphraseValid) {
+        exportSubmission.setError(t('hub.backup.passphrase.weak'));
+        return;
+      }
       const { blob, filename } = await api.backup.exportBackup({
         sections: [...selected],
         passphrase,
@@ -86,12 +71,18 @@ export function BackupExportCard({ summary, loading }: BackupExportCardProps) {
         tone: 'success',
         title: t('hub.backup.exportSuccess', { filename }),
       });
-    } catch (err) {
-      setError(errorMessage(err));
-    } finally {
-      exportInFlightRef.current = false;
-      setExporting(false);
-    }
+    },
+    onError: errorMessage,
+  });
+
+  const toggle = (id: BackupSectionId, checked: boolean) => {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (checked) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+    exportSubmission.setError(null);
   };
 
   return (
@@ -181,7 +172,7 @@ export function BackupExportCard({ summary, loading }: BackupExportCardProps) {
               value={passphrase}
               onChange={(event) => {
                 setPassphrase(event.target.value);
-                setError(null);
+                exportSubmission.setError(null);
               }}
               placeholder={t('hub.backup.passphrase.placeholder')}
               className="max-w-md"
@@ -209,19 +200,19 @@ export function BackupExportCard({ summary, loading }: BackupExportCardProps) {
         )}
       </FormField>
 
-      {error ? (
+      {exportSubmission.error ? (
         <p role="alert" className="text-xs text-danger">
-          {error}
+          {exportSubmission.error}
         </p>
       ) : null}
 
       <div>
         <Button
           size="sm"
-          loading={exporting}
+          loading={exportSubmission.submitting}
           disabled={loading || selected.size === 0 || !passphraseValid}
           leadingIcon={<Download className="size-3.5" />}
-          onClick={() => void handleExport()}
+          onClick={() => void exportSubmission.submit()}
         >
           {t('hub.backup.action.export')}
         </Button>

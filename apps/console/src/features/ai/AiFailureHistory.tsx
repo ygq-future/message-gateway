@@ -1,3 +1,4 @@
+import { errorMessage } from '../../shared/error-message';
 import type {
   AiFailureListItem,
   AiFailureKind,
@@ -7,15 +8,23 @@ import type {
 } from '@mg/shared/contracts';
 import { api } from '../../api';
 import { DEFAULT_PAGE_SIZE } from '@mg/shared/contracts';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Badge, Button, ConfirmDialog, Input, Select, useI18n, useToast } from '@mg/ui';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  Badge,
+  Button,
+  ConfirmDialog,
+  Input,
+  Select,
+  useFormSubmission,
+  useI18n,
+  useToast,
+} from '@mg/ui';
 import { RefreshCw, Trash2 } from 'lucide-react';
 import {
   AiFailureHistoryList,
   type AiFailureDetailView,
   type AiFailureHistoryViewProps,
 } from './ai-failure-history-list';
-import { errorMessage } from '../../shared/error-message';
 import { useAsyncResource } from '../../shared/use-async-resource';
 import { useConfirmAction } from '../../shared/use-confirm-action';
 
@@ -52,8 +61,6 @@ export function AiFailureHistoryPanel() {
   const [kind, setKind] = useState<AiFailureKind | 'all'>('all');
   const [period, setPeriod] = useState({ hours: '0', from: 0 });
   const [settings, setSettings] = useState<AiFailureSettingsResponse | null>(null);
-  const [settingsBusy, setSettingsBusy] = useState(false);
-  const settingsInFlightRef = useRef(false);
   const [detail, setDetail] = useState<AiFailureDetailView | null>(null);
 
   const filter = useMemo<Omit<AiFailureQuery, 'limit' | 'offset'>>(
@@ -118,31 +125,27 @@ export function AiFailureHistoryPanel() {
     [t],
   );
 
-  const handleRetentionChange = useCallback(
-    async (days: number) => {
-      if (settingsInFlightRef.current) return;
+  const retentionForm = useFormSubmission<[number], void>({
+    allowCleanSubmit: true,
+    onSubmit: async (days) => {
       if (settings && days === settings.retentionDays) return;
-      settingsInFlightRef.current = true;
-      setSettingsBusy(true);
-      try {
-        const response = await api.ai.updateFailureSettings(days);
-        setSettings(response);
-        toast.notify({ tone: 'success', title: t('hub.ai.failures.retentionSaved') });
-        reloadList();
-      } catch (err) {
-        toast.notify({
-          tone: 'error',
-          title: t('hub.ai.failures.retentionFailed', {
-            message: errorMessage(err),
-          }),
-        });
-      } finally {
-        settingsInFlightRef.current = false;
-        setSettingsBusy(false);
-      }
+      const response = await api.ai.updateFailureSettings(days);
+      setSettings(response);
+      toast.notify({ tone: 'success', title: t('hub.ai.failures.retentionSaved') });
+      reloadList();
     },
-    [settings, t, toast, reloadList],
-  );
+    onError: (err) => {
+      toast.notify({
+        tone: 'error',
+        title: t('hub.ai.failures.retentionFailed', {
+          message: errorMessage(err),
+        }),
+      });
+      return null;
+    },
+  });
+  const settingsBusy = retentionForm.submitting;
+  const handleRetentionChange = retentionForm.submit;
 
   const deleteConfirm = useConfirmAction<PendingDelete>({
     closeOnError: true,

@@ -1,6 +1,7 @@
+import { errorMessage } from './shared/error-message';
 import type { AuthStatus } from '@mg/shared/contracts';
 import { api, setUnauthorizedListener } from './api';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { APP_VERSION } from '@mg/shared/version';
 import {
   AppShell,
@@ -10,6 +11,7 @@ import {
   SessionLoader,
   clearDrawerDrafts,
   sectionPath,
+  useFormSubmission,
   useI18n,
   useSectionRoute,
   type NavItem,
@@ -32,7 +34,6 @@ import {
 } from './pages/settings-tabs';
 import { SourcesPage } from './pages/SourcesPage';
 import { getConsoleBasePath, stripConsoleBasePath, withConsoleBasePath } from './shared/base-path';
-import { errorMessage } from './shared/error-message';
 
 const HUB_SECTIONS = [
   'sources',
@@ -89,9 +90,6 @@ function HubConsole() {
     },
   );
   const [authStatus, setAuthStatus] = useState<AuthStatus | null>(null);
-  const [authSubmitting, setAuthSubmitting] = useState(false);
-  const authInFlightRef = useRef(false);
-  const [authError, setAuthError] = useState<string | null>(null);
   const [dryRunSeed, setDryRunSeed] = useState<DryRunSeed | null>(null);
 
   useEffect(() => {
@@ -152,66 +150,48 @@ function HubConsole() {
     document.title = `${activeTitle} · ${t('hub.service.name')}`;
   }, [activeTitle, t]);
 
-  const handleSetupPassword = async (password: string) => {
-    if (authInFlightRef.current) return;
-    authInFlightRef.current = true;
-    setAuthError(null);
-    setAuthSubmitting(true);
-    try {
-      await api.auth.setupPassword(password);
-      setAuthStatus({
-        ok: true,
-        authenticated: true,
-        needsPasswordSetup: false,
-        mode: authStatus?.mode ?? 'local',
-      });
-    } catch (err) {
-      setAuthError(errorMessage(err));
-    } finally {
-      authInFlightRef.current = false;
-      setAuthSubmitting(false);
-    }
-  };
-
-  const handleLogin = async (password: string) => {
-    if (authInFlightRef.current) return;
-    authInFlightRef.current = true;
-    setAuthError(null);
-    setAuthSubmitting(true);
-    try {
-      const res = await api.auth.login(password);
-      if (res.mfaRequired) {
-        setAuthStatus((prev) => ({
+  const authSubmission = useFormSubmission<
+    [
+      | { kind: 'setup'; password: string }
+      | { kind: 'login'; password: string }
+      | { kind: 'mfa'; code: string },
+    ],
+    void
+  >({
+    allowCleanSubmit: true,
+    onSubmit: async (action) => {
+      if (action.kind === 'setup') {
+        await api.auth.setupPassword(action.password);
+        setAuthStatus({
           ok: true,
-          authenticated: false,
+          authenticated: true,
           needsPasswordSetup: false,
-          mode: prev?.mode ?? 'production',
-          mfaRequired: true,
-        }));
+          mode: authStatus?.mode ?? 'local',
+        });
         return;
       }
-      setAuthStatus({
-        ok: true,
-        authenticated: true,
-        needsPasswordSetup: false,
-        mode: authStatus?.mode ?? 'production',
-        mfaRequired: false,
-      });
-    } catch (err) {
-      setAuthError(errorMessage(err));
-    } finally {
-      authInFlightRef.current = false;
-      setAuthSubmitting(false);
-    }
-  };
-
-  const handleVerifyMfa = async (code: string) => {
-    if (authInFlightRef.current) return;
-    authInFlightRef.current = true;
-    setAuthError(null);
-    setAuthSubmitting(true);
-    try {
-      await api.auth.verifyMfa(code);
+      if (action.kind === 'login') {
+        const res = await api.auth.login(action.password);
+        if (res.mfaRequired) {
+          setAuthStatus((prev) => ({
+            ok: true,
+            authenticated: false,
+            needsPasswordSetup: false,
+            mode: prev?.mode ?? 'production',
+            mfaRequired: true,
+          }));
+          return;
+        }
+        setAuthStatus({
+          ok: true,
+          authenticated: true,
+          needsPasswordSetup: false,
+          mode: authStatus?.mode ?? 'production',
+          mfaRequired: false,
+        });
+        return;
+      }
+      await api.auth.verifyMfa(action.code);
       setAuthStatus({
         ok: true,
         authenticated: true,
@@ -220,13 +200,19 @@ function HubConsole() {
         mfaRequired: false,
         mfaEnabled: true,
       });
-    } catch (err) {
-      setAuthError(errorMessage(err));
-    } finally {
-      authInFlightRef.current = false;
-      setAuthSubmitting(false);
-    }
-  };
+    },
+    onError: errorMessage,
+  });
+  const authSubmitting = authSubmission.submitting;
+  const authError = authSubmission.error;
+  const setAuthError = authSubmission.setError;
+
+  const handleSetupPassword = (password: string) =>
+    authSubmission.submit({ kind: 'setup', password });
+
+  const handleLogin = (password: string) => authSubmission.submit({ kind: 'login', password });
+
+  const handleVerifyMfa = (code: string) => authSubmission.submit({ kind: 'mfa', code });
 
   const handleCancelMfa = () => {
     void api.auth.logout().finally(() => {
@@ -245,13 +231,13 @@ function HubConsole() {
         prev ? { ...prev, authenticated: false, mfaRequired: false } : prev,
       );
     });
-  }, []);
+  }, [setAuthError]);
 
   const handleSignedOutAll = useCallback(() => {
     clearDrawerDrafts();
     setAuthError(null);
     setAuthStatus((prev) => (prev ? { ...prev, authenticated: false, mfaRequired: false } : prev));
-  }, []);
+  }, [setAuthError]);
 
   if (!authStatus) {
     return <SessionLoader load={api.auth.getStatus} onLoaded={setAuthStatus} />;

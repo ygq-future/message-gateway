@@ -118,6 +118,7 @@ export function useToast() {
   return useMemo(
     () => ({
       notify(input: ToastInput) {
+        if (typeof document === 'undefined') return '';
         const tone = input.tone ?? 'info';
         return add({
           title: input.title,

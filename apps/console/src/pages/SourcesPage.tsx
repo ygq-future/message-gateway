@@ -17,6 +17,7 @@ import {
   PageHeader,
   ScrollArea,
   Skeleton,
+  useFormSubmission,
   useI18n,
   useToast,
 } from '@mg/ui';
@@ -39,6 +40,7 @@ import { RecentMessagesSection } from '../features/source/RecentMessagesSection'
 import { SourcesDialogs } from '../features/source/SourcesDialogs';
 import { errorMessage } from '../shared/error-message';
 import { useConfirmAction } from '../shared/use-confirm-action';
+import { useKeyedAction } from '../shared/use-keyed-action';
 
 const RECENT_COLLAPSED_STORAGE_KEY = 'mg-sources-recent-collapsed';
 
@@ -80,7 +82,7 @@ export function SourcesPage({
   const [hasLoaded, setHasLoaded] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [rulesError, setRulesError] = useState<string | null>(null);
-  const [resumingRef, setResumingRef] = useState<string | null>(null);
+  const resumeAction = useKeyedAction<string>();
   const [overview, setOverview] = useState<OverviewResponse | null>(null);
   const [recent, setRecent] = useState<AuditListItem[]>([]);
   const [summaryError, setSummaryError] = useState(false);
@@ -99,12 +101,9 @@ export function SourcesPage({
     presets: MailProviderPreset[];
     proxy: string | null;
   } | null>(null);
-  const [resetting, setResetting] = useState(false);
-  const [resettingAccount, setResettingAccount] = useState<MailAccount | null>(null);
   const [qrSource, setQrSource] = useState<AdminSource | null>(null);
   useIngressBaseUrl();
 
-  const [savingRule, setSavingRule] = useState(false);
   const [destinationNames, setDestinationNames] = useState(new Map<string, string>());
   const rulesRequest = useRef(0);
   const mailRequest = useRef(0);
@@ -247,6 +246,46 @@ export function SourcesPage({
     },
   });
 
+  const resetCursorsConfirm = useConfirmAction<MailAccount>({
+    onConfirm: async (account) => {
+      const result = await api.mail.resetCursors(account.id);
+      toast.notify({
+        tone: 'success',
+        title: t('collector.accounts.resetCursorsDone', { count: result.deletedCount }),
+      });
+      await refreshMailboxes();
+    },
+    onError: (err) => {
+      const msg = errorMessage(err);
+      toast.notify({
+        tone: 'error',
+        title: t('collector.accounts.resetCursorsFailed', { message: msg }),
+      });
+      return msg;
+    },
+  });
+
+  const saveRuleAction = useFormSubmission<[RoutingRule, RoutingRule['conditions']], void>({
+    allowCleanSubmit: true,
+    onSubmit: async (rule, conditions) => {
+      const { rule: saved } = await api.routing.updateRule(rule.id, {
+        conditions,
+        expectedVersion: rule.version,
+      });
+      setRules((current) =>
+        current.map((r) => (r.id === saved.id && r.version < saved.version ? saved : r)),
+      );
+    },
+    onError: (err) => {
+      toast.notify({
+        tone: 'error',
+        title: t('hub.sources.rules.failed', { message: errorMessage(err) }),
+      });
+      void loadRulesAndPaused();
+      return null;
+    },
+  });
+
   const mailAvailable = !mailboxError;
   const rows = [
     ...(mailboxes?.accounts ?? []).map((mail) => ({
@@ -264,28 +303,6 @@ export function SourcesPage({
   const linkedByRef = new Map(
     rows.map((row) => [row.ref, linkedRulesForSource(rules, row.ref, linkContext)]),
   );
-  async function saveRuleSource(rule: RoutingRule, conditions: RoutingRule['conditions']) {
-    setSavingRule(true);
-    try {
-      const { rule: saved } = await api.routing.updateRule(rule.id, {
-        conditions,
-        expectedVersion: rule.version,
-      });
-      setRules((current) =>
-        current.map((r) => (r.id === saved.id && r.version < saved.version ? saved : r)),
-      );
-    } catch (err) {
-      toast.notify({
-        tone: 'error',
-        title: t('hub.sources.rules.failed', {
-          message: errorMessage(err),
-        }),
-      });
-      await loadRulesAndPaused();
-    } finally {
-      setSavingRule(false);
-    }
-  }
   const sourceLabelForRef = (sourceRef: string) => {
     const row = rows.find((item) => item.ref === sourceRef);
     return row ? (row.mail?.name ?? row.hook?.name ?? sourceRef) : sourceRef;
@@ -335,43 +352,20 @@ export function SourcesPage({
       </Button>
     </>
   );
-  const handleResetCursors = async () => {
-    if (!resettingAccount) return;
-    setResetting(true);
-    try {
-      const result = await api.mail.resetCursors(resettingAccount.id);
-      toast.notify({
-        tone: 'success',
-        title: t('collector.accounts.resetCursorsDone', { count: result.deletedCount }),
-      });
-      setResettingAccount(null);
-      await refreshMailboxes();
-    } catch (err) {
-      toast.notify({
-        tone: 'error',
-        title: t('collector.accounts.resetCursorsFailed', {
-          message: errorMessage(err),
-        }),
-      });
-    } finally {
-      setResetting(false);
-    }
-  };
   const handleResume = async (sourceRef: string) => {
-    setResumingRef(sourceRef);
-    try {
-      await api.sources.resumeNotification(sourceRef);
-      setPausedSources((prev) => prev.filter((item) => item.sourceRef !== sourceRef));
-      toast.notify({
-        tone: 'success',
-        title: t('hub.sources.paused.resumedToast', { name: sourceLabelForRef(sourceRef) }),
-      });
-      void loadRulesAndPaused();
-    } catch (err) {
-      toast.notify({ tone: 'error', title: errorMessage(err) });
-    } finally {
-      setResumingRef(null);
-    }
+    await resumeAction.run(sourceRef, async () => {
+      try {
+        await api.sources.resumeNotification(sourceRef);
+        setPausedSources((prev) => prev.filter((item) => item.sourceRef !== sourceRef));
+        toast.notify({
+          tone: 'success',
+          title: t('hub.sources.paused.resumedToast', { name: sourceLabelForRef(sourceRef) }),
+        });
+        void loadRulesAndPaused();
+      } catch (err) {
+        toast.notify({ tone: 'error', title: errorMessage(err) });
+      }
+    });
   };
   return (
     <SourceRuleContext
@@ -379,8 +373,8 @@ export function SourcesPage({
         rules,
         destinations: destinationNames,
         adapterTypes: linkContext,
-        busy: savingRule || loading || !!rulesError,
-        save: (rule, conditions) => void saveRuleSource(rule, conditions),
+        busy: saveRuleAction.submitting || loading || !!rulesError,
+        save: (rule, conditions) => void saveRuleAction.submit(rule, conditions),
       }}
     >
       <div
@@ -474,8 +468,8 @@ export function SourcesPage({
                     <Button
                       size="sm"
                       variant="outline"
-                      loading={resumingRef === item.sourceRef}
-                      disabled={resumingRef !== null}
+                      loading={resumeAction.isPending(item.sourceRef)}
+                      disabled={resumeAction.anyPending}
                       onClick={() => {
                         void handleResume(item.sourceRef);
                       }}
@@ -605,7 +599,7 @@ export function SourcesPage({
                         <SourceActions
                           row={row}
                           mailAvailable={mailAvailable}
-                          onReset={setResettingAccount}
+                          onReset={resetCursorsConfirm.request}
                           onQr={setQrSource}
                           onUpdate={(saved) =>
                             setSources((prev) => prev.map((s) => (s.id === saved.id ? saved : s)))
@@ -658,10 +652,10 @@ export function SourcesPage({
             deleteMailboxConfirm.request(account);
           }}
           onMailboxSaved={() => refreshMailboxes().then(loadRulesAndPaused)}
-          resettingAccount={resettingAccount}
-          resetting={resetting}
-          onCancelReset={() => setResettingAccount(null)}
-          onConfirmReset={() => void handleResetCursors()}
+          resettingAccount={resetCursorsConfirm.target}
+          resetting={resetCursorsConfirm.busy}
+          onCancelReset={resetCursorsConfirm.cancel}
+          onConfirmReset={() => void resetCursorsConfirm.confirm()}
           deletingMailbox={deleteMailboxConfirm.target}
           mailboxDeleteBusy={deleteMailboxConfirm.busy}
           onCancelDeleteMailbox={deleteMailboxConfirm.cancel}

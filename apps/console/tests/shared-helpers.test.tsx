@@ -5,6 +5,7 @@ import { detectBackupEnvelope, groupItems } from '../src/features/backup/backup-
 import { errorMessage } from '../src/shared/error-message';
 import { useAsyncResource } from '../src/shared/use-async-resource';
 import { useConfirmAction } from '../src/shared/use-confirm-action';
+import { useKeyedAction, type KeyedActionController } from '../src/shared/use-keyed-action';
 import { useProxyProbe } from '../src/shared/use-proxy-probe';
 
 function AsyncResourceProbe({ enabled }: { enabled: boolean }) {
@@ -33,6 +34,12 @@ function ProxyProbeHarness() {
   );
 }
 
+function KeyedActionProbe({ onReady }: { onReady: (ctrl: KeyedActionController<string>) => void }) {
+  const action = useKeyedAction<string>();
+  onReady(action);
+  return <span data-any-pending={String(action.anyPending)} />;
+}
+
 describe('console shared helpers', () => {
   it('errorMessage extracts Error messages and stringifies other values', () => {
     expect(errorMessage(new Error('boom'))).toBe('boom');
@@ -59,6 +66,67 @@ describe('console shared helpers', () => {
     const html = renderToStaticMarkup(<ProxyProbeHarness />);
     expect(html).toContain('data-testing="false"');
     expect(html).toContain('data-has-result="false"');
+  });
+
+  it('useKeyedAction enforces synchronous per-key locking and isolates concurrent keys', async () => {
+    let ctrl: KeyedActionController<string> | undefined;
+    renderToStaticMarkup(
+      <KeyedActionProbe
+        onReady={(c) => {
+          ctrl = c;
+        }}
+      />,
+    );
+    expect(ctrl).toBeDefined();
+    if (!ctrl) return;
+
+    let releaseA!: () => void;
+    let releaseB!: () => void;
+    let callsA = 0;
+    let callsB = 0;
+
+    const pA = ctrl.run('row-a', async () => {
+      callsA += 1;
+      await new Promise<void>((resolve) => {
+        releaseA = resolve;
+      });
+      return 'done-a';
+    });
+    const dupA = ctrl.run('row-a', () => {
+      callsA += 1;
+      return Promise.resolve('dup');
+    });
+    const pB = ctrl.run('row-b', async () => {
+      callsB += 1;
+      await new Promise<void>((resolve) => {
+        releaseB = resolve;
+      });
+      return 'done-b';
+    });
+
+    expect(ctrl.isInFlight('row-a')).toBe(true);
+    expect(ctrl.isInFlight('row-b')).toBe(true);
+    expect(await dupA).toBeUndefined();
+    expect(callsA).toBe(1);
+    expect(callsB).toBe(1);
+
+    releaseA();
+    expect(await pA).toBe('done-a');
+    expect(ctrl.isInFlight('row-a')).toBe(false);
+    expect(ctrl.isInFlight('row-b')).toBe(true);
+
+    releaseB();
+    expect(await pB).toBe('done-b');
+    expect(ctrl.isInFlight('row-b')).toBe(false);
+
+    let threw = false;
+    try {
+      await ctrl.run('row-err', () => Promise.reject(new Error('boom')));
+    } catch (err) {
+      threw = err instanceof Error && err.message === 'boom';
+    }
+    expect(threw).toBe(true);
+    expect(ctrl.isInFlight('row-err')).toBe(false);
   });
 });
 

@@ -1,3 +1,4 @@
+import { errorMessage } from '../../shared/error-message';
 import type { ProviderAccount, PushErrorDiagnostic } from '@mg/shared/contracts';
 import { proxyModeOf as providerProxyModeOf } from '@mg/shared/proxy';
 import { api } from '../../api';
@@ -7,15 +8,15 @@ import { Badge, Button, ConfirmDialog, EmptyState, Switch, cn, useI18n, useToast
 import { Bot, Link2, Pencil, Send, Settings2, ShieldCheck, Trash2 } from 'lucide-react';
 import { DiagnosticBanner } from '../chat/DiagnosticBanner';
 import { TARGET_TYPE_KEYS } from '../routing/model';
-import { errorMessage } from '../../shared/error-message';
 import { useConfirmAction } from '../../shared/use-confirm-action';
+import { useKeyedAction } from '../../shared/use-keyed-action';
 
 export interface BotDestinationsPanelProps {
   providers: ProviderAccount[];
   destinations: ChannelAliasSummary[];
   loading: boolean;
-  busyDestId: string | null;
-  testingDestId: string | null;
+  busyDestIds: ReadonlySet<string>;
+  testingDestIds: ReadonlySet<string>;
   onRefresh: () => Promise<void>;
   onEditProvider: (account: ProviderAccount) => void;
   onBindProvider: (account: ProviderAccount) => void;
@@ -39,8 +40,8 @@ export function BotDestinationsPanel({
   providers,
   destinations,
   loading,
-  busyDestId,
-  testingDestId,
+  busyDestIds,
+  testingDestIds,
   onRefresh,
   onEditProvider,
   onBindProvider,
@@ -53,8 +54,8 @@ export function BotDestinationsPanel({
   const { t } = useI18n();
   const toast = useToast();
 
-  const [verifyingId, setVerifyingId] = useState<string | null>(null);
-  const [busyProviderId, setBusyProviderId] = useState<string | null>(null);
+  const verifyAction = useKeyedAction<string>();
+  const toggleProviderAction = useKeyedAction<string>();
   const [lastDiagnostic, setLastDiagnostic] = useState<PushErrorDiagnostic | null>(null);
   const deleteAccountConfirm = useConfirmAction<ProviderAccount>({
     closeOnError: true,
@@ -74,56 +75,55 @@ export function BotDestinationsPanel({
   const setDeletingAccount = deleteAccountConfirm.request;
 
   const handleToggleProvider = async (acc: ProviderAccount, enabled: boolean) => {
-    setBusyProviderId(acc.id);
-    try {
-      await api.chat.updateProvider(acc.id, { enabled });
-      await onRefresh();
-    } catch (err) {
-      toast.notify({
-        tone: 'error',
-        title: t('gateway.error.requestFailed', {
-          message: errorMessage(err),
-        }),
-      });
-    } finally {
-      setBusyProviderId(null);
-    }
+    if (enabled === acc.enabled) return;
+    await toggleProviderAction.run(acc.id, async () => {
+      try {
+        await api.chat.updateProvider(acc.id, { enabled });
+        await onRefresh();
+      } catch (err) {
+        toast.notify({
+          tone: 'error',
+          title: t('gateway.error.requestFailed', {
+            message: errorMessage(err),
+          }),
+        });
+      }
+    });
   };
 
   const handleVerifyAccount = async (acc: ProviderAccount) => {
-    setVerifyingId(acc.id);
-    setLastDiagnostic(null);
-    try {
-      const res = await api.chat.verifySavedProvider(acc.id);
-      if (res.ok && res.result) {
+    await verifyAction.run(acc.id, async () => {
+      setLastDiagnostic(null);
+      try {
+        const res = await api.chat.verifySavedProvider(acc.id);
+        if (res.ok && res.result) {
+          toast.notify({
+            tone: 'success',
+            title: t('gateway.providers.verifySuccess', { latencyMs: res.result.latencyMs }),
+            description:
+              res.result.providerType === 'qq_official'
+                ? t('gateway.providers.verifyIdentityQq', {
+                    id: res.result.identity.id ?? '—',
+                    ttl: res.result.identity.tokenExpiresInSec ?? 0,
+                  })
+                : t('gateway.providers.verifyIdentityTg', {
+                    name: res.result.identity.name ?? 'Bot',
+                    username: res.result.identity.username ?? 'unknown',
+                    id: res.result.identity.id ?? '—',
+                  }),
+          });
+        } else if (res.diagnostic) {
+          setLastDiagnostic(res.diagnostic);
+        }
+      } catch (err) {
         toast.notify({
-          tone: 'success',
-          title: t('gateway.providers.verifySuccess', { latencyMs: res.result.latencyMs }),
-          description:
-            res.result.providerType === 'qq_official'
-              ? t('gateway.providers.verifyIdentityQq', {
-                  id: res.result.identity.id ?? '—',
-                  ttl: res.result.identity.tokenExpiresInSec ?? 0,
-                })
-              : t('gateway.providers.verifyIdentityTg', {
-                  name: res.result.identity.name ?? 'Bot',
-                  username: res.result.identity.username ?? 'unknown',
-                  id: res.result.identity.id ?? '—',
-                }),
+          tone: 'error',
+          title: t('gateway.error.requestFailed', {
+            message: errorMessage(err),
+          }),
         });
-      } else if (res.diagnostic) {
-        setLastDiagnostic(res.diagnostic);
       }
-    } catch (err) {
-      toast.notify({
-        tone: 'error',
-        title: t('gateway.error.requestFailed', {
-          message: errorMessage(err),
-        }),
-      });
-    } finally {
-      setVerifyingId(null);
-    }
+    });
   };
 
   const renderStatusBadge = (row: ChannelAliasSummary) => {
@@ -174,7 +174,7 @@ export function BotDestinationsPanel({
           <span title={t('hub.dest.location.toggleLabel')} className="inline-flex">
             <Switch
               checked={row.enabled}
-              disabled={busyDestId === row.id}
+              disabled={Boolean(row.id && busyDestIds.has(row.id))}
               onCheckedChange={(checked) => {
                 void onToggleDestEnabled(row, checked);
               }}
@@ -187,7 +187,7 @@ export function BotDestinationsPanel({
             variant="ghost"
             aria-label={`${t('hub.dest.action.test')} · ${row.displayName}`}
             title={t('hub.dest.action.test')}
-            loading={testingDestId === row.id}
+            loading={Boolean(row.id && testingDestIds.has(row.id))}
             leadingIcon={<Send className="size-3.5" />}
             onClick={() => {
               void onTestDest(row);
@@ -287,7 +287,7 @@ export function BotDestinationsPanel({
                       <span title={t('hub.dest.bot.toggleLabel')} className="inline-flex">
                         <Switch
                           checked={provider.enabled}
-                          disabled={busyProviderId === provider.id}
+                          disabled={toggleProviderAction.isPending(provider.id)}
                           aria-label={`${t('hub.dest.bot.toggleLabel')} · ${provider.name}`}
                           onCheckedChange={(checked) => {
                             void handleToggleProvider(provider, checked);
@@ -301,7 +301,7 @@ export function BotDestinationsPanel({
                       variant="ghost"
                       title={t('hub.dest.bot.verify')}
                       aria-label={`${t('hub.dest.bot.verify')} · ${provider.name}`}
-                      loading={verifyingId === provider.id}
+                      loading={verifyAction.isPending(provider.id)}
                       leadingIcon={<ShieldCheck className="size-3.5" />}
                       onClick={() => {
                         void handleVerifyAccount(provider);
