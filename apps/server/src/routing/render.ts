@@ -7,7 +7,7 @@ import {
   PUSH_LOCALES,
   type PushLocale,
 } from '@mg/shared/contracts';
-import { allowedSourceUrlsInText } from '../ai/restore';
+import { allowedSourceUrlsInText, sourceLinkLabelsInText } from '../ai/restore';
 import type { AiPatch, AiUrgency } from '../ai/types';
 import { detectTrustedOtpCode } from './otp-detection';
 import {
@@ -132,16 +132,20 @@ function smartBlock(
     ...allowedSourceUrlsInText(event.content),
     ...allowedSourceUrlsInText(event.title),
   ]);
-  const rawSummary = blockText(patch.summary, allowedUrls, context.locale);
+  const sourceLabels = new Map([
+    ...sourceLinkLabelsInText(event.title),
+    ...sourceLinkLabelsInText(event.content),
+  ]);
+  const rawSummary = blockText(patch.summary, allowedUrls, context.locale, sourceLabels);
   const keyPoints = patch.keyPoints
-    .map((entry) => inlineText(entry, allowedUrls, context.locale))
+    .map((entry) => inlineText(entry, allowedUrls, context.locale, sourceLabels))
     .filter((entry) => entry.length > 0);
   const actions = patch.actions
-    .map((entry) => inlineText(entry, allowedUrls, context.locale))
+    .map((entry) => inlineText(entry, allowedUrls, context.locale, sourceLabels))
     .filter((entry) => entry.length > 0);
   const rawTitle =
-    inlineText(patch.title ?? '', allowedUrls, context.locale) ||
-    inlineText(event.title, allowedUrls, context.locale);
+    inlineText(patch.title ?? '', allowedUrls, context.locale, sourceLabels) ||
+    inlineText(event.title, allowedUrls, context.locale, sourceLabels);
   const identifier = knownAiCategory(patch.category);
   const category =
     identifier === 'other'

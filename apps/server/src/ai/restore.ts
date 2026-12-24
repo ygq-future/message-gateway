@@ -22,16 +22,130 @@ export interface RestoredAiPatchDetailed {
 export type ConfirmationLinkMatch = UrlMatch;
 
 const CONFIRMATION_CONTEXT_RE =
-  /\b(?:confirm\w*|verif\w*|activat\w*|validat\w*|reset\s+password|set\s+password|sign[-\s]?in|log[-\s]?in|magic\s+link|accept\s+invitation|email\s+address)\b|确认|验证|激活|绑定|重置密码|登录链接|确认邮箱|验证邮箱/i;
+  /\b(?:confirm\w*|verif\w*|activat\w*|validat\w*|reset\s+password|set\s+password|forgot\s+password|sign[-\s]?in|log[-\s]?in|magic\s+link|accept\s+invitation|email\s+address)\b|确认|验证|激活|绑定|重置密码|忘记密码|登录链接|确认邮箱|验证邮箱/i;
 const UNRELATED_CONTEXT_RE =
-  /\b(?:support|help|unsubscribe|privacy|terms|contact|preferences|footer)\b|客服|帮助|退订|隐私|条款|支持/i;
+  /\b(?:support|help|unsubscribe|privacy|terms|contact|preferences|footer|app\s+store|google\s+play|github\s+mobile)\b|客服|帮助|退订|隐私|条款|支持/i;
 const CONFIRMATION_PATH_RE =
-  /\/(?:confirm[a-z-]*|verif[a-z-]*|activat[a-z-]*|validat[a-z-]*|email-confirm[a-z-]*|reset-password|set-password|magic-link)(?:\/|$|\?)/i;
+  /\/(?:confirm[a-z-]*|verif[a-z-]*|activat[a-z-]*|validat[a-z-]*|email-confirm[a-z-]*|reset[-_]?password|set[-_]?password|forgot[-_]?password|magic[-_]?link)(?:\/|$|\?)/i;
 const UNRELATED_PATH_RE =
   /\/(?:support|help|unsubscribe(?:[-_][a-z]+)*|privacy|terms|contact|preferences)(?:\/|$|\?)/i;
+const APP_STORE_HOST_RE = /^https?:\/\/(?:apps\.apple\.com|play\.google\.com)\//i;
+const IMAGE_ASSET_EXT_RE = /\.(?:png|jpe?g|gif|webp|svg|ico)(?:[?#]|$)/i;
+const DECORATIVE_ASSET_URL_RE =
+  /(?:logo|icon|favicon|avatar|badge|spacer|pixel|sprite|rsrc\.php|brand_portal)/i;
+const CONTENT_IMAGE_CONTEXT_RE =
+  /\b(?:image|screenshot|photo|attachment|view\s+on\s+web)\b|图片|截图|查看原图|查看图片|附件/i;
+const PRIMARY_DETAIL_PATH_RE =
+  /\/(?:issues|pull|pulls|merge_requests|discussions|commit|commits|releases\/tag|user-attachments\/assets)\/[^/?#]+/i;
+const GENERIC_LINK_LABEL_RE =
+  /^(?:here|click\s+here|link|url|open|open\s+link|链接|打开链接|点击这里)$/i;
+const MAX_RESCUED_PRIMARY_LINKS = 3;
 
-export function isUnrelatedLink(pathAndQuery: string, contextText: string): boolean {
-  return UNRELATED_CONTEXT_RE.test(contextText) || UNRELATED_PATH_RE.test(pathAndQuery);
+export function isDecorativeImageUrl(url: string, contextText = ''): boolean {
+  if (/\/user-attachments\//i.test(url)) return false;
+  if (DECORATIVE_ASSET_URL_RE.test(url) && IMAGE_ASSET_EXT_RE.test(url)) return true;
+  if (!IMAGE_ASSET_EXT_RE.test(url)) return false;
+  return !CONTENT_IMAGE_CONTEXT_RE.test(contextText);
+}
+
+export function isUnrelatedLink(
+  pathAndQuery: string,
+  contextText: string,
+  fullUrl?: string,
+): boolean {
+  if (UNRELATED_CONTEXT_RE.test(contextText) || UNRELATED_PATH_RE.test(pathAndQuery)) return true;
+  if (fullUrl) {
+    if (APP_STORE_HOST_RE.test(fullUrl)) return true;
+    if (isDecorativeImageUrl(fullUrl, contextText)) return true;
+  }
+  return false;
+}
+
+export interface MarkdownLinkSpan {
+  readonly label: string;
+  readonly url: string;
+  readonly start: number;
+  readonly end: number;
+}
+
+function countPrecedingBackslashes(text: string, index: number): number {
+  let count = 0;
+  for (let i = index - 1; i >= 0 && text.charCodeAt(i) === 92; i -= 1) count += 1;
+  return count;
+}
+
+/** Scans single-line canonical Markdown `[label](https://...)` links with balanced parentheses. */
+export function* scanMarkdownLinks(text: string): Generator<MarkdownLinkSpan> {
+  if (!text.includes('](')) return;
+  let i = 0;
+  while (i < text.length) {
+    if (text[i] === '[' && countPrecedingBackslashes(text, i) % 2 === 0) {
+      let closeBracket = -1;
+      for (let j = i + 1; j < text.length; j += 1) {
+        const ch = text[j];
+        if (ch === '\n' || ch === '\r') break;
+        if (ch === ']' && countPrecedingBackslashes(text, j) % 2 === 0) {
+          closeBracket = j;
+          break;
+        }
+      }
+      if (closeBracket > i + 1 && text[closeBracket + 1] === '(') {
+        let depth = 1;
+        let closeParen = -1;
+        for (let j = closeBracket + 2; j < text.length; j += 1) {
+          const ch = text[j];
+          if (ch === '\n' || ch === '\r') break;
+          if (ch === '(') depth += 1;
+          else if (ch === ')') {
+            depth -= 1;
+            if (depth === 0) {
+              closeParen = j;
+              break;
+            }
+          }
+        }
+        if (closeParen !== -1) {
+          const rawUrl = text.slice(closeBracket + 2, closeParen).trim();
+          if (/^https?:\/\/\S+$/i.test(rawUrl)) {
+            const label = text
+              .slice(i + 1, closeBracket)
+              .replace(/\\([[\]])/g, '$1')
+              .replace(/\s+/g, ' ')
+              .trim();
+            yield {
+              label,
+              url: rawUrl,
+              start: i,
+              end: closeParen + 1,
+            };
+            i = closeParen + 1;
+            continue;
+          }
+        }
+      }
+    }
+    i += 1;
+  }
+}
+
+/** Extracts meaningful human-readable labels attached to Markdown `[label](url)` links in source text. */
+export function sourceLinkLabelsInText(text: string): Map<string, string> {
+  const labels = new Map<string, string>();
+  for (const link of scanMarkdownLinks(text)) {
+    if (
+      link.label.length === 0 ||
+      link.label.length > 80 ||
+      link.label === link.url ||
+      /^https?:\/\//i.test(link.label) ||
+      GENERIC_LINK_LABEL_RE.test(link.label)
+    ) {
+      continue;
+    }
+    if (!labels.has(link.url)) {
+      labels.set(link.url, link.label);
+    }
+  }
+  return labels;
 }
 
 function contextBeforeUrl(text: string, urlStart: number): string {
@@ -74,10 +188,35 @@ function findConfirmationLinks(text: string): ConfirmationLinkMatch[] {
     const pathAndQuery = url.replace(/^https?:\/\/[^/?#]+/i, '');
     const positive =
       CONFIRMATION_CONTEXT_RE.test(context) || CONFIRMATION_PATH_RE.test(pathAndQuery);
-    const negative = isUnrelatedLink(pathAndQuery, context);
+    const negative = isUnrelatedLink(pathAndQuery, context, url);
     if (!positive || negative) continue;
     seen.add(url);
     found.push(match);
+  }
+  return found;
+}
+
+/**
+ * Finds primary notification detail and viewable image links (such as GitHub issue/PR URLs and
+ * linked screenshots) so structured summaries still carry clickable links if the model omits them.
+ */
+function findPrimaryDetailLinks(text: string): ConfirmationLinkMatch[] {
+  const labels = sourceLinkLabelsInText(text);
+  const found: ConfirmationLinkMatch[] = [];
+  const seen = new Set<string>();
+  for (const match of scanUrls(text)) {
+    const { url, start } = match;
+    if (seen.has(url)) continue;
+    const label = labels.get(url) ?? '';
+    const context = label || contextBeforeUrl(text, start);
+    const pathAndQuery = url.replace(/^https?:\/\/[^/?#]+/i, '');
+    if (isUnrelatedLink(pathAndQuery, context, url)) continue;
+    const isDetailPath = PRIMARY_DETAIL_PATH_RE.test(pathAndQuery);
+    const isLinkedImage = label.length > 0 && CONTENT_IMAGE_CONTEXT_RE.test(label);
+    if (!isDetailPath && !isLinkedImage) continue;
+    seen.add(url);
+    found.push(match);
+    if (found.length >= MAX_RESCUED_PRIMARY_LINKS) break;
   }
   return found;
 }
@@ -87,18 +226,19 @@ export function confirmationUrlsInText(text: string): string[] {
 }
 
 /**
- * Returns every unique URL present in `text` except unrelated support/footer/unsubscribe links.
- * Lets the renderer turn verified source URLs into clickable Markdown links while still rejecting
- * invented or altered URLs from AI output.
+ * Returns every unique URL present in `text` except unrelated support/footer/unsubscribe links
+ * and decorative logo/icon image URLs. Lets the renderer turn verified source URLs into clickable
+ * Markdown links while still rejecting invented or altered URLs from AI output.
  */
 export function allowedSourceUrlsInText(text: string): string[] {
+  const labels = sourceLinkLabelsInText(text);
   const found: string[] = [];
   const seen = new Set<string>();
   for (const { url, start } of scanUrls(text)) {
     if (seen.has(url)) continue;
-    const context = contextBeforeUrl(text, start);
+    const context = labels.get(url) || contextBeforeUrl(text, start);
     const pathAndQuery = url.replace(/^https?:\/\/[^/?#]+/i, '');
-    if (isUnrelatedLink(pathAndQuery, context)) continue;
+    if (isUnrelatedLink(pathAndQuery, context, url)) continue;
     seen.add(url);
     found.push(url);
   }
@@ -144,9 +284,9 @@ function patchContainsLink(patch: AiPatch, url: string, token: string): boolean 
 }
 
 /**
- * Keeps an email confirmation/verification link in the structured summary when the model omits
- * it. Placeholder-safe text is appended before restoration so redacted URLs never leave the host
- * and the restored push still carries the exact original link. Existing links are never duplicated.
+ * Keeps email confirmation/verification and primary detail/image links in the structured summary
+ * when the model omits them. Placeholder-safe text is appended before restoration so redacted URLs
+ * never leave the host and the restored push still carries exact links without duplication.
  */
 export function includeConfirmationLinks(
   patch: AiPatch,
@@ -160,7 +300,8 @@ export function includeConfirmationLinks(
     { field: 'title', text: source.title },
   ];
   for (const { field, text } of fields) {
-    for (const match of findConfirmationLinks(text)) {
+    const candidates = [...findConfirmationLinks(text), ...findPrimaryDetailLinks(text)];
+    for (const match of candidates) {
       const token = linkTokenForMatch(field, match, reports);
       if (!token || seenTokens.has(token)) continue;
       seenTokens.add(token);

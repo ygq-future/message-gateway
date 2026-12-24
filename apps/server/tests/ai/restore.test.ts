@@ -1,11 +1,13 @@
 import { describe, expect, it } from 'bun:test';
 import { PlaceholderVault } from '../../src/redaction/placeholder-vault';
 import {
+  allowedSourceUrlsInText,
   confirmationUrlsInText,
   includeConfirmationLinks,
   includeVerificationCode,
   messageUrls,
   restoreAiPatch,
+  sourceLinkLabelsInText,
 } from '../../src/ai/restore';
 import { aiPatchSchema, type AiPatch } from '../../src/ai/types';
 
@@ -202,6 +204,48 @@ describe('restoreAiPatch', () => {
     } finally {
       vault.destroy();
     }
+  });
+
+  it('rescues omitted GitHub issue and linked screenshot URLs while excluding logos, unsubscribe, and app store links', () => {
+    const issueUrl = 'https://github.com/ygq-future/cpa-workbuddy/issues/20';
+    const imageUrl = 'https://github.com/user-attachments/assets/abc-123';
+    const logoUrl = 'https://facebook.com/images/brand_portal/meta_logo.png';
+    const unsubUrl = 'https://github.com/notifications/unsubscribe-auth/TOKEN123';
+    const iosUrl = 'https://apps.apple.com/app/github/id1477376905';
+    const content = [
+      `Hollow288 created an issue ([ygq-future/cpa-workbuddy#20](${issueUrl}))`,
+      `[Image: image (view on web)](${imageUrl})`,
+      logoUrl,
+      `Reply directly, [view it on GitHub](${issueUrl}) or [unsubscribe](${unsubUrl}).`,
+      `GitHub Mobile for [iOS](${iosUrl}).`,
+    ].join('\n');
+
+    const linked = includeConfirmationLinks(
+      basePatch({ summary: 'GitHub Issue #20 反馈：搜索框触发自动填充。' }),
+      [],
+      { title: '[ygq-future/cpa-workbuddy] Issue #20', content },
+    );
+    expect(linked.summary).toContain(issueUrl);
+    expect(linked.summary).toContain(imageUrl);
+    expect(linked.summary).not.toContain(logoUrl);
+    expect(linked.summary).not.toContain(unsubUrl);
+    expect(linked.summary).not.toContain(iosUrl);
+
+    const allowed = allowedSourceUrlsInText(content);
+    expect(allowed).toContain(issueUrl);
+    expect(allowed).toContain(imageUrl);
+    expect(allowed).not.toContain(logoUrl);
+    expect(allowed).not.toContain(unsubUrl);
+    expect(allowed).not.toContain(iosUrl);
+
+    const labels = sourceLinkLabelsInText(content);
+    expect(labels.get(issueUrl)).toBe('ygq-future/cpa-workbuddy#20');
+    expect(labels.get(imageUrl)).toBe('Image: image (view on web)');
+  });
+
+  it('recognizes forgot_password paths as confirmation/reset links', () => {
+    const resetUrl = 'https://auth.meta.com/forgot_password/';
+    expect(confirmationUrlsInText(`[这不是我](${resetUrl})`)).toEqual([resetUrl]);
   });
 
   it('reports corrupted placeholders from any structured field', () => {

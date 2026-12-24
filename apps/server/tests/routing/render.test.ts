@@ -399,8 +399,9 @@ describe('routing preset renderer', () => {
       },
       renderOptions,
     );
-    expect(rendered.content).toContain(`[打开链接 · github.com](${issueUrl})`);
+    expect(rendered.content).toContain(`[Issue \\#16 · github.com](${issueUrl})`);
     expect(rendered.content).not.toContain(`[打开链接 · github.com](${unsubscribeUrl})`);
+    expect(rendered.content).not.toContain(`[Issue \\#16 · github.com](${unsubscribeUrl})`);
     expect(rendered.content).toContain(
       'https:\u200B//github.com/notifications/unsubscribe-auth/ABC123',
     );
@@ -496,6 +497,119 @@ describe('routing preset renderer', () => {
     );
     expect(formatPushTimestamp('2026-12-15T14:32:59.000Z', 'UTC')).toBe('2026-12-15 14:32');
     expect(formatPushTimestamp('not-a-date', 'UTC')).toBe('not-a-date');
+  });
+
+  it('cleans bracketed image URLs, duplicate links, and duplicate mailto addresses in original bodies', () => {
+    const longResetUrl =
+      'https://auth.meta.com/forgot_password/?cuid=AYgLongTrackingToken1234567890abcdef';
+    const event = makeEvent({
+      title: '你刚刚是否通过新设备登录了？',
+      content: [
+        '[https://facebook.com/images/brand_portal/meta_logo.png]',
+        '',
+        '[https://static.xx.fbcdn.net/rsrc.php/v4/yv/r/Ex0lzmRjS_r.png]2026年12月24日 09:42[https://static.xx.fbcdn.net/rsrc.php/v4/y2/r/C2IGCycx6ft.png]HONG KONG 香港附近[https://static.xx.fbcdn.net/rsrc.php/v4/yS/r/R6WdQUvFKSB.png]Chrome, Windows',
+        '',
+        '这不是我 [https://auth.meta.com/forgot_password/]',
+        '',
+        '[https://auth.meta.com/forgot_password/]',
+        '',
+        '这封邮件已按你的请求发送到 user@example.com [user@example.com]。',
+        '',
+        `[${longResetUrl}]`,
+      ].join('\n'),
+    });
+
+    const rendered = renderRulePush(makeRule({ contentPreset: 'original' }), event, undefined, {
+      ...renderOptions,
+      forceOriginal: true,
+    });
+    expect(rendered.content).not.toContain('.png');
+    expect(rendered.content).not.toContain('meta_logo');
+    expect(rendered.content).toContain('2026年12月24日 09:42\nHONG KONG 香港附近\nChrome, Windows');
+    expect(rendered.content).toContain('[这不是我](https://auth.meta.com/forgot_password/)');
+    expect(rendered.content.match(/https:\/\/auth\.meta\.com\/forgot_password\/\)/g)).toHaveLength(
+      1,
+    );
+    expect(rendered.content).toContain('这封邮件已按你的请求发送到 user@example.com。');
+    expect(rendered.content).not.toContain('[user@example.com]');
+    expect(rendered.content).toContain(`[重置密码 · auth.meta.com](${longResetUrl})`);
+    expect(rendered.content).not.toContain('[[');
+  });
+
+  it('preserves verified Markdown labels and reuses source anchor labels in smart summaries', () => {
+    const issueUrl = 'https://github.com/ygq-future/cpa-workbuddy/issues/20';
+    const imageUrl = 'https://github.com/user-attachments/assets/abc-123';
+    const unsubUrl = 'https://github.com/notifications/unsubscribe-auth/TOKEN123';
+    const event = makeEvent({
+      title: '[ygq-future/cpa-workbuddy] Issue #20',
+      content: [
+        `Hollow288 created an issue ([ygq-future/cpa-workbuddy#20](${issueUrl}))`,
+        `[Image: image (view on web)](${imageUrl})`,
+        `[unsubscribe](${unsubUrl})`,
+      ].join('\n'),
+    });
+
+    const withAiMarkdown = renderRulePush(
+      makeRule(),
+      event,
+      {
+        ...patch,
+        category: 'development',
+        urgency: 'normal',
+        summary: `查看 [Issue #20](${issueUrl}) 与 [伪造](https://evil.example/phish)`,
+        keyPoints: [`截图：${imageUrl}`, `退订：[点此](${unsubUrl})`],
+      },
+      renderOptions,
+    );
+    expect(withAiMarkdown.content).toContain(`[Issue \\#20](${issueUrl})`);
+    expect(withAiMarkdown.content).toContain(`[Image: image (view on web)](${imageUrl})`);
+    expect(withAiMarkdown.content).not.toContain('[伪造](https://evil.example/phish)');
+    expect(withAiMarkdown.content).toContain('\\[伪造\\](https:\u200B//evil.example/phish)');
+    expect(withAiMarkdown.content).not.toContain(`[点此](${unsubUrl})`);
+
+    const withRescuedBareUrls = renderRulePush(
+      makeRule(),
+      event,
+      {
+        ...patch,
+        category: 'development',
+        urgency: 'normal',
+        summary: `GitHub Issue #20 反馈：搜索框触发自动填充。\n${issueUrl}\n${imageUrl}`,
+        keyPoints: [],
+        actions: [],
+      },
+      renderOptions,
+    );
+    expect(withRescuedBareUrls.content).toContain(`[ygq-future/cpa-workbuddy\\#20](${issueUrl})`);
+    expect(withRescuedBareUrls.content).toContain(`[Image: image (view on web)](${imageUrl})`);
+  });
+
+  it('labels PR/Issue URLs accurately without misclassifying prose mentioning login or verification', () => {
+    const prUrl = 'https://github.com/ygq-future/cpa-workbuddy/pull/21';
+    const genericUrl = 'https://example.org/docs/autofill-report';
+    const event = makeEvent({
+      title: '[ygq-future/cpa-workbuddy] PR #21',
+      content: `Pull request: ${prUrl}\nReport: ${genericUrl}`,
+    });
+
+    const rendered = renderRulePush(
+      makeRule(),
+      event,
+      {
+        ...patch,
+        category: 'development',
+        urgency: 'low',
+        summary: `PR #21 修复账号搜索框被浏览器自动填入保存的登录信息的问题，并已在生产 CPA 页面验证未发现异常。 ${prUrl}\n详见报告：${genericUrl}`,
+        keyPoints: [],
+        actions: [],
+      },
+      renderOptions,
+    );
+
+    expect(rendered.content).toContain(`[PR \\#21 · github.com](${prUrl})`);
+    expect(rendered.content).not.toContain('登录链接');
+    expect(rendered.content).not.toContain('确认验证');
+    expect(rendered.content).toContain(`[打开链接 · example.org](${genericUrl})`);
   });
 
   it('renders localized attachment summaries with Markdown escaping and omits them when empty', () => {
