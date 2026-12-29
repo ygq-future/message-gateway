@@ -37,6 +37,7 @@ import {
   mailAccounts,
   type MailCollectorRuntime,
 } from './mail';
+import { MAIL_POLLER_DEFAULTS } from './mail/defaults';
 import { listMessageDeliveries } from './message-deliveries';
 import { ProxyHealthMonitor, type MonitoredProxyRef } from './proxy-monitor';
 import { getDefaultProxyUrl, getSystemOneConfig } from './settings';
@@ -209,6 +210,15 @@ function composeRuntimes(options: {
   });
   const chatRoutes = createChatGatewayRoutes(chatRuntime);
 
+  const describeMailAccount = (accountId: string): string => {
+    const mailbox = appDb.mailDb.db
+      .select({ name: mailAccounts.name, email: mailAccounts.emailAddress })
+      .from(mailAccounts)
+      .where(eq(mailAccounts.id, accountId))
+      .get();
+    return mailbox ? `${mailbox.name} (${mailbox.email})` : accountId;
+  };
+
   const mailRuntime = createMailCollectorRuntime({
     logger,
     db: appDb.mailDb,
@@ -221,12 +231,7 @@ function composeRuntimes(options: {
         const prevMode = previousMailModes.get(accountId);
         previousMailModes.set(accountId, snap.mode);
         if (snap.mode === 'error' && prevMode !== 'error') {
-          const mailbox = mailRuntime.db.db
-            .select({ name: mailAccounts.name, email: mailAccounts.emailAddress })
-            .from(mailAccounts)
-            .where(eq(mailAccounts.id, accountId))
-            .get();
-          const label = mailbox ? `${mailbox.name} (${mailbox.email})` : accountId;
+          const label = describeMailAccount(accountId);
           void alertsRef.current?.notify({
             key: `mail_error:${accountId}`,
             kind: 'mail_error',
@@ -238,6 +243,23 @@ function composeRuntimes(options: {
           alertsRef.current?.clearCooldown(`mail_error:${accountId}`);
         }
       }
+    },
+    onAccountUnreachable: (info) => {
+      const label = describeMailAccount(info.accountId);
+      const state =
+        info.reason === 'backoff_exhausted'
+          ? `重连退避已达上限（${MAIL_POLLER_DEFAULTS.maxReconnectDelayMs / 60_000} 分钟）后仍然连接失败`
+          : `连续采集失败已超过 ${MAIL_POLLER_DEFAULTS.failureAlertMs / 60_000} 分钟`;
+      void alertsRef.current?.notify({
+        key: `mail_unreachable:${info.accountId}`,
+        kind: 'mail_unreachable',
+        title: '邮箱持续无法连接',
+        content: `邮箱账号 **${label}** 持续无法连接，请检查网络、代理或授权凭证。\n\n- 原因：${info.error ?? '连接失败'}\n- 状态：${state}\n- 系统已优先通过直连渠道（或直连绕过代理）发送此告警。`,
+        preferDirect: true,
+      });
+    },
+    onAccountReachable: (accountId) => {
+      alertsRef.current?.clearCooldown(`mail_unreachable:${accountId}`);
     },
     onPollLog: (accountId) => {
       events.emit({ type: 'mail.logs', accountId });

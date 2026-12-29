@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { mailboxCursors, pushOutbox } from '../../../src/mail/db';
+import type { MailUnreachableInfo } from '../../../src/mail/imap/scheduler';
 import { setGlobalMailProxyUrl } from '../../../src/mail/proxy';
 import type { MailCollectorRuntime } from '../../../src/mail/runtime';
 import { createTestApp, createTestRuntime, loginAsAdmin } from '../testing';
@@ -35,10 +36,18 @@ async function harness() {
     maxSockets: Infinity,
   };
   const monitoringEvents: Array<Record<string, unknown>> = [];
+  const unreachableAlerts: MailUnreachableInfo[] = [];
+  const reachableAccounts: string[] = [];
   const runtime = createTestRuntime({
     now: () => time,
     onMonitoringChange: (snapshot) => {
       monitoringEvents.push(snapshot);
+    },
+    onAccountUnreachable: (info) => {
+      unreachableAlerts.push(info);
+    },
+    onAccountReachable: (accountId) => {
+      reachableAccounts.push(accountId);
     },
     imapFactory: {
       connect(config): Promise<MailConnection> {
@@ -140,6 +149,8 @@ async function harness() {
     cursors,
     monitoring,
     monitoringEvents,
+    unreachableAlerts,
+    reachableAccounts,
   };
 }
 
@@ -352,6 +363,61 @@ describe('Automatic IMAP monitoring', () => {
     expect(h.sessions).toHaveLength(2);
     expect(h.sessions.every((session) => session.closed)).toBe(true);
     expect(h.cursors()).toEqual([]);
+  });
+
+  it('alerts once when reconnect backoff is exhausted and clears after recovery', async () => {
+    const h = await harness();
+    h.controls.maxSockets = 0;
+    const id = await h.add();
+    await h.tick();
+    expect((await h.monitoring())[id]).toEqual({ mode: 'reconnecting' });
+    for (const wait of [5_000, 10_000, 20_000, 40_000, 80_000]) {
+      await h.tick(wait);
+      expect(h.unreachableAlerts).toHaveLength(0);
+    }
+    await h.tick(160_000);
+    expect(h.unreachableAlerts).toEqual([
+      {
+        accountId: id,
+        reason: 'backoff_exhausted',
+        error: 'Connection quota exceeded',
+        failingSinceMs: Date.UTC(2026, 11, 16),
+      },
+    ]);
+    await h.tick(300_000);
+    expect(h.unreachableAlerts).toHaveLength(1);
+    h.controls.maxSockets = 1;
+    await h.tick(300_000);
+    expect(h.reachableAccounts).toEqual([id]);
+    h.active().session.confirmed = true;
+    expect((await h.monitoring())[id]).toEqual({
+      mode: 'idle',
+      folders: ['INBOX'],
+      total: 1,
+    });
+  });
+
+  it('alerts when a non-IDLE account stays failing for five minutes', async () => {
+    const h = await harness();
+    h.controls.idle = false;
+    const id = await h.add();
+    await h.tick();
+    expect((await h.monitoring())[id]).toEqual({ mode: 'polling' });
+    h.controls.beforeSelect = () =>
+      Promise.reject(new ImapConnectionError('select denied', 'auth_failed'));
+    await h.tick(60_000);
+    expect(h.unreachableAlerts).toHaveLength(0);
+    await h.tick(299_999);
+    expect(h.unreachableAlerts).toHaveLength(0);
+    await h.tick(1);
+    expect(h.unreachableAlerts).toEqual([
+      {
+        accountId: id,
+        reason: 'polling_timeout',
+        error: 'select denied',
+        failingSinceMs: Date.UTC(2026, 11, 16) + 60_000,
+      },
+    ]);
   });
 
   it('replaces subscriptions on proxy edits and ignores stale events after disable or deletion', async () => {

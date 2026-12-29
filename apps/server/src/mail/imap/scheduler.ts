@@ -14,6 +14,26 @@ export interface MailPollSchedulerOptions {
   tickIntervalMs?: number;
   logger?: ServiceLogger;
   onMonitoringChange?: (monitoring: Record<string, MailMonitoring>) => void;
+  /** Emitted when an account stays unreachable past the reconnect backoff ceiling or the failure alert threshold. */
+  onAccountUnreachable?: (info: MailUnreachableInfo) => void;
+  /** Emitted when a previously failing account completes a successful poll. */
+  onAccountReachable?: (accountId: string) => void;
+}
+
+export type MailUnreachableReason = 'backoff_exhausted' | 'polling_timeout';
+
+export interface MailUnreachableInfo {
+  accountId: string;
+  reason: MailUnreachableReason;
+  /** Last observed failure message for the account. */
+  error: string | null;
+  /** Epoch ms when the current failure streak started. */
+  failingSinceMs: number;
+}
+
+interface AccountAlertHooks {
+  onUnreachable?: (info: MailUnreachableInfo) => void;
+  onReachable?: (accountId: string) => void;
 }
 
 export type MailMonitoring = MailMonitoringSnapshot;
@@ -41,12 +61,16 @@ export class AccountWatch {
   private retryDelay: number = MAIL_POLLER_DEFAULTS.tickIntervalMs;
   private pollingOnly = false;
   private running?: Promise<void>;
+  private failingSince: number | null = null;
+  private lastFailureError: string | null = null;
+  private failureAlerted = false;
 
   constructor(
     readonly account: Schedule,
     private readonly poller: MailPoller,
     private readonly now: () => number,
     private readonly logger: ServiceLogger,
+    private readonly alerts: AccountAlertHooks = {},
   ) {
     this.folders = [...new Set(parseFoldersJson(account.foldersJson))];
     const inbox = this.folders.findIndex((folder) => folder.toUpperCase() === 'INBOX');
@@ -143,9 +167,47 @@ export class AccountWatch {
     this.retryDelay = Math.min(this.retryDelay * 2, MAIL_POLLER_DEFAULTS.maxReconnectDelayMs);
   }
 
+  private checkSustainedFailure(): void {
+    if (this.failingSince === null || this.failureAlerted) return;
+    // Reconnect backoff is active; wait for the retry at the backoff ceiling to fail instead.
+    if (this.retryAt !== Infinity) return;
+    if (this.now() - this.failingSince < MAIL_POLLER_DEFAULTS.failureAlertMs) return;
+    this.emitUnreachable('polling_timeout');
+  }
+
+  private recordFailure(now: number, error: string | null, reconnect: boolean): void {
+    if (this.failingSince === null) this.failingSince = now;
+    this.lastFailureError = error;
+    if (reconnect && this.retryDelay >= MAIL_POLLER_DEFAULTS.maxReconnectDelayMs) {
+      this.emitUnreachable('backoff_exhausted');
+    } else if (now - this.failingSince >= MAIL_POLLER_DEFAULTS.failureAlertMs) {
+      this.emitUnreachable('polling_timeout');
+    }
+  }
+
+  private emitUnreachable(reason: MailUnreachableReason): void {
+    if (this.failureAlerted || this.failingSince === null) return;
+    this.failureAlerted = true;
+    this.alerts.onUnreachable?.({
+      accountId: this.account.id,
+      reason,
+      error: this.lastFailureError,
+      failingSinceMs: this.failingSince,
+    });
+  }
+
+  private recordSuccess(): void {
+    if (this.failingSince === null) return;
+    this.failingSince = null;
+    this.lastFailureError = null;
+    this.failureAlerted = false;
+    this.alerts.onReachable?.(this.account.id);
+  }
+
   tick(): Promise<void> {
     if (this.signal.aborted) return Promise.resolve();
     if (this.running) return this.running;
+    this.checkSustainedFailure();
     if (!this.pending.size && this.now() < Math.min(this.nextSweep, this.retryAt))
       return Promise.resolve();
     this.running = this.drain().finally(() => {
@@ -174,11 +236,16 @@ export class AccountWatch {
           watch: this,
           trigger: full ? 'poll' : 'idle',
         });
-        if (result.folders.some((entry) => entry.status === 'error')) {
+        const failed = result.folders.find((entry) => entry.status === 'error');
+        if (failed) {
+          this.recordFailure(now, failed.error ?? null, reconnect);
           if (reconnect) this.retry();
-        } else if (periodic && this.retryAt === Infinity) {
-          this.retryDelay = MAIL_POLLER_DEFAULTS.tickIntervalMs;
-          this.socketLimit = undefined;
+        } else {
+          this.recordSuccess();
+          if (periodic && this.retryAt === Infinity) {
+            this.retryDelay = MAIL_POLLER_DEFAULTS.tickIntervalMs;
+            this.socketLimit = undefined;
+          }
         }
       } catch (error) {
         if (this.signal.aborted) return;
@@ -186,6 +253,7 @@ export class AccountWatch {
           accountId: this.account.id,
           error,
         });
+        const message = error instanceof Error ? error.message : String(error);
         if (
           error instanceof ImapConnectionError &&
           (error.code === 'connection_failed' ||
@@ -195,7 +263,10 @@ export class AccountWatch {
           // A failed extra login must not tear down working subscriptions. Share the
           // last available slot on retry, then probe the normal budget at a later sweep.
           if (this.listeners.size && !this.socketLimit) this.socketLimit = this.listeners.size;
+          this.recordFailure(now, message, reconnect);
           this.retry();
+        } else {
+          this.recordFailure(now, message, reconnect);
         }
       }
     } while (!this.signal.aborted && this.pending.size);
@@ -334,7 +405,14 @@ export class MailPollScheduler {
         accounts.map((account) => {
           let watch = this.watches.get(account.id);
           if (!watch) {
-            watch = new AccountWatch(account, this.options.poller, this.now, this.logger);
+            watch = new AccountWatch(account, this.options.poller, this.now, this.logger, {
+              ...(this.options.onAccountUnreachable
+                ? { onUnreachable: this.options.onAccountUnreachable }
+                : {}),
+              ...(this.options.onAccountReachable
+                ? { onReachable: this.options.onAccountReachable }
+                : {}),
+            });
             this.watches.set(account.id, watch);
           }
           return watch.tick();

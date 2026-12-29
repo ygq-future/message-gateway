@@ -19,7 +19,8 @@ export interface ProxyStatusEntry {
 
 export interface SystemAlertSummary {
   at: string;
-  kind: 'proxy_down' | 'proxy_recovered' | 'mail_error' | 'delivery_dead_letter';
+  kind:
+    'proxy_down' | 'proxy_recovered' | 'mail_error' | 'mail_unreachable' | 'delivery_dead_letter';
   title: string;
   deliveredCount: number;
   failedCount: number;

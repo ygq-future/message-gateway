@@ -2,6 +2,8 @@
 export const MAIL_POLLER_DEFAULTS = {
   tickIntervalMs: 5_000,
   maxReconnectDelayMs: 300_000,
+  /** Continuous failure duration that raises a direct-channel alert for non-IDLE accounts. */
+  failureAlertMs: 300_000,
   maxIdleFolders: 3,
   /** Maximum retained rows in `poll_logs`; older entries are pruned automatically. */
   maxPollLogs: 500,

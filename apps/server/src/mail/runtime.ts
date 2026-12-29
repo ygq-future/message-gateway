@@ -9,7 +9,7 @@ import {
 import { openMailCollectorDatabase, type MailCollectorDbHandle } from './db';
 import { createImapConnectionFactory } from './imap/client';
 import { MailPoller, prunePollLogs } from './imap/poller';
-import { MailPollScheduler, type MailMonitoring } from './imap/scheduler';
+import { MailPollScheduler, type MailMonitoring, type MailUnreachableInfo } from './imap/scheduler';
 import type { MailConnectionFactory } from './imap/types';
 import { PushOutboxWorker, type DeliverToHub } from './outbox/worker';
 
@@ -50,6 +50,10 @@ export interface CreateMailCollectorRuntimeOptions {
   imapMaxMessageBytes?: number;
   /** Emitted whenever mailbox monitoring state changes. */
   onMonitoringChange?: (monitoring: Record<string, MailMonitoring>) => void;
+  /** Emitted when an account stays unreachable past the reconnect backoff ceiling or the failure alert threshold. */
+  onAccountUnreachable?: (info: MailUnreachableInfo) => void;
+  /** Emitted when a previously failing account completes a successful poll. */
+  onAccountReachable?: (accountId: string) => void;
   /** Emitted whenever a poll log entry is persisted. */
   onPollLog?: (accountId: string) => void;
   /** Optional proxy connectivity check invoked before saving custom proxies. */
@@ -136,6 +140,10 @@ export function createMailCollectorRuntime(
     now,
     logger,
     ...(options?.onMonitoringChange ? { onMonitoringChange: options.onMonitoringChange } : {}),
+    ...(options?.onAccountUnreachable
+      ? { onAccountUnreachable: options.onAccountUnreachable }
+      : {}),
+    ...(options?.onAccountReachable ? { onAccountReachable: options.onAccountReachable } : {}),
     ...(options?.pollTickIntervalMs !== undefined
       ? { tickIntervalMs: options.pollTickIntervalMs }
       : {}),
