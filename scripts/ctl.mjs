@@ -56,7 +56,7 @@ const WORKSPACE_TSCONFIGS = [
   'apps/console/tsconfig.json',
 ];
 const FULL_LINT_TRIGGER_RE =
-  /^(?:eslint\.config\.mjs|scripts\/tailwind-canonical\.mjs|bun\.lock|package\.json|tsconfig(?:\.base)?\.json|(?:packages|apps)\/[^/]+\/(?:package|tsconfig)\.json|packages\/ui\/src\/tokens\.css|apps\/console\/src\/index\.css)$/;
+  /^(?:\.oxlintrc\.json|scripts\/(?:tailwind-canonical|native-controls)\.mjs|bun\.lock|package\.json|tsconfig(?:\.base)?\.json|(?:packages|apps)\/[^/]+\/(?:package|tsconfig)\.json|packages\/ui\/src\/tokens\.css|apps\/console\/src\/index\.css)$/;
 const LINTABLE_FILE_RE = /\.(?:ts|tsx|mjs)$/;
 const LINT_IGNORE_PREFIX_RE = /^(?:out|node_modules|data)\//;
 const TAILWIND_SCAN_PREFIX_RE = /^(?:apps\/console|packages\/ui)\/src\//;
@@ -657,11 +657,21 @@ async function runLintAndLsp(incremental) {
   }
   const tasks = [];
   if (plan.files.length > 0) {
-    const eslintArgs =
+    const oxlintArgs =
       plan.mode === 'full'
-        ? ['eslint', '.', '--max-warnings', '0']
-        : ['eslint', '--max-warnings', '0', '--', ...plan.files];
-    tasks.push(runCommandAsync('bunx', eslintArgs));
+        ? ['oxlint', '--type-aware', '--deny-warnings', '.']
+        : ['oxlint', '--type-aware', '--deny-warnings', ...plan.files];
+    tasks.push(runCommandAsync('bunx', oxlintArgs));
+    const consoleFiles =
+      plan.mode === 'full' ? [] : plan.files.filter((file) => file.startsWith('apps/console/'));
+    if (plan.mode === 'full' || consoleFiles.length > 0) {
+      tasks.push(
+        runCommandAsync('bun', [
+          path.join(ROOT_DIR, 'scripts', 'native-controls.mjs'),
+          ...consoleFiles,
+        ]),
+      );
+    }
   }
   if (plan.runTailwind) {
     tasks.push(runCommandAsync('bun', [path.join(ROOT_DIR, 'scripts', 'tailwind-canonical.mjs')]));

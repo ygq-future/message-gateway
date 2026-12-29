@@ -8,7 +8,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-black.svg)](LICENSE)
 [![CI](https://github.com/ygq-future/message-gateway/actions/workflows/ci.yml/badge.svg)](https://github.com/ygq-future/message-gateway/actions/workflows/ci.yml)
 [![Bun >=1.4](https://img.shields.io/badge/Bun-%3E%3D1.4-fbf0df?logo=bun&logoColor=000)](https://bun.sh/)
-[![TypeScript 6.0](https://img.shields.io/badge/TypeScript-6.0-3178c6?logo=typescript&logoColor=fff)](https://www.typescriptlang.org/)
+[![TypeScript 7.1](https://img.shields.io/badge/TypeScript-7.1-3178c6?logo=typescript&logoColor=fff)](https://www.typescriptlang.org/)
 
 </div>
 

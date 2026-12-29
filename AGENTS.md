@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Message Gateway — lightweight, modular personal notification aggregation & smart forwarding platform (`Bun >=1.4`, `TypeScript 6.0`, `Hono 5`, `Zod 4`, `React 19`, `Vite 8`, `Tailwind CSS 4`, `bun:sqlite`).
+Message Gateway — lightweight, modular personal notification aggregation & smart forwarding platform (`Bun >=1.4`, `TypeScript 7.1`, `Hono 5`, `Zod 4`, `React 19`, `Vite 8`, `Tailwind CSS 4`, `bun:sqlite`).
 
 ## Canonical Commands
 
@@ -32,4 +32,4 @@ Message Gateway — lightweight, modular personal notification aggregation & sma
 - Write behavioral tests at public interfaces/seams for every new capability or bug fix.
 - During iteration, run narrow checks appropriate to the change (target package tests or `bun run quality -- --stage <name>`) instead of repeating the full Quality Gate after every edit.
 - Run `bun run quality` **once** on the final tree before handoff (or let the `pre-commit` hook enforce it once during commit; see [`docs/quality.md`](docs/quality.md) for full capability matrix, diagnostic limits, and debt policy), re-sync XERJ (`xerj autoindex . --prefix mg --no-graph --code-analyzer code --yes`), and execute `post-impl` convergence.
-- Never suppress errors/linters (`@ts-ignore`, `any`, `eslint-disable`), delete tests, or use `--no-verify`.
+- Never suppress errors/linters (`@ts-ignore`, `any`, `oxlint-disable`), delete tests, or use `--no-verify`.

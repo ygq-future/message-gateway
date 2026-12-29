@@ -10,9 +10,10 @@ const SCAN_ROOTS = [
   path.join(ROOT_DIR, 'packages', 'ui', 'src'),
 ];
 
+import { parseSync } from 'oxc-parser';
+
 const req = createRequire(path.join(ROOT_DIR, 'package.json'));
 const tailwindcss = req('tailwindcss');
-const ts = req('typescript');
 
 function resolveStylesheet(id, base) {
   if (id.startsWith('.')) return path.resolve(base, id);
@@ -84,44 +85,65 @@ function findNonCanonical(ds, tokens) {
   return issues;
 }
 
+function computeLineStarts(source) {
+  const starts = [0];
+  for (let i = 0; i < source.length; i += 1) {
+    if (source.charCodeAt(i) === 10) starts.push(i + 1);
+  }
+  return starts;
+}
+
+function getLineAndCharacter(lineStarts, offset) {
+  let lo = 0;
+  let hi = lineStarts.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (lineStarts[mid] <= offset) lo = mid;
+    else hi = mid - 1;
+  }
+  return { line: lo, character: offset - lineStarts[lo] };
+}
+
 function scanTypeScriptFile(ds, filePath, relPath, findings) {
   const source = readFileSync(filePath, 'utf8');
-  const scriptKind = filePath.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS;
-  const sourceFile = ts.createSourceFile(
-    filePath,
-    source,
-    ts.ScriptTarget.Latest,
-    true,
-    scriptKind,
-  );
+  const { program } = parseSync(filePath, source);
+  let lineStarts;
 
-  function visit(node) {
-    if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) return;
-    if (
-      ts.isStringLiteral(node) ||
-      ts.isNoSubstitutionTemplateLiteral(node) ||
-      ts.isTemplateHead(node) ||
-      ts.isTemplateMiddle(node) ||
-      ts.isTemplateTail(node)
-    ) {
-      const issues = findNonCanonical(ds, node.text.split(/\s+/));
-      if (issues.length > 0) {
-        const start = node.getStart(sourceFile);
-        for (const issue of issues) {
-          const offset = source.indexOf(issue.from, start);
-          const { line, character } = sourceFile.getLineAndCharacterOfPosition(
-            offset >= 0 ? offset : start,
-          );
-          findings.push(
-            `${relPath}:${line + 1}:${character + 1} Tailwind class \`${issue.from}\` can be written as \`${issue.to}\``,
-          );
-        }
-      }
+  function checkLiteral(text, start) {
+    const issues = findNonCanonical(ds, text.split(/\s+/));
+    if (issues.length === 0) return;
+    lineStarts ??= computeLineStarts(source);
+    for (const issue of issues) {
+      const offset = source.indexOf(issue.from, start);
+      const { line, character } = getLineAndCharacter(lineStarts, offset >= 0 ? offset : start);
+      findings.push(
+        `${relPath}:${line + 1}:${character + 1} Tailwind class \`${issue.from}\` can be written as \`${issue.to}\``,
+      );
     }
-    ts.forEachChild(node, visit);
   }
 
-  visit(sourceFile);
+  function visit(node) {
+    if (!node || typeof node !== 'object') return;
+    if (Array.isArray(node)) {
+      for (const item of node) visit(item);
+      return;
+    }
+    if (node.type === 'ImportDeclaration' || node.type === 'ExportAllDeclaration') return;
+    if (node.type === 'Literal' && typeof node.value === 'string') {
+      checkLiteral(node.value, node.start);
+      return;
+    }
+    if (node.type === 'TemplateElement' && typeof node.value?.cooked === 'string') {
+      checkLiteral(node.value.cooked, node.start);
+      return;
+    }
+    for (const [key, child] of Object.entries(node)) {
+      if (key === 'source' && node.type === 'ExportNamedDeclaration') continue;
+      if (child && typeof child === 'object') visit(child);
+    }
+  }
+
+  visit(program);
 }
 
 function scanCssFile(ds, filePath, relPath, findings) {

@@ -548,8 +548,11 @@ describe('MailPoller UID cursor and outbox seam', () => {
       expect(hashes.exactUnquoted).toBe(hashes.exact);
       expect(hashes.normalizedUnquoted).toBe(hashes.normalized);
     });
-    expect((events[0]?.metadata.bodyHashes as MailBodyHashes).exact).not.toBe(
-      (events[1]?.metadata.bodyHashes as MailBodyHashes).exact,
+    const [firstEvent, secondEvent] = events;
+    expect(firstEvent).toBeDefined();
+    expect(secondEvent).toBeDefined();
+    expect((firstEvent!.metadata.bodyHashes as MailBodyHashes).exact).not.toBe(
+      (secondEvent!.metadata.bodyHashes as MailBodyHashes).exact,
     );
   });
 

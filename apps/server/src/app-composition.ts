@@ -477,12 +477,14 @@ async function startComposed(
   let adminServer: Bun.Server<undefined> | undefined;
   let shutdown: Promise<void> | undefined;
   const stop = () =>
-    (shutdown ??= (() => {
+    (shutdown ??= (async () => {
       // Terminate active SSE streams before stopping HTTP listeners so sockets close immediately.
       composed.runtime.events.close();
-      return Promise.all([publicServer?.stop(true), adminServer?.stop(true)])
-        .then(() => undefined)
-        .finally(() => stopComposed(composed));
+      try {
+        await Promise.all([publicServer?.stop(true), adminServer?.stop(true)]);
+      } finally {
+        await stopComposed(composed);
+      }
     })());
   const startupBind = composed.runtime.network.startupBind();
   try {
