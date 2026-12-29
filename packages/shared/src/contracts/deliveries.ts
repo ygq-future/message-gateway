@@ -30,6 +30,7 @@ export const mailOutboxStatusSchema = z.enum(['pending', 'processing', 'delivere
 export const messageDeliveryQuerySchema = z.object({
   status: deliveryJobStatusSchema.optional(),
   mailStatus: mailOutboxStatusSchema.optional(),
+  eventId: z.string().trim().min(1).max(128).optional(),
   q: z.string().trim().max(500).optional(),
   bucket: z.enum(['delivered', 'skipped', 'processing', 'error']).optional(),
   sourceKey: z.string().trim().min(1).max(128).optional(),
@@ -70,6 +71,10 @@ export const gatewayDeliveryStatusItemSchema = z.object({
   createdAt: z.string(),
   updatedAt: z.string(),
   deliveredAt: z.string().nullable(),
+  lastAttemptStartedAt: z.string().nullable().optional(),
+  lastAttemptDurationMs: z.number().int().nonnegative().nullable().optional(),
+  queueWaitMs: z.number().int().nonnegative().nullable().optional(),
+  totalDurationMs: z.number().int().nonnegative().nullable().optional(),
 });
 export type GatewayDeliveryStatusItem = z.infer<typeof gatewayDeliveryStatusItemSchema>;
 

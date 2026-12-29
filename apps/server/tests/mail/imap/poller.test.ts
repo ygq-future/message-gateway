@@ -241,6 +241,45 @@ describe('MailPoller UID cursor and outbox seam', () => {
       expect(event.sender.name).toBe('Alert Bot');
       expect(event.sender.address).toBe('alerts@example.com');
 
+      const successLog = first.db.db
+        .select()
+        .from(pollLogs)
+        .all()
+        .find((row) => row.status === 'success');
+      expect(successLog).toBeTruthy();
+      expect(successLog?.trigger).toBe('poll');
+      expect(successLog?.connectMs).toBeGreaterThanOrEqual(0);
+      expect(successLog?.openFolderMs).toBeGreaterThanOrEqual(0);
+      expect(successLog?.fetchMs).toBeGreaterThanOrEqual(0);
+      expect(successLog?.parseMs).toBeGreaterThanOrEqual(0);
+      expect(successLog?.persistMs).toBeGreaterThanOrEqual(0);
+      expect(rows[0]?.pollLogId).toBe(successLog?.id ?? null);
+      const loggedMessages = JSON.parse(successLog?.messagesJson ?? '[]') as Array<{
+        uid: number;
+        eventId: string;
+        outboxId: string | null;
+        parseMs: number;
+        emitted: boolean;
+      }>;
+      expect(loggedMessages).toHaveLength(1);
+      expect(loggedMessages[0]).toMatchObject({
+        uid: 3,
+        eventId: event.eventId,
+        outboxId: rows[0]?.id ?? null,
+        emitted: true,
+      });
+      expect(loggedMessages[0]?.parseMs).toBeGreaterThanOrEqual(0);
+      expect(event.metadata.mailSync).toMatchObject({
+        pollLogId: successLog?.id,
+        syncDurationMs: successLog?.durationMs,
+        batchFetchedCount: 1,
+        batchEmittedCount: 1,
+        batchIndex: 0,
+      });
+      expect(
+        (event.metadata.mailSync as { parseMs?: number } | undefined)?.parseMs,
+      ).toBeGreaterThanOrEqual(0);
+
       const repeated = await poller.pollAccount(accountId);
       expect(repeated.emittedCount).toBe(0);
       expect(first.db.db.select().from(pushOutbox).all()).toHaveLength(1);

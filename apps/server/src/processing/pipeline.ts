@@ -51,6 +51,7 @@ export interface EventProcessingContext {
   rawBody?: Buffer;
   contentType?: string | null;
   headers?: Record<string, string>;
+  outboxEnqueuedAt?: string;
 }
 
 export interface EventProcessorDeps {
@@ -153,7 +154,16 @@ function buildAiStage(
     aiEnabled: result.aiEnabled,
     externalRequestMade: result.externalRequestMade,
     latencyMs: result.latencyMs,
+    ...(result.startedAt ? { startedAt: result.startedAt } : {}),
+    ...(result.finishedAt ? { finishedAt: result.finishedAt } : {}),
+    ...(result.redactionMs !== undefined ? { redactionMs: result.redactionMs } : {}),
+    ...(result.redactionReused !== undefined ? { redactionReused: result.redactionReused } : {}),
+    ...(result.apiLatencyMs !== undefined ? { apiLatencyMs: result.apiLatencyMs } : {}),
+    ...(result.restoreMs !== undefined ? { restoreMs: result.restoreMs } : {}),
     ...(result.providerId ? { providerId: result.providerId } : {}),
+    ...(result.providerName ? { providerName: result.providerName } : {}),
+    ...(result.model ? { model: result.model } : {}),
+    ...(result.attempts && result.attempts.length > 0 ? { attempts: result.attempts } : {}),
     ...(result.tokenUsage ? { tokenUsage: result.tokenUsage } : {}),
     ...(result.patch ? { output: result.patch } : {}),
     ...(result.rawPatch &&
@@ -189,12 +199,23 @@ function resolveAuditStatus(
   return 'unrouted';
 }
 
+function computeOutboxWaitMs(
+  outboxEnqueuedAt: string | undefined,
+  hubStartedMs: number,
+): number | undefined {
+  if (!outboxEnqueuedAt) return undefined;
+  const enqueuedMs = Date.parse(outboxEnqueuedAt);
+  if (!Number.isFinite(enqueuedMs)) return undefined;
+  return Math.max(0, hubStartedMs - enqueuedMs);
+}
+
 export async function processEvent(
   deps: EventProcessorDeps,
   event: CanonicalEvent,
   context: EventProcessingContext,
 ): Promise<EventProcessingResult> {
   const nowMs = deps.now();
+  const hubStartedMs = nowMs;
   const auditId = randomUUID();
   const source =
     context.origin === 'internal' ? undefined : findSourceByKey(deps.db, context.sourceKey);
@@ -214,6 +235,16 @@ export async function processEvent(
 
   const sourceRef = sourceRefFromEvent(event, context.origin);
   if (isSourceNotificationPaused(deps.db, sourceRef)) {
+    const pausedFinishedMs = deps.now();
+    const outboxWaitMs = computeOutboxWaitMs(context.outboxEnqueuedAt, hubStartedMs);
+    const pausedTrace = {
+      ...(context.outboxEnqueuedAt ? { outboxEnqueuedAt: context.outboxEnqueuedAt } : {}),
+      ...(outboxWaitMs !== undefined ? { outboxWaitMs } : {}),
+      hubStartedAt: new Date(hubStartedMs).toISOString(),
+      hubFinishedAt: new Date(pausedFinishedMs).toISOString(),
+      pipelineDurationMs: Math.max(0, pausedFinishedMs - hubStartedMs),
+      preProcessMs: Math.max(0, pausedFinishedMs - hubStartedMs),
+    };
     insertEventAudit(deps.db, {
       id: auditId,
       eventId: event.eventId,
@@ -236,6 +267,7 @@ export async function processEvent(
         headers: sanitizeAuditHeaders(context.headers),
         rawPayload: rawPayloadState,
         rawPayloadTruncated,
+        trace: pausedTrace,
       },
       normalized: { event: auditSnapshot(event) },
       redaction: summarizeRedactionHits(),
@@ -279,6 +311,8 @@ export async function processEvent(
   const promptPolicy = candidates.length ? getAiPolicy(deps.db) : undefined;
   const terms = promptPolicy ? ignoreTerms(promptPolicy.ignoreWords) : [];
   const aiPolicy = resolveRoutingAiPolicy(candidates);
+  const preProcessFinishedMs = deps.now();
+  const preProcessMs = Math.max(0, preProcessFinishedMs - hubStartedMs);
 
   let fastPath: AuditFastPathStage | undefined;
   let fastPathReports: FieldRedactionReport[] | undefined;
@@ -349,6 +383,7 @@ export async function processEvent(
   const patch = aiResult.status === 'ok' ? aiResult.patch : undefined;
   const aiSucceeded = aiResult.status === 'ok';
   const aiFailed = !aiSucceeded && aiResult.status !== 'skipped';
+  const routingStartedMs = deps.now();
   const evaluation = evaluateRoutingAndDispatches({
     candidates,
     event,
@@ -361,6 +396,8 @@ export async function processEvent(
     renderContext,
   });
   const { suppressed, suppressionReason, matchedRules } = evaluation;
+  const routingMs = Math.max(0, deps.now() - routingStartedMs);
+  const dispatchStartedMs = deps.now();
 
   const outcomes: AuditRouteOutcome[] = [];
   let aiFallbackTriggered = false;
@@ -448,7 +485,20 @@ export async function processEvent(
     }
   }
 
+  const dispatchMs = Math.max(0, deps.now() - dispatchStartedMs);
   const status = resolveAuditStatus(suppressed, suppressionReason, outcomes);
+  const hubFinishedMs = deps.now();
+  const outboxWaitMs = computeOutboxWaitMs(context.outboxEnqueuedAt, hubStartedMs);
+  const pipelineTrace = {
+    ...(context.outboxEnqueuedAt ? { outboxEnqueuedAt: context.outboxEnqueuedAt } : {}),
+    ...(outboxWaitMs !== undefined ? { outboxWaitMs } : {}),
+    hubStartedAt: new Date(hubStartedMs).toISOString(),
+    hubFinishedAt: new Date(hubFinishedMs).toISOString(),
+    pipelineDurationMs: Math.max(0, hubFinishedMs - hubStartedMs),
+    preProcessMs,
+    routingMs,
+    dispatchMs,
+  };
 
   insertEventAudit(deps.db, {
     id: auditId,
@@ -472,6 +522,7 @@ export async function processEvent(
       headers: sanitizeAuditHeaders(context.headers),
       rawPayload: rawPayloadState,
       rawPayloadTruncated,
+      trace: pipelineTrace,
     },
     normalized: { event: auditSnapshot(event) },
     redaction: summarizeRedactionHits(

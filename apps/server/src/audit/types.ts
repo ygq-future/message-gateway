@@ -36,6 +36,17 @@ export function auditStatusForSuppressionReason(reason: string | null | undefine
   return isAuditFilterStatus(reason) ? reason : 'suppressed';
 }
 
+export interface AuditPipelineTrace {
+  outboxEnqueuedAt?: string;
+  outboxWaitMs?: number;
+  hubStartedAt: string;
+  hubFinishedAt: string;
+  pipelineDurationMs: number;
+  preProcessMs?: number;
+  routingMs?: number;
+  dispatchMs?: number;
+}
+
 export interface AuditIngressStage {
   origin: 'hook' | 'internal';
   sourceKey: string;
@@ -48,6 +59,7 @@ export interface AuditIngressStage {
   headers: Record<string, string>;
   rawPayload: 'retained' | 'omitted';
   rawPayloadTruncated: boolean;
+  trace?: AuditPipelineTrace;
 }
 
 export interface AuditEventSnapshot {
@@ -87,13 +99,31 @@ export interface AuditRedactionStage {
 
 export type AuditFastPathStage = FastPathSummary;
 
+export interface AuditAiAttempt {
+  providerId: string;
+  providerName: string;
+  model: string;
+  status: AiPipelineStatus;
+  apiLatencyMs: number;
+  error?: string;
+}
+
 export interface AuditAiStage {
   status: AiPipelineStatus;
   policy: AiPipelinePolicy;
   aiEnabled: boolean;
   externalRequestMade: boolean;
   latencyMs: number;
+  startedAt?: string;
+  finishedAt?: string;
+  redactionMs?: number;
+  redactionReused?: boolean;
+  apiLatencyMs?: number;
+  restoreMs?: number;
   providerId?: string;
+  providerName?: string;
+  model?: string;
+  attempts?: AuditAiAttempt[];
   tokenUsage?: AiTokenUsage;
   output?: AiPatch;
   /** Original response for the AI request comparison view. */

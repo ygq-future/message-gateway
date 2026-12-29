@@ -7,9 +7,11 @@ import type {
   MailAccountSnapshot,
   MailAccountUpdate,
   MailProviderPreset,
+  OutboxDetailResponse,
   OutboxEntry,
   OutboxRetryMode,
   OutboxStatus,
+  PollLogDetailResponse,
   PollLogListResponse,
   ProbeInstruction,
   ProbeResponse,
@@ -79,6 +81,10 @@ export const mailApi = {
     limit?: number;
     offset?: number;
   }) => requestJson<PollLogListResponse>(`/api/mail/poll-logs${queryString(params)}`),
+  getPollLog: (id: string) =>
+    requestJson<PollLogDetailResponse>(`/api/mail/poll-logs/${encodeURIComponent(id)}`),
+  getOutboxEntry: (id: string) =>
+    requestJson<OutboxDetailResponse>(`/api/mail/outbox/${encodeURIComponent(id)}`),
   retryOutbox: (payload: { ids?: string[]; status?: OutboxStatus }) =>
     requestJson<RetryBatchResult>('/api/mail/outbox/retry', {
       method: 'POST',

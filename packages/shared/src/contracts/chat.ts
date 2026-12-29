@@ -133,6 +133,10 @@ export interface DeliveryJob {
   createdAt: string;
   updatedAt: string;
   deliveredAt: string | null;
+  lastAttemptStartedAt?: string | null;
+  lastAttemptDurationMs?: number | null;
+  queueWaitMs?: number | null;
+  totalDurationMs?: number | null;
 }
 
 export type MessageDeliveryBucket = 'delivered' | 'skipped' | 'processing' | 'error';
@@ -183,6 +187,7 @@ export interface MessageDeliveryListResponse {
 export interface MessageDeliveryListParams {
   limit?: number;
   offset?: number;
+  eventId?: string;
   status?: DeliveryJobStatus;
   channelAlias?: string;
   mailStatus?: OutboxStatus;

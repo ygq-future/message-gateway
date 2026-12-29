@@ -117,7 +117,7 @@ describe('unified database preparation', () => {
             `SELECT COUNT(*) AS count FROM "${DATABASE_MIGRATIONS_TABLE}"`,
           )
           .get()?.count,
-      ).toBe(2);
+      ).toBe(3);
       expect(
         reopenedHub.db
           .select()

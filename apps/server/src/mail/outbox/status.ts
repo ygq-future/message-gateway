@@ -20,7 +20,8 @@ const REPLAYABLE_HUB_STATUSES: Record<string, true> = {
 export function isReplayable(row: PushOutboxRow): boolean {
   if (row.status === 'failed') return true;
   if (row.status !== 'delivered') return false;
-  return row.hubStatus !== null && REPLAYABLE_HUB_STATUSES[row.hubStatus] === true;
+  if (row.hubStatus === null) return true;
+  return REPLAYABLE_HUB_STATUSES[row.hubStatus] === true;
 }
 
 /**

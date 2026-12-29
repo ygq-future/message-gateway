@@ -5,7 +5,14 @@ import {
   type MailHubRouteSummary,
 } from '@mg/shared';
 import { MAIL_ROUTE_REASON_MAX_CHARS } from '@mg/shared/contracts';
-import { isAuditFilterStatus, type AuditRouteOutcome, type AuditStatus } from '../audit/types';
+import { desc, eq } from 'drizzle-orm';
+import {
+  isAuditFilterStatus,
+  type AuditRouteOutcome,
+  type AuditRoutingStage,
+  type AuditStatus,
+} from '../audit/types';
+import { eventAudits } from '../db/schema';
 import type { WebhookHubRuntime } from '../runtime';
 import { claimDedupKey, releaseDedupKey } from './dedup';
 import type { MailDeduplicator } from './mail-dedup';
@@ -15,6 +22,49 @@ export const INTERNAL_EVENT_DEDUP_WINDOW_SECONDS = 300;
 export interface InternalMailIngestInput {
   rawBody: Buffer | string;
   generation: number;
+  enqueuedAt?: string;
+}
+
+function recoverExistingAuditOutcome(
+  runtime: WebhookHubRuntime,
+  eventId: string,
+): MailHubOutcome | null {
+  const existing = runtime.db.db
+    .select({
+      id: eventAudits.id,
+      status: eventAudits.status,
+      stageRoutingJson: eventAudits.stageRoutingJson,
+      createdAt: eventAudits.createdAt,
+    })
+    .from(eventAudits)
+    .where(eq(eventAudits.eventId, eventId))
+    .orderBy(desc(eventAudits.createdAt), desc(eventAudits.id))
+    .limit(1)
+    .get();
+  if (!existing) return null;
+
+  let routes: MailHubRouteSummary[] = [];
+  let suppressionReason: string | undefined;
+  try {
+    const routing = JSON.parse(existing.stageRoutingJson) as Partial<AuditRoutingStage>;
+    if (Array.isArray(routing.routes)) {
+      routes = toRouteSummaries(routing.routes);
+    }
+    if (typeof routing.suppressionReason === 'string') {
+      suppressionReason = routing.suppressionReason;
+    }
+  } catch {
+    // Keep empty routes if historical JSON is unreadable.
+  }
+
+  const resolved = resolveHubStatus(existing.status as AuditStatus, routes, suppressionReason);
+  return {
+    status: resolved.status,
+    ...(resolved.reason ? { reason: resolved.reason.slice(0, MAIL_ROUTE_REASON_MAX_CHARS) } : {}),
+    auditId: existing.id,
+    routes,
+    processedAt: new Date(existing.createdAt).toISOString(),
+  };
 }
 
 export type InternalMailIngestResult =
@@ -119,7 +169,27 @@ export async function ingestInternalMail(
   });
 
   if (claim.status === 'deduplicated') {
-    return { ok: true, status: 'deduplicated' };
+    if (runtime.hasCustomEventSink) {
+      return { ok: true, status: 'deduplicated' };
+    }
+    const existingOutcome = recoverExistingAuditOutcome(runtime, event.eventId);
+    if (existingOutcome) {
+      return { ok: true, status: 'deduplicated', hubOutcome: existingOutcome };
+    }
+    // No audit row exists for this event, which means the previous attempt exited uncleanly
+    // after claiming the dedup key. Reclaim the orphaned key so the email is not silently lost.
+    releaseDedupKey(runtime.db, scope, claimKey);
+    const reclaimed = claimDedupKey(runtime.db, {
+      scope,
+      key: claimKey,
+      windowSeconds: INTERNAL_EVENT_DEDUP_WINDOW_SECONDS,
+      nowMs,
+    });
+    if (reclaimed.status === 'deduplicated') {
+      const recovered = recoverExistingAuditOutcome(runtime, event.eventId);
+      if (recovered) return { ok: true, status: 'deduplicated', hubOutcome: recovered };
+      return { ok: false, retryable: true, error: 'Internal dedup claim contention' };
+    }
   }
 
   let hubOutcome: MailHubOutcome | undefined;
@@ -135,6 +205,7 @@ export async function ingestInternalMail(
           rawBody,
           contentType: 'application/json',
           headers: {},
+          ...(input.enqueuedAt ? { outboxEnqueuedAt: input.enqueuedAt } : {}),
         };
         if (runtime.hasCustomEventSink) {
           await runtime.emitEvent(event, context);

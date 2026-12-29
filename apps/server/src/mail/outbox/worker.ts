@@ -17,6 +17,7 @@ export type { OutboxStatus };
 export interface HubDeliveryInput {
   payloadJson: string;
   generation: number;
+  enqueuedAt?: string;
 }
 
 export type HubDeliveryResult =
@@ -375,6 +376,7 @@ export class PushOutboxWorker {
       const result = await this.deliverToHub({
         payloadJson: job.payloadJson,
         generation: job.dispatchAttempt,
+        enqueuedAt: job.createdAt,
       });
 
       if (result.ok) {

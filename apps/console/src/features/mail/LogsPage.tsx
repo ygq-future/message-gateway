@@ -1,16 +1,25 @@
-import type { MailAccount, PollLogEntry, PollLogStatus } from '@mg/shared/contracts';
+import type {
+  MailAccount,
+  MessageDeliveryGroup,
+  PollLogEntry,
+  PollLogMessageSummary,
+  PollLogStatus,
+} from '@mg/shared/contracts';
 import { api, formatTimestamp } from '../../api';
 import { useState } from 'react';
 import {
   Badge,
   Button,
+  Drawer,
   PageHeader,
   ResponsiveTable,
   Select,
+  Skeleton,
   useI18n,
+  useToast,
   type TableColumn,
 } from '@mg/ui';
-import { RefreshCw } from 'lucide-react';
+import { Eye, RefreshCw } from 'lucide-react';
 import { DEFAULT_PAGE_SIZE as PAGE_SIZE } from '@mg/shared/contracts';
 import { useDebouncedServerRefresh } from '../../shared/use-debounced-server-refresh';
 import { localizedImapError, pollStatusTone } from '../../shared/mail-presentation';
@@ -18,6 +27,8 @@ import { Pager } from '../../shared/Pager';
 import { normalizeListOffset } from '../../shared/presentation';
 import { errorMessage } from '../../shared/error-message';
 import { useAsyncResource } from '../../shared/use-async-resource';
+import { AuditDetailDrawer } from '../audit/AuditDetailDrawer';
+import { buildOutboxDetailGroup } from '../audit/audit-detail-model';
 
 const ALL = '__all__';
 
@@ -28,14 +39,26 @@ const POLL_STATUSES: ReadonlyArray<PollLogStatus> = [
   'error',
 ];
 
-export function LogsPage({ embedded = false }: { embedded?: boolean } = {}) {
+export function LogsPage({
+  embedded = false,
+  onImportAudit,
+}: {
+  embedded?: boolean;
+  onImportAudit?: (seed: { auditId: string; sourceKey: string }) => void;
+} = {}) {
   const { locale, t } = useI18n();
+  const toast = useToast();
   const [accounts, setAccounts] = useState<MailAccount[]>([]);
   const [pollLogs, setPollLogs] = useState<PollLogEntry[]>([]);
   const [pollTotal, setPollTotal] = useState(0);
   const [accountFilter, setAccountFilter] = useState(ALL);
   const [pollStatusFilter, setPollStatusFilter] = useState(ALL);
   const [pollOffset, setPollOffset] = useState(0);
+  const [selectedLogId, setSelectedLogId] = useState<string | null>(null);
+  const [detailOpen, setDetailOpen] = useState(false);
+  const [messageGroup, setMessageGroup] = useState<MessageDeliveryGroup | null>(null);
+  const [messageOpen, setMessageOpen] = useState(false);
+  const [messageLoading, setMessageLoading] = useState(false);
 
   const accountsResource = useAsyncResource(() => api.mail.listAccounts(), {
     onSuccess: (response) => setAccounts(response.accounts),
@@ -72,6 +95,36 @@ export function LogsPage({ embedded = false }: { embedded?: boolean } = {}) {
   });
   const pollLoading = logsResource.loading;
   const error = logsResource.error;
+
+  const detailResource = useAsyncResource(() => api.mail.getPollLog(selectedLogId ?? ''), {
+    enabled: Boolean(detailOpen && selectedLogId),
+    key: selectedLogId ?? '',
+    onError: (err) => t('collector.logs.poll.detailLoadFailed', { message: errorMessage(err) }),
+  });
+  const detail = detailResource.data ?? null;
+  const detailLog = detail?.log ?? null;
+  const detailMessages = detail?.messages ?? [];
+
+  const openMessageDetail = async (message: PollLogMessageSummary) => {
+    if (!message.outboxId) return;
+    setMessageLoading(true);
+    try {
+      const [outboxRes, auditRes] = await Promise.all([
+        api.mail.getOutboxEntry(message.outboxId),
+        api.audits.list({ eventId: message.eventId, limit: 1 }).catch(() => null),
+      ]);
+      const audit = auditRes?.items?.[0] ?? null;
+      setMessageGroup(buildOutboxDetailGroup(outboxRes.detail.entry, message.eventId, audit));
+      setMessageOpen(true);
+    } catch (err) {
+      toast.notify({
+        tone: 'error',
+        title: t('collector.logs.poll.detailLoadFailed', { message: errorMessage(err) }),
+      });
+    } finally {
+      setMessageLoading(false);
+    }
+  };
 
   const accountNames = new Map(accounts.map((account) => [account.id, account.name]));
 
@@ -162,6 +215,26 @@ export function LogsPage({ embedded = false }: { embedded?: boolean } = {}) {
         );
       },
     },
+    {
+      key: 'actions',
+      header: t('collector.logs.poll.column.actions'),
+      align: 'right',
+      headerClassName: 'w-20',
+      cellClassName: 'w-20 whitespace-nowrap',
+      cell: (entry) => (
+        <Button
+          size="sm"
+          variant="ghost"
+          leadingIcon={<Eye className="size-3.5" />}
+          onClick={() => {
+            setSelectedLogId(entry.id);
+            setDetailOpen(true);
+          }}
+        >
+          {t('gateway.deliveries.viewDetail')}
+        </Button>
+      ),
+    },
   ];
 
   return (
@@ -245,6 +318,170 @@ export function LogsPage({ embedded = false }: { embedded?: boolean } = {}) {
         loading={pollLoading}
         emptyTitle={t('collector.logs.poll.empty')}
       />
+      <Drawer
+        open={detailOpen}
+        onOpenChange={setDetailOpen}
+        title={t('collector.logs.poll.detailTitle')}
+      >
+        {detailResource.error ? (
+          <p role="alert" className="text-xs text-danger">
+            {detailResource.error}
+          </p>
+        ) : detailResource.loading && !detailLog ? (
+          <div className="flex flex-col gap-2">
+            <Skeleton className="h-16 w-full" />
+            <Skeleton className="h-24 w-full" />
+          </div>
+        ) : detailLog ? (
+          <div className="flex flex-col gap-3">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <Badge tone={pollStatusTone(detailLog.status)} dot>
+                {t(`collector.logs.pollStatus.${detailLog.status}`)}
+              </Badge>
+              <Badge tone="neutral" mono>
+                {t('collector.logs.poll.detailStage.total')}: {detailLog.durationMs} ms
+              </Badge>
+              {detailLog.trigger ? (
+                <Badge tone="neutral">
+                  {t(`collector.logs.poll.trigger.${detailLog.trigger}`)}
+                </Badge>
+              ) : null}
+              {detailLog.connectionReused !== null && detailLog.connectionReused !== undefined ? (
+                <Badge tone="neutral">
+                  {t(
+                    detailLog.connectionReused
+                      ? 'collector.logs.poll.detailConnectionReused'
+                      : 'collector.logs.poll.detailConnectionNew',
+                  )}
+                </Badge>
+              ) : null}
+            </div>
+            <dl className="grid grid-cols-2 gap-x-3 gap-y-1 text-xs">
+              <dt className="text-fg-muted">{t('collector.logs.poll.detailStarted')}</dt>
+              <dd className="text-right font-mono text-fg tabular-nums">
+                {formatTimestamp(detailLog.startedAt, locale)}
+              </dd>
+              <dt className="text-fg-muted">{t('collector.logs.poll.detailFinished')}</dt>
+              <dd className="text-right font-mono text-fg tabular-nums">
+                {formatTimestamp(detailLog.finishedAt, locale)}
+              </dd>
+            </dl>
+            <div className="flex flex-col gap-1.5 rounded-md border border-border/70 bg-canvas/40 p-2.5 text-xs">
+              {(
+                [
+                  ['connection', detailLog.connectMs],
+                  ['openFolder', detailLog.openFolderMs],
+                  ['fetch', detailLog.fetchMs],
+                  ['parse', detailLog.parseMs],
+                  ['persist', detailLog.persistMs],
+                ] as const
+              )
+                .filter(([, ms]) => ms !== null && ms !== undefined)
+                .map(([stage, ms]) => (
+                  <div key={stage} className="flex items-center justify-between gap-2">
+                    <span className="text-fg-muted">
+                      {t(`collector.logs.poll.detailStage.${stage}`)}
+                    </span>
+                    <span className="font-mono text-fg tabular-nums">{ms ?? 0} ms</span>
+                  </div>
+                ))}
+              {detailLog.error ? (
+                <p className="mt-1 rounded border border-danger/30 bg-danger-soft px-2 py-1 text-[11px] wrap-break-word text-danger">
+                  {localizedImapError(t, detailLog.errorCode, detailLog.error) ?? detailLog.error}
+                </p>
+              ) : null}
+            </div>
+            <div className="flex flex-col gap-2">
+              <h4 className="text-xs font-semibold text-fg">
+                {t('collector.logs.poll.detailMessagesTitle', { count: detailMessages.length })}
+              </h4>
+              {detailMessages.length === 0 ? (
+                <p className="text-xs text-fg-muted">
+                  {t('collector.logs.poll.detailMessagesEmpty')}
+                </p>
+              ) : (
+                <ul className="flex flex-col gap-2">
+                  {detailMessages.map((message) => (
+                    <li
+                      key={`${message.uid}-${message.eventId}`}
+                      className="flex flex-col gap-1.5 rounded-md border border-border/70 bg-canvas/40 p-2.5 text-xs"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate font-medium text-fg" title={message.subject}>
+                            {message.subject || '—'}
+                          </p>
+                          <p
+                            className="truncate font-mono text-[11px] text-fg-muted"
+                            title={message.senderAddress ?? message.senderName ?? undefined}
+                          >
+                            UID {message.uid}
+                            {message.senderAddress ? ` · ${message.senderAddress}` : ''}
+                          </p>
+                        </div>
+                        <div className="flex shrink-0 flex-wrap items-center justify-end gap-1">
+                          <Badge tone={message.emitted ? 'success' : 'neutral'} dot>
+                            {t(
+                              message.emitted
+                                ? 'collector.logs.poll.messageEmitted'
+                                : 'collector.logs.poll.messageSkipped',
+                            )}
+                          </Badge>
+                          <Badge tone="neutral" mono>
+                            {message.parseMs} ms
+                          </Badge>
+                          <Badge tone="neutral">
+                            {t(`collector.logs.poll.fetchMode.${message.fetchMode}`)}
+                          </Badge>
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-[11px] text-fg-muted">
+                        <span>
+                          {t('collector.logs.poll.detailParseMs', { ms: message.parseMs })}
+                          {message.size !== null
+                            ? ` · ${t('collector.logs.poll.detailRawBytes', { bytes: message.size })}`
+                            : ''}
+                        </span>
+                        {message.outboxId ? (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            loading={messageLoading}
+                            onClick={() => {
+                              void openMessageDetail(message);
+                            }}
+                          >
+                            {t('collector.logs.poll.openMessage')}
+                          </Button>
+                        ) : null}
+                      </div>
+                      {message.parseError ? (
+                        <p className="text-[11px] wrap-break-word text-warning">
+                          {message.parseError}
+                        </p>
+                      ) : null}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          </div>
+        ) : null}
+      </Drawer>
+      {messageGroup ? (
+        <AuditDetailDrawer
+          group={messageGroup}
+          open={messageOpen}
+          onOpenChange={setMessageOpen}
+          onImport={(auditId) => {
+            onImportAudit?.({ auditId, sourceKey: messageGroup.sourceKey });
+            setMessageOpen(false);
+          }}
+          onRefresh={() => {
+            if (selectedLogId) void detailResource.reload({ silent: true });
+          }}
+        />
+      ) : null}
       <Pager
         total={pollTotal}
         offset={pollOffset}

@@ -6,6 +6,7 @@ import type {
   GatewayDeliveryStatusItem,
   MessageDeliveryOutcomeSummary,
   MessageDeliveryGroup,
+  OutboxDetail,
   OutboxEntry,
 } from '@mg/shared/contracts';
 import type { ReactNode } from 'react';
@@ -35,6 +36,7 @@ import {
 import { MessageResultBadge } from '../chat/MessageDeliveryList';
 import { AuditDedupSummary, AuditEnvelopeSection, type AuditEnvelopeView } from './AuditEnvelope';
 import { AuditTechnicalDetails, DetailField, DetailFold } from './AuditTechnicalDetails';
+import { AuditTimeline } from './AuditTimeline';
 import { maskAiOutput, maskAuditEvent } from './audit-masking';
 import { PROVIDER_TYPE_KEYS, URGENCY_KEYS, categoryLabel } from '../routing/model';
 
@@ -167,6 +169,10 @@ function MailActionsPanel({
         <p className="rounded border border-danger/30 bg-danger-soft px-2 py-1 font-mono text-[11px] wrap-break-word text-danger">
           {mail.lastError}
         </p>
+      ) : mail.status === 'delivered' && mail.hubStatus === null ? (
+        <p className="rounded border border-warning/40 bg-warning-soft px-2 py-1 text-[11px] wrap-break-word text-warning">
+          {t('collector.logs.outbox.hubOutcomeMissing')}
+        </p>
       ) : null}
       {mail.hubStatusReason && mail.lastError ? (
         <p className="text-[11px] text-fg-muted">
@@ -237,6 +243,27 @@ function TargetRow({
         </span>
         {when ? <span className="tabular-nums">{formatTimestamp(when, locale)}</span> : null}
       </div>
+      {target.lastAttemptDurationMs !== null ||
+      target.queueWaitMs !== null ||
+      target.totalDurationMs !== null ? (
+        <div className="flex flex-wrap items-center gap-1">
+          {target.lastAttemptDurationMs !== null ? (
+            <Badge tone="neutral" mono>
+              {t('hub.audits.detail.timelinePushSend', { ms: target.lastAttemptDurationMs })}
+            </Badge>
+          ) : null}
+          {target.queueWaitMs !== null && target.queueWaitMs > 0 ? (
+            <Badge tone="neutral" mono>
+              {t('hub.audits.detail.timelinePushQueue', { ms: target.queueWaitMs })}
+            </Badge>
+          ) : null}
+          {target.totalDurationMs !== null ? (
+            <Badge tone="accent" mono>
+              {t('hub.audits.detail.timelinePushTotal', { ms: target.totalDurationMs })}
+            </Badge>
+          ) : null}
+        </div>
+      ) : null}
       {target.lastError ? (
         <p className="rounded border border-danger/30 bg-danger-soft px-2 py-1 text-[11px] wrap-break-word text-danger">
           {target.lastError}
@@ -281,6 +308,26 @@ function TargetRow({
           {target.deliveredAt ? (
             <DetailField label={t('gateway.deliveries.field.deliveredAt')}>
               {formatTimestamp(target.deliveredAt, locale)}
+            </DetailField>
+          ) : null}
+          {target.lastAttemptStartedAt ? (
+            <DetailField label={t('gateway.deliveries.field.lastAttemptStartedAt')}>
+              {formatTimestamp(target.lastAttemptStartedAt, locale)}
+            </DetailField>
+          ) : null}
+          {target.lastAttemptDurationMs !== null ? (
+            <DetailField label={t('gateway.deliveries.field.lastAttemptDuration')}>
+              {target.lastAttemptDurationMs} ms
+            </DetailField>
+          ) : null}
+          {target.queueWaitMs !== null ? (
+            <DetailField label={t('gateway.deliveries.field.queueWait')}>
+              {target.queueWaitMs} ms
+            </DetailField>
+          ) : null}
+          {target.totalDurationMs !== null ? (
+            <DetailField label={t('gateway.deliveries.field.totalDuration')}>
+              {target.totalDurationMs} ms
             </DetailField>
           ) : null}
           {target.nextAttemptAt ? (
@@ -332,9 +379,17 @@ function AiStage({
     <StageCard
       title={t('hub.audits.detail.stage.ai')}
       action={
-        status && status !== 'ok' ? (
-          <Badge tone={AI_STATUS_TONE[status]}>{t(`hub.audits.aiStatus.${status}`)}</Badge>
-        ) : null
+        <div className="flex flex-wrap items-center gap-1.5">
+          {audit?.ai.latencyMs !== undefined &&
+          (audit.ai.status !== 'skipped' || audit.ai.aiEnabled) ? (
+            <Badge tone="neutral" mono>
+              {audit.ai.latencyMs}ms
+            </Badge>
+          ) : null}
+          {status && status !== 'ok' ? (
+            <Badge tone={AI_STATUS_TONE[status]}>{t(`hub.audits.aiStatus.${status}`)}</Badge>
+          ) : null}
+        </div>
       }
     >
       {fastPath ? (
@@ -402,6 +457,49 @@ function AiStage({
           <Badge tone="neutral">{categoryLabel(output.category, t)}</Badge>
           <Badge tone="neutral">{t(URGENCY_KEYS[output.urgency])}</Badge>
         </div>
+      ) : null}
+      {audit?.ai.redactionReused ||
+      audit?.ai.apiLatencyMs !== undefined ||
+      audit?.ai.restoreMs !== undefined ||
+      (audit?.ai.providerName && audit.ai.model) ? (
+        <div className="flex flex-wrap items-center gap-1.5">
+          {audit.ai.redactionReused ? (
+            <Badge tone="neutral">{t('hub.audits.detail.aiRedactionReused')}</Badge>
+          ) : null}
+          {audit.ai.apiLatencyMs !== undefined || audit.ai.restoreMs !== undefined ? (
+            <Badge tone="neutral" mono>
+              {t('hub.audits.detail.aiBreakdown', {
+                redaction: audit.ai.redactionReused ? 0 : (audit.ai.redactionMs ?? 0),
+                api: audit.ai.apiLatencyMs ?? 0,
+                restore: audit.ai.restoreMs ?? 0,
+              })}
+            </Badge>
+          ) : null}
+          {audit.ai.providerName && audit.ai.model ? (
+            <Badge tone="accent" mono>
+              {t('hub.audits.detail.aiProvider', {
+                provider: audit.ai.providerName,
+                model: audit.ai.model,
+              })}
+            </Badge>
+          ) : null}
+        </div>
+      ) : null}
+      {audit?.ai.attempts && audit.ai.attempts.length > 1 ? (
+        <DetailFold title={t('hub.audits.detail.aiAttempts')}>
+          <ul className="flex flex-col gap-1 font-mono text-[11px] text-fg-muted">
+            {audit.ai.attempts.map((attempt, index) => (
+              <li key={`${attempt.providerId}-${index}`} className="wrap-break-word">
+                {t('hub.audits.detail.aiAttemptLine', {
+                  provider: attempt.providerName,
+                  model: attempt.model,
+                  status: t(`hub.audits.aiStatus.${attempt.status}`),
+                  ms: attempt.apiLatencyMs,
+                })}
+              </li>
+            ))}
+          </ul>
+        </DetailFold>
       ) : null}
       {output?.reason && <p className="text-xs wrap-anywhere text-fg-muted">{output.reason}</p>}
       {audit?.ai.error ? (
@@ -479,6 +577,8 @@ function RoutingStage({ audit }: { audit: AuditRecord }) {
 export interface AuditDetailContentProps {
   group: MessageDeliveryGroup;
   audit: AuditRecord | null;
+  outboxDetail?: OutboxDetail | null;
+  outboxLoading?: boolean;
   loadingAudit: boolean;
   error: string | null;
   deliveryOutcome: MessageDeliveryOutcomeSummary | null;
@@ -496,6 +596,8 @@ export interface AuditDetailContentProps {
 export function AuditDetailContent({
   group,
   audit,
+  outboxDetail,
+  outboxLoading,
   loadingAudit,
   error,
   deliveryOutcome,
@@ -530,18 +632,26 @@ export function AuditDetailContent({
           : maskAuditEvent(audit.normalized.event, audit.redaction.hits)
         ).content.trim()
       : '';
-  const mailSender = group.audit ? '' : (group.mail?.senderAddress?.trim() ?? '');
+  const outboxEvent = outboxDetail?.event ?? null;
+  const mailSender = group.audit
+    ? ''
+    : (group.mail?.senderAddress?.trim() ??
+      outboxEvent?.sender.address?.trim() ??
+      outboxEvent?.sender.name?.trim() ??
+      '');
   const showReceive = Boolean(
     group.mail || envelopeAudit || sourceLabel || receivedAt || mailSender,
   );
   const outcome = deliveryOutcome ?? group.audit?.deliveryOutcome ?? null;
   const reason = outcomeReasonText(outcome?.reason, t);
   const dedup = audit?.routing.dedup;
-  const mailTrouble =
+  const mailTrouble = Boolean(
     group.mail &&
     (group.mail.status === 'failed' ||
       group.mail.hubStatus === 'failed' ||
-      group.mail.hubStatus === 'partial');
+      group.mail.hubStatus === 'partial' ||
+      (group.mail.status === 'delivered' && group.mail.hubStatus === null)),
+  );
   const mailActions = group.mail ? (
     <MailActionsPanel
       mail={group.mail}
@@ -554,7 +664,10 @@ export function AuditDetailContent({
   const targets = buildDetailTargets(group, gatewayDeliveries);
   const subject = group.audit
     ? auditMessageDisplay(group.audit).subject
-    : group.mail?.title?.trim() || group.deliveries[0]?.title?.trim() || '';
+    : group.mail?.title?.trim() ||
+      outboxEvent?.title?.trim() ||
+      group.deliveries[0]?.title?.trim() ||
+      '';
   const payloads = detailPayloads(group, subject);
   const aiOutput = audit
     ? revealOriginal
@@ -606,6 +719,80 @@ export function AuditDetailContent({
             </div>
           ) : null}
         </StageCard>
+      ) : null}
+
+      <AuditTimeline
+        group={group}
+        audit={audit}
+        outboxDetail={outboxDetail ?? null}
+        targets={targets}
+      />
+
+      {!audit && outboxEvent ? (
+        <StageCard title={t('hub.audits.detail.originalMail')}>
+          <dl className="grid grid-cols-1 gap-2 text-xs sm:grid-cols-2">
+            <DetailField label={t('hub.audits.detail.mailAccount')}>
+              {outboxEvent.accountName ||
+                outboxEvent.accountAddress ||
+                outboxEvent.accountId ||
+                '—'}
+            </DetailField>
+            <DetailField label={t('hub.audits.detail.mailFolder')}>
+              {outboxEvent.folder
+                ? `${outboxEvent.folder}${outboxEvent.uid !== null ? ` #${outboxEvent.uid}` : ''}${
+                    outboxEvent.uidValidity !== null
+                      ? ` (UIDVALIDITY ${outboxEvent.uidValidity})`
+                      : ''
+                  }`
+                : '—'}
+            </DetailField>
+            <DetailField label={t('hub.audits.detail.sender')}>
+              {[outboxEvent.sender.name, outboxEvent.sender.address].filter(Boolean).join(' ') ||
+                '—'}
+            </DetailField>
+            <DetailField label={t('hub.audits.detail.mailRecipient')}>
+              {[outboxEvent.recipientName, outboxEvent.recipientAddress]
+                .filter(Boolean)
+                .join(' ') || '—'}
+            </DetailField>
+          </dl>
+          {outboxEvent.attachments.length > 0 ? (
+            <div className="flex flex-col gap-1 text-xs">
+              <span className="text-fg-muted">
+                {t('hub.audits.detail.mailAttachments', {
+                  count: outboxEvent.attachments.length,
+                })}
+              </span>
+              <ul className="flex flex-col gap-0.5 font-mono text-[11px] text-fg-muted">
+                {outboxEvent.attachments.map((attachment, index) => (
+                  <li key={`${attachment.filename}-${index}`} className="truncate">
+                    {attachment.filename} · {attachment.contentType}
+                    {attachment.size !== null ? ` · ${attachment.size} B` : ''}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
+          {outboxEvent.parseError ? (
+            <p className="rounded border border-warning/40 bg-warning-soft px-2 py-1 text-[11px] wrap-break-word text-warning">
+              {t('hub.audits.detail.mailParseError')}: {outboxEvent.parseError}
+            </p>
+          ) : null}
+          {outboxEvent.truncated ? (
+            <p className="rounded border border-warning/40 bg-warning-soft px-2 py-1 text-[11px] text-warning">
+              {t('hub.audits.detail.mailTruncated', {
+                length: outboxEvent.originalLength ?? 0,
+              })}
+            </p>
+          ) : null}
+          <DetailFold title={t('hub.audits.detail.mailBody')}>
+            <p className="max-h-96 overflow-auto rounded-md border border-border/70 bg-canvas/40 p-2.5 text-xs wrap-break-word whitespace-pre-wrap text-fg">
+              {outboxEvent.content || t('hub.audits.detail.mailBodyEmpty')}
+            </p>
+          </DetailFold>
+        </StageCard>
+      ) : !audit && outboxLoading ? (
+        <Skeleton className="h-20 w-full" />
       ) : null}
 
       {showProcess ? (

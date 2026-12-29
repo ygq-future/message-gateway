@@ -107,6 +107,26 @@ export interface AiPatch {
   tags: string[];
 }
 
+export interface AuditPipelineTrace {
+  outboxEnqueuedAt?: string;
+  outboxWaitMs?: number;
+  hubStartedAt: string;
+  hubFinishedAt: string;
+  pipelineDurationMs: number;
+  preProcessMs?: number;
+  routingMs?: number;
+  dispatchMs?: number;
+}
+
+export interface AuditAiAttempt {
+  providerId: string;
+  providerName: string;
+  model: string;
+  status: AiPipelineStatus;
+  apiLatencyMs: number;
+  error?: string;
+}
+
 export interface AuditRecord extends AuditListItem {
   ingress: {
     origin: 'hook' | 'internal';
@@ -120,6 +140,7 @@ export interface AuditRecord extends AuditListItem {
     headers: Record<string, string>;
     rawPayload: 'retained' | 'omitted';
     rawPayloadTruncated: boolean;
+    trace?: AuditPipelineTrace;
   };
   normalized: { event: CanonicalEvent };
   redaction: {
@@ -134,7 +155,16 @@ export interface AuditRecord extends AuditListItem {
     aiEnabled: boolean;
     externalRequestMade: boolean;
     latencyMs: number;
+    startedAt?: string;
+    finishedAt?: string;
+    redactionMs?: number;
+    redactionReused?: boolean;
+    apiLatencyMs?: number;
+    restoreMs?: number;
     providerId?: string;
+    providerName?: string;
+    model?: string;
+    attempts?: AuditAiAttempt[];
     tokenUsage?: { promptTokens?: number; completionTokens?: number; totalTokens?: number };
     output?: AiPatch;
     fallbackApplied: boolean;

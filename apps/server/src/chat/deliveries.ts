@@ -55,6 +55,10 @@ export function lookupGatewayDeliveries(
       createdAt: deliveryJobs.createdAt,
       updatedAt: deliveryJobs.updatedAt,
       deliveredAt: deliveryJobs.deliveredAt,
+      lastAttemptStartedAt: deliveryJobs.lastAttemptStartedAt,
+      lastAttemptDurationMs: deliveryJobs.lastAttemptDurationMs,
+      queueWaitMs: deliveryJobs.queueWaitMs,
+      totalDurationMs: deliveryJobs.totalDurationMs,
     })
     .from(deliveryJobs)
     .leftJoin(providerAccounts, eq(deliveryJobs.providerAccountId, providerAccounts.id))
@@ -85,5 +89,9 @@ export function lookupGatewayDeliveries(
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
     deliveredAt: row.deliveredAt,
+    lastAttemptStartedAt: row.lastAttemptStartedAt,
+    lastAttemptDurationMs: row.lastAttemptDurationMs,
+    queueWaitMs: row.queueWaitMs,
+    totalDurationMs: row.totalDurationMs,
   }));
 }

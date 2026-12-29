@@ -52,12 +52,27 @@ function isRecordableFailure(status: AiPipelineStatus): status is AiFailureStatu
   return (AI_FAILURE_STATUSES as readonly AiPipelineStatus[]).includes(status);
 }
 
+export interface AiAttemptTrace {
+  providerId: string;
+  providerName: string;
+  model: string;
+  status: AiPipelineStatus;
+  apiLatencyMs: number;
+  error?: string;
+}
+
 export interface AiPipelineResult {
   status: AiPipelineStatus;
   policy: AiPipelinePolicy;
   aiEnabled: boolean;
   externalRequestMade: boolean;
   latencyMs: number;
+  startedAt?: string;
+  finishedAt?: string;
+  redactionMs?: number;
+  redactionReused?: boolean;
+  apiLatencyMs?: number;
+  restoreMs?: number;
   /** Placeholders restored locally; safe for templates and downstream dispatch. */
   patch?: AiPatch;
   /** Pre-restoration output exactly as returned by the provider's placeholder-safe copy. */
@@ -65,6 +80,9 @@ export interface AiPipelineResult {
   aiSafeEvent?: AiSafeEvent;
   reports?: FieldRedactionReport[];
   providerId?: string;
+  providerName?: string;
+  model?: string;
+  attempts?: AiAttemptTrace[];
   tokenUsage?: AiTokenUsage;
   restoration?: RestoredAiPatchDetailed;
   error?: string;
@@ -141,11 +159,17 @@ export async function runAiPipeline(
   }
 
   const startedAt = now();
+  const startedAtIso = new Date(startedAt).toISOString();
   let vault: PlaceholderVault | undefined;
   let externalRequestMade = false;
   let aiSafeEvent: AiSafeEvent | undefined;
   let reports: FieldRedactionReport[] | undefined;
   let tokenUsage: AiTokenUsage | undefined;
+  let redactionMs: number | undefined;
+  let redactionReused = false;
+  let apiLatencyMs: number | undefined;
+  let restoreMs: number | undefined;
+  const attempts: AiAttemptTrace[] = [];
   const capture: AiExchangeRecorder | undefined =
     recordSideEffects && getAiFailureRetentionDays(handle) > 0
       ? { systemPrompt: '', userMessage: '' }
@@ -218,20 +242,32 @@ export async function runAiPipeline(
     error: string,
     rawPatch?: AiPatch,
     restoration?: RestoredAiPatchDetailed,
-  ): AiPipelineResult => ({
-    ...base,
-    status,
-    aiEnabled,
-    externalRequestMade,
-    latencyMs,
-    aiSafeEvent,
-    reports,
-    ...(providerId ? { providerId } : {}),
-    tokenUsage,
-    rawPatch,
-    ...(restoration ? { restoration } : {}),
-    error,
-  });
+  ): AiPipelineResult => {
+    const lastAttempt = attempts[attempts.length - 1];
+    const finishedAtMs = now();
+    return {
+      ...base,
+      status,
+      aiEnabled,
+      externalRequestMade,
+      latencyMs,
+      startedAt: startedAtIso,
+      finishedAt: new Date(finishedAtMs).toISOString(),
+      ...(redactionMs !== undefined ? { redactionMs } : {}),
+      redactionReused,
+      ...(apiLatencyMs !== undefined ? { apiLatencyMs } : {}),
+      ...(restoreMs !== undefined ? { restoreMs } : {}),
+      aiSafeEvent,
+      reports,
+      ...(providerId ? { providerId } : {}),
+      ...(lastAttempt ? { providerName: lastAttempt.providerName, model: lastAttempt.model } : {}),
+      ...(attempts.length > 0 ? { attempts: [...attempts] } : {}),
+      tokenUsage,
+      rawPatch,
+      ...(restoration ? { restoration } : {}),
+      error,
+    };
+  };
 
   const ownsVault = options.preparedRedaction === undefined;
   try {
@@ -241,7 +277,10 @@ export async function runAiPipeline(
       vault = activeVault;
       aiSafeEvent = options.preparedRedaction.aiSafeEvent;
       reports = options.preparedRedaction.reports;
+      redactionReused = true;
+      redactionMs = 0;
     } else {
+      const redactionStartedAt = now();
       const detector = options.detector ?? new RegexDetector(listEnabledRedactionRules(handle));
       activeVault = new PlaceholderVault();
       vault = activeVault;
@@ -251,6 +290,7 @@ export async function runAiPipeline(
         activeVault,
         AI_REDACTION_WINDOW,
       );
+      redactionMs = Math.max(0, now() - redactionStartedAt);
       aiSafeEvent = built.aiSafeEvent;
       reports = built.reports;
     }
@@ -272,6 +312,7 @@ export async function runAiPipeline(
       }
       externalRequestMade = true;
       let patch: AiPatch;
+      const attemptApiStartedAt = now();
       try {
         const providerFetch = createAiProviderFetch({
           fetchImpl: options.fetchImpl ?? fetch,
@@ -290,8 +331,17 @@ export async function runAiPipeline(
           ...(capture ? { capture } : {}),
         });
       } catch (err) {
+        apiLatencyMs = Math.max(0, now() - attemptApiStartedAt);
         const status = classifyAiError(err);
         const errorText = describeError(err);
+        attempts.push({
+          providerId: provider.id,
+          providerName: provider.name,
+          model: provider.model,
+          status,
+          apiLatencyMs,
+          error: errorText,
+        });
         recordCandidateFailure(provider, status, now() - startedAt, errorText);
         lastErrorStatus = status;
         lastErrorText = errorText;
@@ -300,14 +350,27 @@ export async function runAiPipeline(
         continue;
       }
 
+      apiLatencyMs = Math.max(0, now() - attemptApiStartedAt);
       const forDelivery = includeVerificationDetails(patch, reports, options.event);
+      const restoreStartedAt = now();
       const restoredDetailed = detailedRestoration
         ? restoreAiPatchDetailed(activeVault, forDelivery)
         : undefined;
       const restored = restoredDetailed ?? restoreAiPatch(activeVault, forDelivery);
-      const latencyMs = now() - startedAt;
+      const finishedAtMs = now();
+      restoreMs = Math.max(0, finishedAtMs - restoreStartedAt);
+      const latencyMs = Math.max(0, finishedAtMs - startedAt);
+      const finishedAtIso = new Date(finishedAtMs).toISOString();
       if (restored.corrupted.length > 0) {
         const errorText = `AI corrupted ${restored.corrupted.length} placeholder token(s)`;
+        attempts.push({
+          providerId: provider.id,
+          providerName: provider.name,
+          model: provider.model,
+          status: 'corrupted_placeholder',
+          apiLatencyMs,
+          error: errorText,
+        });
         recordCandidateFailure(provider, 'corrupted_placeholder', latencyMs, errorText);
         lastErrorStatus = 'corrupted_placeholder';
         lastErrorText = errorText;
@@ -316,6 +379,13 @@ export async function runAiPipeline(
         continue;
       }
 
+      attempts.push({
+        providerId: provider.id,
+        providerName: provider.name,
+        model: provider.model,
+        status: 'ok',
+        apiLatencyMs,
+      });
       recordUsage(provider.id, true, true);
       return {
         ...base,
@@ -323,9 +393,18 @@ export async function runAiPipeline(
         aiEnabled,
         externalRequestMade,
         latencyMs,
+        startedAt: startedAtIso,
+        finishedAt: finishedAtIso,
+        ...(redactionMs !== undefined ? { redactionMs } : {}),
+        redactionReused,
+        ...(apiLatencyMs !== undefined ? { apiLatencyMs } : {}),
+        ...(restoreMs !== undefined ? { restoreMs } : {}),
         aiSafeEvent,
         reports,
         providerId: provider.id,
+        providerName: provider.name,
+        model: provider.model,
+        ...(attempts.length > 0 ? { attempts: [...attempts] } : {}),
         tokenUsage,
         rawPatch: patch,
         patch: restored.patch,

@@ -169,7 +169,11 @@ export class AccountWatch {
       }
       if (full) this.retryAt = Infinity;
       try {
-        const result = await this.poller.pollAccount(this.account.id, { folders, watch: this });
+        const result = await this.poller.pollAccount(this.account.id, {
+          folders,
+          watch: this,
+          trigger: full ? 'poll' : 'idle',
+        });
         if (result.folders.some((entry) => entry.status === 'error')) {
           if (reconnect) this.retry();
         } else if (periodic && this.retryAt === Infinity) {
@@ -291,6 +295,7 @@ export class MailPollScheduler {
       return await this.options.poller.pollAccount(accountId, {
         folders: folder ? [folder] : undefined,
         watch,
+        trigger: 'manual',
       });
     } catch (error) {
       if (watch?.signal.aborted)

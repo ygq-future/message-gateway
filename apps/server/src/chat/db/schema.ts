@@ -102,6 +102,10 @@ export const deliveryJobs = sqliteTable(
     createdAt: text('created_at').notNull(),
     updatedAt: text('updated_at').notNull(),
     deliveredAt: text('delivered_at'),
+    lastAttemptStartedAt: text('last_attempt_started_at'),
+    lastAttemptDurationMs: integer('last_attempt_duration_ms'),
+    queueWaitMs: integer('queue_wait_ms'),
+    totalDurationMs: integer('total_duration_ms'),
   },
   (table) => [
     uniqueIndex('uq_delivery_jobs_dispatch_binding').on(table.dispatchId, table.bindingId),

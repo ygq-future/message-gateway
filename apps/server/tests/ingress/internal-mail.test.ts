@@ -2,6 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import { canonicalEventSchema, type CanonicalEvent } from '@mg/shared';
 import { routingRuleInputSchema } from '../../src/routing/types';
 import { createRoutingRule } from '../../src/routing/store';
+import { dedupKeys } from '../../src/db/schema';
 import { createFakeChatGatewayPort, createTestRuntime } from '../testing';
 import { resolveHubStatus } from '../../src/ingress/internal-mail';
 
@@ -111,12 +112,19 @@ describe('ingestInternalMail direct in-process pipeline', () => {
       });
       expect(res.hubOutcome?.auditId).toBeTruthy();
 
-      // Same generation is deduplicated without re-running the pipeline.
+      // Same generation is deduplicated without re-running the pipeline, recovering the
+      // existing terminal outcome instead of dropping it.
       const dup = await runtime.ingestMailEvent({
         rawBody: JSON.stringify(event),
         generation: 0,
       });
-      expect(dup).toEqual({ ok: true, status: 'deduplicated' });
+      expect(dup).toMatchObject({ ok: true, status: 'deduplicated' });
+      if (dup.ok) {
+        expect(dup.hubOutcome).toMatchObject({
+          status: 'dispatched',
+          auditId: res.hubOutcome?.auditId,
+        });
+      }
 
       // Higher replay generation re-runs the pipeline cleanly.
       const replay = await runtime.ingestMailEvent({
@@ -169,6 +177,33 @@ describe('ingestInternalMail direct in-process pipeline', () => {
           reason: 'duplicate_mail_body',
         });
       }
+    } finally {
+      runtime.close();
+    }
+  });
+
+  it('reclaims an orphaned dedup key left by an interrupted run and processes the email', async () => {
+    const runtime = createTestRuntime({ now: () => NOW_MS });
+    try {
+      const event = makeMailEvent();
+      runtime.db.db
+        .insert(dedupKeys)
+        .values({
+          sourceKey: `internal:${event.sourceKey}`,
+          dedupKey: `${event.idempotencyKey}#0`,
+          expiresAt: NOW_MS + 300_000,
+          createdAt: NOW_MS - 10_000,
+        })
+        .run();
+
+      const res = await runtime.ingestMailEvent({
+        rawBody: JSON.stringify(event),
+        generation: 0,
+      });
+      expect(res.ok).toBe(true);
+      if (!res.ok) throw new Error('expected ok');
+      expect(res.status).toBe('accepted');
+      expect(res.hubOutcome?.auditId).toBeTruthy();
     } finally {
       runtime.close();
     }

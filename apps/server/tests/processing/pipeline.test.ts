@@ -248,6 +248,62 @@ describe('hub event processor', () => {
     }
   });
 
+  it('records pipeline timing trace and Chat AI breakdown on the audit record', async () => {
+    const harness = createHarness({
+      aiContent: () =>
+        JSON.stringify({
+          shouldNotify: true,
+          urgency: 'normal',
+          category: 'other',
+          summary: 'ok',
+          reason: 'ok',
+          tags: [],
+        }),
+    });
+    let clock = NOW_MS;
+    const runtime = createTestRuntime({
+      now: () => {
+        clock += 5;
+        return clock;
+      },
+      fetchImpl: harness.fetchImpl,
+      gateway: harness.gateway,
+    });
+    try {
+      seedSourceWith(runtime);
+      seedRule(runtime, { mode: 'ai_organize', aiPolicy: 'force_on' });
+      seedAi(runtime);
+      const event = makeEvent();
+      const outboxEnqueuedAt = new Date(NOW_MS - 50).toISOString();
+      const result = await runtime.processEvent(event, {
+        origin: 'hook',
+        sourceKey: event.sourceKey,
+        receivedAt: event.receivedAt,
+        outboxEnqueuedAt,
+      });
+      const audit = findEventAudit(runtime.db, result.auditId);
+      expect(audit?.ingress.trace?.outboxEnqueuedAt).toBe(outboxEnqueuedAt);
+      expect(audit?.ingress.trace?.outboxWaitMs).toBeGreaterThanOrEqual(50);
+      expect(audit?.ingress.trace?.pipelineDurationMs).toBeGreaterThan(0);
+      expect(audit?.ingress.trace?.preProcessMs).toBeGreaterThan(0);
+      expect(audit?.ingress.trace?.routingMs).toBeGreaterThan(0);
+      expect(audit?.ingress.trace?.dispatchMs).toBeGreaterThan(0);
+      expect(audit?.ingress.trace?.hubStartedAt).toBeTruthy();
+      expect(audit?.ingress.trace?.hubFinishedAt).toBeTruthy();
+      expect(audit?.ai.startedAt).toBeTruthy();
+      expect(audit?.ai.finishedAt).toBeTruthy();
+      expect(audit?.ai.redactionMs).toBeGreaterThan(0);
+      expect(audit?.ai.apiLatencyMs).toBeGreaterThan(0);
+      expect(audit?.ai.restoreMs).toBeGreaterThan(0);
+      expect(audit?.ai.providerName).toBeTruthy();
+      expect(audit?.ai.model).toBeTruthy();
+      expect(audit?.ai.attempts).toHaveLength(1);
+      expect(audit?.ai.attempts?.[0]?.status).toBe('ok');
+    } finally {
+      runtime.close();
+    }
+  });
+
   it('suppresses a low urgency notification even when the model recommends delivery', async () => {
     const harness = createHarness({ aiContent: () => '{"shouldNotify":true,"urgency":"low"}' });
     const runtime = createTestRuntime({

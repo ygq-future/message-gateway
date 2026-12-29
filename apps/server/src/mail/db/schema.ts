@@ -98,6 +98,8 @@ export const pushOutbox = sqliteTable(
     hubUpdatedAt: text('hub_updated_at'),
     /** Generation that produced `hubStatus`; older generations are stale by definition. */
     hubAttempt: integer('hub_attempt'),
+    /** Poll run that fetched this message, when collected by IMAP sync. */
+    pollLogId: text('poll_log_id'),
   },
   (table) => [
     uniqueIndex('uq_push_outbox_idempotency_key').on(table.idempotencyKey),
@@ -105,6 +107,7 @@ export const pushOutbox = sqliteTable(
     index('idx_push_outbox_created').on(table.createdAt),
     index('idx_push_outbox_source').on(table.sourceKey),
     index('idx_push_outbox_hub_status').on(table.hubStatus),
+    index('idx_push_outbox_poll_log').on(table.pollLogId),
   ],
 );
 
@@ -120,6 +123,14 @@ export const pollLogs = sqliteTable(
     fetchedCount: integer('fetched_count').notNull().default(0),
     emittedCount: integer('emitted_count').notNull().default(0),
     durationMs: integer('duration_ms').notNull().default(0),
+    trigger: text('trigger'),
+    connectionReused: integer('connection_reused', { mode: 'boolean' }),
+    connectMs: integer('connect_ms'),
+    openFolderMs: integer('open_folder_ms'),
+    fetchMs: integer('fetch_ms'),
+    parseMs: integer('parse_ms'),
+    persistMs: integer('persist_ms'),
+    messagesJson: text('messages_json'),
     error: text('error'),
     errorCode: text('error_code'),
     startedAt: text('started_at').notNull(),

@@ -28,6 +28,7 @@ export function AuditDetailDrawer({
   const { t } = useI18n();
   const toast = useToast();
   const auditId = group.audit?.id ?? null;
+  const mailId = group.mail?.id ?? null;
   const [revealOriginal, setRevealOriginal] = useState(false);
   const retryTargetAction = useKeyedAction<string>();
 
@@ -37,12 +38,24 @@ export function AuditDetailDrawer({
     onError: (err) => t('hub.audits.detailLoadFailed', { message: errorMessage(err) }),
   });
   const reloadDetail = detailResource.reload;
-
-  useDebouncedServerRefresh(() => reloadDetail({ silent: true }), {
-    events: ['delivery.changed', 'outbox.changed'],
-    enabled: Boolean(open && auditId),
+  const outboxDetailResource = useAsyncResource(() => api.mail.getOutboxEntry(mailId ?? ''), {
+    enabled: Boolean(open && mailId && !auditId),
+    key: mailId ?? '',
   });
+  const reloadOutboxDetail = outboxDetailResource.reload;
+
+  useDebouncedServerRefresh(
+    () => {
+      if (auditId) void reloadDetail({ silent: true });
+      if (mailId && !auditId) void reloadOutboxDetail({ silent: true });
+    },
+    {
+      events: ['delivery.changed', 'outbox.changed'],
+      enabled: Boolean(open && (auditId || mailId)),
+    },
+  );
   const detail = detailResource.data ?? null;
+  const outboxDetail = outboxDetailResource.data?.detail ?? null;
   const loadingAudit = detailResource.loading;
   const error = detailResource.error;
 
@@ -196,6 +209,8 @@ export function AuditDetailDrawer({
         <AuditDetailContent
           group={group}
           audit={detail?.audit ?? null}
+          outboxDetail={outboxDetail}
+          outboxLoading={outboxDetailResource.loading}
           loadingAudit={loadingAudit}
           error={error}
           deliveryOutcome={detail?.deliveryOutcome ?? null}

@@ -1,5 +1,6 @@
 import {
   extractImapMessageRef,
+  type AuditListItem,
   type GatewayDeliveryStatusItem,
   type AuditRecord,
   type ImapMessageRef,
@@ -7,9 +8,51 @@ import {
   type DeliveryJob,
   type DeliveryJobStatus,
   type MessageDeliveryGroup,
+  type MessageDeliveryResult,
+  type OutboxEntry,
 } from '@mg/shared/contracts';
 import type { TranslateFn } from '@mg/ui';
 import { auditMessageDisplay } from '../../shared/presentation';
+
+/** Builds a minimal delivery group when opening a message from a poll log row. */
+export function buildOutboxDetailGroup(
+  entry: OutboxEntry,
+  eventId: string,
+  audit: AuditListItem | null = null,
+): MessageDeliveryGroup {
+  const hubStatus = entry.hubStatus;
+  const result: MessageDeliveryResult =
+    hubStatus === 'dispatched'
+      ? 'dispatched'
+      : hubStatus === 'partial'
+        ? 'partial'
+        : hubStatus === 'failed'
+          ? 'mail_failed'
+          : hubStatus === 'suppressed'
+            ? 'suppressed'
+            : hubStatus === 'deduplicated'
+              ? 'deduplicated'
+              : hubStatus === 'unrouted'
+                ? 'unrouted'
+                : 'unknown';
+  return {
+    key: `event:${eventId}`,
+    eventId,
+    mail: entry,
+    deliveries: [],
+    audit,
+    receivedAt: entry.occurredAt ?? entry.createdAt,
+    sourceKey: entry.sourceKey,
+    sourceName: null,
+    jobStatus: null,
+    result,
+    bucket:
+      result === 'unknown' || result === 'partial' || result === 'mail_failed'
+        ? 'error'
+        : 'processing',
+    duplicates: [],
+  };
+}
 
 export interface AuditDetailResponse {
   ok: true;
@@ -68,6 +111,10 @@ export interface DetailTarget {
   chunkCount: number | null;
   usedFallbackFormat: boolean;
   quotaWarning: boolean;
+  lastAttemptStartedAt: string | null;
+  lastAttemptDurationMs: number | null;
+  queueWaitMs: number | null;
+  totalDurationMs: number | null;
 }
 
 function fromJob(job: DeliveryJob): DetailTarget {
@@ -95,6 +142,10 @@ function fromJob(job: DeliveryJob): DetailTarget {
     chunkCount: job.chunkCount,
     usedFallbackFormat: job.usedFallbackFormat,
     quotaWarning: job.quotaWarning,
+    lastAttemptStartedAt: job.lastAttemptStartedAt ?? null,
+    lastAttemptDurationMs: job.lastAttemptDurationMs ?? null,
+    queueWaitMs: job.queueWaitMs ?? null,
+    totalDurationMs: job.totalDurationMs ?? null,
   };
 }
 
@@ -118,6 +169,10 @@ export function buildDetailTargets(
       existing.deliveredAt = item.deliveredAt;
       existing.lastError = item.lastError;
       existing.lastErrorCode = item.lastErrorCode;
+      existing.lastAttemptStartedAt ??= item.lastAttemptStartedAt ?? null;
+      existing.lastAttemptDurationMs ??= item.lastAttemptDurationMs ?? null;
+      existing.queueWaitMs ??= item.queueWaitMs ?? null;
+      existing.totalDurationMs ??= item.totalDurationMs ?? null;
       continue;
     }
     byId.set(item.id, {
@@ -144,6 +199,10 @@ export function buildDetailTargets(
       chunkCount: null,
       usedFallbackFormat: false,
       quotaWarning: false,
+      lastAttemptStartedAt: item.lastAttemptStartedAt ?? null,
+      lastAttemptDurationMs: item.lastAttemptDurationMs ?? null,
+      queueWaitMs: item.queueWaitMs ?? null,
+      totalDurationMs: item.totalDurationMs ?? null,
     });
   }
   return Array.from(byId.values());

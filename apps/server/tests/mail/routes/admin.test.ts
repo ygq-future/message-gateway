@@ -578,6 +578,44 @@ describe('mail-collector admin HTTP seams', () => {
     });
     expect(boundedRes.status).toBe(400);
 
+    const successLog = logs.logs.find((log) => log.status === 'success');
+    expect(successLog).toBeTruthy();
+    const logId = successLog?.id;
+    if (!logId) throw new Error('Expected poll log id');
+    const detailRes = await app.request(`/api/poll-logs/${logId}`, {
+      headers: { cookie },
+    });
+    expect(detailRes.status).toBe(200);
+    const detailBody = (await detailRes.json()) as {
+      log: { id: string; trigger: string | null; connectMs: number | null };
+      messages: Array<{ uid: number; eventId: string; outboxId: string | null }>;
+    };
+    expect(detailBody.log.id).toBe(logId);
+    expect(detailBody.log.trigger).toBeTruthy();
+    expect(detailBody.log.connectMs).not.toBeNull();
+    expect(detailBody.messages.length).toBeGreaterThan(0);
+
+    const outboxId = detailBody.messages[0]?.outboxId;
+    expect(outboxId).toBeTruthy();
+    if (!outboxId) throw new Error('Expected outbox id');
+    const outboxDetailRes = await app.request(`/api/outbox/${outboxId}`, {
+      headers: { cookie },
+    });
+    expect(outboxDetailRes.status).toBe(200);
+    const outboxDetail = (await outboxDetailRes.json()) as {
+      detail: {
+        entry: { id: string; pollLogId: string | null; mailSync?: { syncDurationMs: number } };
+        event: { title: string; content: string; folder: string | null; uid: number | null };
+      };
+    };
+    expect(outboxDetail.detail.entry.id).toBe(outboxId);
+    expect(outboxDetail.detail.entry.pollLogId).toBe(detailBody.log.id);
+    expect(outboxDetail.detail.entry.mailSync?.syncDurationMs).toBeGreaterThanOrEqual(0);
+    expect(outboxDetail.detail.event.title).toBe('Fresh mail');
+    expect(outboxDetail.detail.event.content).toBe('new body');
+    expect(outboxDetail.detail.event.folder).toBe('INBOX');
+    expect(outboxDetail.detail.event.uid).toBe(2);
+
     const resetRes = await app.request(`/api/accounts/${accountId}/cursors/reset`, {
       method: 'POST',
       headers: jsonHeaders(cookie),

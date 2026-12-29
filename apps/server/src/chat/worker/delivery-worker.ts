@@ -367,6 +367,7 @@ export class DeliveryWorker {
   }
 
   private async executeJob(job: DeliveryJobRow): Promise<void> {
+    const attemptStartedMs = this.now();
     const settings = readGatewaySettings(this.db, this.encryptKey);
     const controller = new AbortController();
     this.activeControllers.add(controller);
@@ -435,21 +436,41 @@ export class DeliveryWorker {
         signal: controller.signal,
       });
 
-      this.markDelivered(job, result);
+      this.markDelivered(job, result, attemptStartedMs);
     } catch (err) {
       if (this.loop.isStopped && isAbortOrTimeoutError(err)) {
         this.requeueInterruptedJob(job.id);
         return;
       }
-      this.markFailed(job, err);
+      this.markFailed(job, err, attemptStartedMs);
     } finally {
       clearTimeout(timeoutId);
       this.activeControllers.delete(controller);
     }
   }
 
-  private markDelivered(job: DeliveryJobRow, result: PushDeliveryResult): void {
-    const nowIso = new Date(this.now()).toISOString();
+  private timingFor(job: DeliveryJobRow, attemptStartedMs: number, finishedMs: number) {
+    const createdMs = Date.parse(job.createdAt);
+    const queueWaitMs = Number.isFinite(createdMs)
+      ? Math.max(0, attemptStartedMs - createdMs)
+      : null;
+    const totalDurationMs = Number.isFinite(createdMs) ? Math.max(0, finishedMs - createdMs) : null;
+    return {
+      lastAttemptStartedAt: new Date(attemptStartedMs).toISOString(),
+      lastAttemptDurationMs: Math.max(0, finishedMs - attemptStartedMs),
+      queueWaitMs,
+      totalDurationMs,
+    };
+  }
+
+  private markDelivered(
+    job: DeliveryJobRow,
+    result: PushDeliveryResult,
+    attemptStartedMs: number,
+  ): void {
+    const finishedMs = this.now();
+    const nowIso = new Date(finishedMs).toISOString();
+    const timing = this.timingFor(job, attemptStartedMs, finishedMs);
     this.db.db
       .update(deliveryJobs)
       .set({
@@ -463,6 +484,7 @@ export class DeliveryWorker {
         lastErrorCode: null,
         deliveredAt: nowIso,
         updatedAt: nowIso,
+        ...timing,
       })
       .where(eq(deliveryJobs.id, job.id))
       .run();
@@ -478,10 +500,11 @@ export class DeliveryWorker {
     });
   }
 
-  private markFailed(job: DeliveryJobRow, err: unknown): void {
+  private markFailed(job: DeliveryJobRow, err: unknown, attemptStartedMs: number): void {
     const nowMs = this.now();
     const nowIso = new Date(nowMs).toISOString();
     const nextAttemptCount = job.attemptCount + 1;
+    const timing = this.timingFor(job, attemptStartedMs, nowMs);
 
     const deliveryError =
       err instanceof PushDeliveryError
@@ -501,6 +524,7 @@ export class DeliveryWorker {
           lastError: deliveryError.message.slice(0, DELIVERY_DEFAULTS.lastErrorMaxChars),
           lastErrorCode: deliveryError.code,
           updatedAt: nowIso,
+          ...timing,
         })
         .where(eq(deliveryJobs.id, job.id))
         .run();
@@ -538,6 +562,7 @@ export class DeliveryWorker {
         lastError: deliveryError.message.slice(0, DELIVERY_DEFAULTS.lastErrorMaxChars),
         lastErrorCode: deliveryError.code,
         updatedAt: nowIso,
+        ...timing,
       })
       .where(eq(deliveryJobs.id, job.id))
       .run();

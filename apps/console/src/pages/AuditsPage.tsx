@@ -21,7 +21,7 @@ export function AuditsPage({ onImportAudit }: AuditsPageProps) {
           {
             value: 'mail',
             label: t('collector.logs.title'),
-            content: <LogsPage embedded />,
+            content: <LogsPage embedded onImportAudit={onImportAudit} />,
           },
         ]}
       />

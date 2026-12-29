@@ -220,6 +220,35 @@ describe('DeliveryWorker retry backoff, dead-letter queue, and redrive', () => {
     await worker.stop();
   });
 
+  it('records queue wait, attempt duration, and total delivery duration on delivered jobs', async () => {
+    const baseMs = Date.parse('2026-12-10T09:00:00.000Z');
+    const db = setupDbWithTelegramAccount(baseMs);
+    enqueueJob(db, 'job-timing-1', 'disp-timing-1', baseMs);
+
+    let clock = baseMs;
+    const providers = createDefaultProviderRegistry({
+      fetch: () => Promise.resolve(Response.json({ ok: true, result: { message_id: 77 } })),
+      now: () => clock,
+    });
+    const worker = new DeliveryWorker({
+      db,
+      providers,
+      encryptKey: ENCRYPT_KEY,
+      now: () => {
+        clock += 10;
+        return clock;
+      },
+    });
+
+    expect(await worker.processOnce()).toBe(1);
+    const row = db.db.select().from(deliveryJobs).where(eq(deliveryJobs.id, 'job-timing-1')).get();
+    expect(row?.status).toBe('delivered');
+    expect(row?.queueWaitMs).toBeGreaterThan(0);
+    expect(row?.lastAttemptDurationMs).toBeGreaterThan(0);
+    expect(row?.totalDurationMs).toBeGreaterThanOrEqual(row?.lastAttemptDurationMs ?? 0);
+    expect(row?.lastAttemptStartedAt).toBeTruthy();
+  });
+
   it('requeues all remaining claimed jobs cleanly when stopped mid-batch', async () => {
     const nowMs = Date.parse('2026-12-10T10:00:00.000Z');
     const db = setupDbWithTelegramAccount(nowMs);

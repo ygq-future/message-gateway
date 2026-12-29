@@ -249,6 +249,7 @@ function composeRuntimes(options: {
       runtime.ingestMailEvent({
         rawBody: input.payloadJson,
         generation: input.generation,
+        ...(input.enqueuedAt ? { enqueuedAt: input.enqueuedAt } : {}),
       }),
   });
   const mailRoutes = createMailCollectorRoutes(mailRuntime);

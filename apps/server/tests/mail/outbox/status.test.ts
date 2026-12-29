@@ -95,6 +95,7 @@ describe('outbox retry eligibility', () => {
     const dispatched = insertOutbox(runtime.db, { status: 'delivered', hubStatus: 'dispatched' });
     const awaiting = insertOutbox(runtime.db, { status: 'delivered', hubStatus: 'processing' });
     const legacy = insertOutbox(runtime.db, { status: 'delivered', hubStatus: 'legacy' });
+    const missingHub = insertOutbox(runtime.db, { status: 'delivered', hubStatus: null });
 
     const rows = new Map(
       runtime.db.db
@@ -110,8 +111,10 @@ describe('outbox retry eligibility', () => {
     expect(retryModeFor(rows.get(dispatched.id)!)).toBeNull();
     expect(retryModeFor(rows.get(awaiting.id)!)).toBeNull();
     expect(retryModeFor(rows.get(legacy.id)!)).toBe('replay');
+    expect(retryModeFor(rows.get(missingHub.id)!)).toBe('replay');
     expect(isRetryable(rows.get(pending.id)!)).toBe(true);
     expect(isRetryable(rows.get(processing.id)!)).toBe(false);
+    expect(isRetryable(rows.get(missingHub.id)!)).toBe(true);
   });
 
   it('offers deletion for every status except the in-flight one', () => {

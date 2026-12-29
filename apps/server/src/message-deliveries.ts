@@ -15,6 +15,7 @@ WITH args AS (
   SELECT lower(nullif(?1 ->> 'q','')) AS term, ?1 ->> 'channelAlias' AS channel,
     ?1 ->> 'sourceKey' AS source, ?1 ->> 'auditStatus' AS auditFilter,
     ?1 ->> 'aiStatus' AS aiFilter, ?1 ->> 'mailStatus' AS mailFilter,
+    ?1 ->> 'eventId' AS eventIdFilter,
     ?1 ->> 'status' AS targetFilter, ?1 ->> 'outcome' AS outcomeFilter,
     ?1 ->> 'from' AS startTime, ?1 ->> 'to' AS endTime, ?1 ->> 'bucket' AS selected
 ), audit_ids AS (
@@ -60,7 +61,7 @@ WITH args AS (
          ) THEN 'dispatch_failed' ELSE 'unknown' END
          WHEN a.id IS NOT NULL THEN a.status
          WHEN m.hub_status='failed' THEN 'mail_failed'
-         WHEN m.hub_status IN ('processing','suppressed','deduplicated','unrouted') THEN m.hub_status
+         WHEN m.hub_status IN ('dispatched','partial','processing','suppressed','deduplicated','unrouted') THEN m.hub_status
          ELSE 'unknown' END AS result
   FROM keys CROSS JOIN args
   LEFT JOIN audit_ids ai ON ai.event_id=keys.eventId AND ai.rank=1
@@ -69,6 +70,7 @@ WITH args AS (
   LEFT JOIN sources s ON s.key=coalesce(a.source_key,m.source_key,'')
   LEFT JOIN delivery d ON d.k=keys.k
   WHERE (channel IS NULL OR d.n>0) AND (targetFilter IS NULL OR d.matches)
+    AND (eventIdFilter IS NULL OR keys.eventId=eventIdFilter)
     AND (source IS NULL OR sourceKey=source) AND (mailFilter IS NULL OR m.status=mailFilter)
     AND (auditFilter IS NULL OR a.status=auditFilter) AND (aiFilter IS NULL OR a.ai_status=aiFilter)
     AND (term IS NULL OR d.found OR instr(lower(keys.eventId),term)>0 OR instr(lower(sourceKey),term)>0

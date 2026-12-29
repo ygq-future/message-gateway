@@ -7,7 +7,7 @@ import {
   type MailBodyHashes,
   type ServiceLogger,
 } from '@mg/shared';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, inArray } from 'drizzle-orm';
 import { MAIL_DIAGNOSTICS_LIMITS, MAIL_POLLER_DEFAULTS } from '../defaults';
 import type { AccountWatch } from './scheduler';
 import { mailAccountProxyAad, parseFoldersJson } from '../accounts';
@@ -24,7 +24,15 @@ import { TaskError, TaskWorker } from '@mg/shared/task-worker';
 import type { ParseRequest, ParsedMailSummary } from './parser';
 import { readAccountSecret } from './probe';
 import { getStoredGlobalMailProxyUrl, resolveMailProxyUrl } from '../proxy';
-import { POLL_LOG_STATUSES, type FirstSyncPolicy, type PollLogStatus } from '@mg/shared/contracts';
+import {
+  POLL_LOG_STATUSES,
+  type FirstSyncPolicy,
+  type MailFetchMode,
+  type MailSyncTrace,
+  type PollLogMessageSummary,
+  type PollLogStatus,
+  type PollTrigger,
+} from '@mg/shared/contracts';
 import {
   ImapConnectionError,
   type MailAttachmentSummary,
@@ -137,6 +145,32 @@ interface IngestContext {
   nowMs: number;
 }
 
+interface BuiltMailEvent {
+  event: CanonicalEvent;
+  uid: number;
+  size: number | null;
+  fetchMode: MailFetchMode;
+  rawBytes: number;
+  parseStartedMs: number;
+  parseFinishedMs: number;
+  parseMs: number;
+  parseError: string | null;
+}
+
+interface FolderSyncMeta {
+  startedMs: number;
+  trigger: PollTrigger;
+  connectionReused: boolean;
+  connectMs: number;
+}
+
+function resolveFetchMode(message: RawMailMessage): MailFetchMode {
+  if (message.oversized) return 'oversized';
+  if (message.source.byteLength === 0) return 'empty';
+  if (message.envelope) return 'selective';
+  return 'full';
+}
+
 function toIsoDate(value: Date | null, fallbackMs: number): string {
   if (value && !Number.isNaN(value.getTime())) return value.toISOString();
   return new Date(fallbackMs).toISOString();
@@ -178,7 +212,7 @@ export class MailPoller {
 
   async pollAccount(
     accountId: string,
-    options?: { folders?: readonly string[]; watch?: AccountWatch },
+    options?: { folders?: readonly string[]; watch?: AccountWatch; trigger?: PollTrigger },
   ): Promise<PollAccountResult> {
     // Manual requests and EXISTS notifications must never race the same UID cursor.
     const previous = this.active.get(accountId);
@@ -187,7 +221,12 @@ export class MailPoller {
     try {
       if (previous) await previous;
       options?.watch?.signal.throwIfAborted();
-      return await this.collect(accountId, options?.folders, options?.watch);
+      return await this.collect(
+        accountId,
+        options?.folders,
+        options?.watch,
+        options?.trigger ?? 'poll',
+      );
     } finally {
       if (this.active.get(accountId) === done.promise) this.active.delete(accountId);
       done.resolve();
@@ -212,11 +251,18 @@ export class MailPoller {
       );
     }
 
+    const syncStartedMs = this.now();
+    const connectStartedMs = syncStartedMs;
     const connection = await this.connect(account);
+    const connectMs = Math.max(0, this.now() - connectStartedMs);
     let rawMessage: RawMailMessage | undefined;
     let uidValidity: number;
+    let openFolderMs = 0;
+    let fetchMs = 0;
     try {
+      const openStartedMs = this.now();
       const state = await connection.openFolder(input.folder);
+      openFolderMs = Math.max(0, this.now() - openStartedMs);
       uidValidity = state.uidValidity;
       if (input.uidValidity !== undefined && state.uidValidity !== input.uidValidity) {
         throw new MailReplayError(
@@ -224,7 +270,9 @@ export class MailPoller {
           `Folder "${input.folder}" UIDVALIDITY changed (expected ${input.uidValidity}, got ${state.uidValidity})`,
         );
       }
+      const fetchStartedMs = this.now();
       const fetched = await connection.fetchRange(input.folder, input.uid, input.uid);
+      fetchMs = Math.max(0, this.now() - fetchStartedMs);
       rawMessage = fetched.find((msg) => msg.uid === input.uid);
     } finally {
       await connection.close();
@@ -237,29 +285,53 @@ export class MailPoller {
       );
     }
 
-    const nowMs = this.now();
-    const [baseEvent] = await this.buildEvents(
-      { account, folder: input.folder, uidValidity, nowMs },
+    const parseBatchStartedMs = this.now();
+    const [built] = await this.buildEvents(
+      { account, folder: input.folder, uidValidity, nowMs: parseBatchStartedMs },
       [rawMessage],
     );
-    if (!baseEvent) {
+    const batchParseMs = Math.max(0, this.now() - parseBatchStartedMs);
+    if (!built) {
       throw new MailReplayError(
         'message_not_found',
         `Message UID ${input.uid} could not be built for replay`,
       );
     }
 
+    const finishedMs = this.now();
+    const mailSync: MailSyncTrace = {
+      trigger: 'replay',
+      syncStartedAt: new Date(syncStartedMs).toISOString(),
+      syncFinishedAt: new Date(finishedMs).toISOString(),
+      syncDurationMs: Math.max(0, finishedMs - syncStartedMs),
+      connectionReused: false,
+      connectMs,
+      openFolderMs,
+      fetchMs,
+      batchParseMs,
+      persistMs: 0,
+      batchFetchedCount: 1,
+      batchEmittedCount: 1,
+      parseStartedAt: new Date(built.parseStartedMs).toISOString(),
+      parseFinishedAt: new Date(built.parseFinishedMs).toISOString(),
+      parseMs: built.parseMs,
+      fetchMode: built.fetchMode,
+      rawBytes: built.rawBytes,
+      batchIndex: 0,
+    };
+
     const replayedEvent = canonicalEventSchema.parse({
-      ...baseEvent,
-      idempotencyKey: `${baseEvent.idempotencyKey}:replay:${randomUUID()}`,
+      ...built.event,
+      idempotencyKey: `${built.event.idempotencyKey}:replay:${randomUUID()}`,
       metadata: {
-        ...baseEvent.metadata,
+        ...built.event.metadata,
         replay: true,
+        mailSync,
         ...(input.sourceEventId ? { replayedFromEventId: input.sourceEventId } : {}),
       },
     });
 
-    const nowIso = new Date(nowMs).toISOString();
+    const nowIso = new Date(finishedMs).toISOString();
     const job = this.db.db
       .insert(pushOutbox)
       .values({
@@ -270,7 +342,7 @@ export class MailPoller {
         payloadJson: JSON.stringify(replayedEvent),
         status: 'pending',
         attemptCount: 0,
-        nextAttemptAt: nowMs,
+        nextAttemptAt: finishedMs,
         lastError: null,
         lastStatusCode: null,
         createdAt: nowIso,
@@ -296,6 +368,7 @@ export class MailPoller {
     accountId: string,
     folders?: readonly string[],
     watch?: AccountWatch,
+    trigger: PollTrigger = 'poll',
   ): Promise<PollAccountResult> {
     const account = this.db.db
       .select()
@@ -321,10 +394,35 @@ export class MailPoller {
     try {
       for (const folder of selectedFolders) {
         watch?.signal.throwIfAborted();
+        const folderStartedMs = this.now();
         const existing = watch?.get(folder);
-        const connection = existing ?? (transient ??= await this.connect(account));
+        let connectionReused = true;
+        let connectMs = 0;
+        let connection: MailConnection;
+        if (existing) {
+          connection = existing;
+        } else if (transient) {
+          connection = transient;
+        } else {
+          connectionReused = false;
+          const connectStartedMs = this.now();
+          transient = await this.connect(account);
+          connectMs = Math.max(0, this.now() - connectStartedMs);
+          connection = transient;
+        }
         watch?.signal.throwIfAborted();
-        const result = await this.pollFolder(connection, account, folder, watch?.signal);
+        const result = await this.pollFolder(
+          connection,
+          account,
+          folder,
+          {
+            startedMs: folderStartedMs,
+            trigger,
+            connectionReused,
+            connectMs,
+          },
+          watch?.signal,
+        );
         results.push(result);
         if (result.status === 'error') {
           if (existing) await watch?.discard(folder, existing);
@@ -404,11 +502,17 @@ export class MailPoller {
     connection: MailConnection,
     account: MailAccountRow,
     folder: string,
+    syncMeta: FolderSyncMeta,
     signal?: AbortSignal,
   ): Promise<FolderPollResult> {
-    const startedMs = this.now();
+    const { startedMs, trigger, connectionReused, connectMs } = syncMeta;
+    let openFolderMs: number | undefined;
+    let fetchMs: number | undefined;
+    let parseMs: number | undefined;
     try {
+      const openStartedMs = this.now();
       const state = await connection.openFolder(folder);
+      openFolderMs = Math.max(0, this.now() - openStartedMs);
       signal?.throwIfAborted();
       const cursor = this.db.db
         .select()
@@ -423,27 +527,40 @@ export class MailPoller {
           folder,
           state.uidNext,
           state.uidValidity,
-          startedMs,
+          syncMeta,
+          openFolderMs,
           signal,
         );
       }
 
       if (cursor.uidValidity !== state.uidValidity) {
-        const nowIso = new Date(this.now()).toISOString();
+        const persistStartedMs = this.now();
+        const nowIso = new Date(persistStartedMs).toISOString();
         const baselineUid = Math.max(0, state.uidNext - 1);
         this.db.db
           .update(mailboxCursors)
           .set({ uidValidity: state.uidValidity, lastUid: baselineUid, updatedAt: nowIso })
           .where(eq(mailboxCursors.id, cursor.id))
           .run();
-        const durationMs = Math.max(0, this.now() - startedMs);
+        const finishedMs = this.now();
+        const persistMs = Math.max(0, finishedMs - persistStartedMs);
+        const durationMs = Math.max(0, finishedMs - startedMs);
         this.writePollLog(account.id, folder, {
           status: 'uidvalidity_reset',
           fetchedCount: 0,
           emittedCount: 0,
           durationMs,
+          trigger,
+          connectionReused,
+          connectMs,
+          openFolderMs,
+          fetchMs: 0,
+          parseMs: 0,
+          persistMs,
+          messages: [],
           error: null,
           startedMs,
+          finishedMs,
         });
         this.logger.warn('poller', 'UIDVALIDITY changed; baseline reset', {
           accountId: account.id,
@@ -462,41 +579,40 @@ export class MailPoller {
 
       const fromUid = cursor.lastUid + 1;
       const toUid = state.uidNext - 1;
+      const fetchStartedMs = this.now();
       const messages = toUid >= fromUid ? await connection.fetchRange(folder, fromUid, toUid) : [];
-      const nowMs = this.now();
-      const events = await this.buildEvents(
-        { account, folder, uidValidity: state.uidValidity, nowMs },
+      fetchMs = Math.max(0, this.now() - fetchStartedMs);
+      const parseBatchStartedMs = this.now();
+      const builtEvents = await this.buildEvents(
+        { account, folder, uidValidity: state.uidValidity, nowMs: parseBatchStartedMs },
         messages,
       );
+      parseMs = Math.max(0, this.now() - parseBatchStartedMs);
       signal?.throwIfAborted();
-      const emittedCount = this.persistMessages(
-        account.id,
+      const persisted = this.persistBatchAndLog({
+        accountId: account.id,
         folder,
-        state.uidValidity,
-        events,
-        Math.max(cursor.lastUid, toUid),
-        nowMs,
-        'update',
-      );
-      const durationMs = Math.max(0, this.now() - startedMs);
-      this.writePollLog(account.id, folder, {
+        uidValidity: state.uidValidity,
         status: 'success',
-        fetchedCount: messages.length,
-        emittedCount,
-        durationMs,
-        error: null,
-        startedMs,
+        builtEvents,
+        lastUid: Math.max(cursor.lastUid, toUid),
+        cursorMode: 'update',
+        syncMeta,
+        openFolderMs,
+        fetchMs,
+        batchParseMs: parseMs,
       });
       return {
         folder,
         status: 'success',
         fetchedCount: messages.length,
-        emittedCount,
-        durationMs,
+        emittedCount: persisted.emittedCount,
+        durationMs: persisted.durationMs,
       };
     } catch (err) {
       signal?.throwIfAborted();
-      const durationMs = Math.max(0, this.now() - startedMs);
+      const finishedMs = this.now();
+      const durationMs = Math.max(0, finishedMs - startedMs);
       const message = errorMessage(err);
       const code = failureCode(err);
       this.writePollLog(account.id, folder, {
@@ -504,9 +620,18 @@ export class MailPoller {
         fetchedCount: 0,
         emittedCount: 0,
         durationMs,
+        trigger,
+        connectionReused,
+        connectMs,
+        openFolderMs: openFolderMs ?? null,
+        fetchMs: fetchMs ?? null,
+        parseMs: parseMs ?? null,
+        persistMs: null,
+        messages: [],
         error: message,
         errorCode: code,
         startedMs,
+        finishedMs,
       });
       this.logger.error('poller', 'Folder poll failed', {
         accountId: account.id,
@@ -531,58 +656,60 @@ export class MailPoller {
     folder: string,
     uidNext: number,
     uidValidity: number,
-    startedMs: number,
+    syncMeta: FolderSyncMeta,
+    openFolderMs: number,
     signal?: AbortSignal,
   ): Promise<FolderPollResult> {
     const baselineUid = Math.max(0, uidNext - 1);
     let messages: RawMailMessage[] = [];
+    const fetchStartedMs = this.now();
     if (account.firstSyncPolicy === 'latest_n' && baselineUid > 0) {
       const fromUid = Math.max(1, uidNext - account.latestN);
       messages = await connection.fetchRange(folder, fromUid, baselineUid);
     }
-    const nowMs = this.now();
-    const events = await this.buildEvents({ account, folder, uidValidity, nowMs }, messages);
+    const fetchMs = Math.max(0, this.now() - fetchStartedMs);
+    const parseBatchStartedMs = this.now();
+    const builtEvents = await this.buildEvents(
+      { account, folder, uidValidity, nowMs: parseBatchStartedMs },
+      messages,
+    );
+    const batchParseMs = Math.max(0, this.now() - parseBatchStartedMs);
     signal?.throwIfAborted();
-    const emittedCount = this.persistMessages(
-      account.id,
+    const persisted = this.persistBatchAndLog({
+      accountId: account.id,
       folder,
       uidValidity,
-      events,
-      Math.max(baselineUid, ...messages.map((message) => message.uid), 0),
-      nowMs,
-      'insert',
-    );
-    const durationMs = Math.max(0, this.now() - startedMs);
-    this.writePollLog(account.id, folder, {
       status: 'baseline',
-      fetchedCount: messages.length,
-      emittedCount,
-      durationMs,
-      error: null,
-      startedMs,
+      builtEvents,
+      lastUid: Math.max(baselineUid, ...messages.map((message) => message.uid), 0),
+      cursorMode: 'insert',
+      syncMeta,
+      openFolderMs,
+      fetchMs,
+      batchParseMs,
     });
     this.logger.info('poller', 'Folder baseline established', {
       accountId: account.id,
       folder,
       policy: account.firstSyncPolicy,
       lastUid: baselineUid,
-      emittedCount,
+      emittedCount: persisted.emittedCount,
     });
     return {
       folder,
       status: 'baseline',
       fetchedCount: messages.length,
-      emittedCount,
-      durationMs,
+      emittedCount: persisted.emittedCount,
+      durationMs: persisted.durationMs,
     };
   }
 
   private async buildEvents(
     context: IngestContext,
     messages: readonly RawMailMessage[],
-  ): Promise<CanonicalEvent[]> {
+  ): Promise<BuiltMailEvent[]> {
     if (!messages.length) return [];
-    const events: CanonicalEvent[] = [];
+    const built: BuiltMailEvent[] = [];
     const parserPath = Bun.isStandaloneExecutable
       ? './mail/imap/parser.ts'
       : import.meta.url.endsWith('.js')
@@ -593,9 +720,9 @@ export class MailPoller {
     );
     try {
       for (const message of messages) {
-        events.push(await this.buildEvent(context, message, parser));
+        built.push(await this.buildEvent(context, message, parser));
       }
-      return events;
+      return built;
     } finally {
       await parser.close();
     }
@@ -605,7 +732,9 @@ export class MailPoller {
     context: IngestContext,
     message: RawMailMessage,
     parser: TaskWorker<ParseRequest, ParsedMailSummary>,
-  ): Promise<CanonicalEvent> {
+  ): Promise<BuiltMailEvent> {
+    const parseStartedMs = this.now();
+    const fetchMode = resolveFetchMode(message);
     const env = message.envelope;
     let subject = env?.subject ?? '';
     let body = { content: '', truncated: false, originalLength: 0 };
@@ -661,6 +790,9 @@ export class MailPoller {
       }
     }
 
+    const parseFinishedMs = this.now();
+    const parseMs = Math.max(0, parseFinishedMs - parseStartedMs);
+
     const sender: { name?: string; address?: string } = {};
     if (fromName) sender.name = fromName;
     if (fromAddress) sender.address = fromAddress;
@@ -684,82 +816,228 @@ export class MailPoller {
     };
     if (bodyHashes && Object.keys(bodyHashes).length > 0) metadata.bodyHashes = bodyHashes;
 
-    return canonicalEventSchema.parse({
+    const event = canonicalEventSchema.parse({
       schemaVersion: 1,
       eventId: randomUUID(),
       idempotencyKey: buildMailIdempotencyKey(context.account.id, message, messageId),
       sourceType: 'email',
       sourceKey: context.account.hubSourceKey,
-      occurredAt: toIsoDate(message.internalDate ?? parsedDate, context.nowMs),
-      receivedAt: new Date(context.nowMs).toISOString(),
+      occurredAt: toIsoDate(message.internalDate ?? parsedDate, parseFinishedMs),
+      receivedAt: new Date(parseFinishedMs).toISOString(),
       sender,
       title: subject.length > 0 ? subject : '(no subject)',
       content: body.content,
       tags: ['email', context.account.providerPreset],
       metadata,
     });
+
+    return {
+      event,
+      uid: message.uid,
+      size: message.size,
+      fetchMode,
+      rawBytes: message.source.byteLength,
+      parseStartedMs,
+      parseFinishedMs,
+      parseMs,
+      parseError,
+    };
   }
 
-  private persistMessages(
-    accountId: string,
-    folder: string,
-    uidValidity: number,
-    events: readonly CanonicalEvent[],
-    lastUid: number,
-    nowMs: number,
-    cursorMode: 'insert' | 'update',
-  ): number {
-    const nowIso = new Date(nowMs).toISOString();
-    return this.db.client.transaction((): number => {
-      let emitted = 0;
-      for (const event of events) {
-        const inserted = this.db.db
-          .insert(pushOutbox)
-          .values({
-            id: randomUUID(),
-            eventId: event.eventId,
-            idempotencyKey: event.idempotencyKey,
-            sourceKey: event.sourceKey,
-            payloadJson: JSON.stringify(event),
-            status: 'pending',
-            attemptCount: 0,
-            nextAttemptAt: nowMs,
-            lastError: null,
-            lastStatusCode: null,
-            createdAt: nowIso,
-            updatedAt: nowIso,
-            deliveredAt: null,
-          })
-          .onConflictDoNothing()
-          .returning({ id: pushOutbox.id })
-          .all();
-        if (inserted.length > 0) emitted += 1;
+  private persistBatchAndLog(input: {
+    accountId: string;
+    folder: string;
+    uidValidity: number;
+    status: 'success' | 'baseline';
+    builtEvents: readonly BuiltMailEvent[];
+    lastUid: number;
+    cursorMode: 'insert' | 'update';
+    syncMeta: FolderSyncMeta;
+    openFolderMs: number;
+    fetchMs: number;
+    batchParseMs: number;
+  }): { emittedCount: number; durationMs: number } {
+    const persistStartedMs = this.now();
+    const pollLogId = randomUUID();
+    const { startedMs, trigger, connectionReused, connectMs } = input.syncMeta;
+    const syncStartedAt = new Date(startedMs).toISOString();
+
+    const outcome = this.db.client.transaction(() => {
+      const keys = input.builtEvents.map((item) => item.event.idempotencyKey);
+      const existingKeys = new Set<string>();
+      for (let offset = 0; offset < keys.length; offset += 500) {
+        const chunk = keys.slice(offset, offset + 500);
+        for (const row of this.db.db
+          .select({ idempotencyKey: pushOutbox.idempotencyKey })
+          .from(pushOutbox)
+          .where(inArray(pushOutbox.idempotencyKey, chunk))
+          .all()) {
+          existingKeys.add(row.idempotencyKey);
+        }
       }
 
-      if (cursorMode === 'insert') {
+      // Deduplicate within the same batch too so batchEmittedCount matches actual inserts.
+      const seenKeys = new Set<string>(existingKeys);
+      const willEmit = input.builtEvents.map((item) => {
+        if (seenKeys.has(item.event.idempotencyKey)) return false;
+        seenKeys.add(item.event.idempotencyKey);
+        return true;
+      });
+      const plannedEmittedCount = willEmit.filter(Boolean).length;
+
+      const cursorNowIso = new Date(persistStartedMs).toISOString();
+      if (input.cursorMode === 'insert') {
         this.db.db
           .insert(mailboxCursors)
           .values({
             id: randomUUID(),
-            accountId,
-            folder,
-            uidValidity,
-            lastUid,
-            createdAt: nowIso,
-            updatedAt: nowIso,
+            accountId: input.accountId,
+            folder: input.folder,
+            uidValidity: input.uidValidity,
+            lastUid: input.lastUid,
+            createdAt: cursorNowIso,
+            updatedAt: cursorNowIso,
           })
           .onConflictDoNothing()
           .run();
       } else {
         this.db.db
           .update(mailboxCursors)
-          .set({ lastUid, updatedAt: nowIso })
-          .where(and(eq(mailboxCursors.accountId, accountId), eq(mailboxCursors.folder, folder)))
+          .set({ lastUid: input.lastUid, updatedAt: cursorNowIso })
+          .where(
+            and(
+              eq(mailboxCursors.accountId, input.accountId),
+              eq(mailboxCursors.folder, input.folder),
+            ),
+          )
           .run();
       }
 
-      return emitted;
+      const finishedMs = this.now();
+      const persistMs = Math.max(0, finishedMs - persistStartedMs);
+      const durationMs = Math.max(0, finishedMs - startedMs);
+      const syncFinishedAt = new Date(finishedMs).toISOString();
+      const messageSummaries: PollLogMessageSummary[] = [];
+      let emittedCount = 0;
+
+      for (let index = 0; index < input.builtEvents.length; index++) {
+        const item = input.builtEvents[index]!;
+        let outboxId: string | null = null;
+        let emitted = false;
+        if (willEmit[index]) {
+          const mailSync: MailSyncTrace = {
+            pollLogId,
+            trigger,
+            syncStartedAt,
+            syncFinishedAt,
+            syncDurationMs: durationMs,
+            connectionReused,
+            connectMs,
+            openFolderMs: input.openFolderMs,
+            fetchMs: input.fetchMs,
+            batchParseMs: input.batchParseMs,
+            persistMs,
+            batchFetchedCount: input.builtEvents.length,
+            batchEmittedCount: plannedEmittedCount,
+            parseStartedAt: new Date(item.parseStartedMs).toISOString(),
+            parseFinishedAt: new Date(item.parseFinishedMs).toISOString(),
+            parseMs: item.parseMs,
+            fetchMode: item.fetchMode,
+            rawBytes: item.rawBytes,
+            batchIndex: index,
+          };
+          const enrichedEvent: CanonicalEvent = {
+            ...item.event,
+            metadata: {
+              ...item.event.metadata,
+              mailSync,
+            },
+          };
+          const candidateId = randomUUID();
+          const inserted = this.db.db
+            .insert(pushOutbox)
+            .values({
+              id: candidateId,
+              eventId: enrichedEvent.eventId,
+              idempotencyKey: enrichedEvent.idempotencyKey,
+              sourceKey: enrichedEvent.sourceKey,
+              payloadJson: JSON.stringify(enrichedEvent),
+              status: 'pending',
+              attemptCount: 0,
+              nextAttemptAt: finishedMs,
+              lastError: null,
+              lastStatusCode: null,
+              createdAt: syncFinishedAt,
+              updatedAt: syncFinishedAt,
+              deliveredAt: null,
+              pollLogId,
+            })
+            .onConflictDoNothing()
+            .returning({ id: pushOutbox.id })
+            .all();
+          if (inserted.length > 0) {
+            emitted = true;
+            emittedCount += 1;
+            outboxId = inserted[0]!.id;
+          }
+        }
+        messageSummaries.push({
+          uid: item.uid,
+          eventId: item.event.eventId,
+          outboxId,
+          subject: item.event.title,
+          senderName: item.event.sender.name ?? null,
+          senderAddress: item.event.sender.address ?? null,
+          occurredAt: item.event.occurredAt,
+          size: item.size,
+          fetchMode: item.fetchMode,
+          parseMs: item.parseMs,
+          emitted,
+          ...(item.parseError ? { parseError: item.parseError } : {}),
+        });
+      }
+
+      const shouldWritePollLog = !(
+        input.status === 'success' &&
+        input.builtEvents.length === 0 &&
+        emittedCount === 0
+      );
+      if (shouldWritePollLog) {
+        this.db.db
+          .insert(pollLogs)
+          .values({
+            id: pollLogId,
+            accountId: input.accountId,
+            folder: input.folder,
+            status: input.status,
+            fetchedCount: input.builtEvents.length,
+            emittedCount,
+            durationMs,
+            trigger,
+            connectionReused,
+            connectMs,
+            openFolderMs: input.openFolderMs,
+            fetchMs: input.fetchMs,
+            parseMs: input.batchParseMs,
+            persistMs,
+            messagesJson: JSON.stringify(messageSummaries),
+            error: null,
+            errorCode: null,
+            startedAt: syncStartedAt,
+            finishedAt: syncFinishedAt,
+          })
+          .run();
+      }
+
+      return { emittedCount, durationMs, wrotePollLog: shouldWritePollLog };
     })();
+
+    if (outcome.wrotePollLog) {
+      prunePollLogs(this.db, this.maxPollLogs);
+      this.onPollLog?.(input.accountId);
+    }
+
+    return { emittedCount: outcome.emittedCount, durationMs: outcome.durationMs };
   }
 
   private writePollLog(
@@ -770,9 +1048,18 @@ export class MailPoller {
       fetchedCount: number;
       emittedCount: number;
       durationMs: number;
+      trigger: PollTrigger;
+      connectionReused: boolean;
+      connectMs: number;
+      openFolderMs: number | null;
+      fetchMs: number | null;
+      parseMs: number | null;
+      persistMs: number | null;
+      messages: readonly PollLogMessageSummary[];
       error: string | null;
       errorCode?: string | null;
       startedMs: number;
+      finishedMs?: number;
     },
   ): void {
     if (entry.status === 'success' && entry.fetchedCount === 0 && entry.emittedCount === 0) {
@@ -788,10 +1075,18 @@ export class MailPoller {
         fetchedCount: entry.fetchedCount,
         emittedCount: entry.emittedCount,
         durationMs: entry.durationMs,
+        trigger: entry.trigger,
+        connectionReused: entry.connectionReused,
+        connectMs: entry.connectMs,
+        openFolderMs: entry.openFolderMs,
+        fetchMs: entry.fetchMs,
+        parseMs: entry.parseMs,
+        persistMs: entry.persistMs,
+        messagesJson: JSON.stringify(entry.messages),
         error: entry.error,
         errorCode: entry.errorCode ?? null,
         startedAt: new Date(entry.startedMs).toISOString(),
-        finishedAt: new Date(this.now()).toISOString(),
+        finishedAt: new Date(entry.finishedMs ?? this.now()).toISOString(),
       })
       .run();
     prunePollLogs(this.db, this.maxPollLogs);
